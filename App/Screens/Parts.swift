@@ -142,6 +142,7 @@ extension Color {
     static let emergency = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.93, green: 0.39, blue: 0.46, alpha: 1) : UIColor(red: 0.78, green: 0.06, blue: 0.18, alpha: 1) })
     /// Behind white text: 6:1, by day and by night.
     static let critical = Color(red: 0.72, green: 0.05, blue: 0.16)
+    static let good = Color(red: 0.10, green: 0.45, blue: 0.22)
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
     static let drill = Color(red: 0.16, green: 0.32, blue: 0.62)
 }

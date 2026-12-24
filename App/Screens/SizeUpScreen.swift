@@ -5,6 +5,7 @@ import SwiftUI
 struct SizeUpScreen: View {
     let id: SizeUp.ID
     @Environment(LiveHub.self) private var live
+    @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
 
     private var call: SizeUp? { live.call(id) }
@@ -34,9 +35,15 @@ struct SizeUpScreen: View {
                     if let around { HistorySection(history: around.history) }
                 }
                 .padding()
+            } else if let alert = alerts.about[id] {
+                VStack(alignment: .leading, spacing: 12) {
+                    AlertCard(alert: alert)
+                    if let failure = live.callFailure[id] { Text("\(failure.title). This may be out of date.").font(.headline) } else { ProgressView() }
+                }
+                .padding()
             }
         }
-        .overlay { if call == nil, let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
+        .overlay { if call == nil, alerts.about[id] == nil, let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
         .navigationTitle(call?.number ?? "Call")
         .navigationBarTitleDisplayMode(.inline)
