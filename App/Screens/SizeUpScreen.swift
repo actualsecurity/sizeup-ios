@@ -29,18 +29,19 @@ struct SizeUpScreen: View {
                         let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
                         if !facts.isEmpty { Section(title: topic.title) { ForEach(facts) { FactRow(fact: $0) } } }
                     }
-                    if !isLoading, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.secondary) }
+                    if !isLoading, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
+                    if !call.radio.isEmpty { RadioSection(lines: call.radio) }
                     if let around { HistorySection(history: around.history) }
                 }
                 .padding()
             }
         }
-        .overlay { if call == nil, let failure = live.failure { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
-        .safeAreaInset(edge: .top, spacing: 0) { StaleBanner() }
+        .overlay { if call == nil, let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
         .navigationTitle(call?.number ?? "Call")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            await live.refresh(id)
+            await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)
         }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
@@ -65,10 +66,10 @@ private struct Heading: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(call.title).font(.title2.bold()).foregroundStyle(call.isEmergency ? Color.emergency : .primary)
                 Spacer()
-                if call.isOpen { Elapsed(since: call.created).font(.title3) } else { Text("Closed").foregroundStyle(.secondary) }
+                if call.isOpen { Elapsed(since: call.created).font(.title3) } else { Text("Closed").foregroundStyle(.quiet) }
             }
             Text(call.address).font(.title.bold()).textSelection(.enabled)
-            if !call.crossStreets.isEmpty { Text(call.crossStreets).font(.title3).foregroundStyle(.secondary) }
+            if !call.crossStreets.isEmpty { Text(call.crossStreets).font(.title3).foregroundStyle(.quiet) }
             if let directions = call.directions {
                 Button { openURL(directions) } label: {
                     Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill").frame(maxWidth: .infinity, minHeight: 36)
@@ -123,9 +124,9 @@ private struct Units: View {
             ForEach(units) { unit in
                 HStack(alignment: .firstTextBaseline) {
                     Text(unit.name).font(.title3.monospaced().bold())
-                    Text(unit.status).foregroundStyle(unit.progress == .clear ? .secondary : .primary)
+                    Text(unit.status).foregroundStyle(unit.progress == .clear ? Color.quiet : .primary)
                     Spacer()
-                    if let since = unit.since { Text(since.clock).monospacedDigit().foregroundStyle(.secondary) }
+                    if let since = unit.since { Text(since.clock).monospacedDigit().foregroundStyle(.quiet) }
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -139,7 +140,7 @@ struct Section<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.subheadline.bold()).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            Text(title).font(.subheadline.bold()).foregroundStyle(.quiet).accessibilityAddTraits(.isHeader)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)

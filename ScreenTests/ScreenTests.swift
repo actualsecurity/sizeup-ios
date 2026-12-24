@@ -1,0 +1,148 @@
+import XCTest
+
+/// The screens as a person meets them, against made-up answers. Each also goes through Apple's accessibility audit:
+/// contrast, touch targets, VoiceOver labels, text that is cut off or doesn't grow.
+@MainActor
+final class ScreenTests: XCTestCase {
+    private var hub: StubHub!
+    private let app = XCUIApplication()
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        hub = try StubHub()
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        call["created_at"] = now - 200
+        call["server_time"] = now
+        var around = try StubHub.example("SizeUp")
+        around["server_time"] = now
+        hub.answer("/incidents/1042", call)
+        hub.answer("/incidents/1042/size-up", around)
+        try board([call])
+    }
+
+    private func board(_ calls: [StubHub.JSON], alarms: [StubHub.JSON] = []) throws {
+        hub.answer("/snapshot", ["incidents": calls, "units": [], "alarms": alarms, "server_time": Date.now.timeIntervalSince1970,
+                                 "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
+    }
+
+    private func open(_ call: String? = nil, textSize: String? = nil) {
+        app.launchEnvironment["SIZEUP_HUB"] = hub.address
+        app.launchEnvironment["SIZEUP_CALL"] = call
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
+        app.launch()
+    }
+
+    private func text(_ part: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    private func reach(_ part: String) -> Bool {
+        for _ in 0..<12 where !(text(part).exists && text(part).isHittable) { app.swipeUp(velocity: .slow) }
+        return text(part).exists
+    }
+
+    /// Everything but the map, whose street names and attribution button are not ours to draw.
+    private func audit(underBanner: Bool = false, line: UInt = #line) throws {
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        let onMap = map.exists ? map.frame : .null
+        // (banners stop growing on purpose, so the call keeps its room: testVeryLargeText… looks at the rest)
+        try app.performAccessibilityAudit(for: underBanner ? .all.subtracting(.dynamicType) : .all) { issue in
+            guard let element = issue.element, !onMap.intersects(element.frame) else { return true }
+            // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
+            if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
+            // (scrolled away under the title bar's blur)
+            if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            // (black on white, measured with the edge of the bar button's glass)
+            if issue.auditType == .contrast, element.label == "Done" { return true }
+            XCTFail("\(issue.compactDescription): \(element.elementType.rawValue) “\(element.label)” \(element.frame)", line: line)
+            return true
+        }
+    }
+
+    func testAnOpenCallOpensFromTheList() throws {
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        try audit()
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    func testASizeUpFromTopToBottom() throws {
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        try audit()
+        XCTAssert(reach("Hydrant EX-1. 1,250 gpm"))
+        XCTAssert(reach("OUT OF SERVICE"))
+        try audit()
+        XCTAssert(reach("Two family"))
+        XCTAssert(reach("Knox box at the side door"))
+        XCTAssert(reach("2 in all"))
+        try audit()
+    }
+
+    func testVeryLargeTextIsNotCutOff() throws {
+        open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        try audit()
+        XCTAssert(reach("Hydrant EX-1"))
+        try audit()
+    }
+
+    func testALostHubKeepsTheCallAndSaysSo() throws {
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        hub.goDown()
+        XCTAssert(text("Last update").waitForExistence(timeout: 30))
+        XCTAssert(text("100 Example Ave").exists)
+        try audit(underBanner: true)
+    }
+
+    private func alarm(_ id: String, _ changes: StubHub.JSON = [:]) throws -> StubHub.JSON {
+        let at = Date.now.timeIntervalSince1970 - 60
+        return try StubHub.example("Alarm").merging(["id": id, "what": "mayday", "who": "E60 P\(id)", "at": at]) { $1 }.merging(changes) { $1 }
+    }
+
+    func testAMaydayIsOverEveryScreenAndOpensItsCall() throws {
+        try board([StubHub.example("Incident")], alarms: [alarm("1")])
+        open()
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 10))
+        try audit(underBanner: true)
+        text("Mayday · E60 P1").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("Mayday · E60 P1").exists)
+        try audit(underBanner: true)
+    }
+
+    func testAMaydayComesBeforeNewerDrillsAndAllAreWithinReach() throws {
+        let now = Date.now.timeIntervalSince1970
+        try board([], alarms: [alarm("7", ["drill": true, "at": now]), alarm("8", ["drill": true, "at": now]), alarm("9", ["drill": true, "at": now]), alarm("1")])
+        open()
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 10))
+        app.buttons["2 more"].tap()
+        XCTAssert(app.navigationBars["Emergencies"].waitForExistence(timeout: 5))
+        XCTAssert(text("E60 P9").exists)
+        try audit(underBanner: true)
+    }
+
+    func testAMaydayLeavesRoomForTheCallInVeryLargeText() throws {
+        try board([StubHub.example("Incident")], alarms: [alarm("1", ["text": "Mayday mayday mayday, Engine 60, second floor, low on air"]), alarm("2")])
+        open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        XCTAssert(text("E60 P2").waitForExistence(timeout: 10))
+        XCTAssertLessThan(text("E60 P2").frame.maxY, app.frame.height * 0.6)
+    }
+
+    func testSayingThatMaydaysAreNotComingIn() throws {
+        hub.answer("/snapshot", ["nonsense": true])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("Not getting maydays or alarms").waitForExistence(timeout: 10))
+    }
+
+    func testNoOpenCalls() throws {
+        try board([])
+        open()
+        XCTAssert(text("No open calls").waitForExistence(timeout: 10))
+        try audit()
+    }
+}

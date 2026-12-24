@@ -18,21 +18,34 @@ struct Elapsed: View {
 
 /// Shown while the hub can't be reached: the screen under it is the last thing known, not the present.
 struct StaleBanner: View {
+    /// The call on screen; nil for the list.
+    var call: SizeUp.ID?
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if let failure = live.failure, let asOf = live.asOf {
-            HStack {
-                Image(systemName: "wifi.exclamationmark")
-                Text("\(failure.title). Last update \(asOf.clock)")
-                Spacer(minLength: 0)
-            }
-            .font(.subheadline.bold())
-            .foregroundStyle(.black)
-            .padding(.horizontal).padding(.vertical, 10)
-            .background(Color.stale, ignoresSafeAreaEdges: [])
-            .accessibilityElement(children: .combine)
+        if !words.isEmpty {
+            VStack(alignment: .leading, spacing: 4) { ForEach(words, id: \.self) { Label($0, systemImage: "wifi.exclamationmark") } }
+                .font(.subheadline.bold())
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal).padding(.vertical, 10)
+                .background(Color.stale, ignoresSafeAreaEdges: [])
+                .accessibilityElement(children: .combine)
         }
+    }
+
+    private var words: [String] {
+        guard let call else {
+            guard let failure = live.boardFailure, let read = live.boardAsOf else { return [] }
+            return ["\(failure.title). Last update \(read.clock)"]
+        }
+        var words: [String] = []
+        if let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
+            words.append("\(failure.title). Last update \(read.clock)")
+        }
+        // Read apart from the call, so said apart: with the call up to date, a mayday could still not show.
+        if live.boardFailure != nil { words.append(live.boardAsOf.map { "No maydays or alarms since \($0.clock)" } ?? "Not getting maydays or alarms") }
+        return words
     }
 }
 
@@ -107,10 +120,16 @@ extension SizeUp.Topic {
     }
 }
 
+extension ShapeStyle where Self == Color {
+    /// For what matters less. Still 7:1: the system's own gray can't be read in sunlight.
+    static var quiet: Color { Color(uiColor: UIColor { UIColor(white: $0.userInterfaceStyle == .dark ? 0.74 : 0.32, alpha: 1) }) }
+}
+
 extension Color {
     /// PCFD red, light enough to read as text on black.
     static let emergency = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.93, green: 0.39, blue: 0.46, alpha: 1) : UIColor(red: 0.78, green: 0.06, blue: 0.18, alpha: 1) })
     /// Behind white text: 6:1, by day and by night.
     static let critical = Color(red: 0.72, green: 0.05, blue: 0.16)
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
+    static let drill = Color(red: 0.16, green: 0.32, blue: 0.62)
 }

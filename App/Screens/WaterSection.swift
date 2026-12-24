@@ -12,8 +12,8 @@ struct WaterSection: View {
         Section(title: "Hydrants") {
             switch water {
             case nil: ProgressView()
-            case .notKnown: Text("No hydrant data for this place").foregroundStyle(.secondary)
-            case .unread: Text("Couldn't read the hydrants. Trying again.").foregroundStyle(.secondary)
+            case .notKnown: Text("No hydrant data for this place").foregroundStyle(.quiet)
+            case .unread: Text("Couldn't read the hydrants. Trying again.").foregroundStyle(.quiet)
             case .known(let water):
                 if let oldSince {
                     Label("As of \(oldSince.clock). Couldn't update since.", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold())
@@ -22,7 +22,7 @@ struct WaterSection: View {
                 if water.usable.isEmpty { Text(water.unusable.isEmpty ? "None within 980 ft" : "None of the nearest gives water").font(.headline) }
                 ForEach(water.usable) { HydrantRow(hydrant: $0) }
                 ForEach(water.unusable) { HydrantRow(hydrant: $0) }
-                if water.usable.contains(where: { $0.lay != nil }) { Text("Hose is estimated along the streets.").font(.footnote).foregroundStyle(.secondary) }
+                if water.usable.contains(where: { $0.lay != nil }) { Text("Hose is estimated along the streets.").font(.footnote).foregroundStyle(.quiet) }
             }
         }
     }
@@ -42,18 +42,18 @@ private struct HydrantRow: View {
                 if let warning = hydrant.warning {
                     Text(warning).font(.subheadline.bold()).foregroundStyle(hydrant.status.hasNoWater ? Color.emergency : .primary)
                 }
-                if !hydrant.facts.isEmpty { Text(hydrant.facts).font(.subheadline).foregroundStyle(.secondary) }
+                if !hydrant.facts.isEmpty { Text(hydrant.facts).font(.subheadline).foregroundStyle(.quiet) }
             }
             Spacer(minLength: 0)
             if let lay = hydrant.lay {
                 Text("\(lay.feet) ft").font(.title3.weight(hydrant.status.hasNoWater ? .regular : .semibold)).monospacedDigit()
-                    .foregroundStyle(hydrant.status.hasNoWater ? .secondary : .primary)
+                    .foregroundStyle(hydrant.status.hasNoWater ? Color.quiet : .primary)
             } else {
                 VStack(alignment: .trailing) {
                     Text("\(hydrant.straightFeet) ft").monospacedDigit()
                     Text("straight line").font(.footnote)
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
             }
         }
         .accessibilityElement(children: .ignore)

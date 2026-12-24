@@ -8,8 +8,8 @@ struct HistorySection: View {
     var body: some View {
         Section(title: "Earlier calls here") {
             switch history {
-            case .notKnown: Text("Not known for this place").foregroundStyle(.secondary)
-            case .unread: Text("Couldn't read the earlier calls. Trying again.").foregroundStyle(.secondary)
+            case .notKnown: Text("Not known for this place").foregroundStyle(.quiet)
+            case .unread: Text("Couldn't read the earlier calls. Trying again.").foregroundStyle(.quiet)
             case .known(let history):
                 if history.total == 0 { Text("None on record") } else { Summary(history: history) }
                 ForEach(history.recent) { Row(call: $0) }
@@ -25,7 +25,7 @@ private struct Summary: View {
         VStack(alignment: .leading, spacing: 1) {
             Text("\(history.total) in all · \(history.pastYear) in the past year").font(.headline)
             if history.pastYear > 0 {
-                Text(history.pastYearByKind.map { "\($0.kind) \($0.calls)" }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                Text(history.pastYearByKind.map { "\($0.kind) \($0.calls)" }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.quiet)
             }
             if history.pastYearFalseAlarms > 0 { Text("False alarms in the past year: \(history.pastYearFalseAlarms)").font(.subheadline) }
         }
@@ -39,7 +39,7 @@ private struct Row: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text([call.kind, call.detail].filter { !$0.isEmpty }.joined(separator: " · ")).font(.body.weight(.semibold))
-            Text(facts).font(.subheadline).foregroundStyle(.secondary)
+            Text(facts).font(.subheadline).foregroundStyle(.quiet)
         }
         .accessibilityElement(children: .combine)
     }

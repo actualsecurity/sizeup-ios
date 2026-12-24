@@ -19,6 +19,8 @@ Gives a responder the critical information about a call before they get on scene
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |
 | `Tools/run.sh` | Builds the app and opens it in a simulated iPhone |
+| `ScreenTests` | The screens against made-up answers, each through Apple's accessibility audit |
+| `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes) |
 | `Tools/test.sh` | Runs the tests, with or without Xcode |
 
 ## Rules the code keeps
@@ -26,6 +28,7 @@ Gives a responder the critical information about a call before they get on scene
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
 - **The app only reads.** `HubClient` has no call that changes anything on the hub.
 - **Nothing about a call is written to disk.** (The map keeps its tiles.)
+- **A mayday is over every screen until the all clear.** Acknowledging it only says someone has seen it.
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 

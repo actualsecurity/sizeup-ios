@@ -8,8 +8,8 @@ struct BuildingSection: View {
     var body: some View {
         Section(title: "Building") {
             switch building {
-            case .notKnown: Text("Not known for this place").foregroundStyle(.secondary)
-            case .unread: Text("Couldn't read the building's records. Trying again.").foregroundStyle(.secondary)
+            case .notKnown: Text("Not known for this place").foregroundStyle(.quiet)
+            case .unread: Text("Couldn't read the building's records. Trying again.").foregroundStyle(.quiet)
             case .known(let building): Records(building: building)
             }
         }
@@ -31,9 +31,9 @@ private struct Records: View {
         if let year = building.yearBuilt { Line(name: "Built", value: String(year)) }
         if let area = building.lotLivingSquareFeet { Line(name: "Living area", value: "\(area.formatted()) sq ft", note: "Whole lot") }
         if !heating.isEmpty { Line(name: "Heat", value: heating) }
-        if !building.hasRecord { Text("Use, age and size not known").foregroundStyle(.secondary) }
+        if !building.hasRecord { Text("Use, age and size not known").foregroundStyle(.quiet) }
         if !building.recordAsOf.isEmpty {
-            Text("Tax record: \(building.recordAsOf)").font(.footnote).foregroundStyle(.secondary)
+            Text("Tax record: \(building.recordAsOf)").font(.footnote).foregroundStyle(.quiet)
         }
     }
 
@@ -54,12 +54,12 @@ private struct Line: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var title: some View { Text(name).foregroundStyle(.secondary) }
+    private var title: some View { Text(name).foregroundStyle(.quiet) }
 
     private func answer(_ side: HorizontalAlignment) -> some View {
         VStack(alignment: side, spacing: 1) {
             Text(value).font(.headline)
-            if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+            if let note { Text(note).font(.footnote).foregroundStyle(.quiet) }
         }
     }
 }
