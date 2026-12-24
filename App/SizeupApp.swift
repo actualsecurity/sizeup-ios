@@ -7,10 +7,23 @@ struct SizeupApp: App {
 
     var body: some Scene {
         WindowGroup {
-            BoardScreen()
+            Tabs()
                 .environment(live)
                 .tint(.accentColor)
         }
+    }
+}
+
+private struct Tabs: View {
+    @Environment(LiveHub.self) private var live
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        TabView {
+            Tab("Calls", systemImage: "flame.fill") { BoardScreen() }.badge(live.calls.count)
+            Tab("Units", systemImage: "truck.box.fill") { UnitsScreen() }
+        }
+        .task(id: phase == .active) { if phase == .active { await live.followBoard() } }
     }
 }
 
