@@ -27,10 +27,13 @@ public struct UnitOnCall: Hashable, Sendable, Identifiable {
 /// One thing known about the building: an address note or a pre-plan point.
 public struct Fact: Hashable, Sendable, Identifiable {
     public let id: String
+    /// The hub's code for it ("knox_box", "hazard").
+    public let kind: String
     public let title, text: String
     public let isHighPriority: Bool
-    /// Known for a place next to this one, not for the address itself.
-    public let isNearby: Bool
+    /// Found by where it is on the map, not by the call's address: it may be this building's or the one beside it.
+    /// Says whose the hub thinks it is, when it knows; nil when it is this address's own.
+    public let nearby: String?
     /// Past its review date: say so, never hide it.
     public let isReviewDue: Bool
     public let floor: String?
@@ -91,20 +94,23 @@ extension SizeUp {
 
     public init(_ answer: Components.Schemas.IncidentDetail, names: Names = .bundled) {
         let more = answer.value2
+        let address = answer.value1.address
+        func isThisAddress(_ label: String) -> Bool { label.caseInsensitiveCompare(address) == .orderedSame }
+
         // Notes come first in each topic: the hub already ranks them for this type of call.
         var facts: [Topic: [Fact]] = [:]
         for note in more.premise {
             facts[Topic(note: note.category), default: []].append(Fact(
-                id: "note-\(note.id)", title: Fact.title(note: note.category), text: note.text,
-                isHighPriority: note.priority == 1, isNearby: note.nearby, isReviewDue: note.reviewDue,
+                id: "note-\(note.id)", kind: note.category, title: Fact.title(note: note.category), text: note.text,
+                isHighPriority: note.priority == 1, nearby: note.nearby && !isThisAddress(note.label) ? note.label : nil, isReviewDue: note.reviewDue,
                 floor: nil, point: nil))
         }
         for item in more.preplan {
             let name = Fact.title(point: item.kind)
             facts[Topic(point: item.kind), default: []].append(Fact(
-                id: "point-\(item.id)", title: name,
+                id: "point-\(item.id)", kind: item.kind, title: name,
                 text: [item.label == name ? "" : item.label, item.note].filter { !$0.isEmpty }.joined(separator: ". "),
-                isHighPriority: item.priority == 1, isNearby: item.nearby, isReviewDue: item.reviewDue,
+                isHighPriority: item.priority == 1, nearby: item.nearby ? "" : nil, isReviewDue: item.reviewDue,
                 floor: item.level, point: Point(item.lat, item.lon)))
         }
         self.init(answer.value1, asOf: more.serverTime, facts: facts, names: names)

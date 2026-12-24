@@ -98,3 +98,15 @@ func unit(_ name: String, _ status: String, _ times: [String: Double] = [:]) -> 
     #expect(call.address == "100 Example Ave, Apt 3B")
     #expect(call.point == nil && call.critical.isEmpty && call.isOpen)
 }
+
+@Test func aFactFoundByItsPlaceSaysWhoseItMayBe() throws {
+    var beside = note(1, "hazard", 1, "Truss roof"), here = note(3, "medical", 2, "Oxygen"), point = item(1, "fdc", 2)
+    here["nearby"] = true                                           // by its place, but named as the call's own address
+    beside["nearby"] = true
+    beside["label"] = "102 Example Ave"
+    point["nearby"] = true
+    let call = try call(["premise": [beside, note(2, "access", 2, "Side door"), here], "preplan": [point]])
+    #expect(call.facts[.hazards]?.first?.nearby == "102 Example Ave")
+    #expect(call.facts[.protection]?.first?.nearby == "")
+    #expect(call.facts[.access]?.first?.nearby == nil && call.facts[.occupants]?.first?.nearby == nil)
+}

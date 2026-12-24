@@ -4,24 +4,31 @@ Gives a responder the critical information about a call before they get on scene
 
 **Private repo.** It will hold the hub's address, the app's IDs and its push setup. The API it reads, and that API's design, are in the public [sizeup](https://github.com/actualsecurity/sizeup) repo (`docs/mobile-api.md`). Nothing real goes in tests or fixtures here either: invented addresses only.
 
+![The size-up at night, with the hub out of reach, and its lower half](Docs/size-up.png)
+
+*Invented call, address and units.*
+
 ## What's here
 
 | Path | What |
 |---|---|
+| `App` | The app: the open calls, and one call's size-up |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |
+| `Tools/run.sh` | Builds the app and opens it in a simulated iPhone |
 | `Tools/test.sh` | Runs the tests, with or without Xcode |
 
 ## Rules the code keeps
 
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
 - **The app only reads.** `HubClient` has no call that changes anything on the hub.
-- **Nothing about a call is written to disk.**
+- **Nothing about a call is written to disk.** (The map keeps its tiles.)
+- **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 
-## Run it against a hub on this Mac
+## Run it
 
-In a sizeup checkout, in two shells:
+There is no sign-in yet, so the app reads only a hub on this Mac, filled with invented calls. In a sizeup checkout, in two shells:
 
 ```sh
 .venv/bin/python tools/mobile_hub.py
@@ -31,7 +38,16 @@ In a sizeup checkout, in two shells:
 Then here:
 
 ```sh
+Tools/run.sh
+```
+
+It needs Xcode 26 or later with its iOS platform. In Xcode itself, open `Sizeup.xcodeproj`; the first build asks you to trust the OpenAPIGenerator plug-in. To open straight on one call, set `SIZEUP_CALL` to its id in the scheme.
+
+The tests, with that same hub or without one:
+
+```sh
 SIZEUP_HUB=http://127.0.0.1:8090 Tools/test.sh
+Tools/test.sh
 ```
 
 ## Update the API
