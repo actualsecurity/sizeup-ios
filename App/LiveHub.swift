@@ -14,7 +14,9 @@ final class LiveHub {
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
     /// The hub's clock when it last answered with the list; nil until it has.
     private(set) var boardAsOf: Date?
-    private(set) var failure: HubFailure?
+    /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
+    private(set) var boardFailure: HubFailure?
+    private(set) var callFailure: [SizeUp.ID: HubFailure] = [:]
 
     struct Around {
         let around: Surroundings
@@ -37,10 +39,18 @@ final class LiveHub {
     /// Now by the hub's clock: how long a call has run must not depend on the phone's.
     func now(_ phone: Date = .now) -> Date { phone.addingTimeInterval(hubIsAhead) }
 
-    /// Reads the calls, and the open one in full, every few seconds until cancelled.
-    func follow(_ id: SizeUp.ID? = nil) async {
+    /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
+    func followBoard() async {
         while !Task.isCancelled {
-            await refresh(id)
+            await readBoard()
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Reads one call in full every few seconds until cancelled.
+    func follow(_ id: SizeUp.ID) async {
+        while !Task.isCancelled {
+            await readCall(id)
             try? await Task.sleep(for: .seconds(3))
         }
     }
@@ -70,40 +80,27 @@ final class LiveHub {
         return read.isWhole
     }
 
-    /// Reads the calls and alarms, and one call in full. The two are read apart: a mayday is not held up by the call's
-    /// answer, nor the call by the list's.
-    func refresh(_ id: SizeUp.ID? = nil) async {
-        guard let client else { return failure = .signInNeeded }
-        async let list: HubFailure? = readBoard(client)
-        async let one: HubFailure? = readCall(client, id)
-        let failed = await (list, one)
-        guard !Task.isCancelled else { return }
-        failure = failed.1 ?? failed.0
-    }
-
-    private func readBoard(_ client: HubClient) async -> HubFailure? {
+    func readBoard() async {
         do throws(HubFailure) {
+            guard let client else { throw .signInNeeded }
             let board = try await client.board()
             calls = board.calls
             alarms = board.alarms
             boardAsOf = board.asOf
+            boardFailure = nil
             heard(board.asOf)
-            return nil
-        } catch { return error }
+        } catch { if !Task.isCancelled { boardFailure = error } }
     }
 
-    private func readCall(_ client: HubClient, _ id: SizeUp.ID?) async -> HubFailure? {
-        guard let id else { return nil }
+    func readCall(_ id: SizeUp.ID) async {
         do throws(HubFailure) {
+            guard let client else { throw .signInNeeded }
             let call = try await client.sizeUp(id)
             opened[id] = call
+            callFailure[id] = nil
             heard(call.asOf)
-            return nil
-        } catch { return error }
+        } catch { if !Task.isCancelled { callFailure[id] = error } }
     }
-
-    /// When what a screen shows was last read: one call's, or the list's.
-    func lastRead(_ id: SizeUp.ID?) -> Date? { if let id { opened[id]?.asOf ?? boardAsOf } else { boardAsOf } }
 
     private func heard(_ time: Date) {
         hubIsAhead = time.timeIntervalSinceNow

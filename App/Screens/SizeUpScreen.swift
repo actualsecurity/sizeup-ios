@@ -36,12 +36,12 @@ struct SizeUpScreen: View {
                 .padding()
             }
         }
-        .overlay { if call == nil, let failure = live.failure { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
+        .overlay { if call == nil, let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
         .navigationTitle(call?.number ?? "Call")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            await live.refresh(id)
+            await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)
         }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }

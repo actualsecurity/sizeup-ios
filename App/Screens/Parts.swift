@@ -23,18 +23,25 @@ struct StaleBanner: View {
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if let failure = live.failure, let asOf = live.lastRead(call) {
-            HStack {
-                Image(systemName: "wifi.exclamationmark")
-                Text("\(failure.title). Last update \(asOf.clock)")
-                Spacer(minLength: 0)
-            }
-            .font(.subheadline.bold())
-            .foregroundStyle(.black)
-            .padding(.horizontal).padding(.vertical, 10)
-            .background(Color.stale, ignoresSafeAreaEdges: [])
-            .accessibilityElement(children: .combine)
+        if let words {
+            Label(words, systemImage: "wifi.exclamationmark")
+                .font(.subheadline.bold())
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal).padding(.vertical, 10)
+                .background(Color.stale, ignoresSafeAreaEdges: [])
+                .accessibilityElement(children: .combine)
         }
+    }
+
+    private var words: String? {
+        if let call, let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
+            return "\(failure.title). Last update \(read.clock)"
+        }
+        guard let failure = live.boardFailure else { return nil }
+        // The call is up to date, or the list was never read: either way, a mayday would not show.
+        guard let read = live.boardAsOf else { return call == nil ? nil : "Not getting maydays or alarms" }
+        return call == nil ? "\(failure.title). Last update \(read.clock)" : "No maydays or alarms since \(read.clock)"
     }
 }
 

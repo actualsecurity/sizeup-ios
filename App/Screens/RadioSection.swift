@@ -18,7 +18,7 @@ struct RadioSection: View {
                         Text(line.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     }
                     .foregroundStyle(line.isEmergency ? Color.emergency : .primary)
-                    Text(line.words.isEmpty ? "No words heard" : line.words)
+                    Text(line.words.isEmpty ? "No words yet" : line.words)
                 }
                 .accessibilityElement(children: .combine)
             }

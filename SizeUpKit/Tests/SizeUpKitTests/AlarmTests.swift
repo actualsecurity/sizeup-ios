@@ -22,14 +22,25 @@ private func alarm(_ changes: [String: Any] = [:]) throws -> Alarm {
 }
 
 @Test func someoneElsesEmergencyIsANotice() throws {
-    #expect(try !alarm(["quiet": true]).isUrgent)
     #expect(try !alarm(["level": "notice", "state": "notice"]).isUrgent)
     #expect(try alarm(["state": "a new state"]).isUrgent)            // (what this version doesn't know is never hushed)
 }
 
-@Test func unacknowledgedAlarmsComeFirst() throws {
-    let alarms = try [alarm(["id": "old", "at": 10.0]), alarm(["id": "seen", "at": 30.0, "ack_at": 31.0]), alarm(["id": "new", "at": 20.0])]
-    #expect(Alarm.inOrder(alarms).map(\.id) == ["new", "old", "seen"])
+@Test func aRealMaydayComesFirstHoweverManyAreNewer() throws {
+    let alarms = try [
+        alarm(["id": "drill", "what": "mayday", "drill": true, "at": 90.0]),
+        alarm(["id": "aircraft", "what": "aircraft emergency", "source": "adsb", "at": 80.0]),
+        alarm(["id": "button", "at": 70.0]), alarm(["id": "older button", "at": 60.0]), alarm(["id": "seen button", "at": 65.0, "ack_at": 66.0]),
+        alarm(["id": "seen mayday", "what": "mayday", "at": 5.0, "ack_at": 6.0]), alarm(["id": "mayday", "what": "firefighter down", "at": 1.0]),
+    ]
+    #expect(Alarm.inOrder(alarms).map(\.id) == ["mayday", "seen mayday", "button", "older button", "seen button", "aircraft", "drill"])
+}
+
+@Test func anAircraftThatStoppedSendingItsCodeIsOver() throws {
+    let aircraft: [String: Any] = ["source": "adsb", "what": "aircraft emergency"]
+    let ended = try alarm(aircraft.merging(["ack_at": 1.0, "ack_by": "ADS-B: squawk ended"]) { $1 })
+    #expect(ended.stage == .ended && !ended.isUrgent && ended.kind == .aircraft)
+    #expect(try alarm(aircraft.merging(["ack_at": 1.0, "ack_by": "Casey"]) { $1 }).isUrgent)
 }
 
 @Test func radioReadsNewestFirstWithoutTheWordlessOnes() throws {
