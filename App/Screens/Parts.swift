@@ -46,8 +46,9 @@ struct StaleBanner: View {
             // Read apart from the call, so said apart: with the call up to date, a mayday could still not show.
             if call != nil { words.append(live.boardAsOf.map { "No maydays or alarms since \($0.clock)" } ?? "Not getting maydays or alarms") }
             else if let read = live.boardAsOf { words.append("\(failure.title). Last update \(read.clock)") }
-        } else if words.isEmpty, live.isBoardOld(at: time), let read = live.boardAsOf {
-            words.append("Updating. Last update \(read.clock)")
+        } else if words.isEmpty {
+            if let call, live.isCallOld(call, at: time), let read = live.opened[call]?.asOf { words.append("Updating. Last update \(read.clock)") }
+            else if live.isBoardOld(at: time), let read = live.boardAsOf { words.append("Updating. Last update \(read.clock)") }
         }
         return words
     }

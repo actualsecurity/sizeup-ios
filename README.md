@@ -20,7 +20,7 @@ Gives a responder the critical information about a call before they get on scene
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |
 | `Tools/run.sh` | Builds the app and opens it in a simulated iPhone |
 | `ScreenTests` | The screens against made-up answers, each through Apple's accessibility audit |
-| `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes) |
+| `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes); `--large-text` for the largest text sizes, before a build goes to real phones |
 | `Tools/test.sh` | Runs the tests, with or without Xcode |
 
 ## Rules the code keeps

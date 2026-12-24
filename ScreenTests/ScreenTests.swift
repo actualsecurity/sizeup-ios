@@ -43,11 +43,11 @@ final class ScreenTests: XCTestCase {
     }
 
     /// Everything but the map, whose street names and attribution button are not ours to draw.
-    private func audit(underBanner: Bool = false, line: UInt = #line) throws {
+    private func audit(textSizes: Bool = false, line: UInt = #line) throws {
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
         let onMap = map.exists ? map.frame : .null
-        // (banners stop growing on purpose, so the call keeps its room: testVeryLargeText… looks at the rest)
-        try app.performAccessibilityAudit(for: underBanner ? .all.subtracting(.dynamicType) : .all) { issue in
+        // (text sizes only in the large-text tests: Tools/test-screens.sh --large-text)
+        try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting(.dynamicType)) { issue in
             guard let element = issue.element, !onMap.intersects(element.frame) else { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
@@ -86,9 +86,9 @@ final class ScreenTests: XCTestCase {
     func testVeryLargeTextIsNotCutOff() throws {
         open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
-        try audit()
+        try audit(textSizes: true)
         XCTAssert(reach("Hydrant EX-1"))
-        try audit()
+        try audit(textSizes: true)
     }
 
     func testALostHubKeepsTheCallAndSaysSo() throws {
@@ -97,7 +97,7 @@ final class ScreenTests: XCTestCase {
         hub.goDown()
         XCTAssert(text("Last update").waitForExistence(timeout: 30))
         XCTAssert(text("100 Example Ave").exists)
-        try audit(underBanner: true)
+        try audit()
     }
 
     private func alarm(_ id: String, _ changes: StubHub.JSON = [:]) throws -> StubHub.JSON {
@@ -109,11 +109,11 @@ final class ScreenTests: XCTestCase {
         try board([StubHub.example("Incident")], alarms: [alarm("1")])
         open()
         XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 10))
-        try audit(underBanner: true)
+        try audit()
         text("Mayday · E60 P1").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         XCTAssert(text("Mayday · E60 P1").exists)
-        try audit(underBanner: true)
+        try audit()
     }
 
     func testAMaydayComesBeforeNewerDrillsAndAllAreWithinReach() throws {
@@ -124,7 +124,7 @@ final class ScreenTests: XCTestCase {
         app.buttons["2 more"].tap()
         XCTAssert(app.navigationBars["Emergencies"].waitForExistence(timeout: 5))
         XCTAssert(text("E60 P9").exists)
-        try audit(underBanner: true)
+        try audit()
     }
 
     func testAMaydayLeavesRoomForTheCallInVeryLargeText() throws {
@@ -180,7 +180,7 @@ final class ScreenTests: XCTestCase {
         open(textSize: "UICTContentSizeCategoryAccessibilityXXXL")
         app.tabBars.buttons["Units"].tap()
         XCTAssert(text("Responding").waitForExistence(timeout: 10))
-        try audit()
+        try audit(textSizes: true)
         XCTAssert(reach("Pump test"))
         // (the audit's word on the headings is not taken, below: about 20 points of text at the standard size)
         XCTAssertGreaterThan(app.staticTexts["Out of service"].firstMatch.frame.height, 45)

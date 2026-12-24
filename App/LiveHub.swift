@@ -45,6 +45,9 @@ final class LiveHub {
     /// Nothing has come in for a while, though no read has failed yet: the app was just brought back, or the network is slow.
     func isBoardOld(at time: Date) -> Bool { boardReadAt.map { time.timeIntervalSince($0) > 15 } ?? false }
 
+    /// The same for a call opened earlier: it shows its last visit until it is read again.
+    func isCallOld(_ id: SizeUp.ID, at time: Date) -> Bool { opened[id].map { now(time).timeIntervalSince($0.asOf) > 15 } ?? false }
+
     /// Now by the hub's clock: how long a call has run must not depend on the phone's.
     func now(_ phone: Date = .now) -> Date { phone.addingTimeInterval(hubIsAhead) }
 
