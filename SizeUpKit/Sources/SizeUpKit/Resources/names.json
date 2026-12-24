@@ -87,6 +87,29 @@
   "SECURITY": "Bomb threat / security",
   "HIJACK": "Hijack"
  },
+ "dispositions": {
+  "CANCELLED": "Cancelled",
+  "COMPLETE": "Complete",
+  "DENIED ENTRY": "Denied entry",
+  "DOA": "DOA",
+  "DUPLICATE": "Duplicate",
+  "FALSE": "False",
+  "FIRE": "Fire",
+  "GOOD INTENT": "Good intent",
+  "HAZARD": "Hazard",
+  "NO ACTION": "No action",
+  "NOTIF MADE": "Notification made",
+  "RESCUE": "Rescue",
+  "RMA": "RMA",
+  "SERVICE": "Service",
+  "TXALS": "Transported ALS",
+  "TXBLS": "Transported BLS",
+  "UNFOUNDED": "Unfounded",
+  "UNKNOWN": "Unknown",
+  "OTHER": "Other",
+  "NO MEDICAL": "No medical",
+  "EXPIRED": "Expired"
+ },
  "statuses": {
   "AQ": {
    "name": "At quarters",

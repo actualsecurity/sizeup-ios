@@ -1,19 +1,6 @@
 import Foundation
 import SizeUpAPI
 
-/// One part of what the hub knows around a call. "There is none", "we don't know" and "it couldn't be read" are three
-/// different things to a crew, so they are three different answers here.
-public enum Known<Value: Sendable>: Sendable {
-    /// Looked. An empty value is a fact.
-    case known(Value)
-    /// The hub has no data for this place.
-    case notKnown
-    /// Couldn't be read this time: ask again.
-    case unread
-}
-
-extension Known: Equatable where Value: Equatable {}
-
 public struct Hydrant: Hashable, Sendable, Identifiable {
     public enum Status: Hashable, Sendable {
         case inService, outOfService, dry, restricted, notKnown
@@ -22,6 +9,14 @@ public struct Hydrant: Hashable, Sendable, Identifiable {
 
         /// Out of service or dry: no water from it.
         public var hasNoWater: Bool { self == .outOfService || self == .dry }
+
+        /// Restricted, or something this version of the app can't judge: look before relying on it.
+        public var isDoubtful: Bool {
+            switch self {
+            case .restricted, .other: true
+            case .inService, .notKnown, .outOfService, .dry: false
+            }
+        }
     }
 
     /// The class painted on its caps (NFPA 291: AA, A, B, C), and whether anyone has tested it.
@@ -53,18 +48,22 @@ public struct Water: Hashable, Sendable {
     public let usable: [Hydrant]
     /// Those that give none: named, so nobody drives to one.
     public let unusable: [Hydrant]
+
+    /// The one whose route is drawn: the least hose to one with nothing against it, else to any that may give water.
+    public var best: Hydrant? {
+        let reachable = usable.filter { $0.lay != nil }
+        return reachable.first { !$0.status.isDoubtful } ?? reachable.first
+    }
 }
 
 extension Known where Value == Water {
     init(_ answer: Components.Schemas.SizeUp) {
-        guard let hydrants = answer.hydrants else {
-            self = answer.failed.contains("hydrants") ? .unread : .notKnown
-            return
+        self.init(answer.hydrants, "hydrants", failed: answer.failed) { hydrants in
+            let near = hydrants.near.map(Hydrant.init), out = hydrants.outOfService.map(Hydrant.init)
+            // The hub names one out of service in both lists. Told apart here by status, not by which list it came in.
+            let all = near + out.filter { other in !near.contains { $0.id == other.id } }
+            return Water(usable: all.filter { !$0.status.hasNoWater }, unusable: all.filter(\.status.hasNoWater))
         }
-        let near = hydrants.near.map(Hydrant.init), out = hydrants.outOfService.map(Hydrant.init)
-        // The hub names one out of service in both lists. Told apart here by status, not by which list it came in.
-        let all = near + out.filter { other in !near.contains { $0.id == other.id } }
-        self = .known(Water(usable: all.filter { !$0.status.hasNoWater }, unusable: all.filter(\.status.hasNoWater)))
     }
 }
 

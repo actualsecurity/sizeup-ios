@@ -1,0 +1,125 @@
+import Foundation
+import SizeUpAPI
+
+/// One part of what the hub knows around a call. "There is none", "we don't know" and "it couldn't be read" are three
+/// different things to a crew, so they are three different answers here.
+public enum Known<Value: Sendable>: Sendable {
+    /// Looked. An empty value is a fact.
+    case known(Value)
+    /// The hub has no data for this place.
+    case notKnown
+    /// Couldn't be read this time: ask again.
+    case unread
+}
+
+extension Known: Equatable where Value: Equatable {}
+
+extension Known {
+    /// A part the hub sent, or why it is missing.
+    init<Part>(_ part: Part?, _ name: String, failed: [String], _ read: (Part) -> Value) {
+        self = if let part { .known(read(part)) } else if failed.contains(name) { .unread } else { .notKnown }
+    }
+
+    /// This answer, or the last good one when this part couldn't be read.
+    func keeping(_ last: Known) -> Known { if case .unread = self { last } else { self } }
+}
+
+/// What the hub knows around a call that changes rarely.
+public struct Surroundings: Hashable, Sendable {
+    public let water: Known<Water>
+    public let building: Known<Building>
+    public let history: Known<History>
+    /// The hub's clock when it answered for the hydrants; nil until it has. One may have been put out of service since.
+    public let waterAsOf: Date?
+
+    /// Nothing could be read.
+    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, waterAsOf: nil)
+
+    /// Whether every part was answered.
+    public var isWhole: Bool { water != .unread && building != .unread && history != .unread }
+
+    /// This answer, with the last good one in place of what couldn't be read this time.
+    public func keeping(_ last: Surroundings?) -> Surroundings {
+        guard let last else { return self }
+        return Surroundings(
+            water: water.keeping(last.water), building: building.keeping(last.building), history: history.keeping(last.history),
+            waterAsOf: waterAsOf ?? last.waterAsOf)
+    }
+}
+
+/// The county's records of the building. Dated, and never survey-accurate: each date belongs beside what it dates.
+public struct Building: Hashable, Sendable {
+    /// The call's map point is inside it. If not, it is only the nearest building, and may not be the one that called.
+    public let isAtCall: Bool
+    public let heightFeet: Int?
+    /// As the county words it; empty when not known, as `recordAsOf`.
+    public let heightAsOf: String
+    public let yearBuilt: Int?
+    /// Of the whole tax lot, over every building on it.
+    public let lotLivingSquareFeet: Int?
+    /// "Two family". nil when not known.
+    public let use: String?
+    /// Empty when not known, as the next two.
+    public let style: String
+    public let heat, fuel: String
+    public let recordAsOf: String
+
+    /// Whether the tax roll says anything about it.
+    public var hasRecord: Bool {
+        yearBuilt != nil || lotLivingSquareFeet != nil || use != nil || !(style + heat + fuel).isEmpty
+    }
+}
+
+public struct PastCall: Hashable, Sendable, Identifiable {
+    public let id: String
+    public let kind, detail: String
+    public let created: Date
+    /// How it was closed; empty when that isn't recorded.
+    public let outcome: String
+    public let isOpen: Bool
+    public let units: [String]
+}
+
+/// The department's earlier calls at the building.
+public struct History: Hashable, Sendable {
+    public struct Count: Hashable, Sendable {
+        public let kind: String
+        public let calls: Int
+    }
+
+    public let total: Int
+    /// The last few, newest first.
+    public let recent: [PastCall]
+    public let pastYear, pastYearFalseAlarms: Int
+    /// Most frequent first.
+    public let pastYearByKind: [Count]
+}
+
+extension Known: Hashable where Value: Hashable {}
+
+extension Surroundings {
+    init(_ answer: Components.Schemas.SizeUp, names: Names = .bundled) {
+        water = Known(answer)
+        waterAsOf = water == .unread ? nil : Date(timeIntervalSince1970: answer.serverTime)
+        building = Known(answer.building, "building", failed: answer.failed) { building in
+            Building(
+                isAtCall: building.atPoint, heightFeet: building.heightFt.map { Int($0.rounded()) }, heightAsOf: building.heightAsOf,
+                yearBuilt: building.yearBuilt, lotLivingSquareFeet: building.livingAreaSqft,
+                use: building.useCode.isEmpty ? nil : PropertyClass.name(building.useCode),
+                style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf)
+        }
+        history = Known(answer.history, "history", failed: answer.failed) { history in
+            History(
+                total: history.total,
+                recent: history.recent.map { call in
+                    PastCall(
+                        id: call.incidentId, kind: names.type(call._type), detail: call.subtype.isEmpty ? "" : names.subtype(call.subtype),
+                        created: Date(timeIntervalSince1970: call.createdAt),
+                        outcome: call.disposition.isEmpty ? "" : names.disposition(call.disposition),
+                        isOpen: !["closed", "dismissed"].contains(call.status), units: call.units)
+                },
+                pastYear: history.pastYear.total, pastYearFalseAlarms: history.pastYear.falseAlarms,
+                pastYearByKind: history.pastYear.byType.map { .init(kind: names.type($0._type), calls: $0.total) })
+        }
+    }
+}

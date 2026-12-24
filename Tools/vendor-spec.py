@@ -60,6 +60,7 @@ def main() -> None:
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))
     lists = json.loads(git("show", f"{sha}:data/cad_lists.json"))
     names = {k: {x["code"]: x["name"] for x in lists[f"event_{k}"]} for k in ("types", "subtypes")}
+    names["dispositions"] = {x["code"]: x["name"] for x in lists["dispositions"]}
     names["statuses"] = {x["code"]: {"name": x["name"], "role": x.get("role", "")} for x in lists["unit_statuses"]}
     dump(NAMES, names)
     for f in git("ls-tree", "--name-only", sha, f"{ROOT}/examples/").split():

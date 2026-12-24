@@ -8,7 +8,7 @@ Gives a responder the critical information about a call before they get on scene
 
 *Invented call, address and units.*
 
-![Hydrants with the least hose drawn along the street, by day and by night](Docs/hydrants.png)
+![Hydrants with the least hose drawn along the street, the building, and earlier calls](Docs/hydrants.png)
 
 ## What's here
 

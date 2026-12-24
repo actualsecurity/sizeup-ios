@@ -3,10 +3,13 @@ import Testing
 @testable import SizeUpAPI
 @testable import SizeUpKit
 
-private func water(_ changes: [String: Any] = [:]) throws -> Known<Water> {
+/// The spec's own example answer, with some of its parts replaced.
+func surroundings(_ changes: [String: Any] = [:]) throws -> Surroundings {
     let json = try fixture("SizeUp").merging(changes) { $1 }
-    return Known(try JSONDecoder().decode(Components.Schemas.SizeUp.self, from: JSONSerialization.data(withJSONObject: json)))
+    return Surroundings(try JSONDecoder().decode(Components.Schemas.SizeUp.self, from: JSONSerialization.data(withJSONObject: json)))
 }
+
+private func water(_ changes: [String: Any] = [:]) throws -> Known<Water> { try surroundings(changes).water }
 
 private func hydrant(_ id: String, _ status: String, tested: String? = nil, assumed: String? = nil, feet: Int? = 200) -> [String: Any] {
     ["id": id, "number": id, "status": status, "tested_class": tested as Any? ?? NSNull(), "assumed_class": assumed as Any? ?? NSNull(),
@@ -50,4 +53,11 @@ private func known(_ near: [[String: Any]], out: [[String: Any]] = []) throws ->
     #expect(try water(["hydrants": ["near": [], "out_of_service": []]]) == .known(Water(usable: [], unusable: [])))
     #expect(try water(["hydrants": NSNull(), "failed": []]) == .notKnown)
     #expect(try water(["hydrants": NSNull(), "failed": ["hydrants"]]) == .unread)
+}
+
+@Test func theRouteDrawnGoesToOneWithNothingAgainstIt() throws {
+    let doubtful = [hydrant("1", "restricted", feet: 100), hydrant("2", "frozen", feet: 150)]
+    #expect(try known(doubtful + [hydrant("3", "unknown", feet: nil), hydrant("4", "in_service", feet: 300)]).best?.id == "4")
+    #expect(try known(doubtful).best?.id == "1")
+    #expect(try known([hydrant("5", "oos", feet: 50), hydrant("6", "in_service", feet: nil)]).best == nil)
 }

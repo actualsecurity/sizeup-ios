@@ -24,7 +24,7 @@ struct CallMap: UIViewRepresentable {
         let known: Water? = if case .known(let water) = water { water } else { nil }
         let pins = Pin.all(on: call, water: known)
         // Only the least hose is drawn: every lay at once is a tangle.
-        let lay = known?.usable.first?.lay?.path ?? []
+        let lay = known?.best?.lay?.path ?? []
         let last = context.coordinator
         guard pins != last.pins || lay != last.lay else { return }    // (nothing moved: the person may be looking around)
         if let old = map.annotations { map.removeAnnotations(old) }
@@ -33,7 +33,7 @@ struct CallMap: UIViewRepresentable {
             map.addAnnotation(MLNPolyline(coordinates: &line, count: UInt(line.count)))
         }
         map.addAnnotations(pins.map(\.annotation))
-        if last.pins.first != pins.first { last.isTheirs = false }    // (the call itself moved: show it)
+        if last.pins.first?.point != pins.first?.point { last.isTheirs = false }    // (the call itself moved: show it)
         if let point = call.point, !last.isTheirs {
             // Wide enough for the first hydrants, with the call kept in the middle.
             let shown = lay + (known?.usable.prefix(3).map(\.point) ?? [])
@@ -62,7 +62,7 @@ struct CallMap: UIViewRepresentable {
             let known = SizeUp.Topic.allCases.flatMap { call.facts[$0, default: []] }
                 .compactMap { fact in fact.point.map { Pin(title: fact.title, detail: fact.text, point: $0, symbol: fact.symbol) } }
             let hydrants = ((water?.usable ?? []) + (water?.unusable ?? []))
-                .map { Pin(title: $0.name, detail: $0.facts, point: $0.point, symbol: "hydrant", hydrant: $0) }
+                .map { Pin(title: $0.name, detail: [$0.warning ?? "", $0.facts].filter { !$0.isEmpty }.joined(separator: " · "), point: $0.point, symbol: "hydrant", hydrant: $0) }
             return [here].compactMap(\.self) + known + hydrants
         }
 
@@ -150,7 +150,8 @@ final class FramedMap: MLNMapView {
     }
 }
 
-/// A hydrant on the map: its hose length, edged in its class's color; a cross when it gives no water.
+/// A hydrant on the map: its hose length and class, edged in the class's color. Dashed, with a question mark, when that class
+/// is only assumed; a warning sign when it is restricted; a cross when it gives no water.
 private final class HydrantMark: MLNAnnotationView {
     init(_ hydrant: Hydrant) {
         super.init(reuseIdentifier: nil)
@@ -158,15 +159,20 @@ private final class HydrantMark: MLNAnnotationView {
         label.font = .systemFont(ofSize: 13, weight: .bold)
         label.textAlignment = .center
         label.textColor = hydrant.status.hasNoWater ? .white : .black
-        label.text = hydrant.status.hasNoWater ? "✕" : hydrant.lay.map { "\($0.feet) ft" } ?? "?"
+        label.text = hydrant.mark
         label.sizeToFit()
         frame = CGRect(x: 0, y: 0, width: max(26, label.bounds.width + 16), height: 26)
         label.frame = bounds
         layer.cornerRadius = 13
-        layer.borderWidth = 3
-        layer.borderColor = hydrant.status.hasNoWater ? UIColor.white.cgColor : UIColor(hydrant.color).cgColor
+        let ring = CAShapeLayer()
+        ring.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 11.5).cgPath
+        ring.fillColor = nil
+        ring.lineWidth = 3
+        ring.strokeColor = hydrant.status.hasNoWater ? UIColor.white.cgColor : UIColor(hydrant.color).cgColor
+        if !hydrant.isTested, !hydrant.status.hasNoWater { ring.lineDashPattern = [5, 3] }
         backgroundColor = hydrant.status.hasNoWater ? UIColor(Color.critical) : .white
         addSubview(label)
+        layer.addSublayer(ring)
         layer.zPosition = 1
     }
 

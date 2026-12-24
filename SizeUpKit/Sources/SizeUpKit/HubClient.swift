@@ -48,11 +48,11 @@ public struct HubClient: Sendable {
         }
     }
 
-    /// The hydrants around the call. They change rarely: no need to ask as often as for the call itself.
-    public func water(_ id: String) async throws(HubFailure) -> Known<Water> {
+    /// What is around the call: water, the building, earlier calls there. It changes rarely: no need to ask as often as for the call itself.
+    public func surroundings(_ id: String) async throws(HubFailure) -> Surroundings {
         let answer = try await reaching { try await api.getSizeUp(path: .init(id: id)) }
         switch answer {
-        case .ok(let ok): return Known(try reading { try ok.body.json })
+        case .ok(let ok): return Surroundings(try reading { try ok.body.json })
         case .unauthorized: throw .signInNeeded
         case .notFound: throw .noSuchCall
         case .serviceUnavailable: throw .busy
