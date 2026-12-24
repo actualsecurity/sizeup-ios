@@ -6,9 +6,8 @@ public struct Rig: Hashable, Sendable, Identifiable {
     public enum State: Hashable, Sendable {
         case onCall(UnitOnCall.Progress)
         case available
-        /// Why, when the hub was told.
-        case outOfService(String)
-        /// Neither: staging, out at, or a status this version of the app has no word for.
+        case outOfService
+        /// Neither: it didn't respond, was cancelled, is staging, or has a status this version of the app has no word for.
         case other
     }
 
@@ -21,7 +20,9 @@ public struct Rig: Hashable, Sendable, Identifiable {
     /// Since when it has had that status.
     public let since: Date?
     public let state: State
-    public let isOurs: Bool
+    /// Why it is out of service, when the hub was told.
+    public let reason: String
+    public let isSpare: Bool
     public let callIDs: [SizeUp.ID]
 }
 
@@ -31,19 +32,25 @@ extension Rig {
         name = unit.name
         title = unit.title
         kind = unit.kind
-        status = names.status(unit.status)
+        status = unit.status.isEmpty ? "Status not known" : names.status(unit.status)
         since = unit.statusAt.map(Date.init(timeIntervalSince1970:))
-        isOurs = unit.board == "main"
+        reason = unit.outOfService
+        isSpare = unit.spare
         callIDs = unit.incidentIds
         // On a call first: a unit marked out of service while it is on one is still there.
         state = if !unit.incidentIds.isEmpty { .onCall(names.progress(unit.status)) }
-            else if !unit.outOfService.isEmpty || names.isOutOfService(unit.status) { .outOfService(unit.outOfService) }
-            else if names.progress(unit.status) == .clear { .available }
+            else if !unit.outOfService.isEmpty || names.isOutOfService(unit.status) { .outOfService }
+            else if Self.ready.contains(unit.status) { .available }
             else { .other }
     }
 
-    /// Those worth a responder's time: ours, and anyone's on a call. The hub's own order is kept.
+    /// Available and at quarters. Not every status that frees a unit from a call says it can go: one that failed to
+    /// respond is free too.
+    private static let ready: Set = ["AV", "AQ"]
+
+    /// Those worth a responder's time: ours, and anyone's on a call. The hub's own order is kept. "DPT" and a number is
+    /// not a rig: it stands for a department until that names one.
     static func board(_ units: [Components.Schemas.Unit], names: Names = .bundled) -> [Rig] {
-        units.filter { $0.board == "main" || !$0.incidentIds.isEmpty }.map { Rig($0, names: names) }
+        units.filter { !$0.incidentIds.isEmpty || $0.board == "main" && $0.name.wholeMatch(of: /DPT\d+/) == nil }.map { Rig($0, names: names) }
     }
 }

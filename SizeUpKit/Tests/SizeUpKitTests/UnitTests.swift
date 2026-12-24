@@ -15,14 +15,26 @@ private func state(_ changes: [String: Any]) throws -> Rig.State? { Rig.board([t
     #expect(try state([:]) == .available)
     #expect(try state(["status": "AQ"]) == .available)
     #expect(try state(["status": "RS", "incident_ids": ["7"]]) == .onCall(.responding))
-    #expect(try state(["status": "OS", "incident_ids": ["7"]]) != .outOfService(""))
-    #expect(try state(["status": "OS", "out_of_service": "Pump test"]) == .outOfService("Pump test"))
-    #expect(try state(["status": "UNMANNED"]) == .outOfService(""))
+    #expect(try state(["status": "OS", "incident_ids": ["7"]]) == .onCall(.other))
+    #expect(try state(["status": "AV", "incident_ids": ["7"]]) == .onCall(.clear))
+    #expect(try state(["status": "OS", "out_of_service": "Pump test"]) == .outOfService)
+    #expect(try state(["out_of_service": "Pump test"]) == .outOfService)
+    #expect(try state(["status": "UNMANNED"]) == .outOfService)
 }
 
 @Test func aStatusTheAppDoesNotKnowIsNeverCalledAvailable() throws {
     #expect(try state(["status": "ZZ"]) == .other)
     #expect(try state(["status": "ST"]) == .other)
+    #expect(try state(["status": ""]) == .other)
+}
+
+@Test func aUnitThatDidNotRespondIsNotCalledAvailable() throws {
+    for status in ["FR", "NR", "CN", "CE"] { #expect(try state(["status": status]) == .other) }
+}
+
+@Test func aDepartmentsPlaceholderIsNoUnitUntilItIsOnACall() throws {
+    #expect(try state(["name": "DPT900"]) == nil)
+    #expect(try state(["name": "DPT900", "status": "DP", "incident_ids": ["7"]]) == .onCall(.dispatched))
 }
 
 @Test func anotherDepartmentsUnitShowsOnlyWhileOnACall() throws {

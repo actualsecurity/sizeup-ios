@@ -141,13 +141,14 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Not getting maydays or alarms").waitForExistence(timeout: 10))
     }
 
-    private func unitsBoard() throws {
+    private func unitsBoard(address: String = "100 Example Ave") throws {
         func unit(_ id: String, _ name: String, _ changes: StubHub.JSON) throws -> StubHub.JSON {
             try StubHub.example("Unit").merging(["id": id, "name": name, "title": "", "board": "main", "status": "AV", "incident_ids": [], "out_of_service": ""]) { $1 }.merging(changes) { $1 }
         }
-        try board([StubHub.example("Incident")], units: [
+        try board([StubHub.example("Incident").merging(["address": address]) { $1 }], units: [
             unit("1", "E60", ["title": "Engine 60", "status": "RS", "incident_ids": ["1042"]]), unit("2", "E61", ["title": "Engine 61"]),
             unit("3", "L31", ["title": "Ladder 31", "status": "OS", "out_of_service": "Pump test"]), unit("4", "X9", ["board": "ma-other"]),
+            unit("5", "C1", ["title": "Chief of Department", "status": "NR"]),
         ])
     }
 
@@ -158,9 +159,20 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Responding").waitForExistence(timeout: 10))
         XCTAssert(text("Pump test").exists && text("E61").exists)
         XCTAssertFalse(text("X9").exists)
+        // Each under its own heading, from the top.
+        let order = ["On calls", "Engine 60", "Other", "Chief of Department", "Out of service", "Ladder 31", "Available", "Engine 61"]
+        let tops = order.map { text($0).frame.minY }
+        XCTAssertEqual(tops, tops.sorted(), "\(order)")
         try audit()
         text("Engine 60").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        // The address was corrected while the call was open: the board has the new one, whatever was read before.
+        try unitsBoard(address: "200 Example Ave")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(text("200 Example Ave").waitForExistence(timeout: 10))
+        hub.goDown()
+        XCTAssert(text("Last update").waitForExistence(timeout: 30))
+        XCTAssert(text("Engine 61").exists)
     }
 
     func testTheUnitsBoardInVeryLargeText() throws {

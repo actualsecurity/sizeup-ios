@@ -23,28 +23,32 @@ struct StaleBanner: View {
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if !words.isEmpty {
-            VStack(alignment: .leading, spacing: 4) { ForEach(words, id: \.self) { Label($0, systemImage: "wifi.exclamationmark") } }
-                .font(.subheadline.bold())
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal).padding(.vertical, 10)
-                .background(Color.stale, ignoresSafeAreaEdges: [])
-                .accessibilityElement(children: .combine)
+        TimelineView(.periodic(from: .now, by: 5)) { tick in
+            let words = words(at: tick.date)
+            if !words.isEmpty {
+                VStack(alignment: .leading, spacing: 4) { ForEach(words, id: \.self) { Label($0, systemImage: "wifi.exclamationmark") } }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal).padding(.vertical, 10)
+                    .background(Color.stale, ignoresSafeAreaEdges: [])
+                    .accessibilityElement(children: .combine)
+            }
         }
     }
 
-    private var words: [String] {
-        guard let call else {
-            guard let failure = live.boardFailure, let read = live.boardAsOf else { return [] }
-            return ["\(failure.title). Last update \(read.clock)"]
-        }
+    private func words(at time: Date) -> [String] {
         var words: [String] = []
-        if let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
+        if let call, let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
             words.append("\(failure.title). Last update \(read.clock)")
         }
-        // Read apart from the call, so said apart: with the call up to date, a mayday could still not show.
-        if live.boardFailure != nil { words.append(live.boardAsOf.map { "No maydays or alarms since \($0.clock)" } ?? "Not getting maydays or alarms") }
+        if let failure = live.boardFailure {
+            // Read apart from the call, so said apart: with the call up to date, a mayday could still not show.
+            if call != nil { words.append(live.boardAsOf.map { "No maydays or alarms since \($0.clock)" } ?? "Not getting maydays or alarms") }
+            else if let read = live.boardAsOf { words.append("\(failure.title). Last update \(read.clock)") }
+        } else if words.isEmpty, live.isBoardOld(at: time), let read = live.boardAsOf {
+            words.append("Updating. Last update \(read.clock)")
+        }
         return words
     }
 }

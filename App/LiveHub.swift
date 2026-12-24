@@ -15,6 +15,8 @@ final class LiveHub {
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
     /// The hub's clock when it last answered with the list; nil until it has.
     private(set) var boardAsOf: Date?
+    /// The same by the phone's clock.
+    private var boardReadAt: Date?
     /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
     private(set) var boardFailure: HubFailure?
     private(set) var callFailure: [SizeUp.ID: HubFailure] = [:]
@@ -36,6 +38,12 @@ final class LiveHub {
 
     /// The full call, or what the list already knew while it loads.
     func call(_ id: SizeUp.ID) -> SizeUp? { opened[id] ?? calls.first { $0.id == id } }
+
+    /// The call as the list has it: `call` prefers the full one, which is as old as its last visit.
+    func listed(_ id: SizeUp.ID) -> SizeUp? { calls.first { $0.id == id } ?? opened[id] }
+
+    /// Nothing has come in for a while, though no read has failed yet: the app was just brought back, or the network is slow.
+    func isBoardOld(at time: Date) -> Bool { boardReadAt.map { time.timeIntervalSince($0) > 15 } ?? false }
 
     /// Now by the hub's clock: how long a call has run must not depend on the phone's.
     func now(_ phone: Date = .now) -> Date { phone.addingTimeInterval(hubIsAhead) }
@@ -89,6 +97,7 @@ final class LiveHub {
             alarms = board.alarms
             units = board.units
             boardAsOf = board.asOf
+            boardReadAt = .now
             boardFailure = nil
             heard(board.asOf)
         } catch { if !Task.isCancelled { boardFailure = error } }
