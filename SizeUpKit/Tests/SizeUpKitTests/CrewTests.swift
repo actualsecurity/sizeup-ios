@@ -64,7 +64,7 @@ private final class Shelf: OutboxStore {
 }
 
 @MainActor private func crew(_ hub: TinyHub, _ store: Shelf = Shelf(), phone: Crew.Phone? = nil) -> Crew {
-    Crew(hub: hub, store: store, phone: phone ?? .none, settling: .milliseconds(200), spacing: .milliseconds(20))
+    Crew(hub: hub, store: store, phone: phone ?? .none, settling: .milliseconds(400), spacing: .milliseconds(20))
 }
 
 @MainActor private func until(_ what: () -> Bool) async -> Bool {
@@ -106,10 +106,12 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         crew.say(standDown)
         #expect(await until { hub.sent.count == 1 && crew.unsent(.call("1")) == nil })
         let reads = hub.reads
+        crew.hear(call: "1")
         #expect(await until { hub.reads > reads })
+        try? await Task.sleep(for: .milliseconds(20))
         #expect(crew.mine("1") == .notComing)
         hub.set { $0.isBehind = false }
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(700))
         #expect(crew.mine("1") == .notComing && hub.sent.count == 1)
         tasks.forEach { $0.cancel() }
     }
@@ -137,13 +139,17 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
     }
 
     @Test func aClosedCallsAnswerIsSaidToBeLost() async {
-        let hub = TinyHub(), crew = crew(hub), delivery = Task { await crew.deliver() }
+        let hub = TinyHub()
+        var isTold = false
+        let crew = crew(hub, phone: .init(stayAwake: { _ in }, rest: {}, tellUnsent: { isTold = true }, takeBack: { isTold = false }))
+        let delivery = Task { await crew.deliver() }
         hub.set { $0.isClosed = true }
         crew.say(toStation)
         #expect(await until { crew.lost == [.call("1")] })
-        #expect(crew.mine("1") == nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(crew.mine("1") == nil && isTold)
         crew.seen(.call("1"))
-        #expect(crew.lost.isEmpty)
+        #expect(crew.lost.isEmpty && !isTold)
         delivery.cancel()
     }
 
@@ -168,6 +174,8 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         let next = crew(hub, store), delivery = Task { await next.deliver() }
         try? await Task.sleep(for: .milliseconds(100))
         #expect(hub.sent.isEmpty && !next.leftUnsent)
+        first.forget()
+        #expect(!first.leftUnsent)                               // the next to sign out had sent everything
         delivery.cancel()
     }
 

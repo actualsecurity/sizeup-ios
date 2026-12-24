@@ -136,19 +136,21 @@ public struct Outbox: Codable, Equatable, Sendable {
     }
 
     /// The hub's list said this of the person's own value: nil when it has none. Not for a list asked for before the last
-    /// change was taken.
-    public mutating func saw(_ subject: Statement.Subject, at time: Date?, last: Int?, now: Tap = .now) {
+    /// change was taken. Whether something is to be sent again.
+    @discardableResult
+    public mutating func saw(_ subject: Statement.Subject, at time: Date?, last: Int?, now: Tap = .now) -> Bool {
         count = max(count, last ?? 0)
-        guard let place = taken.firstIndex(where: { $0.change.statement.subject == subject }) else { return }
+        guard let place = taken.firstIndex(where: { $0.change.statement.subject == subject }) else { return false }
         let mine = taken[place]
         // (a millisecond: times cross as fractions)
-        if let time, time >= mine.at.addingTimeInterval(-0.001) { return }
+        if let time, time >= mine.at.addingTimeInterval(-0.001) { return false }
         // The hub was brought back from a copy that hadn't heard of it.
         taken.remove(at: place)
-        guard !mine.change.isAgain, mine.change.tap.age(at: now) < Self.limit, unsent(subject) == nil else { return }
+        guard !mine.change.isAgain, mine.change.tap.age(at: now) < Self.limit, unsent(subject) == nil else { return false }
         var change = mine.change
         change.isAgain = true
         waiting.append(change)
+        return true
     }
 
     /// Too old to send, or to matter. What it returns was never sent.

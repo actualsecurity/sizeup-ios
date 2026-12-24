@@ -409,6 +409,28 @@ final class ScreenTests: XCTestCase {
         XCTAssertGreaterThan(sent.first?["age_s"] as? Double ?? 0, 0.5)
     }
 
+    /// With the real sign-in and keychain: what was said waits there.
+    func testAnAnswerOutlivesTheApp() throws {
+        hub.askForSignIn()
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        app.terminate()
+        try openAnswering()
+        hub.goDown()
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
+        app.terminate()
+        hub.comeBack()
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+        app.launch()
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 15 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").first?["to"] as? String, "scene")
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+    }
+
     func testAnAnswerToAClosedCallIsSaidToBeLost() throws {
         try openAnswering()
         hub.refuse("/me/incidents/1042/response")

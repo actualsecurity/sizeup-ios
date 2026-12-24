@@ -113,6 +113,7 @@ extension Crew.Phone {
         return Crew.Phone(stayAwake: { over in
             if task == .invalid { task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(over) } }
         }, rest: rest, tellUnsent: {
+            guard UIApplication.shared.applicationState != .active else { return }       // (its banner says so)
             let content = UNMutableNotificationContent()
             content.title = "Not sent"
             content.body = "Your last answer or duty change didn't go out. Tell them another way."

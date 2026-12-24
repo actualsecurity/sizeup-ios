@@ -107,12 +107,12 @@ public struct Roster: Hashable, Sendable {
 
 extension Outbox {
     /// What the hub's lists have of the person's own. Not for a list asked for before the last change was taken.
-    public mutating func saw(_ list: Coming, for call: String) {
+    public mutating func saw(_ list: Coming, for call: String) -> Bool {
         // (closed: it stands as it was then)
-        if list.isOpen { saw(.call(call), at: list.mine?.at, last: list.last) }
+        list.isOpen && saw(.call(call), at: list.mine?.at, last: list.last)
     }
 
-    public mutating func saw(_ roster: Roster) { saw(.duty, at: roster.mine.changed, last: roster.last) }
+    public mutating func saw(_ roster: Roster) -> Bool { saw(.duty, at: roster.mine.changed, last: roster.last) }
 }
 
 extension Components.Schemas.ResponseWrite {

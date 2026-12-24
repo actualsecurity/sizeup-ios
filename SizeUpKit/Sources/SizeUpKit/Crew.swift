@@ -31,7 +31,7 @@ public final class Crew {
         /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
         var stayAwake: (@escaping @MainActor () -> Void) -> Void
         var rest: () -> Void
-        /// Tells the person that something they said isn't at the hub, though the app isn't on screen; and that it is now.
+        /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
         var tellUnsent: () -> Void
         var takeBack: () -> Void
 
@@ -52,7 +52,7 @@ public final class Crew {
     /// Tried, and the hub couldn't be reached.
     public private(set) var isStuck = false
     /// The person was signed out before something they said had gone.
-    public var leftUnsent = false
+    public private(set) var leftUnsent = false
 
     /// What the hub has of the person's own. Apart from the lists: those can be a moment behind it.
     private var answers: [String: Answer] = [:]
@@ -121,12 +121,15 @@ public final class Crew {
     }
 
     /// The person has seen that it wasn't recorded.
-    public func seen(_ subject: Statement.Subject) { lost.remove(subject) }
+    public func seen(_ subject: Statement.Subject) {
+        lost.remove(subject)
+        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+    }
 
     /// Signed out: nothing goes on to whoever signs in next.
     public func forget() {
         load()
-        if !outbox.changes.isEmpty { leftUnsent = true }
+        leftUnsent = !outbox.changes.isEmpty
         outbox.forget()
         save()
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
@@ -142,7 +145,7 @@ public final class Crew {
         while !Task.isCancelled {
             let heard = tapped.rings
             load()
-            lost.formUnion(outbox.dropOld().map(\.subject))
+            lose(outbox.dropOld().map(\.subject))
             var failure: HubFailure?
             for change in outbox.changes {
                 // (changed while the one before it was on its way)
@@ -156,7 +159,7 @@ public final class Crew {
             isStuck = failure == .unreachable || failures > 1
             if failure == nil {
                 if !outbox.changes.isEmpty { continue }          // under a new count, at once
-                phone.takeBack()
+                if lost.isEmpty { phone.takeBack() }
                 phone.rest()
             }
             // (after a deploy every phone tries again: not all in the same second)
@@ -172,13 +175,19 @@ public final class Crew {
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
-        if end == .lost, unsent(subject) == nil { lost.insert(subject) }
+        if end == .lost, unsent(subject) == nil { lose([subject]) }
         switch (reply.standing, subject) {
         case (.answer(let answer), .call(let call)): answers[call] = answer
         case (.duty(let new), .duty): duty = new
         default: break
         }
         ring(subject)
+    }
+
+    private func lose(_ subjects: [Statement.Subject]) {
+        guard !subjects.isEmpty else { return }
+        lost.formUnion(subjects)
+        phone.tellUnsent()
     }
 
     // MARK: what the hub says
@@ -209,7 +218,7 @@ public final class Crew {
             (coming[call], isServed) = (list, true)
             guard isSettled(.call(call), asked) else { return false }
             answers[call] = list.mine
-            outbox.saw(list, for: call)
+            if outbox.saw(list, for: call) { tapped.ring() }
             return true
         } failed: { failure in
             comingFailure[call] = failure
@@ -225,7 +234,7 @@ public final class Crew {
             (roster, isServed) = (new, true)
             guard isSettled(.duty, asked) else { return false }
             duty = new.mine
-            outbox.saw(new)
+            if outbox.saw(new) { tapped.ring() }
             return true
         } failed: { failure in
             rosterFailure = failure
@@ -244,16 +253,14 @@ public final class Crew {
                 guard !Task.isCancelled else { return }
                 failed(nil)
                 save()
-                // (the list showed that the hub lost something this phone said)
-                if !outbox.changes.isEmpty, !isStuck { tapped.ring() }
             } catch {
                 guard !Task.isCancelled else { return }
                 failed(error)
                 if error == .notServed { wait = .seconds(60) }
             }
-            _ = await bell.wait(since: heard, upTo: wait)
-            let soonest = start.advanced(by: spacing + spacing * Double.random(in: 0...0.3))
-            try? await Task.sleep(until: soonest, clock: .continuous)
+            // (every phone hears it at the same moment: they don't all ask in the same instant)
+            if await bell.wait(since: heard, upTo: wait) != .nothing { try? await Task.sleep(for: spacing * Double.random(in: 0...0.3)) }
+            try? await Task.sleep(until: start.advanced(by: spacing), clock: .continuous)
         }
     }
 
