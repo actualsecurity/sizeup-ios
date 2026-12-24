@@ -42,7 +42,7 @@ private struct Root: View {
             // Nothing of a call stays for whoever has the phone next.
             guard old == .signedIn, state == .signedOut else { return }
             live.forget()
-            alerts.forget(keepingTapped: account.failure != nil)
+            alerts.forget(keepingTapped: account.failure == .signInNeeded)
             route.reset()
         }
     }

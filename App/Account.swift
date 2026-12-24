@@ -26,6 +26,8 @@ final class Account {
         // (nil: the phone hasn't been unlocked yet, so what was known stays)
         guard let signIn, let isSignedIn = await signIn.isSignedIn else { return }
         if state == .unknown { state = isSignedIn ? .signedIn : .signedOut }
+        // (`follow` missed it)
+        if state == .signedIn, !isSignedIn { (state, failure) = (.signedOut, .signInNeeded) }
         await signIn.sayGoodbyes()
     }
 

@@ -30,5 +30,10 @@ struct SignInScreen: View {
             .disabled(account.isBusy)
         }
         .padding(24)
+        .task(id: alerts.tapped) {
+            guard let alert = alerts.tapped else { return }
+            try? await Task.sleep(for: .seconds(max(0, alert.expires.timeIntervalSinceNow)))
+            if !Task.isCancelled { alerts.tapped = nil }
+        }
     }
 }

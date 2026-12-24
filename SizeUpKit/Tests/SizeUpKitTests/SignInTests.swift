@@ -178,10 +178,23 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     let later = signIn(store, desk)                              // the app was closed since
     await desk.next(503, "{}")
     await later.sayGoodbyes()
+    await desk.next(200, "<html>Welcome to our Wi-Fi</html>")
+    await later.sayGoodbyes()
     #expect(store.now.goodbyes.count == 1)
     await later.sayGoodbyes()
     #expect(store.now.goodbyes.isEmpty && store.now.device == "d")
-    #expect(await desk.asked.map { $0["token"] } == ["r0", "r0", "r0"])
+    #expect(await desk.asked.map { $0["token"] } == ["r0", "r0", "r0", "r0"])
+}
+
+@Test func aSignOutThatCouldNotBeWrittenIsWrittenLater() async {
+    let store = Store(held()), phone = signIn(store, Desk())
+    #expect(await phone.isSignedIn == true)
+    store.lock(true)
+    await phone.signOut()
+    #expect(store.now.tokens != nil)
+    store.lock(false)
+    await phone.sayGoodbyes()
+    #expect(store.now.tokens == nil && store.now.goodbyes.isEmpty)
 }
 
 @Test func signingInAgainIsTheSamePhoneAndTakesBackItsGoodbye() async throws {

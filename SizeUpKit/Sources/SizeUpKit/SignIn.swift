@@ -159,9 +159,11 @@ public actor SignIn: Credential {
 
     /// Tells the hub which sign-ins ended here without its knowing: until then they count as phones, and get alerts.
     public func sayGoodbyes() async {
+        if isUnsaved { change { _ in } }
         for goodbye in (try? current())?.goodbyes ?? [] {
-            guard let (_, response) = try? await send(request("auth/v1/revoke", ["token": goodbye.refresh])),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            // (the hub's own answer: the sign-in page of a public Wi-Fi is a 200 too)
+            guard let (data, response) = try? await send(request("auth/v1/revoke", ["token": goodbye.refresh])),
+                  (response as? HTTPURLResponse)?.statusCode == 200, (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { return }
             change { $0.goodbyes.removeAll { $0 == goodbye } }
         }
     }
@@ -171,8 +173,8 @@ public actor SignIn: Credential {
     public func token(insteadOf refused: RefusedToken? = nil) async throws(HubFailure) -> String {
         let held: Tokens?
         do { held = try current().tokens } catch { throw .phoneLocked }
-        guard let held else { throw .signInNeeded }
         if isUnsaved { change { _ in } }
+        guard let held else { throw .signInNeeded }
         let age = now().timeIntervalSince(held.issued)
         if held.access == refused?.token {
             // (new, and refused all the same: another won't help, and asking for one with every request would do harm)
