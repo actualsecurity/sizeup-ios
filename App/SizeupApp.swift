@@ -34,7 +34,7 @@ extension HubClient {
         #if DEBUG
         let address = ProcessInfo.processInfo.environment["SIZEUP_HUB"] ?? "http://127.0.0.1:8090"
         guard let hub = URL(string: address), ["127.0.0.1", "localhost"].contains(hub.host()) else { return nil }
-        return HubClient(hub: hub, token: { "dev-local" })
+        return HubClient(hub: hub, credential: FixedToken("dev-local"))
         #else
         return nil
         #endif

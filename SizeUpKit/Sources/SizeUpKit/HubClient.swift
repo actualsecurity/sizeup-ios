@@ -9,6 +9,12 @@ public enum HubFailure: Error, Hashable, Sendable {
     case signInNeeded
     /// The account was turned off.
     case accountInactive
+    /// The person has as many phones signed in as the hub allows.
+    case tooManyPhones
+    /// The hub no longer speaks with this version of the app.
+    case updateNeeded
+    /// Not unlocked since it started, so the sign-in can't be read yet.
+    case phoneLocked
     case noSuchCall
     /// Up, but not answering now (a deploy, or too much at once).
     case busy
@@ -30,12 +36,12 @@ public struct HubClient: Sendable {
 
     private let api: Client
 
-    public init(hub: URL, token: @escaping @Sendable () async -> String?, session: URLSession = .hub) {
-        self.init(hub: hub, token: token, transport: URLSessionTransport(configuration: .init(session: session)))
+    public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
+        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)))
     }
 
-    init(hub: URL, token: @escaping @Sendable () async -> String?, transport: any ClientTransport) {
-        api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(token: token)])
+    init(hub: URL, credential: any Credential, transport: any ClientTransport) {
+        api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(credential: credential)])
     }
 
     /// The call with everything known about its building.
@@ -83,6 +89,7 @@ public struct HubClient: Sendable {
 
     private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
+            if let failure = error.underlyingError as? HubFailure { throw failure }
             throw error.underlyingError is URLError ? .unreachable : .unexpected
         } catch { throw .unexpected }
     }
@@ -114,14 +121,29 @@ extension URLSession {
     }()
 }
 
+/// A token that never changes: the made-up device of a local hub.
+public struct FixedToken: Credential {
+    let token: String
+    public init(_ token: String) { self.token = token }
+    public func token(insteadOf refused: String?) throws(HubFailure) -> String {
+        if refused != nil { throw .signInNeeded }
+        return token
+    }
+}
+
 struct BearerToken: ClientMiddleware {
-    let token: @Sendable () async -> String?
+    let credential: any Credential
 
     func intercept(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
                    next: (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
         var request = request
-        if let token = await token() { request.headerFields[.authorization] = "Bearer \(token)" }
+        let token = try await credential.token(insteadOf: nil)
+        request.headerFields[.authorization] = "Bearer \(token)"
+        let answer = try await next(request, body, baseURL)
+        // (ended early, by this phone's clock or the hub's: once more with a new one)
+        guard answer.0.status.code == 401, body.map({ $0.iterationBehavior == .multiple }) ?? true else { return answer }
+        request.headerFields[.authorization] = "Bearer \(try await credential.token(insteadOf: token))"
         return try await next(request, body, baseURL)
     }
 }
