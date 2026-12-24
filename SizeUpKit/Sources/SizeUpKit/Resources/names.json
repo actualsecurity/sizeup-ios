@@ -1,0 +1,164 @@
+{
+ "types": {
+  "AIRPORT": "Airport",
+  "ALARM": "Alarm",
+  "ALS": "ALS",
+  "BLS": "BLS",
+  "BRUSH": "Brush fire",
+  "DRILL": "Drill",
+  "HAZARD": "Hazard",
+  "INVEST": "Investigation",
+  "MA": "Mutual aid",
+  "MVA": "MVA",
+  "MVF": "Motor vehicle fire",
+  "NOTIF": "Notification",
+  "RECALL": "Recall",
+  "RESCUE": "Rescue",
+  "SERVICE": "Service",
+  "STRU": "Structure fire"
+ },
+ "subtypes": {
+  "CO-COMM": "CO – commercial",
+  "CO-RESD": "CO – residential",
+  "COMM": "Commercial",
+  "GAS": "Gas",
+  "GAS-ODOR": "Odor of gas",
+  "GAS-OUT": "Odor of gas outside",
+  "GAS-ATMOS": "Atmospheric gas alarm",
+  "GAS-LEAK": "Gas leak",
+  "GAS-LINE": "Gas line struck / damaged",
+  "MED": "Medical",
+  "RESD": "Residential",
+  "TROUB": "Trouble",
+  "ECHO": "ECHO",
+  "AIRCRAFT": "Aircraft",
+  "BOMB": "Bomb",
+  "FLUID": "Fluid",
+  "HAZMAT": "Hazmat",
+  "TRANS": "Transformer",
+  "TREE": "Tree",
+  "TREERD": "Tree in road",
+  "WIRES": "Wires",
+  "CO-NO": "CO – no symptoms",
+  "CO-YES": "CO – with symptoms",
+  "ELECT": "Electrical",
+  "INSIDE": "Inside",
+  "OUTSIDE": "Outside",
+  "EMS": "EMS",
+  "EMS-A": "EMS – A",
+  "FIRE": "Fire",
+  "OTHER": "Other",
+  "STANDBY": "Standby",
+  "EXTRI": "Extrication / entrapment",
+  "INJURIES": "Injuries",
+  "MULTINJU": "Multiple injuries",
+  "NOINJ": "No injuries",
+  "AIR": "AIR",
+  "BOAT": "Boat",
+  "CAR": "Car",
+  "INPARK": "In park",
+  "MULTI": "MULTI",
+  "NEXT": "NEXT",
+  "TRUCK": "Truck",
+  "CAD": "CAD",
+  "NOTIF-PD": "PD notification",
+  "POLICE": "Police",
+  "WATER": "Water",
+  "ANIMAL": "Animal",
+  "APPLIANC": "Appliance",
+  "ELEVATOR": "Elevator",
+  "HEAT": "Heat",
+  "LIFT": "Lift",
+  "LOST": "Lost",
+  "MISC": "Miscellaneous",
+  "SPRINK": "Sprinkler",
+  "STRUCTURAL": "Structural",
+  "VEHICLE": "Vehicle",
+  "WEATHER": "Weather",
+  "ALERT-1": "Alert 1 (local standby)",
+  "ALERT-2": "Alert 2 (full emergency)",
+  "ALERT-3": "Alert 3 (aircraft accident)",
+  "ACFT-OFF": "Aircraft accident off airport",
+  "ACFT-WATER": "Aircraft in the water / water rescue",
+  "FUEL": "Fuel spill / hazmat",
+  "ACFT-FIRE": "Aircraft fire / ground emergency",
+  "ACFT-STRU": "Structural fire on the airport",
+  "DISABLED": "Disabled aircraft / runway excursion",
+  "SECURITY": "Bomb threat / security",
+  "HIJACK": "Hijack"
+ },
+ "statuses": {
+  "AQ": {
+   "name": "At quarters",
+   "role": "free"
+  },
+  "AV": {
+   "name": "Available",
+   "role": "free"
+  },
+  "DP": {
+   "name": "Dispatched",
+   "role": "dispatched"
+  },
+  "AK": {
+   "name": "Acknowledge",
+   "role": ""
+  },
+  "RS": {
+   "name": "Responding",
+   "role": "enroute"
+  },
+  "OL": {
+   "name": "On location",
+   "role": "onscene"
+  },
+  "ST": {
+   "name": "Staging",
+   "role": ""
+  },
+  "ET": {
+   "name": "Enroute to",
+   "role": "enroute"
+  },
+  "OA": {
+   "name": "Out at",
+   "role": ""
+  },
+  "FR": {
+   "name": "Failure to respond",
+   "role": "free"
+  },
+  "NR": {
+   "name": "Notified not responding",
+   "role": "free"
+  },
+  "CB": {
+   "name": "Call back of escalates",
+   "role": ""
+  },
+  "CN": {
+   "name": "Cancelled",
+   "role": "free"
+  },
+  "CE": {
+   "name": "Cancelled enroute",
+   "role": "free"
+  },
+  "DO": {
+   "name": "Dispatch other",
+   "role": ""
+  },
+  "IC": {
+   "name": "Incident command",
+   "role": "onscene"
+  },
+  "OS": {
+   "name": "Out of service",
+   "role": "oos"
+  },
+  "UNMANNED": {
+   "name": "Unmanned",
+   "role": "oos"
+  }
+ }
+}

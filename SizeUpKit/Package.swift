@@ -1,0 +1,26 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "SizeUpKit",
+    platforms: [.iOS(.v18), .macOS(.v15)],              // macOS: so its tests run without a Simulator
+    products: [.library(name: "SizeUpKit", targets: ["SizeUpKit"])],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-openapi-generator", from: "1.10.0"),
+        .package(url: "https://github.com/apple/swift-openapi-runtime", from: "1.8.0"),
+        .package(url: "https://github.com/apple/swift-openapi-urlsession", from: "1.1.0"),
+    ],
+    targets: [
+        .target(
+            name: "SizeUpAPI",
+            dependencies: [.product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")],
+            plugins: [.plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")]
+        ),
+        .target(
+            name: "SizeUpKit",
+            dependencies: ["SizeUpAPI", .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession")],
+            resources: [.process("Resources")]
+        ),
+        .testTarget(name: "SizeUpKitTests", dependencies: ["SizeUpKit", "SizeUpAPI"], resources: [.copy("Fixtures")]),
+    ]
+)

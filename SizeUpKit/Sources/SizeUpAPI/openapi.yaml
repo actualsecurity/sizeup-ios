@@ -1,0 +1,1096 @@
+# sizeup b6ca4e7520babe9dc7b90d4e06bfef6f6a7cb861 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+openapi: 3.1.0
+info:
+  title: sizeup mobile API
+  version: '1.0'
+  description: 'The API of the sizeup app (docs/mobile-api.md). Additive within v1: new endpoints, new optional
+    fields and new enum values only; clients ignore unknown fields and read an unknown enum value as "other". A
+    breaking change is /api/v2, served beside v1 for at least 12 months. Every error is the Error schema.
+
+    '
+servers:
+- url: https://hub.example.org
+  description: placeholder; the app is given its hub's address, never this repository
+security:
+- deviceToken: []
+paths:
+  /api/v1/meta:
+    get:
+      operationId: getMeta
+      summary: What the app checks at launch
+      security: []
+      description: 'The API version, the oldest app each platform may run (a forced upgrade), server-side feature
+        flags, the server''s clock (for skew) and the change log''s epoch (null until there is a change log). Needs
+        no token: it reveals nothing beyond versions. While the hub''s `[mobile]` switch is off, every other `/api/v1/*`
+        path answers 404 `not_found`, and `features` is all false.
+
+        '
+      responses:
+        '200':
+          description: The hub's meta.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Meta'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/snapshot:
+    get:
+      operationId: getSnapshot
+      summary: The screens' first load
+      description: 'The open incidents, the units and the alarms, in one answer, with the hub''s clock and the change
+        log''s epoch (null until there is one). Needs a signed-in device, the `reads` feature and the least role
+        (`read`); another role gets nothing more here than the console shows it. The snapshot is the same for every
+        role: its cached lists carry no premise notes, pre-plan points or radio rows (those are in an incident''s
+        detail, per role). `ETag` is the snapshot''s rev.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The snapshot.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/incidents:
+    get:
+      operationId: listIncidents
+      summary: Incidents, active and recent
+      description: 'Every open incident (however old) and those closed or dismissed in the last day, newest first
+        by creation, in cursor pages: `after` takes the previous page''s `next`, `limit` the page size (50 by default,
+        at most 200). `state` narrows to `open` or `recent`. The cursor is a position, so a call added meanwhile
+        never repeats or skips a row already sent. `ETag` is the page''s rev (a hash of its items'' revs and `next`).
+
+        '
+      parameters:
+      - name: after
+        in: query
+        required: false
+        description: 'The `next` of the previous page, opaque: pass it back unchanged. A cursor that is not one
+          of this list''s is a 400 `bad_cursor`. Rows added meanwhile never move rows already sent (the cursor is
+          a position, not an offset).
+
+          '
+        schema:
+          type: string
+          maxLength: 200
+      - name: limit
+        in: query
+        required: false
+        description: The page size, 1 or more. Larger than the list's cap is clamped to it (incidents 50 by default,
+          at most 200; units 100 by default, at most 500). Not a number, or below 1, is a 400 `bad_request`.
+        schema:
+          type: integer
+          minimum: 1
+      - name: state
+        in: query
+        required: false
+        description: 'open: queued, pending and active; recent: closed or dismissed. Anything else is a 400 `bad_request`.'
+        schema:
+          type: string
+          enum:
+          - open
+          - recent
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: A page.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentPage'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '400':
+          description: A bad cursor (`bad_cursor`) or query (`bad_request`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`, as on a station, which has no CAD), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/incidents/{id}:
+    get:
+      operationId: getIncident
+      summary: One incident
+      description: 'The incident with its chronology, dispatches and, for the signed-in person''s role, the notes
+        and points on its building and the call''s radio rows (see the schema). `ETag` is its rev, which differs
+        by role.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The incident's id.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,12}$
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The incident.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentDetail'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such incident (`not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`, as on a station, which has no CAD), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/units:
+    get:
+      operationId: listUnits
+      summary: The units
+      description: 'Every unit on the board, in board order, in cursor pages (`after`, `limit`: 100 by default,
+        at most 500). `ETag` is the page''s rev.
+
+        '
+      parameters:
+      - name: after
+        in: query
+        required: false
+        description: 'The `next` of the previous page, opaque: pass it back unchanged. A cursor that is not one
+          of this list''s is a 400 `bad_cursor`. Rows added meanwhile never move rows already sent (the cursor is
+          a position, not an offset).
+
+          '
+        schema:
+          type: string
+          maxLength: 200
+      - name: limit
+        in: query
+        required: false
+        description: The page size, 1 or more. Larger than the list's cap is clamped to it (incidents 50 by default,
+          at most 200; units 100 by default, at most 500). Not a number, or below 1, is a 400 `bad_request`.
+        schema:
+          type: integer
+          minimum: 1
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: A page.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnitPage'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '400':
+          description: A bad cursor (`bad_cursor`) or query (`bad_request`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`, as on a station, which has no CAD), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/alarms:
+    get:
+      operationId: listAlarms
+      summary: The alarms
+      description: 'The open alarms, the notices and the just acknowledged, as the console shows them now, newest
+        first (at most 40 in all, so there is no paging). `ETag` is the list''s rev.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The alarms.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmList'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    deviceToken:
+      type: http
+      scheme: bearer
+      description: A device's access token (#558).
+  schemas:
+    Alarm:
+      type: object
+      description: 'An emergency alarm or notice (an emergency button, a mayday heard, an aircraft emergency). `who`
+        is the talker as the console labels it; no separate radio ID is sent.
+
+        '
+      required:
+      - id
+      - state
+      - level
+      - at
+      - created_at
+      - what
+      - who
+      - channel
+      - text
+      - emergency
+      - drill
+      - source
+      - subject
+      - incident_id
+      - incident_number
+      - has_clip
+      - quiet
+      - ack_by
+      - ack_at
+      - clear_by
+      - clear_at
+      - rev
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          description: open (not acknowledged) | notice | recent (just acknowledged).
+        level:
+          type: string
+          description: alarm | notice.
+        at:
+          type:
+          - number
+          - 'null'
+        created_at:
+          type:
+          - number
+          - 'null'
+        what:
+          type: string
+        who:
+          type: string
+        channel:
+          type: string
+        text:
+          type: string
+        emergency:
+          type: boolean
+        drill:
+          type: boolean
+        source:
+          type: string
+        subject:
+          type: string
+        incident_id:
+          type:
+          - string
+          - 'null'
+        incident_number:
+          type:
+          - string
+          - 'null'
+        has_clip:
+          type: boolean
+        quiet:
+          type: boolean
+          description: 'Someone else''s emergency on a service the department does not list: no toast.'
+        ack_by:
+          type: string
+        ack_at:
+          type:
+          - number
+          - 'null'
+        clear_by:
+          type: string
+        clear_at:
+          type:
+          - number
+          - 'null'
+        rev:
+          $ref: '#/components/schemas/Rev'
+    AlarmList:
+      type: object
+      description: 'The alarms and notices the console shows now, newest first (at most 40, so no further pages:
+        `next` is always null).'
+      required:
+      - items
+      - next
+      - server_time
+      - rev
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alarm'
+        next:
+          type: 'null'
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    Assignment:
+      type: object
+      description: A unit on a call.
+      required:
+      - unit_id
+      - name
+      - status
+      properties:
+        unit_id:
+          type: string
+        name:
+          type: string
+          description: The board code, E60.
+        status:
+          type: string
+          description: The unit's status code now.
+        dispatched_at:
+          type:
+          - number
+          - 'null'
+        enroute_at:
+          type:
+          - number
+          - 'null'
+        onscene_at:
+          type:
+          - number
+          - 'null'
+        cleared_at:
+          type:
+          - number
+          - 'null'
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+              description: 'A machine code, stable. A code the app does not know is handled by the status. Codes
+                so far: unauthorized (401), not_found (404), method_not_allowed (405, with Allow), uri_too_long
+                (414), station (409: this host is a station, not the hub), updating (503 during a deploy handover,
+                with Retry-After), internal (500: the handler failed), busy (503: v1''s share of concurrent requests
+                is used up, with Retry-After), rate_limited (429, with Retry-After), bad_cursor and bad_request
+                (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer, with Retry-After).
+                Planned with sign-in (#558): token_expired, device_revoked, user_inactive, invalid_grant, upgrade_required.
+
+                '
+            message:
+              type: string
+              description: Human text.
+            retry_after_s:
+              type: integer
+              description: Try again after this many seconds (also the Retry-After header).
+    Incident:
+      type: object
+      description: 'An incident as a list shows it. Left out on purpose: the caller''s name, address and phone,
+        radio IDs, the console''s draw hints. Additive within v1 (clients ignore fields they do not know).
+
+        '
+      required:
+      - id
+      - number
+      - status
+      - type
+      - subtype
+      - emergency
+      - received_via
+      - priority
+      - address
+      - unit
+      - cross_street
+      - place
+      - lat
+      - lon
+      - remarks
+      - disposition
+      - source
+      - created_at
+      - accepted_at
+      - closed_at
+      - until_at
+      - last_event_id
+      - units
+      - rev
+      properties:
+        id:
+          type: string
+        number:
+          type:
+          - string
+          - 'null'
+          description: The incident number (26-000123); null while queued.
+        status:
+          type: string
+          description: queued | pending | active | closed | dismissed; clients must tolerate a value they do not
+            know.
+        type:
+          type: string
+          description: The event type code (STRU).
+        subtype:
+          type: string
+        emergency:
+          type: boolean
+        received_via:
+          type: string
+        priority:
+          type:
+          - integer
+          - 'null'
+        address:
+          type: string
+        unit:
+          type: string
+          description: Apartment or suite at the address (Apt 3B); empty for none. Show it after the address.
+        cross_street:
+          type: string
+        place:
+          type: string
+        lat:
+          type:
+          - number
+          - 'null'
+        lon:
+          type:
+          - number
+          - 'null'
+        remarks:
+          type: string
+        disposition:
+          type: string
+        source:
+          type: string
+        created_at:
+          type: number
+        accepted_at:
+          type:
+          - number
+          - 'null'
+        closed_at:
+          type:
+          - number
+          - 'null'
+        until_at:
+          type:
+          - number
+          - 'null'
+        last_event_id:
+          type:
+          - integer
+          - 'null'
+          description: 'The largest id in the incident''s chronology (a note or any other event raises it, so the
+            incident''s rev moves with the chronology); null only for an incident with no events. An id, never a
+            count: the chronology keeps its last 300 events.
+
+            '
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/Assignment'
+        rev:
+          $ref: '#/components/schemas/Rev'
+    IncidentDetail:
+      type: object
+      description: 'One incident with its chronology, dispatches and, for the person''s role, the notes and points
+        on its building and the call''s radio rows. `premise` and `preplan` hold only what the console shows that
+        person (a category or kind kept to dispatchers or admins is not here for a viewer); `radio` leaves out another
+        P25 system''s rows unless the person may see them (the console''s rule) and names a talker only as the row''s
+        alias, never a radio ID. The chronology sends free text only for the kinds the CAD words itself or an operator
+        wrote (never the caller''s name, address or phone; any other kind has an empty `text`). At most 300 events,
+        50 dispatches, 100 radio rows. The rev is per role (what a role may not see is not in its hash).
+
+        '
+      allOf:
+      - $ref: '#/components/schemas/Incident'
+      - type: object
+        required:
+        - type_note
+        - place_address
+        - geo_label
+        - town
+        - aircraft
+        - events
+        - dispatches
+        - premise
+        - preplan
+        - radio
+        - server_time
+        properties:
+          server_time:
+            type: number
+          type_note:
+            type: string
+          place_address:
+            type: string
+          geo_label:
+            type: string
+          town:
+            type: string
+          aircraft:
+            type:
+            - object
+            - 'null'
+            description: An Airport event's details; null on any other.
+            required:
+            - type
+            - nature
+            - eta_min
+            - runway
+            - souls
+            - level
+            - fuel
+            - cargo
+            properties:
+              type:
+                type: string
+              nature:
+                type: string
+              eta_min:
+                type:
+                - integer
+                - 'null'
+              runway:
+                type: string
+              souls:
+                type:
+                - integer
+                - 'null'
+              level:
+                type:
+                - integer
+                - 'null'
+              fuel:
+                type: string
+              cargo:
+                type: string
+          events:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - at
+              - kind
+              - text
+              - operator
+              - unit_id
+              properties:
+                id:
+                  type: string
+                at:
+                  type: number
+                kind:
+                  type: string
+                text:
+                  type: string
+                  description: Empty for a kind whose text is not sent (the caller's details are never sent).
+                operator:
+                  type: string
+                  description: A name, never a sign-in email.
+                unit_id:
+                  type:
+                  - string
+                  - 'null'
+          dispatches:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - at
+              - kind
+              - text
+              - operator
+              - unit_ids
+              properties:
+                id:
+                  type: string
+                at:
+                  type: number
+                kind:
+                  type: string
+                text:
+                  type: string
+                operator:
+                  type: string
+                unit_ids:
+                  type: array
+                  items:
+                    type: string
+          premise:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - category
+              - priority
+              - text
+              - label
+              - review_due
+              - expires_at
+              - updated_at
+              - nearby
+              properties:
+                id:
+                  type: string
+                category:
+                  type: string
+                priority:
+                  type:
+                  - integer
+                  - 'null'
+                text:
+                  type: string
+                label:
+                  type: string
+                review_due:
+                  type: boolean
+                expires_at:
+                  type:
+                  - number
+                  - 'null'
+                updated_at:
+                  type:
+                  - number
+                  - 'null'
+                nearby:
+                  type: boolean
+          preplan:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - kind
+              - label
+              - note
+              - lat
+              - lon
+              - level
+              - priority
+              - review_due
+              - nearby
+              properties:
+                id:
+                  type: string
+                kind:
+                  type: string
+                label:
+                  type: string
+                note:
+                  type: string
+                lat:
+                  type:
+                  - number
+                  - 'null'
+                lon:
+                  type:
+                  - number
+                  - 'null'
+                level:
+                  type:
+                  - string
+                  - integer
+                  - 'null'
+                priority:
+                  type:
+                  - integer
+                  - 'null'
+                review_due:
+                  type: boolean
+                nearby:
+                  type: boolean
+          radio:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - at
+              - channel
+              - text
+              - unit
+              - emergency
+              - has_audio
+              properties:
+                id:
+                  type: string
+                at:
+                  type: number
+                channel:
+                  type: string
+                text:
+                  type: string
+                unit:
+                  type: string
+                  description: The talker's alias as the row says it; no radio ID.
+                emergency:
+                  type: boolean
+                has_audio:
+                  type: boolean
+    IncidentPage:
+      type: object
+      description: A page of incidents, newest first (open ones however old, closed ones of the last day).
+      required:
+      - items
+      - next
+      - server_time
+      - rev
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Incident'
+        next:
+          type:
+          - string
+          - 'null'
+          description: Pass as `after` for the next page; null on the last.
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    Meta:
+      type: object
+      required:
+      - api
+      - min_app
+      - features
+      - server_time
+      - epoch
+      properties:
+        api:
+          type: string
+          description: The API's version, major.minor.
+        min_app:
+          type: object
+          description: The oldest app version each platform may run.
+          required:
+          - ios
+          - android
+          properties:
+            ios:
+              type: string
+            android:
+              type: string
+        features:
+          type: object
+          description: Feature flags set on the hub (auth, reads, stream, push, media, responders), all false while
+            the hub's mobile switch is off. A flag the app does not know is ignored.
+          additionalProperties:
+            type: boolean
+        server_time:
+          type: number
+          description: The hub's clock, unix seconds.
+        epoch:
+          type:
+          - string
+          - 'null'
+          description: The change log's epoch (opaque); null until there is one.
+    Rev:
+      type: string
+      pattern: ^[0-9a-f]{16}$
+      description: 'The object''s revision: the first 16 hex digits of the SHA-256 of its JSON (every other field,
+        keys sorted, compact, UTF-8). The same object always has the same rev and a changed one never does; it is
+        also the ETag. A list''s rev hashes its items'' revs and its `next`.
+
+        '
+    Snapshot:
+      type: object
+      description: 'The screens'' first load: the open incidents (at most 200), the units, the alarms, the hub''s
+        clock and the change log''s epoch (null until there is one). `rev` is a hash of the three lists'' item revs:
+        if it is unchanged, so is everything here.
+
+        '
+      required:
+      - incidents
+      - units
+      - alarms
+      - server_time
+      - epoch
+      - rev
+      properties:
+        incidents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Incident'
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/Unit'
+        alarms:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alarm'
+        server_time:
+          type: number
+        epoch:
+          type:
+          - string
+          - 'null'
+        rev:
+          $ref: '#/components/schemas/Rev'
+    Unit:
+      type: object
+      description: A unit on the board.
+      required:
+      - id
+      - name
+      - kind
+      - title
+      - station
+      - department
+      - board
+      - response
+      - status
+      - status_at
+      - out_of_service
+      - spare
+      - mutual_aid
+      - incident_ids
+      - incident_number
+      - rev
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: The board code, E60.
+        kind:
+          type: string
+          description: engine | ladder | rescue | chief ...; clients must tolerate a value they do not know.
+        title:
+          type: string
+        station:
+          type: string
+        department:
+          type: string
+        board:
+          type: string
+          description: main | other | "" (no longer on a board).
+        response:
+          type: string
+          description: fire | mutual_aid | agency.
+        status:
+          type: string
+          description: The status code now.
+        status_at:
+          type:
+          - number
+          - 'null'
+        out_of_service:
+          type: string
+          description: Why, while out of service.
+        spare:
+          type: boolean
+        mutual_aid:
+          type: boolean
+        incident_ids:
+          type: array
+          items:
+            type: string
+          description: The open calls it is on.
+        incident_number:
+          type:
+          - string
+          - 'null'
+        rev:
+          $ref: '#/components/schemas/Rev'
+    UnitPage:
+      type: object
+      description: A page of units in board order.
+      required:
+      - items
+      - next
+      - server_time
+      - rev
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Unit'
+        next:
+          type:
+          - string
+          - 'null'
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
