@@ -7,6 +7,8 @@ struct AlertSettingsScreen: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var isTestSent = false
+    @Environment(Account.self) private var account
+    @State private var isSigningOut = false
 
     var body: some View {
         NavigationStack {
@@ -46,7 +48,13 @@ struct AlertSettingsScreen: View {
                         }
                     }
                 }
+                if account.canSignOut {
+                    SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
+                }
             }
+            .confirmationDialog("Sign out of Sizeup?", isPresented: $isSigningOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await account.signOut() } }
+            } message: { Text("This phone gets no calls or alerts until you sign in again.") }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
             .callDestination()

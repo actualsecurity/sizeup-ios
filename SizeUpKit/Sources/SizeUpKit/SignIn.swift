@@ -6,6 +6,8 @@ import Security
 public struct Tokens: Codable, Equatable, Sendable {
     public let access: String, refresh: String, device: String
     public let expires: Date
+    /// The refresh part before this one. A hub brought back from a copy may know only that.
+    var previous: String?
 }
 
 public protocol TokenStore: Sendable {
@@ -154,7 +156,7 @@ public actor SignIn: Credential {
 
     private func renew(_ old: Tokens) async -> Result<Tokens, HubFailure> {
         do throws(HubFailure) {
-            let new = try await ask(["grant_type": "refresh_token", "refresh_token": old.refresh])
+            let new = try await next(after: old)
             // (signed out, or in as someone else, while it was on its way)
             guard tokens?.refresh == old.refresh else { return .failure(.signInNeeded) }
             keep(new)
@@ -163,6 +165,19 @@ public actor SignIn: Credential {
             if [.signInNeeded, .accountInactive].contains(error), tokens?.refresh == old.refresh { keep(nil) }
             return .failure(error)
         }
+    }
+
+    private func next(after old: Tokens) async throws(HubFailure) -> Tokens {
+        var new: Tokens
+        do {
+            new = try await ask(["grant_type": "refresh_token", "refresh_token": old.refresh])
+            new.previous = old.refresh
+        } catch {
+            guard error == .signInNeeded, let previous = old.previous else { throw error }
+            new = try await ask(["grant_type": "refresh_token", "refresh_token": previous])
+            new.previous = previous
+        }
+        return new
     }
 
     private func current() throws -> Tokens? {

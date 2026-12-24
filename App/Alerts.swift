@@ -49,6 +49,12 @@ final class Alerts: NSObject {
                                 isTimeSensitive: settings.timeSensitiveSetting == .enabled, isCritical: isCritical)
     }
 
+    /// Signed out: what the alerts said goes, on the lock screen too.
+    func forget() {
+        (tapped, about) = (nil, [:])
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
     func ask() async {
         _ = try? await center.requestAuthorization(options: Self.mayBeCritical ? [.alert, .sound, .criticalAlert] : [.alert, .sound])
         await readPermission()

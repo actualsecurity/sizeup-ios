@@ -214,6 +214,52 @@ final class ScreenTests: XCTestCase {
         hub.answer("/incidents/1043", call)
     }
 
+    /// To the sign-in screen, whatever an earlier test left in the keychain.
+    private func openSignedOut() {
+        app.launchEnvironment["SIZEUP_SIGN_IN"] = "1"
+        hub.askForSignIn()
+        open()
+        if app.tabBars.firstMatch.waitForExistence(timeout: 4) { signOut() }
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+    }
+
+    private func signOut() {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch.tap()
+        XCTAssert(reach("Sign out"))
+        app.buttons["Sign out"].firstMatch.tap()
+        let sure = app.buttons.matching(identifier: "Sign out")
+        XCTAssert(text("Sign out of Sizeup?").waitForExistence(timeout: 5))
+        sure.element(boundBy: sure.count - 1).tap()
+    }
+
+    func testSigningInStaysAndSigningOutForgets() throws {
+        openSignedOut()
+        try audit()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+        XCTAssertFalse(text("100 Example Ave").exists)
+        app.terminate()
+        app.launch()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
+    }
+
+    func testARevokedPhoneIsSignedOutAndSaysSo() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        hub.revoke()
+        XCTAssert(text("This phone was signed out").waitForExistence(timeout: 20))
+        XCTAssertFalse(text("100 Example Ave").exists)
+        try audit()
+    }
+
     func testAnAlertTakesTheScreenFromAnotherCall() throws {
         try secondCall()
         try alertOnScreen(["incident": "1043"], call: "1042").tap()

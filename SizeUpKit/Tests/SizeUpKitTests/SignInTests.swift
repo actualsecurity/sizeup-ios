@@ -118,6 +118,18 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     #expect(await phone.isSignedIn == false && store.held.withLock { $0 } == nil)
 }
 
+@Test func aHubBroughtBackFromACopyIsAskedWithTheTokenBefore() async throws {
+    let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
+    #expect(try await phone.token() == "a1")
+    await desk.next(400, #"{"error":"invalid_grant"}"#)
+    #expect(try await phone.token(insteadOf: "a1") == "a3")
+    #expect(await desk.asked.map { $0["refresh_token"] } == ["r0", "r1", "r0"])
+
+    for _ in 1...2 { await desk.next(400, #"{"error":"invalid_grant"}"#) }
+    await #expect(throws: HubFailure.signInNeeded) { try await phone.token(insteadOf: "a3") }
+    #expect(await phone.isSignedIn == false && store.held.withLock { $0 } == nil)
+}
+
 @Test func aPhoneNotUnlockedYetIsNotSignedOut() async throws {
     let store = Store(held(), isLocked: true), phone = signIn(store, Desk())
     #expect(await phone.isSignedIn == nil)
