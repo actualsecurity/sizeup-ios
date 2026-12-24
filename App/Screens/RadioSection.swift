@@ -15,7 +15,7 @@ struct RadioSection: View {
                         if line.isEmergency { Image(systemName: "exclamationmark.triangle.fill").accessibilityLabel("Emergency") }
                         Text([line.who, line.channel].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline.bold())
                         Spacer()
-                        Text(line.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        Text(line.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
                     }
                     .foregroundStyle(line.isEmergency ? Color.emergency : .primary)
                     Text(line.words.isEmpty ? "No words yet" : line.words)
@@ -25,7 +25,7 @@ struct RadioSection: View {
             if lines.count > first {
                 Button(isAll ? "Show fewer" : "Show all \(lines.count)") { isAll.toggle() }.frame(minHeight: 44)
             }
-            Text("Written by speech-to-text. It mishears.").font(.footnote).foregroundStyle(.secondary)
+            Text("Written by speech-to-text. It mishears.").font(.footnote).foregroundStyle(.quiet)
         }
     }
 }

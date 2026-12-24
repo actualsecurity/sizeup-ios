@@ -42,15 +42,17 @@ public struct Alarm: Hashable, Sendable, Identifiable {
     /// Whether it belongs over every screen until it is over.
     public var isUrgent: Bool {
         switch stage {
-        case .raised, .acknowledged: !isNotice
+        case .raised: !isNotice
+        // (an aircraft gets no all clear: nothing would ever end it)
+        case .acknowledged: !isNotice && kind != .aircraft
         case .cleared, .ended: false
         }
     }
 }
 
 extension Alarm {
-    /// The real before drills, then a mayday before a button however new, then the unacknowledged before the seen.
-    private var rank: Int { (isDrill ? 100 : 0) + kind.rawValue * 10 + (stage == .raised ? 0 : 1) }
+    /// The real before drills, then what nobody has acknowledged, then a mayday before a button however new.
+    private var rank: Int { (isDrill ? 100 : 0) + (stage == .raised ? 0 : 10) + kind.rawValue }
 
     static func inOrder(_ alarms: [Alarm]) -> [Alarm] {
         alarms.sorted { ($0.rank, $1.at ?? .distantPast) < ($1.rank, $0.at ?? .distantPast) }
@@ -59,7 +61,7 @@ extension Alarm {
     init(_ alarm: Components.Schemas.Alarm) {
         id = alarm.id
         kind = if alarm.source == "adsb" { .aircraft }
-            else if alarm.what.lowercased().hasPrefix("emergency button") { .button }
+            else if alarm.what.lowercased().hasPrefix("emergency button"), !alarm.what.contains(" + ") { .button }  // ("emergency button + mayday")
             else { .mayday }
         what = alarm.what.prefix(1).uppercased() + alarm.what.dropFirst()
         who = alarm.who

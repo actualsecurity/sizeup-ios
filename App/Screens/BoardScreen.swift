@@ -57,9 +57,9 @@ private struct CallRow: View {
                 Elapsed(since: call.created)
             }
             Text(call.address).font(.title3.weight(.semibold))
-            if !call.crossStreets.isEmpty { Text(call.crossStreets).foregroundStyle(.secondary) }
+            if !call.crossStreets.isEmpty { Text(call.crossStreets).foregroundStyle(.quiet) }
             if !call.units.isEmpty {
-                Text(call.units.map(\.name).joined(separator: "  ")).font(.subheadline.monospaced()).foregroundStyle(.secondary)
+                Text(call.units.map(\.name).joined(separator: "  ")).font(.subheadline.monospaced()).foregroundStyle(.quiet)
             }
         }
         .padding(.vertical, 8)

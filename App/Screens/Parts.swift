@@ -23,8 +23,8 @@ struct StaleBanner: View {
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if let words {
-            Label(words, systemImage: "wifi.exclamationmark")
+        if !words.isEmpty {
+            VStack(alignment: .leading, spacing: 4) { ForEach(words, id: \.self) { Label($0, systemImage: "wifi.exclamationmark") } }
                 .font(.subheadline.bold())
                 .foregroundStyle(.black)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,14 +34,18 @@ struct StaleBanner: View {
         }
     }
 
-    private var words: String? {
-        if let call, let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
-            return "\(failure.title). Last update \(read.clock)"
+    private var words: [String] {
+        guard let call else {
+            guard let failure = live.boardFailure, let read = live.boardAsOf else { return [] }
+            return ["\(failure.title). Last update \(read.clock)"]
         }
-        guard let failure = live.boardFailure else { return nil }
-        // The call is up to date, or the list was never read: either way, a mayday would not show.
-        guard let read = live.boardAsOf else { return call == nil ? nil : "Not getting maydays or alarms" }
-        return call == nil ? "\(failure.title). Last update \(read.clock)" : "No maydays or alarms since \(read.clock)"
+        var words: [String] = []
+        if let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
+            words.append("\(failure.title). Last update \(read.clock)")
+        }
+        // Read apart from the call, so said apart: with the call up to date, a mayday could still not show.
+        if live.boardFailure != nil { words.append(live.boardAsOf.map { "No maydays or alarms since \($0.clock)" } ?? "Not getting maydays or alarms") }
+        return words
     }
 }
 
@@ -114,6 +118,11 @@ extension SizeUp.Topic {
         case .other: "Other"
         }
     }
+}
+
+extension ShapeStyle where Self == Color {
+    /// For what matters less. Still 7:1: the system's own gray can't be read in sunlight.
+    static var quiet: Color { Color(uiColor: UIColor { UIColor(white: $0.userInterfaceStyle == .dark ? 0.74 : 0.32, alpha: 1) }) }
 }
 
 extension Color {

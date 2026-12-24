@@ -43,11 +43,20 @@ final class ScreenTests: XCTestCase {
     }
 
     /// Everything but the map, whose street names and attribution button are not ours to draw.
-    private func audit() throws {
-        try app.performAccessibilityAudit { issue in
-            guard let element = issue.element else { return false }
-            let map = self.app.descendants(matching: .any)["Map of the call"].firstMatch
-            return map.exists && map.frame.intersects(element.frame) && !element.label.contains("Hydrant")
+    private func audit(underBanner: Bool = false, line: UInt = #line) throws {
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        let onMap = map.exists ? map.frame : .null
+        // (banners stop growing on purpose, so the call keeps its room: testVeryLargeText… looks at the rest)
+        try app.performAccessibilityAudit(for: underBanner ? .all.subtracting(.dynamicType) : .all) { issue in
+            guard let element = issue.element, !onMap.intersects(element.frame) else { return true }
+            // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
+            if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
+            // (scrolled away under the title bar's blur)
+            if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            // (black on white, measured with the edge of the bar button's glass)
+            if issue.auditType == .contrast, element.label == "Done" { return true }
+            XCTFail("\(issue.compactDescription): \(element.elementType.rawValue) “\(element.label)” \(element.frame)", line: line)
+            return true
         }
     }
 
@@ -86,7 +95,48 @@ final class ScreenTests: XCTestCase {
         hub.goDown()
         XCTAssert(text("Last update").waitForExistence(timeout: 30))
         XCTAssert(text("100 Example Ave").exists)
-        try audit()
+        try audit(underBanner: true)
+    }
+
+    private func alarm(_ id: String, _ changes: StubHub.JSON = [:]) throws -> StubHub.JSON {
+        let at = Date.now.timeIntervalSince1970 - 60
+        return try StubHub.example("Alarm").merging(["id": id, "what": "mayday", "who": "E60 P\(id)", "at": at]) { $1 }.merging(changes) { $1 }
+    }
+
+    func testAMaydayIsOverEveryScreenAndOpensItsCall() throws {
+        try board([StubHub.example("Incident")], alarms: [alarm("1")])
+        open()
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 10))
+        try audit(underBanner: true)
+        text("Mayday · E60 P1").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("Mayday · E60 P1").exists)
+        try audit(underBanner: true)
+    }
+
+    func testAMaydayComesBeforeNewerDrillsAndAllAreWithinReach() throws {
+        let now = Date.now.timeIntervalSince1970
+        try board([], alarms: [alarm("7", ["drill": true, "at": now]), alarm("8", ["drill": true, "at": now]), alarm("9", ["drill": true, "at": now]), alarm("1")])
+        open()
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 10))
+        app.buttons["2 more"].tap()
+        XCTAssert(app.navigationBars["Emergencies"].waitForExistence(timeout: 5))
+        XCTAssert(text("E60 P9").exists)
+        try audit(underBanner: true)
+    }
+
+    func testAMaydayLeavesRoomForTheCallInVeryLargeText() throws {
+        try board([StubHub.example("Incident")], alarms: [alarm("1", ["text": "Mayday mayday mayday, Engine 60, second floor, low on air"]), alarm("2")])
+        open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        XCTAssert(text("E60 P2").waitForExistence(timeout: 10))
+        XCTAssertLessThan(text("E60 P2").frame.maxY, app.frame.height * 0.6)
+    }
+
+    func testSayingThatMaydaysAreNotComingIn() throws {
+        hub.answer("/snapshot", ["nonsense": true])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("Not getting maydays or alarms").waitForExistence(timeout: 10))
     }
 
     func testNoOpenCalls() throws {

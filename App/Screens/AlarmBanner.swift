@@ -28,7 +28,7 @@ struct Banners: View {
             NavigationStack {
                 List(live.alarms) { AlarmRow(alarm: $0) }
                     .navigationTitle("Emergencies").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Done") { isAllShown = false } }
+                    .toolbar { Button("Done") { isAllShown = false }.tint(.primary) }
             }
         }
         .sensoryFeedback(.warning, trigger: raised) { $1.subtracting($0).isEmpty == false }
@@ -67,7 +67,8 @@ private struct AlarmBanner: View {
                 Spacer(minLength: 0)
                 if let at = alarm.at { Text(at.clock).font(.headline).monospacedDigit() }
             }
-            if !alarm.quoted.isEmpty { Text(alarm.quoted).font(.subheadline).lineLimit(2) }
+            // (once seen, it takes less of the screen: it can stay for the whole call)
+            if !alarm.quoted.isEmpty, alarm.stage == .raised { Text(alarm.quoted).font(.subheadline).lineLimit(2) }
             if alarm.kind == .aircraft { Text("Public aircraft data, not official").font(.subheadline.italic()) }
             if case .acknowledged(let person) = alarm.stage {
                 Text(person.isEmpty ? "Acknowledged. No all clear yet." : "Acknowledged by \(person). No all clear yet.").font(.subheadline.italic())
@@ -92,15 +93,15 @@ struct AlarmRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(alarm.headline).font(.headline)
                 Spacer()
-                if let at = alarm.at { Text(at.clock).monospacedDigit().foregroundStyle(.secondary) }
+                if let at = alarm.at { Text(at.clock).monospacedDigit().foregroundStyle(.quiet) }
             }
             if !alarm.quoted.isEmpty { Text(alarm.quoted).font(.subheadline) }
             if alarm.kind == .aircraft { Text("Public aircraft data, not official").font(.subheadline.italic()) }
             switch alarm.stage {
             case .raised: EmptyView()
-            case .acknowledged(let person): Text(person.isEmpty ? "Acknowledged" : "Acknowledged by \(person)").foregroundStyle(.secondary)
-            case .cleared(let person): Text(person.isEmpty ? "All clear" : "All clear by \(person)").foregroundStyle(.secondary)
-            case .ended: Text("Ended").foregroundStyle(.secondary)
+            case .acknowledged(let person): Text(person.isEmpty ? "Acknowledged" : "Acknowledged by \(person)").foregroundStyle(.quiet)
+            case .cleared(let person): Text(person.isEmpty ? "All clear" : "All clear by \(person)").foregroundStyle(.quiet)
+            case .ended: Text("Ended").foregroundStyle(.quiet)
             }
         }
         .accessibilityElement(children: .combine)
