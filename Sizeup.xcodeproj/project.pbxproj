@@ -10,6 +10,75 @@
 		A00000000000000000000003 /* Sizeup.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sizeup.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
 		A00000000000000000000005 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+		B00000000000000000000001 /* ScreenTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ScreenTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000002 /* ScreenTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ScreenTests; sourceTree = "<group>"; };
+		B00000000000000000000003 /* ScreenTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000000000000000000004 /* test configurations */;
+			buildPhases = (
+				B00000000000000000000005 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B00000000000000000000006 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B00000000000000000000002 /* ScreenTests */,
+			);
+			name = ScreenTests;
+			productName = ScreenTests;
+			productReference = B00000000000000000000001 /* ScreenTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B00000000000000000000004 /* test configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000000000000000000008 /* Debug */,
+				B00000000000000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000006 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = A00000000000000000000009 /* Sizeup */; targetProxy = B00000000000000000000007 /* PBXContainerItemProxy */; };
+		B00000000000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A0000000000000000000000C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A00000000000000000000009;
+			remoteInfo = Sizeup;
+		};
+		B00000000000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.sizeup.screentests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Sizeup;
+			};
+			name = Debug;
+		};
+		B00000000000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.sizeup.screentests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Sizeup;
+			};
+			name = Release;
+		};
 		A00000000000000000000006 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -23,6 +92,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000005 /* App */,
+				B00000000000000000000002 /* ScreenTests */,
 				A00000000000000000000004 /* Info.plist */,
 				A00000000000000000000008 /* Products */,
 			);
@@ -32,6 +102,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000003 /* Sizeup.app */,
+				B00000000000000000000001 /* ScreenTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -100,6 +171,7 @@
 			projectRoot = "";
 			targets = (
 				A00000000000000000000009 /* Sizeup */,
+				B00000000000000000000003 /* ScreenTests */,
 			);
 		};
 		A00000000000000000000011 /* MapLibre */ = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000013 /* maplibre-gl-native-distribution */; productName = MapLibre; };
