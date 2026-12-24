@@ -13,18 +13,22 @@ struct AlertSettingsScreen: View {
             List {
                 if let permission = alerts.permission {
                     SwiftUI.Section {
-                        Fact(isGood: permission.isOn && permission.hasSound, text: !permission.isOn ? "Alerts are off on this phone" : permission.hasSound ? "Alerts are on" : "Alerts make no sound")
-                        if permission.isOn {
-                            Fact(isGood: permission.isTimeSensitive, text: permission.isTimeSensitive ? "They come through a Focus" : "A Focus holds them back")
+                        if !permission.isOn {
+                            Fact(isGood: false, text: "Alerts are off on this phone")
+                        } else {
+                            Fact(isGood: permission.hasSound, text: permission.hasSound ? "Alerts are on" : "Alerts make no sound")
+                            if !permission.isShown { Fact(isGood: false, text: "They don't all show on the screen") }
+                            if permission.isSummarized { Fact(isGood: false, text: "The Scheduled Summary holds some back") }
+                            if !permission.isCritical { Fact(isGood: permission.isTimeSensitive, text: permission.isTimeSensitive ? "Allowed through a Focus" : "A Focus holds them back") }
                             Fact(isGood: permission.isCritical, text: permission.isCritical ? "They sound on a muted phone" : "A muted phone stays silent")
                         }
                         if permission.isUnasked {
-                            Button("Turn on alerts") { Task { await alerts.ask() } }.bold()
+                            Button(permission.isOn ? "Turn on critical alerts" : "Turn on alerts") { Task { await alerts.ask() } }.bold()
                         } else if !permission.isGood {
                             Button("Open Settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.bold()
                         }
                     } footer: {
-                        if !Alerts.mayBeCritical { Text("Sounding on a muted phone needs Apple's approval, which this version doesn't have.").foregroundStyle(.quiet) }
+                        if !Alerts.mayBeCritical { Text("A Focus can have its own setting for time-sensitive alerts. Sounding on a muted phone needs Apple's approval, which this version doesn't have.").foregroundStyle(.quiet) }
                     }
                     if permission.isOn {
                         SwiftUI.Section {
@@ -43,7 +47,9 @@ struct AlertSettingsScreen: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
+            .callDestination()
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }
         }
     }
@@ -61,7 +67,7 @@ struct AlertSettingsScreen: View {
 }
 
 private extension Alerts.Permission {
-    var isGood: Bool { isOn && hasSound && isTimeSensitive && (isCritical || !Alerts.mayBeCritical) }
+    var isGood: Bool { isOn && hasSound && isShown && !isSummarized && isTimeSensitive && (isCritical || !Alerts.mayBeCritical) }
 }
 
 /// An alert in its own words: one with no call to open yet, or whose call can't be read.
@@ -75,7 +81,7 @@ struct AlertCard: View {
                 if alert.isTest || alert.isDrill { Text(alert.isTest ? "TEST" : "DRILL").font(.headline) }
                 Text(alert.title).font(.title2.bold()).foregroundStyle(Color.emergency)
                 Text(alert.body).font(.title.bold()).textSelection(.enabled)
-                Text("Alert from \(alert.at.clock)").font(.title3).foregroundStyle(.quiet)
+                Text(Calendar.current.isDateInToday(alert.at) ? "Alert from \(alert.at.clock)" : "Alert from \(alert.at.formatted(.dateTime.weekday(.wide).day().month(.wide))), \(alert.at.clock)").font(.title3).foregroundStyle(.quiet)
                 if live.now(tick.date) > alert.expires { Text("This alert is old.").font(.headline) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,7 +100,7 @@ struct AlertScreen: View {
             ScrollView { AlertCard(alert: alert).padding() }
                 .safeAreaInset(edge: .top, spacing: 0) { Banners() }
                 .navigationTitle("Alert").navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0) }
+                .callDestination()
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.primary) } }
         }
         .presentationDetents([.medium, .large])

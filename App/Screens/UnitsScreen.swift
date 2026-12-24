@@ -24,7 +24,7 @@ struct UnitsScreen: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Units")
-            .navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0) }
+            .callDestination()
             .refreshable { await live.readBoard() }
         }
     }

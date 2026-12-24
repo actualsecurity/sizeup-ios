@@ -1,0 +1,36 @@
+import SizeUpKit
+import SwiftUI
+
+/// Where the app is. In one place, so a tapped alert gets there whatever is open.
+@Observable @MainActor
+final class Route {
+    enum Place { case calls, units }
+    enum Sheet: Hashable, Identifiable {
+        case alertSettings, emergencies
+        case alert(PushAlert)
+        var id: Self { self }
+    }
+
+    var place = Place.calls
+    /// The calls opened on the Calls tab.
+    var calls: [SizeUp.ID] = []
+    var sheet: Sheet?
+
+    init() {
+        #if DEBUG
+        // `SIZEUP_CALL` in the scheme opens on one call: a debug build's way straight to a screen.
+        calls = [ProcessInfo.processInfo.environment["SIZEUP_CALL"]].compactMap(\.self)
+        #endif
+    }
+
+    /// To the alert's call, or to the alert itself while it has none.
+    func go(to alert: PushAlert) {
+        if let call = alert.callID {
+            sheet = nil
+            place = .calls
+            calls = [call]
+        } else {
+            sheet = .alert(alert)
+        }
+    }
+}

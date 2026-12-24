@@ -8,6 +8,8 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
 
     /// The same for every change of one alert: iOS keeps one notification for it.
     public let id: String
+    /// Counts up with each change of the alert.
+    public let rev: Int
     public let kind: Kind
     public let phase: Phase
     public let title, body: String
@@ -21,6 +23,7 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
         guard let facts = userInfo["sizeup"] as? [String: Any], let id = facts["id"] as? String, !id.isEmpty,
               let at = facts["at"] as? Double else { return nil }
         self.id = id
+        rev = facts["rev"] as? Int ?? 0
         self.title = title
         self.body = body
         kind = (facts["kind"] as? String).flatMap(Kind.init) ?? .other
@@ -31,4 +34,7 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
         isDrill = facts["drill"] as? Bool ?? false
         isTest = facts["test"] as? Bool ?? false
     }
+
+    /// Of one alert, the later change; of two, the one that began later.
+    public func isNewer(than other: PushAlert) -> Bool { id == other.id ? rev >= other.rev : at >= other.at }
 }

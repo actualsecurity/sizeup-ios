@@ -5,12 +5,14 @@ import SwiftUI
 struct SizeupApp: App {
     @State private var live = LiveHub(client: .configured)
     @State private var alerts = Alerts()
+    @State private var route = Route()
 
     var body: some Scene {
         WindowGroup {
             Tabs()
                 .environment(live)
                 .environment(alerts)
+                .environment(route)
                 .tint(.accentColor)
         }
     }
@@ -20,47 +22,33 @@ private struct Tabs: View {
     @Environment(LiveHub.self) private var live
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
-    @State private var tab = Place.calls
-    @State private var path = Self.start
-    @State private var alert: PushAlert?
-
-    private enum Place { case calls, units }
+    @Environment(Route.self) private var route
 
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen(path: $path) }.badge(live.calls.count)
+        @Bindable var route = route
+        TabView(selection: $route.place) {
+            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.count)
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
         }
-        .sheet(item: $alert) { AlertScreen(alert: $0) }
+        .sheet(item: $route.sheet) { sheet in
+            switch sheet {
+            case .alertSettings: AlertSettingsScreen()
+            case .emergencies: EmergenciesScreen()
+            case .alert(let alert): AlertScreen(alert: alert)
+            }
+        }
         .task(id: phase == .active) {
             guard phase == .active else { return }
             await alerts.readPermission()
             await live.followBoard()
         }
-        .onChange(of: alerts.tapped, initial: true) { _, tapped in if let tapped { go(to: tapped) } }
+        .onChange(of: alerts.tapped, initial: true) { _, tapped in
+            guard let tapped else { return }
+            alerts.tapped = nil
+            route.go(to: tapped)
+        }
         #if DEBUG
         .task { await alerts.playDebugAlert() }
-        #endif
-    }
-
-    /// From wherever the app is: to the alert's call, or to the alert itself while it has none.
-    private func go(to tapped: PushAlert) {
-        alerts.tapped = nil
-        if let call = tapped.callID {
-            alert = nil
-            tab = .calls
-            path = [call]
-        } else {
-            alert = tapped
-        }
-    }
-
-    /// `SIZEUP_CALL` in the scheme opens on one call: a debug build's way straight to a screen.
-    private static var start: [SizeUp.ID] {
-        #if DEBUG
-        [ProcessInfo.processInfo.environment["SIZEUP_CALL"]].compactMap(\.self)
-        #else
-        []
         #endif
     }
 }

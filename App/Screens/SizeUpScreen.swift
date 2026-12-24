@@ -18,6 +18,8 @@ struct SizeUpScreen: View {
         ScrollView {
             if let call {
                 VStack(alignment: .leading, spacing: 20) {
+                    // (the call can't be read, and the alert may be newer than what is known of it)
+                    if live.callFailure[id] != nil, let alert = alerts.about[id] { AlertCard(alert: alert); Divider() }
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
@@ -38,7 +40,7 @@ struct SizeUpScreen: View {
             } else if let alert = alerts.about[id] {
                 VStack(alignment: .leading, spacing: 12) {
                     AlertCard(alert: alert)
-                    if let failure = live.callFailure[id] { Text("\(failure.title). This may be out of date.").font(.headline) } else { ProgressView() }
+                    if let failure = live.callFailure[id] { Text("\(failure.title). \(failure == .noSuchCall ? failure.advice : "This may be out of date.")").font(.headline) } else { ProgressView() }
                 }
                 .padding()
             }
@@ -58,6 +60,11 @@ struct SizeUpScreen: View {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
     }
+}
+
+extension View {
+    /// Opens a call's link. Each call is a screen of its own (`id`): one put in another's place would keep reading the other.
+    func callDestination() -> some View { navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0).id($0) } }
 }
 
 /// What is around a call is read anew when either changes.

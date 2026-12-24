@@ -13,10 +13,14 @@ final class Alerts: NSObject {
     private(set) var about: [SizeUp.ID: PushAlert] = [:]
 
     struct Permission: Equatable {
-        /// Nobody has been asked yet: iOS shows its question once only.
+        /// Nobody has been asked yet, or not for critical alerts: iOS shows each question once only.
         let isUnasked: Bool
         let isOn, hasSound: Bool
-        /// Through a Focus.
+        /// As a banner and on the lock screen.
+        let isShown: Bool
+        /// iOS may keep them for its Scheduled Summary.
+        let isSummarized: Bool
+        /// Through a Focus, unless that Focus says otherwise: the app can't tell.
         let isTimeSensitive: Bool
         /// Through the mute switch and every Focus.
         let isCritical: Bool
@@ -35,9 +39,14 @@ final class Alerts: NSObject {
 
     func readPermission() async {
         let settings = await center.notificationSettings()
-        permission = Permission(isUnasked: settings.authorizationStatus == .notDetermined,
-                                isOn: settings.authorizationStatus == .authorized, hasSound: settings.soundSetting == .enabled,
-                                isTimeSensitive: settings.timeSensitiveSetting == .enabled, isCritical: settings.criticalAlertSetting == .enabled)
+        let isCritical = settings.criticalAlertSetting == .enabled
+        // (someone who allowed alerts in a version before Apple's approval has never been asked for critical ones)
+        let isCriticalUnasked = Self.mayBeCritical && settings.criticalAlertSetting == .notSupported
+        permission = Permission(isUnasked: settings.authorizationStatus == .notDetermined || settings.authorizationStatus == .authorized && isCriticalUnasked,
+                                isOn: settings.authorizationStatus == .authorized, hasSound: settings.soundSetting == .enabled || isCritical,
+                                isShown: settings.alertSetting == .enabled && settings.lockScreenSetting == .enabled,
+                                isSummarized: settings.scheduledDeliverySetting == .enabled,
+                                isTimeSensitive: settings.timeSensitiveSetting == .enabled, isCritical: isCritical)
     }
 
     func ask() async {
@@ -70,12 +79,12 @@ final class Alerts: NSObject {
         guard let text = ProcessInfo.processInfo.environment["SIZEUP_ALERT"],
               let facts = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
         await ask()
-        await send(title: "Structure fire", body: "12 Example St", facts: facts, after: 1)
+        await send(title: "Structure fire", body: "12 Example St", facts: facts, after: facts["after"] as? Double ?? 1)
     }
     #endif
 
     private func open(_ alert: PushAlert) {
-        if let call = alert.callID { about[call] = alert }
+        if let call = alert.callID, about[call].map({ alert.isNewer(than: $0) }) ?? true { about[call] = alert }
         tapped = alert
     }
 }
