@@ -8,7 +8,7 @@ struct BuildingSection: View {
     var body: some View {
         Section(title: "Building") {
             switch building {
-            case .notKnown: Text("No county record here").foregroundStyle(.secondary)
+            case .notKnown: Text("Not known for this place").foregroundStyle(.secondary)
             case .unread: Text("Couldn't read the building's records. Trying again.").foregroundStyle(.secondary)
             case .known(let building): Records(building: building)
             }
@@ -31,9 +31,8 @@ private struct Records: View {
         if let year = building.yearBuilt { Line(name: "Built", value: String(year)) }
         if let area = building.lotLivingSquareFeet { Line(name: "Living area", value: "\(area.formatted()) sq ft", note: "Whole lot") }
         if !heating.isEmpty { Line(name: "Heat", value: heating) }
-        if !building.hasRecord {
-            Text("No tax record for this building").foregroundStyle(.secondary)
-        } else if !building.recordAsOf.isEmpty {
+        if !building.hasRecord { Text("Use, age and size not known").foregroundStyle(.secondary) }
+        if !building.recordAsOf.isEmpty {
             Text("Tax record: \(building.recordAsOf)").font(.footnote).foregroundStyle(.secondary)
         }
     }
