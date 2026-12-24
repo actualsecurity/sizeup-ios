@@ -7,10 +7,9 @@ struct SizeUpScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(\.scenePhase) private var phase
 
-    /// The full call, or what the list already knew while it loads.
-    private var call: SizeUp? { live.opened[id] ?? live.calls.first { $0.id == id } }
+    private var call: SizeUp? { live.call(id) }
     /// What is around the call where it is now: never what was around a place it was moved from.
-    private var known: LiveHub.Around? { live.surroundings[id].flatMap { $0.point == call?.point ? $0 : nil } }
+    private var known: LiveHub.Around? { live.surroundings[id].flatMap { $0.place == call?.whereabouts ? $0 : nil } }
     private var around: Surroundings? { known?.around }
     private var isLoading: Bool { live.opened[id] == nil }
 
@@ -43,19 +42,19 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await live.refresh(id)
-            await live.readSurroundings(id, at: call?.point)
+            await live.readSurroundings(id, at: call?.whereabouts)
         }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
-        .task(id: Place(isShown: phase == .active, point: call?.point)) {
-            if phase == .active { await live.followSurroundings(id, at: call?.point) }
+        .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
+            if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
     }
 }
 
 /// What is around a call is read anew when either changes.
-private struct Place: Equatable {
-    let isShown: Bool
-    let point: Point?
+private struct Shown: Equatable {
+    let isActive: Bool
+    let place: CallPlace?
 }
 
 private struct Heading: View {
