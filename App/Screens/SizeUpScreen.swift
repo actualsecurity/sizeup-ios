@@ -31,13 +31,14 @@ struct SizeUpScreen: View {
                         if !facts.isEmpty { Section(title: topic.title) { ForEach(facts) { FactRow(fact: $0) } } }
                     }
                     if !isLoading, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.secondary) }
+                    if !call.radio.isEmpty { RadioSection(lines: call.radio) }
                     if let around { HistorySection(history: around.history) }
                 }
                 .padding()
             }
         }
         .overlay { if call == nil, let failure = live.failure { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
-        .safeAreaInset(edge: .top, spacing: 0) { StaleBanner() }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
         .navigationTitle(call?.number ?? "Call")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {

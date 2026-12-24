@@ -8,11 +8,12 @@ import SizeUpKit
 @Observable @MainActor
 final class LiveHub {
     private(set) var calls: [SizeUp] = []
+    private(set) var alarms: [Alarm] = []
     private(set) var opened: [SizeUp.ID: SizeUp] = [:]
     /// What the hub knows around a call; none until it has answered. A failed read never replaces a good one.
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
-    /// The hub's clock when it last answered; nil until it has.
-    private(set) var asOf: Date?
+    /// The hub's clock when it last answered with the list; nil until it has.
+    private(set) var boardAsOf: Date?
     private(set) var failure: HubFailure?
 
     struct Around {
@@ -65,26 +66,42 @@ final class LiveHub {
         return read.isWhole
     }
 
+    /// Reads the calls and alarms, and one call in full. The two are read apart: a mayday is not held up by the call's
+    /// answer, nor the call by the list's.
     func refresh(_ id: SizeUp.ID? = nil) async {
         guard let client else { return failure = .signInNeeded }
-        do throws(HubFailure) {
-            if let id {
-                let call = try await client.sizeUp(id)
-                opened[id] = call
-                heard(call.asOf)
-            } else {
-                let board = try await client.board()
-                calls = board.calls
-                heard(board.asOf)
-            }
-        } catch {
-            if !Task.isCancelled { failure = error }
-        }
+        async let list: HubFailure? = readBoard(client)
+        async let one: HubFailure? = readCall(client, id)
+        let failed = await (list, one)
+        guard !Task.isCancelled else { return }
+        failure = failed.1 ?? failed.0
     }
 
+    private func readBoard(_ client: HubClient) async -> HubFailure? {
+        do throws(HubFailure) {
+            let board = try await client.board()
+            calls = board.calls
+            alarms = board.alarms
+            boardAsOf = board.asOf
+            heard(board.asOf)
+            return nil
+        } catch { return error }
+    }
+
+    private func readCall(_ client: HubClient, _ id: SizeUp.ID?) async -> HubFailure? {
+        guard let id else { return nil }
+        do throws(HubFailure) {
+            let call = try await client.sizeUp(id)
+            opened[id] = call
+            heard(call.asOf)
+            return nil
+        } catch { return error }
+    }
+
+    /// When what a screen shows was last read: one call's, or the list's.
+    func lastRead(_ id: SizeUp.ID?) -> Date? { if let id { opened[id]?.asOf ?? boardAsOf } else { boardAsOf } }
+
     private func heard(_ time: Date) {
-        asOf = time
         hubIsAhead = time.timeIntervalSinceNow
-        failure = nil
     }
 }

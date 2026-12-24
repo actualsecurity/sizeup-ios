@@ -18,10 +18,12 @@ struct Elapsed: View {
 
 /// Shown while the hub can't be reached: the screen under it is the last thing known, not the present.
 struct StaleBanner: View {
+    /// The call on screen; nil for the list.
+    var call: SizeUp.ID?
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if let failure = live.failure, let asOf = live.asOf {
+        if let failure = live.failure, let asOf = live.lastRead(call) {
             HStack {
                 Image(systemName: "wifi.exclamationmark")
                 Text("\(failure.title). Last update \(asOf.clock)")
@@ -113,4 +115,5 @@ extension Color {
     /// Behind white text: 6:1, by day and by night.
     static let critical = Color(red: 0.72, green: 0.05, blue: 0.16)
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
+    static let drill = Color(red: 0.16, green: 0.32, blue: 0.62)
 }

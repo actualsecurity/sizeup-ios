@@ -44,6 +44,17 @@ public struct Fact: Hashable, Sendable, Identifiable {
     public let point: Point?
 }
 
+/// Something said on the radio about the call, as speech-to-text heard it.
+public struct RadioLine: Hashable, Sendable, Identifiable {
+    public let id: String
+    public let at: Date
+    public let channel: String
+    /// The talker as the console labels it; empty when not known.
+    public let who: String
+    public let words: String
+    public let isEmergency: Bool
+}
+
 /// What a responder needs before getting on scene, in the order it is needed.
 ///
 /// Nothing the hub sent is ever left out: a category or kind this version of the app doesn't know lands in `.other`.
@@ -64,6 +75,8 @@ public struct SizeUp: Sendable, Identifiable {
     public let asOf: Date
     public let units: [UnitOnCall]
     public let facts: [Topic: [Fact]]
+    /// Newest first.
+    public let radio: [RadioLine]
 
     /// Every high-priority fact, hazards first: what the screen shows before anything has to be opened.
     public var critical: [Fact] {
@@ -74,10 +87,10 @@ public struct SizeUp: Sendable, Identifiable {
 extension SizeUp {
     /// A call as a list shows it: everything but what is known about its building.
     public init(_ call: Components.Schemas.Incident, asOf: Double, names: Names = .bundled) {
-        self.init(call, asOf: asOf, facts: [:], names: names)
+        self.init(call, asOf: asOf, facts: [:], radio: [], names: names)
     }
 
-    init(_ call: Components.Schemas.Incident, asOf: Double, facts: [Topic: [Fact]], names: Names) {
+    init(_ call: Components.Schemas.Incident, asOf: Double, facts: [Topic: [Fact]], radio: [RadioLine], names: Names) {
         id = call.id
         number = call.number
         isEmergency = call.emergency
@@ -94,6 +107,7 @@ extension SizeUp {
         units = call.units.map { UnitOnCall($0, names: names) }
             .sorted { ($0.progress, $0.since ?? .distantFuture, $0.name) < ($1.progress, $1.since ?? .distantFuture, $1.name) }
         self.facts = facts
+        self.radio = radio
     }
 
     public init(_ answer: Components.Schemas.IncidentDetail, names: Names = .bundled) {
@@ -117,7 +131,11 @@ extension SizeUp {
                 isHighPriority: item.priority == 1, nearby: item.nearby ? "" : nil, isReviewDue: item.reviewDue,
                 floor: item.level, point: Point(item.lat, item.lon)))
         }
-        self.init(answer.value1, asOf: more.serverTime, facts: facts, names: names)
+        // (a transmission not transcribed yet, or with no words in it, says nothing to a reader)
+        let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map {
+            RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency)
+        }
+        self.init(answer.value1, asOf: more.serverTime, facts: facts, radio: radio.sorted { $0.at > $1.at }, names: names)
     }
 }
 

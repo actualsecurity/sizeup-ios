@@ -9,12 +9,16 @@ struct BoardScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List(live.calls) { call in
-                NavigationLink(value: call.id) { CallRow(call: call) }
+            List {
+                ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+                let quiet = live.alarms.filter { !$0.isUrgent }
+                if !quiet.isEmpty {
+                    SwiftUI.Section("Radio and aircraft notices") { ForEach(quiet) { NoticeRow(alarm: $0) } }
+                }
             }
             .listStyle(.plain)
-            .overlay { if live.calls.isEmpty { nothing } }
-            .safeAreaInset(edge: .top, spacing: 0) { StaleBanner() }
+            .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing } }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Calls")
             .navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0) }
             .refreshable { await live.refresh() }
@@ -34,7 +38,7 @@ struct BoardScreen: View {
     }
 
     @ViewBuilder private var nothing: some View {
-        if live.asOf != nil {
+        if live.boardAsOf != nil {
             ContentUnavailableView("No open calls", systemImage: "checkmark.circle")
         } else if let failure = live.failure {
             ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
