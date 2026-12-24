@@ -7,8 +7,10 @@ struct SizeUpScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(\.scenePhase) private var phase
 
-    /// The full call, or what the list already knew while it loads.
-    private var call: SizeUp? { live.opened[id] ?? live.calls.first { $0.id == id } }
+    private var call: SizeUp? { live.call(id) }
+    /// What is around the call where it is now: never what was around a place it was moved from.
+    private var known: LiveHub.Around? { live.surroundings[id].flatMap { $0.place == call?.whereabouts ? $0 : nil } }
+    private var around: Surroundings? { known?.around }
     private var isLoading: Bool { live.opened[id] == nil }
 
     var body: some View {
@@ -18,14 +20,17 @@ struct SizeUpScreen: View {
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
-                    if call.point != nil { CallMap(call: call).frame(height: 260).clipShape(.rect(cornerRadius: 12)) }
+                    if call.point != nil { CallMap(call: call, water: around?.water).frame(height: 300).clipShape(.rect(cornerRadius: 12)) }
+                    if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
+                    if let around { BuildingSection(building: around.building) }
                     if !call.units.isEmpty { Units(units: call.units) }
                     ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
                         let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
                         if !facts.isEmpty { Section(title: topic.title) { ForEach(facts) { FactRow(fact: $0) } } }
                     }
                     if !isLoading, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.secondary) }
+                    if let around { HistorySection(history: around.history) }
                 }
                 .padding()
             }
@@ -34,9 +39,21 @@ struct SizeUpScreen: View {
         .safeAreaInset(edge: .top, spacing: 0) { StaleBanner() }
         .navigationTitle(call?.number ?? "Call")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await live.refresh(id) }
+        .refreshable {
+            await live.refresh(id)
+            await live.readSurroundings(id, at: call?.whereabouts)
+        }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
+        .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
+            if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
+        }
     }
+}
+
+/// What is around a call is read anew when either changes.
+private struct Shown: Equatable {
+    let isActive: Bool
+    let place: CallPlace?
 }
 
 private struct Heading: View {
@@ -116,7 +133,7 @@ private struct Units: View {
     }
 }
 
-private struct Section<Content: View>: View {
+struct Section<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
 

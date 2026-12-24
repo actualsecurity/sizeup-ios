@@ -5,19 +5,20 @@ import Foundation
 public struct Names: Decodable, Sendable {
     struct Status: Decodable, Sendable { let name, role: String }
 
-    let types, subtypes: [String: String]
+    let types, subtypes, dispositions: [String: String]
     let statuses: [String: Status]
 
     public static let bundled: Names = {
         guard let url = Bundle.module.url(forResource: "names", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let names = try? JSONDecoder().decode(Names.self, from: data)
-        else { return Names(types: [:], subtypes: [:], statuses: [:]) }
+        else { return Names(types: [:], subtypes: [:], dispositions: [:], statuses: [:]) }
         return names
     }()
 
     public func type(_ code: String) -> String { types[code] ?? code }
     public func subtype(_ code: String) -> String { subtypes[code] ?? code }
+    public func disposition(_ code: String) -> String { dispositions[code] ?? code }
     public func status(_ code: String) -> String { statuses[code]?.name ?? code }
 
     func progress(_ code: String) -> UnitOnCall.Progress {

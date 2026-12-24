@@ -8,6 +8,8 @@ Gives a responder the critical information about a call before they get on scene
 
 *Invented call, address and units.*
 
+![Hydrants with the least hose drawn along the street, the building, and earlier calls](Docs/hydrants.png)
+
 ## What's here
 
 | Path | What |
@@ -24,6 +26,7 @@ Gives a responder the critical information about a call before they get on scene
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
 - **The app only reads.** `HubClient` has no call that changes anything on the hub.
 - **Nothing about a call is written to disk.** (The map keeps its tiles.)
+- **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 
 ## Run it

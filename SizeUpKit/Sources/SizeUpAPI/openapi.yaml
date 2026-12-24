@@ -1,4 +1,4 @@
-# sizeup b6ca4e7520babe9dc7b90d4e06bfef6f6a7cb861 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 889177269c5812fdda1350866631e242aed9d62b api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -219,6 +219,73 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IncidentDetail'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such incident (`not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`, as on a station, which has no CAD), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/incidents/{id}/size-up:
+    get:
+      operationId: getSizeUp
+      summary: What is around a call
+      description: 'The nearest hydrants with estimated hose lays, the building''s county records and the department''s
+        earlier calls there (see the schema: null, empty and failed are three different answers). The same for every
+        role. It changes rarely, so ask again with `If-None-Match`.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The incident's id.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,12}$
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The size-up.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SizeUp'
         '304':
           description: Not modified (the `If-None-Match` rev is current). No body.
           headers:
@@ -543,12 +610,13 @@ components:
             code:
               type: string
               description: 'A machine code, stable. A code the app does not know is handled by the status. Codes
-                so far: unauthorized (401), not_found (404), method_not_allowed (405, with Allow), uri_too_long
-                (414), station (409: this host is a station, not the hub), updating (503 during a deploy handover,
-                with Retry-After), internal (500: the handler failed), busy (503: v1''s share of concurrent requests
-                is used up, with Retry-After), rate_limited (429, with Retry-After), bad_cursor and bad_request
-                (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer, with Retry-After).
-                Planned with sign-in (#558): token_expired, device_revoked, user_inactive, invalid_grant, upgrade_required.
+                so far: unauthorized (401), user_inactive (403: the person''s account was deactivated), not_found
+                (404), method_not_allowed (405, with Allow), uri_too_long (414), station (409: this host is a station,
+                not the hub), updating (503 during a deploy handover, with Retry-After), internal (500: the handler
+                failed), busy (503: v1''s share of concurrent requests is used up, with Retry-After), rate_limited
+                (429, with Retry-After), bad_cursor and bad_request (400: a bad `after`, `limit` or query), unavailable
+                (503: the CAD could not answer, with Retry-After). Planned with sign-in (#558): token_expired, device_revoked,
+                invalid_grant, upgrade_required.
 
                 '
             message:
@@ -557,6 +625,80 @@ components:
             retry_after_s:
               type: integer
               description: Try again after this many seconds (also the Retry-After header).
+    Hydrant:
+      type: object
+      description: 'A hydrant near a call. A class that was tested and one that is only assumed are two fields,
+        so an assumed one cannot be shown as tested by mistake.
+
+        '
+      required:
+      - id
+      - number
+      - status
+      - tested_class
+      - assumed_class
+      - flow_gpm
+      - lay
+      - straight_ft
+      - lat
+      - lon
+      properties:
+        id:
+          type: string
+        number:
+          type: string
+          description: As on the department's maps; empty when it has none.
+        status:
+          type: string
+          description: in_service | oos | restricted | dry | unknown; clients must tolerate a value they do not
+            know.
+        tested_class:
+          type:
+          - string
+          - 'null'
+          description: NFPA 291 class (AA, A, B, C) from a flow test or set by an admin; null when never tested.
+        assumed_class:
+          type:
+          - string
+          - 'null'
+          description: The class the department assumes for an untested hydrant; null when it is tested, or none
+            is assumed.
+        flow_gpm:
+          type:
+          - integer
+          - 'null'
+          description: Rated flow at 20 psi residual when both pressures are known, else the flow as recorded; null,
+            untested.
+        lay:
+          type:
+          - object
+          - 'null'
+          description: 'An estimated hose lay from the hydrant to the call: to the street, down the middle of it
+            whatever its one-way, then in to the call''s map point (#797). It knows no fence, grade, parked car
+            or cut through a yard: the app calls it an estimate. Null when no way along the streets is known; then
+            only `straight_ft` is, and the app says "straight line".
+
+            '
+          required:
+          - length_ft
+          - path
+          properties:
+            length_ft:
+              type: integer
+            path:
+              type: array
+              description: 'The lay drawn on a map, hydrant first: [lon, lat] each.'
+              items:
+                type: array
+                items:
+                  type: number
+        straight_ft:
+          type: integer
+          description: 'Straight line to the call''s map point: never shown as a hose lay.'
+        lat:
+          type: number
+        lon:
+          type: number
     Incident:
       type: object
       description: 'An incident as a list shows it. Left out on purpose: the caller''s name, address and phone,
@@ -964,6 +1106,42 @@ components:
           - string
           - 'null'
           description: The change log's epoch (opaque); null until there is one.
+    PastCall:
+      type: object
+      description: An earlier call at the same building. No caller, remarks or address are sent.
+      required:
+      - incident_id
+      - number
+      - created_at
+      - type
+      - subtype
+      - disposition
+      - status
+      - units
+      properties:
+        incident_id:
+          type: string
+        number:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: number
+        type:
+          type: string
+          description: The event type code (ALARM).
+        subtype:
+          type: string
+        disposition:
+          type: string
+          description: The disposition code; empty while the call is open.
+        status:
+          type: string
+        units:
+          type: array
+          items:
+            type: string
+          description: The units that were on it, by board code.
     Rev:
       type: string
       pattern: ^[0-9a-f]{16}$
@@ -972,6 +1150,160 @@ components:
         also the ETag. A list''s rev hashes its items'' revs and its `next`.
 
         '
+    SizeUp:
+      type: object
+      description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls
+        there (#1215). The notes and pre-plan points on the building are in the incident''s own detail. A part is
+        null when the hub does not know (no map point on the call, no data for the place), which is not the same
+        as an empty list: the app says "not known", never "none". A part that could not be read is null and named
+        in `failed`, and never costs the others.
+
+        '
+      required:
+      - incident_id
+      - hydrants
+      - building
+      - history
+      - failed
+      - server_time
+      - rev
+      properties:
+        incident_id:
+          type: string
+        hydrants:
+          type:
+          - object
+          - 'null'
+          description: Around the call's map point, removed ones never.
+          required:
+          - near
+          - out_of_service
+          properties:
+            near:
+              type: array
+              description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay
+                come after every one that has one, by straight line. Only those within 300 m in a straight line
+                are looked at. Empty: none that close, and the data does have hydrants in the call''s town.
+
+                '
+              items:
+                $ref: '#/components/schemas/Hydrant'
+            out_of_service:
+              type: array
+              description: Every one within 300 m that gives no water (out of service or dry), in the same order;
+                some are in `near` too.
+              items:
+                $ref: '#/components/schemas/Hydrant'
+        building:
+          type:
+          - object
+          - 'null'
+          description: 'The building at the call''s map point, null when the county has none there. County records:
+            its height from aerial photos, the rest from the tax roll, for the lot the point is in (blank when the
+            building is not on that lot, or the roll''s records there differ). Dated, and not survey-accurate: the
+            app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+
+            '
+          required:
+          - at_point
+          - height_ft
+          - height_as_of
+          - year_built
+          - living_area_sqft
+          - style
+          - use_code
+          - heat
+          - fuel
+          - record_as_of
+          properties:
+            at_point:
+              type: boolean
+              description: True when the call's map point is inside this building; false when it is only the nearest
+                one.
+            height_ft:
+              type:
+              - number
+              - 'null'
+            height_as_of:
+              type: string
+              description: When the height was measured, as the county words it; empty when not known.
+            year_built:
+              type:
+              - integer
+              - 'null'
+            living_area_sqft:
+              type:
+              - integer
+              - 'null'
+              description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
+            style:
+              type: string
+              description: As the tax roll words it; empty when not known, as the next three.
+            use_code:
+              type: string
+              description: 'New York State property class code (411: apartments).'
+            heat:
+              type: string
+            fuel:
+              type: string
+            record_as_of:
+              type: string
+              description: The tax roll's date, as the county words it; empty with no record.
+        history:
+          type:
+          - object
+          - 'null'
+          description: 'The department''s calls at this building made before this one. Duplicate cards of a call,
+            this one''s too, are left out.
+
+            '
+          required:
+          - total
+          - recent
+          - past_year
+          properties:
+            total:
+              type: integer
+            recent:
+              type: array
+              description: The last 5, newest first.
+              items:
+                $ref: '#/components/schemas/PastCall'
+            past_year:
+              type: object
+              required:
+              - total
+              - false_alarms
+              - by_type
+              properties:
+                total:
+                  type: integer
+                false_alarms:
+                  type: integer
+                by_type:
+                  type: array
+                  description: Most frequent first.
+                  items:
+                    type: object
+                    required:
+                    - type
+                    - total
+                    properties:
+                      type:
+                        type: string
+                        description: The event type code (ALARM).
+                      total:
+                        type: integer
+        failed:
+          type: array
+          description: The parts the hub could not read this time; ask again. Empty when all were read.
+          items:
+            type: string
+            description: hydrants | building | history; clients must tolerate a value they do not know.
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
     Snapshot:
       type: object
       description: 'The screens'' first load: the open incidents (at most 200), the units, the alarms, the hub''s
