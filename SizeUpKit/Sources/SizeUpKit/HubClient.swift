@@ -9,6 +9,14 @@ public enum HubFailure: Error, Hashable, Sendable {
     case signInNeeded
     /// The account was turned off.
     case accountInactive
+    /// This person's role doesn't reach that far.
+    case notAllowed
+    /// The person has as many phones signed in as the hub allows.
+    case tooManyPhones
+    /// The hub no longer speaks with this version of the app.
+    case updateNeeded
+    /// Not unlocked since it started, so the sign-in can't be read yet.
+    case phoneLocked
     case noSuchCall
     /// Up, but not answering now (a deploy, or too much at once).
     case busy
@@ -30,12 +38,12 @@ public struct HubClient: Sendable {
 
     private let api: Client
 
-    public init(hub: URL, token: @escaping @Sendable () async -> String?, session: URLSession = .hub) {
-        self.init(hub: hub, token: token, transport: URLSessionTransport(configuration: .init(session: session)))
+    public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
+        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)))
     }
 
-    init(hub: URL, token: @escaping @Sendable () async -> String?, transport: any ClientTransport) {
-        api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(token: token)])
+    init(hub: URL, credential: any Credential, transport: any ClientTransport) {
+        api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(credential: credential)])
     }
 
     /// The call with everything known about its building.
@@ -83,6 +91,7 @@ public struct HubClient: Sendable {
 
     private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
+            if let failure = error.underlyingError as? HubFailure { throw failure }
             throw error.underlyingError is URLError ? .unreachable : .unexpected
         } catch { throw .unexpected }
     }
@@ -96,7 +105,6 @@ extension HubFailure {
     init(status: Int) {
         self = switch status {
         case 401: .signInNeeded
-        case 403: .accountInactive
         case 429, 503: .busy
         default: .unexpected
         }
@@ -114,14 +122,54 @@ extension URLSession {
     }()
 }
 
+/// A token that never changes: the made-up device of a local hub.
+public struct FixedToken: Credential {
+    let token: String
+    public init(_ token: String) { self.token = token }
+    public func token(insteadOf refused: RefusedToken?) throws(HubFailure) -> String {
+        if refused != nil { throw .signInNeeded }
+        return token
+    }
+}
+
+/// Every request's token, and what the hub says of it.
 struct BearerToken: ClientMiddleware {
-    let token: @Sendable () async -> String?
+    let credential: any Credential
+
+    private struct Refusal: Decodable {
+        struct Error: Decodable { let code: String }
+        let error: Error
+    }
 
     func intercept(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
                    next: (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
         var request = request
-        if let token = await token() { request.headerFields[.authorization] = "Bearer \(token)" }
-        return try await next(request, body, baseURL)
+        let token = try await credential.token(insteadOf: nil)
+        request.headerFields[.authorization] = "Bearer \(token)"
+        let answer = try await next(request, body, baseURL)
+        guard let code = try await refusal(answer) else { return answer }
+        // Ended early, by this phone's clock or the hub's: once more with a new one.
+        let new = try await credential.token(insteadOf: RefusedToken(token: token, isRevoked: code == "device_revoked" || code == "user_inactive"))
+        guard body.map({ $0.iterationBehavior == .multiple }) ?? true else { throw HubFailure.busy }
+        request.headerFields[.authorization] = "Bearer \(new)"
+        let second = try await next(request, body, baseURL)
+        if try await refusal(second) != nil { throw HubFailure.unexpected }
+        return second
+    }
+
+    /// Nil when the token was good. A 403 is the hub's own only with its code: a page of something in between has none.
+    private func refusal(_ answer: (HTTPResponse, HTTPBody?)) async throws -> String? {
+        let status = answer.0.status.code
+        guard status == 401 || status == 403 else { return nil }
+        var data = Data()
+        if let body = answer.1 { data = (try? await Data(collecting: body, upTo: 65536)) ?? Data() }
+        let code = (try? JSONDecoder().decode(Refusal.self, from: data))?.error.code
+        if status == 401 { return code ?? "" }
+        throw switch code {
+        case "user_inactive": HubFailure.accountInactive
+        case nil: HubFailure.unexpected
+        default: HubFailure.notAllowed
+        }
     }
 }

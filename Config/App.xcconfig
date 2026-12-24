@@ -1,0 +1,7 @@
+// What differs between a build for the Simulator and one for a phone. The real values go in Local.xcconfig, which git ignores:
+//   SIZEUP_HUB_HOST = hub.example.org          (the name alone, no https://)
+//   SIZEUP_BUNDLE_ID = org.example.sizeup
+//   DEVELOPMENT_TEAM = ABCDE12345
+SIZEUP_HUB_HOST =
+SIZEUP_BUNDLE_ID = org.example.sizeup
+#include? "Local.xcconfig"

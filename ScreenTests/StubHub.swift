@@ -10,6 +10,7 @@ final class StubHub: @unchecked Sendable {
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
     private var isDown = false
+    private var hasDesk = false, isRevoked = false
 
     init() throws {
         let parameters = NWParameters.tcp
@@ -28,6 +29,14 @@ final class StubHub: @unchecked Sendable {
 
     func answer(_ path: String, _ json: JSON) { queue.sync { answers["/api/v1" + path] = json } }
 
+    /// From now on it wants a sign-in. Its page sends the app straight back.
+    func askForSignIn() { queue.sync { hasDesk = true } }
+
+    func forgetAnswers() { queue.sync { answers = [:] } }
+
+    /// An admin takes this phone off the list.
+    func revoke() { queue.sync { isRevoked = true } }
+
     /// From now on every request is cut off, as when the phone loses the hub.
     func goDown() { queue.sync { isDown = true } }
 
@@ -43,11 +52,31 @@ final class StubHub: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
             guard let self, !isDown, let data, let line = String(data: data, encoding: .utf8)?.split(separator: "\r\n").first else { return connection.cancel() }
             let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            if path.hasPrefix("/auth/v1/") { return send(sign(path), on: connection) }
+            // (once there is a desk, only its token opens anything)
+            let isRefused = hasDesk && !String(decoding: data, as: UTF8.self).contains("Bearer good")
+            if isRefused || isRevoked { return send(("401 Unauthorized", ["error": ["code": "device_revoked", "message": "x"]], nil), on: connection) }
             let json = answers[path]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
-            let body = (try? JSONSerialization.data(withJSONObject: json ?? error)) ?? Data()
-            let head = "HTTP/1.1 \(json == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+            send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)
         }
+    }
+
+    private typealias Answer = (status: String, json: JSON, location: String?)
+
+    private func sign(_ path: String) -> Answer {
+        if path.hasPrefix("/auth/v1/authorize"), let asked = URLComponents(string: path)?.queryItems {
+            let facts = Dictionary(asked.map { ($0.name, $0.value ?? "") }) { $1 }
+            return ("302 Found", [:], "\(facts["redirect_uri"] ?? "")?code=c&state=\(facts["state"] ?? "")")
+        }
+        if isRevoked { return ("401 Unauthorized", ["error": "device_revoked"], nil) }
+        return ("200 OK", ["access_token": "good", "refresh_token": "r", "device_id": "d", "token_type": "Bearer", "expires_in": 900], nil)
+    }
+
+    private func send(_ answer: Answer, on connection: NWConnection) {
+        let body = (try? JSONSerialization.data(withJSONObject: answer.json)) ?? Data()
+        let location = answer.location.map { "Location: \($0)\r\n" } ?? ""
+        let head = "HTTP/1.1 \(answer.status)\r\n\(location)Content-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
     }
 }

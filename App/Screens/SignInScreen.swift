@@ -1,0 +1,39 @@
+import AuthenticationServices
+import SizeUpKit
+import SwiftUI
+
+struct SignInScreen: View {
+    @Environment(Account.self) private var account
+    @Environment(Alerts.self) private var alerts
+    @Environment(\.webAuthenticationSession) private var browser
+
+    var body: some View {
+        VStack(spacing: 24) {
+            // (signed out or not, the alert they came for)
+            if let alert = alerts.tapped { AlertCard(alert: alert) }
+            Spacer()
+            Image(systemName: "flame.fill").font(.system(size: 64)).foregroundStyle(Color.emergency).accessibilityHidden(true)
+            Text("Sizeup").font(.largeTitle.bold())
+            if let failure = account.failure {
+                VStack(spacing: 4) {
+                    Text(failure == .signInNeeded ? "This phone was signed out" : failure.title).font(.headline)
+                    Text(failure.advice)
+                }
+                .multilineTextAlignment(.center)
+                .accessibilityElement(children: .combine)
+            }
+            Spacer()
+            Button { Task { await account.signIn(through: browser) } } label: {
+                Text("Sign in").font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(account.isBusy)
+        }
+        .padding(24)
+        .task(id: alerts.tapped) {
+            guard let alert = alerts.tapped else { return }
+            try? await Task.sleep(for: .seconds(max(0, alert.expires.timeIntervalSinceNow)))
+            if !Task.isCancelled { alerts.tapped = nil }
+        }
+    }
+}

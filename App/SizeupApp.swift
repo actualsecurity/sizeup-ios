@@ -3,17 +3,66 @@ import SwiftUI
 
 @main
 struct SizeupApp: App {
-    @State private var live = LiveHub(client: .configured)
+    @State private var account = Account(hub: .configured)
+    @State private var live = LiveHub(client: Hub.configured.client)
     @State private var alerts = Alerts()
     @State private var route = Route()
 
     var body: some Scene {
         WindowGroup {
-            Tabs()
+            Root()
+                .environment(account)
                 .environment(live)
                 .environment(alerts)
                 .environment(route)
                 .tint(.accentColor)
+        }
+    }
+}
+
+private struct Root: View {
+    @Environment(Account.self) private var account
+    @Environment(LiveHub.self) private var live
+    @Environment(Alerts.self) private var alerts
+    @Environment(Route.self) private var route
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        Group {
+            switch account.state {
+            case .unknown: Waiting()
+            case .noHub: ContentUnavailableView("No hub set", systemImage: "exclamationmark.triangle", description: Text("This version of the app was built without one."))
+            case .signedOut: SignInScreen()
+            case .signedIn: Tabs()
+            }
+        }
+        .task(id: phase == .active) { if phase == .active { await account.read() } }
+        .task { await account.follow() }
+        .onChange(of: account.state) { old, state in
+            // Nothing of a call stays for whoever has the phone next.
+            guard old == .signedIn, state == .signedOut else { return }
+            live.forget()
+            alerts.forget(keepingTapped: account.failure == .signInNeeded)
+            route.reset()
+        }
+    }
+
+    /// The keychain can't be read yet. It takes no time at all, unless the phone was just restarted.
+    private struct Waiting: View {
+        @Environment(Account.self) private var account
+        @State private var isLong = false
+
+        var body: some View {
+            VStack(spacing: 16) {
+                if isLong {
+                    Text("Can't read this phone's sign-in").font(.headline)
+                    Button("Try again") { Task { await account.read() } }.buttonStyle(.borderedProminent)
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(2))
+                isLong = true
+            }
         }
     }
 }
@@ -49,20 +98,6 @@ private struct Tabs: View {
         }
         #if DEBUG
         .task { await alerts.playDebugAlert() }
-        #endif
-    }
-}
-
-extension HubClient {
-    /// The hub this build reads. There is no sign-in yet, so there is only the local one, in debug builds: sizeup's
-    /// tools/mobile_hub.py, which answers a made-up device. `SIZEUP_HUB` in the scheme points at another port.
-    static var configured: HubClient? {
-        #if DEBUG
-        let address = ProcessInfo.processInfo.environment["SIZEUP_HUB"] ?? "http://127.0.0.1:8090"
-        guard let hub = URL(string: address), ["127.0.0.1", "localhost"].contains(hub.host()) else { return nil }
-        return HubClient(hub: hub, token: { "dev-local" })
-        #else
-        return nil
         #endif
     }
 }

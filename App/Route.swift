@@ -23,6 +23,8 @@ final class Route {
         #endif
     }
 
+    func reset() { (place, calls, sheet) = (.calls, [], nil) }
+
     /// To the alert's call, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {

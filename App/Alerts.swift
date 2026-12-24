@@ -9,6 +9,8 @@ final class Alerts: NSObject {
     private(set) var permission: Permission?
     /// The alert someone tapped, until the app has gone to it.
     var tapped: PushAlert?
+    /// The last one tapped.
+    private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
     private(set) var about: [SizeUp.ID: PushAlert] = [:]
 
@@ -49,6 +51,14 @@ final class Alerts: NSObject {
                                 isTimeSensitive: settings.timeSensitiveSetting == .enabled, isCritical: isCritical)
     }
 
+    /// Signed out: what the alerts said goes, on the lock screen too. All but the one that opened the app, if it isn't
+    /// old, when it was the hub that ended the sign-in: someone may be on their way to it.
+    func forget(keepingTapped: Bool) {
+        tapped = keepingTapped ? opened.flatMap { $0.expires > .now ? $0 : nil } : nil
+        (opened, about) = (nil, [:])
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
     func ask() async {
         _ = try? await center.requestAuthorization(options: Self.mayBeCritical ? [.alert, .sound, .criticalAlert] : [.alert, .sound])
         await readPermission()
@@ -86,6 +96,7 @@ final class Alerts: NSObject {
     private func open(_ alert: PushAlert) {
         if let call = alert.callID, about[call].map({ alert.isNewer(than: $0) }) ?? true { about[call] = alert }
         tapped = alert
+        opened = alert
     }
 }
 

@@ -6,6 +6,10 @@
 	<string>development</string>
 	<key>com.apple.developer.usernotifications.time-sensitive</key>
 	<true/>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:$(SIZEUP_HUB_HOST)</string>
+	</array>
 	<!-- After Apple approves Critical Alerts for this app: com.apple.developer.usernotifications.critical-alerts, true,
 	     and SizeupCriticalAlerts, true, in Info.plist. A build signed with it before that can't be installed. -->
 </dict>

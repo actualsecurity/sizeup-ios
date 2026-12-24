@@ -34,7 +34,7 @@ Gives a responder the critical information about a call before they get on scene
 
 ## Run it
 
-There is no sign-in yet, so the app reads only a hub on this Mac, filled with invented calls. In a sizeup checkout, in two shells:
+A debug build reads a hub on this Mac, filled with invented calls, as a made-up device. With `SIZEUP_SIGN_IN` set in the scheme it goes through the real sign-in there. In a sizeup checkout, in two shells:
 
 ```sh
 .venv/bin/python tools/mobile_hub.py
@@ -55,6 +55,12 @@ The tests, with that same hub or without one:
 SIZEUP_HUB=http://127.0.0.1:8090 Tools/test.sh
 Tools/test.sh
 ```
+
+## Sign-in
+
+`SignIn` (SizeUpKit) keeps this phone's tokens in its keychain and renews them; `App/Account.swift` opens the sign-in page. The app never sees a password. Only the hub's plain word ends a sign-in, never a lost connection, and then everything known of a call is forgotten.
+
+A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the hub's host, the bundle ID and the signing team (`Config/App.xcconfig` shows the names).
 
 ## Alerts
 

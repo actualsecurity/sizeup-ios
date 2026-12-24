@@ -21,8 +21,8 @@ actor FakeHub: ClientTransport {
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(body))
     }
 
-    nonisolated func client(token: String? = "a-token") -> HubClient {
-        HubClient(hub: hub, token: { token }, transport: self)
+    nonisolated func client(_ credential: any Credential = FixedToken("a-token")) -> HubClient {
+        HubClient(hub: hub, credential: credential, transport: self)
     }
 }
 
@@ -35,17 +35,27 @@ actor FakeHub: ClientTransport {
     #expect(asked.headerFields[.authorization] == "Bearer a-token")
 }
 
-@Test func withNoTokenNoneIsSent() async throws {
-    let fake = FakeHub(401, Data(#"{"error":{"code":"unauthorized","message":"sign in"}}"#.utf8))
-    await #expect(throws: HubFailure.signInNeeded) { try await fake.client(token: nil).board() }
-    #expect(await fake.asked?.headerFields[.authorization] == nil)
+private struct NoToken: Credential {
+    let why: HubFailure
+    func token(insteadOf _: RefusedToken?) throws(HubFailure) -> String { throw why }
 }
 
-@Test(arguments: [(401, HubFailure.signInNeeded), (403, .accountInactive), (404, .noSuchCall), (429, .busy), (503, .busy),
+@Test(arguments: [HubFailure.signInNeeded, .unreachable, .phoneLocked]) func withNoTokenNothingIsAskedAndItSaysWhy(why: HubFailure) async {
+    let fake = FakeHub()
+    await #expect(throws: why) { try await fake.client(NoToken(why: why)).board() }
+    #expect(await fake.asked == nil)
+}
+
+@Test(arguments: [(401, HubFailure.signInNeeded), (403, .notAllowed), (404, .noSuchCall), (429, .busy), (503, .busy),
                   (500, .unexpected)])
 func everyRefusalSaysWhatToDo(status: Int, failure: HubFailure) async {
     let fake = FakeHub(status, Data(#"{"error":{"code":"x","message":"y"}}"#.utf8))
     await #expect(throws: failure) { try await fake.client().sizeUp("1") }
+}
+
+@Test(arguments: [(#"{"error":{"code":"user_inactive","message":"y"}}"#, HubFailure.accountInactive), ("<html>Blocked</html>", .unexpected)])
+func onlyTheHubTurnsAnAccountOff(body: String, failure: HubFailure) async {
+    await #expect(throws: failure) { try await FakeHub(403, Data(body.utf8)).client().board() }
 }
 
 @Test func noNetworkIsNotABadAnswer() async {
@@ -57,7 +67,7 @@ func everyRefusalSaysWhatToDo(status: Int, failure: HubFailure) async {
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SIZEUP_HUB"] != nil))
 func aLocalHubsStructureFire() async throws {
     let url = try #require(ProcessInfo.processInfo.environment["SIZEUP_HUB"].flatMap(URL.init(string:)))
-    let client = HubClient(hub: url, token: { "dev-local" })
+    let client = HubClient(hub: url, credential: FixedToken("dev-local"))
     let fire = try #require(try await client.board().calls.first { $0.kind == "Structure fire" })
     let call = try await client.sizeUp(fire.id)
     #expect(call.units.map(\.name).sorted() == ["E60", "E63", "L31"])

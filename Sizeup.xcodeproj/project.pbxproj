@@ -9,6 +9,7 @@
 		A00000000000000000000002 /* SizeUpKit in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000012 /* SizeUpKit */; };
 		A00000000000000000000003 /* Sizeup.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sizeup.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
+		A00000000000000000000041 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
 		A00000000000000000000005 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
 		B00000000000000000000001 /* ScreenTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ScreenTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000002 /* ScreenTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ScreenTests; sourceTree = "<group>"; };
@@ -60,7 +61,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = org.example.sizeup.screentests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SIZEUP_BUNDLE_ID).screentests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Sizeup;
@@ -72,7 +73,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = org.example.sizeup.screentests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SIZEUP_BUNDLE_ID).screentests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Sizeup;
@@ -94,6 +95,7 @@
 				A00000000000000000000005 /* App */,
 				B00000000000000000000002 /* ScreenTests */,
 				A00000000000000000000004 /* Info.plist */,
+				A00000000000000000000041 /* App.xcconfig */,
 				A00000000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -205,6 +207,7 @@
 		};
 		A00000000000000000000031 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A00000000000000000000041 /* App.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
@@ -226,6 +229,7 @@
 		};
 		A00000000000000000000032 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A00000000000000000000041 /* App.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
@@ -259,7 +263,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.example.sizeup;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SIZEUP_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -281,7 +285,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.example.sizeup;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SIZEUP_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = 1;
 			};

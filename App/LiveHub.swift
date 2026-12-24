@@ -51,6 +51,13 @@ final class LiveHub {
     /// Now by the hub's clock: how long a call has run must not depend on the phone's.
     func now(_ phone: Date = .now) -> Date { phone.addingTimeInterval(hubIsAhead) }
 
+    /// Signed out: everything goes.
+    func forget() {
+        (calls, alarms, units) = ([], [], [])
+        (opened, surroundings, callFailure) = ([:], [:], [:])
+        (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
+    }
+
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
     func followBoard() async {
         while !Task.isCancelled {
@@ -96,6 +103,7 @@ final class LiveHub {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let board = try await client.board()
+            guard !Task.isCancelled else { return }              // (signed out meanwhile, perhaps)
             calls = board.calls
             alarms = board.alarms
             units = board.units
@@ -110,6 +118,7 @@ final class LiveHub {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let call = try await client.sizeUp(id)
+            guard !Task.isCancelled else { return }
             opened[id] = call
             callFailure[id] = nil
             heard(call.asOf)
