@@ -60,7 +60,9 @@ public struct Coming: Hashable, Sendable {
         last = list.lastSeq
     }
 
-    public func count(_ said: Statement.Answer) -> Int { answers.count { $0.said == said } }
+    public func count(_ said: Statement.Answer, at place: Answer.Place?? = nil) -> Int {
+        answers.count { $0.said == said && (place == nil || $0.place == place!) }
+    }
 }
 
 /// The person's own duty.

@@ -13,6 +13,7 @@ final class StubHub: @unchecked Sendable {
     private var tells = false
     private var listeners: [NWConnection] = []
     private var bodies: [String: [JSON]] = [:]
+    private var refusals: Set<String> = []
     private var changes: [String: (path: String, json: JSON)] = [:]
     private var hasDesk = false, isRevoked = false
 
@@ -60,6 +61,9 @@ final class StubHub: @unchecked Sendable {
     /// Once the app has sent something to `sent`, `path` answers this.
     func answer(_ path: String, _ json: JSON, after sent: String) { queue.sync { changes["/api/v1" + sent] = ("/api/v1" + path, json) } }
 
+    /// Refuses whatever is sent to `path`: the call was closed.
+    func refuse(_ path: String) { queue.sync { _ = refusals.insert("/api/v1" + path) } }
+
     func comeBack() { queue.sync { isDown = false } }
 
     func forgetAnswers() { queue.sync { answers = [:] } }
@@ -105,6 +109,7 @@ final class StubHub: @unchecked Sendable {
                 bodies[path, default: []].append(body)
                 if let change = changes[path] { answers[change.path] = change.json }
             }
+            if isPut, refusals.contains(path) { return send(("409 Conflict", ["error": ["code": "call_closed", "message": "x"]], nil), on: connection) }
             let json = answers[path]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)

@@ -24,7 +24,7 @@ struct SizeUpScreen: View {
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
-                    if crew.mayAnswer(call) { MyAnswer(call: id) }
+                    if call.isOpen, crew.mayAnswer(call.id) { MyAnswer(call: id) }
                     if call.point != nil { CallMap(call: call, water: around?.water).frame(height: 300).clipShape(.rect(cornerRadius: 12)) }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }

@@ -380,8 +380,11 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("1 to station · 1 not coming").exists)
         XCTAssertFalse(app.buttons["To station"].isSelected)
         app.buttons["To station"].tap()
-        expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: app.buttons["To station"])
-        waitForExpectations(timeout: 5)
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
+        sleep(4)                                                 // (nothing it reads after that takes it back)
+        XCTAssert(app.buttons["To station"].isSelected)
         try audit()
         let sent = hub.sent("/me/incidents/1042/response")
         XCTAssertEqual(sent.count, 1)
@@ -394,13 +397,26 @@ final class ScreenTests: XCTestCase {
         try openAnswering()
         hub.goDown()
         app.buttons["To scene"].tap()
-        XCTAssert(text("Not sent yet").waitForExistence(timeout: 15))
+        XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
+        // Wherever they go in the app.
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(text("Your answer for 100 Example Ave not sent yet").waitForExistence(timeout: 5))
         hub.comeBack()
-        XCTAssert(text("Not sent yet").waitForNonExistence(timeout: 20))
+        XCTAssert(text("not sent yet").waitForNonExistence(timeout: 20))
         let sent = hub.sent("/me/incidents/1042/response")
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?["to"] as? String, "scene")
         XCTAssertGreaterThan(sent.first?["age_s"] as? Double ?? 0, 0.5)
+    }
+
+    func testAnAnswerToAClosedCallIsSaidToBeLost() throws {
+        try openAnswering()
+        hub.refuse("/me/incidents/1042/response")
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer wasn't recorded").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["To scene"].isSelected)
+        text("Your answer wasn't recorded").tap()
+        XCTAssert(text("Your answer wasn't recorded").waitForNonExistence(timeout: 3))
     }
 
     func testDutyShowsWhoIsOnAndSetsMine() throws {

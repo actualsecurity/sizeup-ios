@@ -1,7 +1,7 @@
 import SizeUpKit
 import SwiftUI
 
-/// Over every screen: a mayday first, then a lost connection.
+/// Over every screen: a mayday first, then a lost connection, then what the person said that didn't go out.
 struct Banners: View {
     /// The call on screen; nil for the list.
     var call: SizeUp.ID?
@@ -21,6 +21,7 @@ struct Banners: View {
                 .buttonStyle(.plain)
             }
             StaleBanner(call: call)
+            UnsentBanner(call: call)
         }
         // They don't scroll away: at the largest sizes they would leave no room for the call itself.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -34,6 +35,43 @@ struct Banners: View {
     }
 
     private var raised: Set<Alarm.ID> { Set(live.alarms.filter { $0.isUrgent && $0.stage == .raised }.map(\.id)) }
+}
+
+/// Others decide by what the hub has: the person must know that it hasn't theirs, wherever they went in the app.
+private struct UnsentBanner: View {
+    let call: SizeUp.ID?
+    @Environment(Crew.self) private var crew
+    @Environment(LiveHub.self) private var live
+
+    var body: some View {
+        if crew.isStuck {
+            ForEach(crew.allUnsent, id: \.self) { subject in
+                line("\(name(subject)) not sent yet. Tell them another way.").accessibilityElement(children: .combine)
+            }
+        }
+        ForEach(crew.lost.sorted { name($0) < name($1) }, id: \.self) { subject in
+            Button { crew.seen(subject) } label: {
+                HStack { line("\(name(subject)) wasn't recorded. Tell them another way."); Image(systemName: "xmark").accessibilityHidden(true).padding(.trailing) }
+                    .background(Color.stale, ignoresSafeAreaEdges: []).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.black)
+            .accessibilityHint("Closes this message")
+        }
+    }
+
+    private func line(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.black)
+            .padding(.horizontal).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Color.stale, ignoresSafeAreaEdges: [])
+    }
+
+    private func name(_ subject: Statement.Subject) -> String {
+        switch subject {
+        case .duty: "Your duty change"
+        case .call(let id): id == call ? "Your answer" : live.listed(id).map { "Your answer for \($0.address)" } ?? "Your answer for a call"
+        }
+    }
 }
 
 struct EmergenciesScreen: View {

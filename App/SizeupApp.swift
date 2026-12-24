@@ -10,9 +10,9 @@ struct SizeupApp: App {
     @State private var route = Route()
 
     init() {
-        let live = LiveHub(client: Hub.configured.client)
-        _live = State(initialValue: live)
-        _crew = State(initialValue: Crew(hub: .configured, live: live))
+        let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
+        _crew = State(initialValue: crew)
+        _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
     }
 
     var body: some Scene {
@@ -49,9 +49,11 @@ private struct Root: View {
         .task { await account.follow() }
         .onChange(of: account.state) { old, state in
             // Nothing of a call stays for whoever has the phone next.
-            guard old == .signedIn, state == .signedOut else { return }
-            live.forget()
+            guard state == .signedOut else { return }
+            // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            guard old == .signedIn else { return }
+            live.forget()
             alerts.forget(keepingTapped: account.failure == .signInNeeded)
             route.reset()
         }

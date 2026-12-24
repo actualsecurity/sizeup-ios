@@ -32,7 +32,7 @@ private let coming = Statement.answer(.toStation, call: "1"), standDown = Statem
     box.say(coming, at: tap(0))
     let change = try #require(box.next)
     let isDone = box.heard(.other(at: hubTime(50), now: hubTime(60)), of: change, last: 1, at: tap(60))
-    #expect(isDone)
+    #expect(isDone == .settled)
     #expect(box.next == nil)
 }
 
@@ -42,12 +42,12 @@ func aCountThatStartedOverGoesOnFromTheHubs(outcome: Outbox.Outcome) throws {
     box.say(coming, at: tap(0))
     let first = try #require(box.next)
     let isDone = box.heard(outcome, of: first, last: 58, at: tap(1))
-    #expect(!isDone)
+    #expect(isDone == .again)
     let again = try #require(box.next)
     #expect(again.count == 59 && again.statement == coming && again.tap == tap(0))
     // Never for ever.
     let isDoneNow = box.heard(outcome, of: again, last: 58, at: tap(2))
-    #expect(isDoneNow)
+    #expect(isDoneNow == .lost)
     #expect(box.next == nil)
 }
 
@@ -82,7 +82,8 @@ func aCountThatStartedOverGoesOnFromTheHubs(outcome: Outbox.Outcome) throws {
     var box = Outbox()
     box.say(coming, at: tap(0))
     let change = try #require(box.next)
-    box.heard(.refused, of: change, last: nil, at: tap(1))
+    let end = box.heard(.refused, of: change, last: nil, at: tap(1))
+    #expect(end == .lost)
     #expect(box.next == nil)
 }
 

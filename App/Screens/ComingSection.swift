@@ -14,12 +14,9 @@ struct MyAnswer: View {
                 GridRow { choice(.toStation); choice(.toScene) }
                 GridRow { choice(.arrived); choice(.notComing) }
             }
-            if isUnsent {
-                if crew.isStuck { Warning(text: "Not sent yet. Tell them another way.") } else { Text("Sending").foregroundStyle(.quiet) }
-            } else if crew.lost.contains(.call(call)) {
-                Warning(text: "Your answer wasn't recorded.")
-            }
-            if let list = crew.coming[call] { Counts(list: list) }
+            // (the banner says what to do about it)
+            if isUnsent { Text(crew.isStuck ? "Not sent yet" : "Sending").font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
+            if let list = crew.coming[call] { Counts(list: list, hasFailed: crew.comingFailure[call] != nil) }
         }
     }
 
@@ -51,11 +48,19 @@ struct Warning: View {
 
 private struct Counts: View {
     let list: Coming
+    let hasFailed: Bool
+    @Environment(LiveHub.self) private var live
 
     var body: some View {
-        let parts = [(list.count(.arrived), "arrived"), (list.count(.toScene), "to scene"), (list.count(.toStation), "to station"), (list.count(.notComing), "not coming")]
+        let parts = [(list.count(.arrived, at: .scene), "on scene"), (list.count(.arrived, at: .station), "at station"), (list.count(.arrived, at: .some(nil)), "arrived"),
+                     (list.count(.toScene), "to scene"), (list.count(.toStation), "to station"), (list.count(.notComing), "not coming")]
         let said = parts.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
-        Text(said.isEmpty ? "No answers yet" : said.joined(separator: " · ")).font(.headline)
+        TimelineView(.periodic(from: .now, by: 5)) { time in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(said.isEmpty ? "No answers yet" : said.joined(separator: " · ")).font(.headline)
+                if hasFailed || live.now(time.date).timeIntervalSince(list.asOf) > 30 { Text("As of \(list.asOf.clock)").font(.subheadline.bold()) }
+            }
+        }
     }
 }
 

@@ -41,32 +41,26 @@ private struct MyDutyRow: View {
     let now: Date
     @Environment(Crew.self) private var crew
 
-    private var unsent: Statement? { crew.unsent(.duty) }
-    private var mine: (isOn: Bool, until: Date?) {
-        if case .duty(let isOn, let until) = unsent { return (isOn, until) }
-        let duty = crew.roster?.mine
-        return (duty?.isOn(at: now) ?? false, duty?.until)
-    }
+    /// What the others see.
+    private var isOn: Bool { crew.knownDuty?.isOn(at: now) ?? false }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(mine.isOn ? mine.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty" : "You're off duty").font(.title3.bold())
+            Text(isOn ? crew.knownDuty?.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty" : "You're off duty").font(.title3.bold())
+            if case .duty(let isOnNext, let until) = crew.unsent(.duty) {
+                Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
+            }
             HStack(spacing: 8) {
                 Menu {
                     ForEach([4, 8, 12, 24], id: \.self) { hours in
                         let end = now.addingTimeInterval(TimeInterval(hours) * 3600)
                         Button("\(hours) hours, until \(end.day(from: now))") { crew.say(.duty(isOn: true, until: end)) }
                     }
-                } label: { Text(mine.isOn ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
+                } label: { Text(isOn ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
-                if mine.isOn { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
+                if isOn || crew.unsent(.duty) != nil { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
             }
             .font(.headline)
-            if unsent != nil {
-                if crew.isStuck { Warning(text: "Not sent yet. Others don't see it.") } else { Text("Sending").foregroundStyle(.quiet) }
-            } else if crew.lost.contains(.duty) {
-                Warning(text: "Your duty wasn't recorded.")
-            }
         }
         .padding(.vertical, 8)
     }

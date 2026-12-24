@@ -91,37 +91,48 @@ public struct Outbox: Codable, Equatable, Sendable {
         case refused
     }
 
-    /// `last`: the highest count the hub has from this phone. Whether the change is done with, whatever became of it.
+    /// Whether that was the end of a change.
+    public enum End: Sendable {
+        /// The hub has it, or something newer the person said on another phone.
+        case settled
+        /// To be sent once more.
+        case again
+        /// The hub doesn't have it and won't.
+        case lost
+    }
+
+    /// `last`: the highest count the hub has from this phone.
     @discardableResult
-    public mutating func heard(_ outcome: Outcome, of change: Change, last: Int?, at now: Tap = .now) -> Bool {
+    public mutating func heard(_ outcome: Outcome, of change: Change, last: Int?, at now: Tap = .now) -> End {
         count = max(count, last ?? 0)
         // (said something else about it meanwhile)
-        guard let place = waiting.firstIndex(where: { $0.count == change.count && $0.statement == change.statement }) else { return true }
+        guard let place = waiting.firstIndex(where: { $0.count == change.count && $0.statement == change.statement }) else { return .settled }
         switch outcome {
         case .taken(let time):
             waiting.remove(at: place)
             if let time { taken.append(Taken(change: change, at: time)) }
-            return true
+            return .settled
         case .refused:
             waiting.remove(at: place)
-            return true
+            return .lost
         case .other(let time, let hubNow):
             // Newer than the tap (less what a request takes): said on another phone. Else only this phone's count was behind.
             let tapped = hubNow.addingTimeInterval(-change.tap.age(at: now))
-            if change.isAgain || time.map({ $0 >= tapped.addingTimeInterval(-1) }) ?? false {
+            if time.map({ $0 >= tapped.addingTimeInterval(-1) }) ?? false {
                 waiting.remove(at: place)
-                return true
+                return .settled
             }
+            fallthrough
         case .countUsed:
             if change.isAgain {
                 waiting.remove(at: place)
-                return true
+                return .lost
             }
         }
         count += 1
         waiting[place].count = count
         waiting[place].isAgain = true
-        return false
+        return .again
     }
 
     /// The hub's list said this of the person's own value: nil when it has none. Not for a list asked for before the last
@@ -147,6 +158,13 @@ public struct Outbox: Codable, Equatable, Sendable {
         waiting.removeAll { old.contains($0) }
         taken.removeAll { $0.change.tap.age(at: now) >= Self.limit }
         return old.map(\.statement)
+    }
+
+    /// This one was kept from an earlier run, and `later` was said before it could be read.
+    func adding(_ later: Outbox) -> Outbox {
+        var both = self
+        for change in later.waiting { both.say(change.statement, at: change.tap) }
+        return both
     }
 
     /// Signed out. The count goes on: to the hub this stays the same phone.
