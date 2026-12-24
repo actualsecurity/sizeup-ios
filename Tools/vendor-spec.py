@@ -21,6 +21,11 @@ OUT = KIT / "Sources" / "SizeUpAPI" / "openapi.yaml"
 NAMES = KIT / "Sources" / "SizeUpKit" / "Resources" / "names.json"
 EXAMPLES = KIT / "Tests" / "SizeUpKitTests" / "Fixtures"
 ROOT = "api/openapi/v1"
+# Designed and merged, but not served yet, so not in sizeup's openapi.yaml: the app is ready before the hub is.
+PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incidents/{id}/response": "me-response",
+           "/api/v1/duty": "duty", "/api/v1/me/duty": "me-duty"}
+# The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
+OPEN = [("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result")]
 # Prose the generator would copy into the client, and examples it does not use.
 DROP = {"example", "examples"}
 
@@ -52,9 +57,22 @@ def main() -> None:
                 schemas[name] = None                     # taken first: a shape may refer to itself
                 schemas[name] = walk(load(target), target)
             return {"$ref": f"#/components/schemas/{name}"}
-        return {k: walk(v, path) for k, v in node.items() if k not in DROP}
+        return optional({k: walk(v, path) for k, v in node.items() if k not in DROP})
+
+    # The generator drops "a shape or null" and then insists on the shape: an optional shape reads both.
+    def optional(node):
+        for name, prop in (node.get("properties") or {}).items():
+            options = prop.get("oneOf") if isinstance(prop, dict) else None
+            if options and {"type": "null"} in options and len(options) == 2:
+                node["properties"][name] = next(o for o in options if o != {"type": "null"})
+                node["required"] = [r for r in node.get("required", []) if r != name]
+        return node
 
     doc = walk(load(f"{ROOT}/openapi.yaml"), f"{ROOT}/openapi.yaml")
+    for path, name in PENDING.items():
+        doc["paths"].setdefault(path, walk(load(f"{ROOT}/paths/{name}.yaml"), f"{ROOT}/paths/{name}.yaml"))
+    for schema, prop in OPEN:
+        schemas[schema]["properties"][prop].pop("enum")
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))

@@ -1,4 +1,4 @@
-# sizeup 889177269c5812fdda1350866631e242aed9d62b api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup af2f5b2d898940cf15ef757028985aec0273702e api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -399,8 +399,8 @@ paths:
     get:
       operationId: listAlarms
       summary: The alarms
-      description: 'The open alarms, the notices and the just acknowledged, as the console shows them now, newest
-        first (at most 40 in all, so there is no paging). `ETag` is the list''s rev.
+      description: 'The open alarms, the notices and the acknowledged (see `state`), newest first (at most 100 in
+        all, so there is no paging). `ETag` is the list''s rev.
 
         '
       parameters:
@@ -438,6 +438,316 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: The CAD could not answer (`unavailable`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/incidents/{id}/responders:
+    get:
+      operationId: getResponders
+      summary: Who is coming to a call
+      description: 'Every answer for the call, for everyone signed in. A `responding` answer drops off 2 hours after
+        the later of its tap and its `eta_at`, so a forgotten one does not show someone coming for ever; arrived
+        and not_coming stay. While the call is open the app refetches on a change event (kind `responders`, the
+        incident''s id).
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The incident's id.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,12}$
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseList'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such incident, or mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/incidents/{id}/response:
+    put:
+      operationId: putMyResponse
+      summary: My answer for a call
+      description: 'Sets the signed-in person''s own answer, replacing the one before. Nothing on the incident,
+        its units or its chronology changes. Safe to send again: see `seq`. One phone''s changes are ordered by
+        `seq`; two phones of one person by when each was tapped (`age_s`). A retry is recognised before anything
+        else, so it answers 200 even if the call has closed since.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The incident's id.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResponseWrite'
+      responses:
+        '200':
+          description: What became of it, and the value as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such incident, or mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'The call is closed or dismissed (call_closed): drop it, nothing was recorded.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/duty:
+    get:
+      operationId: getDuty
+      summary: Who is on duty now
+      description: 'The members on duty now and the signed-in person''s own duty, for everyone signed in. While
+        the app is open it refetches on a change event (kind `duty`).
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DutyRoster'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/duty:
+    put:
+      operationId: putMyDuty
+      summary: Set my duty
+      description: 'Turns the signed-in person''s own duty on (optionally until a time) or off. Safe to send again
+        (`seq`); two phones of one person are ordered by when each was tapped. A change delivered after its own
+        `until` has passed is applied and `current` is off.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DutyWrite'
+      responses:
+        '200':
+          description: What became of it, and the value as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DutyResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
           content:
             application/json:
               schema:
@@ -489,7 +799,9 @@ components:
           type: string
         state:
           type: string
-          description: open (not acknowledged) | notice | recent (just acknowledged).
+          description: 'open (not acknowledged) | notice | recent (acknowledged: for 10 minutes, and an alarm with
+            no all clear until its call closes, 12 hours at most, or for 2 hours when it is on no call; not a drill''s
+            or an aircraft''s).'
         level:
           type: string
           description: alarm | notice.
@@ -546,7 +858,7 @@ components:
           $ref: '#/components/schemas/Rev'
     AlarmList:
       type: object
-      description: 'The alarms and notices the console shows now, newest first (at most 40, so no further pages:
+      description: 'The alarms that are not over and the notices, newest first (at most 100, so no further pages:
         `next` is always null).'
       required:
       - items
@@ -596,6 +908,142 @@ components:
           type:
           - number
           - 'null'
+    Duty:
+      type: object
+      description: The signed-in person's own duty.
+      required:
+      - 'on'
+      - since
+      - until
+      - updated_at
+      properties:
+        'on':
+          type: boolean
+        since:
+          type:
+          - number
+          - 'null'
+          description: When they went on; extending keeps it. Null when off.
+        until:
+          type:
+          - number
+          - 'null'
+          description: When it ends by itself, hub clock. Null when off.
+        updated_at:
+          type:
+          - number
+          - 'null'
+          description: Their last change; null if they never made one.
+    DutyEntry:
+      type: object
+      description: One member on duty now. Schedules (later) add fields here.
+      required:
+      - person
+      - since
+      - until
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        since:
+          type: number
+        until:
+          type:
+          - number
+          - 'null'
+          description: 'Hub clock. Null: no end set.'
+    DutyResult:
+      type: object
+      required:
+      - result
+      - current
+      - server_time
+      - last_seq
+      properties:
+        result:
+          type: string
+          description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
+            a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
+            Read an unknown value as superseded.
+
+            '
+        current:
+          $ref: '#/components/schemas/Duty'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+    DutyRoster:
+      type: object
+      description: 'Who is on duty now, longest first; no paging. A duty past its `until` is not listed (the app
+        drops it by itself at that time too, without waiting for the hub).
+
+        '
+      required:
+      - items
+      - mine
+      - server_time
+      - rev
+      - last_seq
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DutyEntry'
+        mine:
+          $ref: '#/components/schemas/Duty'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    DutyWrite:
+      type: object
+      required:
+      - 'on'
+      - seq
+      - age_s
+      properties:
+        'on':
+          type: boolean
+        until:
+          type: number
+          description: 'Optional, only with on true: when duty ends, unix seconds on the HUB''s clock (the app converts
+            the time picked using `server_time`). Must be after the tap, and at most 7 days after it. Left out:
+            24 h after the tap.
+
+            '
+        seq:
+          type: integer
+          minimum: 1
+          description: 'This phone''s own counter: one higher for every change the person makes on it, never reused.
+            A retry sends the same seq. It orders one phone''s changes and makes a retry harmless. One counter for
+            all of a phone''s writes will do. Keep it with the device''s tokens, and count on from the `last_seq`
+            the hub''s answers give.
+
+            '
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds from the person''s tap to this send, worked out again for every retry, on a clock
+            that keeps running while the phone sleeps and that changing the phone''s time does not move. The hub
+            dates the change at its own receive time less this, so the phone''s wall clock is never compared with
+            the hub''s.
+
+            '
     Error:
       type: object
       required:
@@ -610,13 +1058,15 @@ components:
             code:
               type: string
               description: 'A machine code, stable. A code the app does not know is handled by the status. Codes
-                so far: unauthorized (401), user_inactive (403: the person''s account was deactivated), not_found
-                (404), method_not_allowed (405, with Allow), uri_too_long (414), station (409: this host is a station,
-                not the hub), updating (503 during a deploy handover, with Retry-After), internal (500: the handler
-                failed), busy (503: v1''s share of concurrent requests is used up, with Retry-After), rate_limited
-                (429, with Retry-After), bad_cursor and bad_request (400: a bad `after`, `limit` or query), unavailable
-                (503: the CAD could not answer, with Retry-After). Planned with sign-in (#558): token_expired, device_revoked,
-                invalid_grant, upgrade_required.
+                so far: unauthorized (401), user_inactive (403: the person''s account was deactivated), forbidden
+                (403: their role may not do this), not_found (404), method_not_allowed (405, with Allow), uri_too_long
+                (414), station (409: this host is a station, not the hub), updating (503 during a deploy handover,
+                with Retry-After), internal (500: the handler failed), busy (503: v1''s share of concurrent requests
+                is used up, with Retry-After), rate_limited (429, with Retry-After), too_old (409: an incoming page
+                pressed too long ago), bad_cursor and bad_request (400: a bad `after`, `limit` or query), unavailable
+                (503: the CAD could not answer, with Retry-After). With the responder writes (#567, not served yet):
+                call_closed (409), seq_reused (422). With in-the-area (not served yet): area_off and other_device
+                (409). Planned with sign-in (#558): token_expired, device_revoked, invalid_grant, upgrade_required.
 
                 '
             message:
@@ -1142,6 +1592,192 @@ components:
           items:
             type: string
           description: The units that were on it, by board code.
+    Person:
+      type: object
+      description: A member as others see them. Never an email. Later fields (qualifications) are added here.
+      required:
+      - id
+      - name
+      - callsign
+      properties:
+        id:
+          type: string
+          description: The hub's id for the person, stable across their phones.
+        name:
+          type: string
+          description: As set in Settings > Users; empty if nobody has named them yet.
+        callsign:
+          type: string
+          description: Empty for none.
+    Response:
+      type: object
+      description: One member's current answer for one call.
+      required:
+      - person
+      - status
+      - to
+      - eta_at
+      - updated_at
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        status:
+          type: string
+          description: Clients read an unknown value as other.
+        to:
+          type:
+          - string
+          - 'null'
+          description: 'station | scene: where they are going, or arrived. Null for not_coming, or arrived with
+            none said.'
+        eta_at:
+          type:
+          - number
+          - 'null'
+          description: 'The estimated arrival, hub clock; only while responding, null if not given. Once it has
+            passed the person is still responding, not arrived.
+
+            '
+        updated_at:
+          type: number
+          description: 'When the person tapped, hub clock: show how old the answer is.'
+    ResponseList:
+      type: object
+      description: 'Who has answered for one call. A member who is not listed has not been heard from: that is not
+        "not coming".
+
+        '
+      required:
+      - incident_id
+      - open
+      - items
+      - counts
+      - server_time
+      - rev
+      - last_seq
+      properties:
+        incident_id:
+          type: string
+        open:
+          type: boolean
+          description: 'False once the call is closed or dismissed: the answers are then a record of who had answered,
+            not of who is coming, and no more are taken.
+
+            '
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Response'
+        counts:
+          type: object
+          description: The items counted.
+          required:
+          - to_station
+          - to_scene
+          - arrived
+          - not_coming
+          properties:
+            to_station:
+              type: integer
+              minimum: 0
+              description: responding to the station
+            to_scene:
+              type: integer
+              minimum: 0
+              description: responding to the scene
+            arrived:
+              type: integer
+              minimum: 0
+            not_coming:
+              type: integer
+              minimum: 0
+        mine:
+          $ref: '#/components/schemas/Response'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    ResponseResult:
+      type: object
+      required:
+      - result
+      - server_time
+      - last_seq
+      properties:
+        result:
+          type: string
+          description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
+            a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
+            Read an unknown value as superseded.
+
+            '
+        current:
+          $ref: '#/components/schemas/Response'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+    ResponseWrite:
+      type: object
+      description: The signed-in person's answer for one call. Who it is comes from the token, never from the body.
+      required:
+      - status
+      - seq
+      - age_s
+      properties:
+        status:
+          type: string
+          enum:
+          - responding
+          - arrived
+          - not_coming
+        to:
+          type: string
+          enum:
+          - station
+          - scene
+          description: 'Required with responding. Optional with arrived (left out: where they were responding to,
+            if anywhere). Not allowed with not_coming.
+
+            '
+        eta_s:
+          type: integer
+          minimum: 0
+          maximum: 7200
+          description: 'Optional, only with responding: the estimated time to arrive, in seconds from the tap.'
+        seq:
+          type: integer
+          minimum: 1
+          description: 'This phone''s own counter: one higher for every change the person makes on it, never reused.
+            A retry sends the same seq. It orders one phone''s changes and makes a retry harmless. One counter for
+            all of a phone''s writes will do. Keep it with the device''s tokens, and count on from the `last_seq`
+            the hub''s answers give.
+
+            '
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds from the person''s tap to this send, worked out again for every retry, on a clock
+            that keeps running while the phone sleeps and that changing the phone''s time does not move. The hub
+            dates the change at its own receive time less this, so the phone''s wall clock is never compared with
+            the hub''s.
+
+            '
     Rev:
       type: string
       pattern: ^[0-9a-f]{16}$

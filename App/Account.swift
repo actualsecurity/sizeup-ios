@@ -66,6 +66,8 @@ final class Account {
 struct Hub {
     var client: HubClient?
     var signIn: SignIn?
+    /// Where what the person said waits until the hub has it.
+    var outbox: Keychain?
 
     private static let app = Bundle.main.bundleIdentifier!
     private static let returnPath = "/app/signed-in"
@@ -99,6 +101,6 @@ struct Hub {
     private static func through(_ hub: URL, returningTo redirect: String, keptAs service: String) -> Hub {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let signIn = SignIn(app: .init(hub: hub, client: "sizeup-ios", redirect: redirect, version: version), store: Keychain(service: service))
-        return Hub(client: HubClient(hub: hub, credential: signIn), signIn: signIn)
+        return Hub(client: HubClient(hub: hub, credential: signIn), signIn: signIn, outbox: Keychain(service: service, account: "outbox"))
     }
 }

@@ -31,6 +31,8 @@ final class LiveHub {
 
     private let client: HubClient?
     private let boardBell = Bell()
+    /// For who is coming and who is on duty.
+    let crewBell = Bell()
     /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
     /// The hub tells this phone at once when something changes.
@@ -75,7 +77,11 @@ final class LiveHub {
     /// Until something changed, or for a few seconds. The app looks now and then also while the hub tells: a line can be
     /// dead for a while before anyone notices.
     private func news(on bell: Bell, since heard: Bell.Rings, isGood: Bool) async {
-        let answer = await bell.wait(since: heard, upTo: isListening && isGood ? Self.idle : .seconds(3))
+        await pause(on: bell, since: heard, upTo: isListening && isGood ? Self.idle : .seconds(3))
+    }
+
+    func pause(on bell: Bell, since heard: Bell.Rings, upTo limit: Duration) async {
+        let answer = await bell.wait(since: heard, upTo: limit)
         // (every phone hears it at the same moment: they don't all ask in the same instant, and least of all for what can wait)
         switch answer {
         case .nothing: break
@@ -125,6 +131,8 @@ final class LiveHub {
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)
         case .changed("alarm", _): boardBell.ring(isUrgent: true)
+        // (sixty people answer within a minute: nobody reads a whole call again for that)
+        case .changed("responders", _), .changed("duty", _): crewBell.ring()
         case .changed: ringAll()
         case .quiet, .closing: break
         }
@@ -132,6 +140,7 @@ final class LiveHub {
 
     private func ringAll() {
         boardBell.ring()
+        crewBell.ring()
         for bell in callBells.values { bell.ring() }
     }
 

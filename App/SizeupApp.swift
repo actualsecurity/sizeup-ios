@@ -4,15 +4,23 @@ import SwiftUI
 @main
 struct SizeupApp: App {
     @State private var account = Account(hub: .configured)
-    @State private var live = LiveHub(client: Hub.configured.client)
+    @State private var live: LiveHub
+    @State private var crew: Crew
     @State private var alerts = Alerts()
     @State private var route = Route()
+
+    init() {
+        let live = LiveHub(client: Hub.configured.client)
+        _live = State(initialValue: live)
+        _crew = State(initialValue: Crew(hub: .configured, live: live))
+    }
 
     var body: some Scene {
         WindowGroup {
             Root()
                 .environment(account)
                 .environment(live)
+                .environment(crew)
                 .environment(alerts)
                 .environment(route)
                 .tint(.accentColor)
@@ -23,6 +31,7 @@ struct SizeupApp: App {
 private struct Root: View {
     @Environment(Account.self) private var account
     @Environment(LiveHub.self) private var live
+    @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
     @Environment(\.scenePhase) private var phase
@@ -42,6 +51,7 @@ private struct Root: View {
             // Nothing of a call stays for whoever has the phone next.
             guard old == .signedIn, state == .signedOut else { return }
             live.forget()
+            crew.forget()
             alerts.forget(keepingTapped: account.failure == .signInNeeded)
             route.reset()
         }
@@ -69,6 +79,7 @@ private struct Root: View {
 
 private struct Tabs: View {
     @Environment(LiveHub.self) private var live
+    @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
@@ -78,6 +89,7 @@ private struct Tabs: View {
         TabView(selection: $route.place) {
             Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.count)
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
+            if crew.roster != nil { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }
         .sheet(item: $route.sheet) { sheet in
             switch sheet {
@@ -92,6 +104,9 @@ private struct Tabs: View {
             await live.followBoard()
         }
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
+        .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
+        .task { await crew.deliver() }
+        .onChange(of: crew.roster == nil) { _, isGone in if isGone, route.place == .duty { route.place = .calls } }
         .onChange(of: alerts.tapped, initial: true) { _, tapped in
             guard let tapped else { return }
             alerts.tapped = nil

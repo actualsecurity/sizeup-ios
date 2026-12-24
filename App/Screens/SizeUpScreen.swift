@@ -5,6 +5,7 @@ import SwiftUI
 struct SizeUpScreen: View {
     let id: SizeUp.ID
     @Environment(LiveHub.self) private var live
+    @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
 
@@ -23,11 +24,13 @@ struct SizeUpScreen: View {
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
+                    if crew.mayAnswer(call) { MyAnswer(call: id) }
                     if call.point != nil { CallMap(call: call, water: around?.water).frame(height: 300).clipShape(.rect(cornerRadius: 12)) }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     if let around { BuildingSection(building: around.building) }
                     if !call.units.isEmpty { Units(units: call.units) }
+                    if let list = crew.coming[id], !list.answers.isEmpty { ComingSection(list: list, isOld: crew.comingFailure[id] != nil) }
                     ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
                         let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
                         if !facts.isEmpty { Section(title: topic.title) { ForEach(facts) { FactRow(fact: $0) } } }
@@ -56,6 +59,7 @@ struct SizeUpScreen: View {
             await live.readSurroundings(id, at: call?.whereabouts)
         }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
+        .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }

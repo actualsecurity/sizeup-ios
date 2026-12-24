@@ -12,6 +12,8 @@ final class StubHub: @unchecked Sendable {
     private var isDown = false
     private var tells = false
     private var listeners: [NWConnection] = []
+    private var bodies: [String: [JSON]] = [:]
+    private var changes: [String: (path: String, json: JSON)] = [:]
     private var hasDesk = false, isRevoked = false
 
     init() throws {
@@ -52,6 +54,14 @@ final class StubHub: @unchecked Sendable {
         }
     }
 
+    /// The bodies of what the app has sent to be changed.
+    func sent(_ path: String) -> [JSON] { queue.sync { bodies["/api/v1" + path] ?? [] } }
+
+    /// Once the app has sent something to `sent`, `path` answers this.
+    func answer(_ path: String, _ json: JSON, after sent: String) { queue.sync { changes["/api/v1" + sent] = ("/api/v1" + path, json) } }
+
+    func comeBack() { queue.sync { isDown = false } }
+
     func forgetAnswers() { queue.sync { answers = [:] } }
 
     /// An admin takes this phone off the list.
@@ -69,8 +79,18 @@ final class StubHub: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
-            guard let self, !isDown, let data, let line = String(data: data, encoding: .utf8)?.split(separator: "\r\n").first else { return connection.cancel() }
+        receive(Data(), on: connection)
+    }
+
+    /// (a body can come after its head)
+    private func receive(_ soFar: Data, on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] more, _, _, _ in
+            guard let self, !isDown, let more else { return connection.cancel() }
+            let data = soFar + more, parts = String(decoding: data, as: UTF8.self).split(separator: "\r\n\r\n", maxSplits: 1, omittingEmptySubsequences: false)
+            let length = parts[0].firstMatch(of: /(?i)content-length: (\d+)/).flatMap { Int($0.1) } ?? 0
+            guard parts.count == 2, parts[1].utf8.count >= length else { return receive(data, on: connection) }
+            guard let line = parts[0].split(separator: "\r\n").first else { return connection.cancel() }
+            let isPut = line.hasPrefix("PUT ")
             let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             if path.hasPrefix("/auth/v1/") { return send(sign(path), on: connection) }
             // (once there is a desk, only its token opens anything)
@@ -80,6 +100,10 @@ final class StubHub: @unchecked Sendable {
                 listeners.append(connection)
                 let start = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 3000\n\nevent: hello\ndata: {}\n\n"
                 return connection.send(content: Data(start.utf8), completion: .idempotent)
+            }
+            if isPut, let body = try? JSONSerialization.jsonObject(with: Data(parts[1].utf8)) as? JSON {
+                bodies[path, default: []].append(body)
+                if let change = changes[path] { answers[change.path] = change.json }
             }
             let json = answers[path]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
