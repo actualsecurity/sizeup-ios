@@ -30,7 +30,9 @@ final class LiveHub {
     }
 
     private let client: HubClient?
-    private let bell = Bell()
+    private let boardBell = Bell()
+    /// For the calls on screen.
+    private var callBells: [SizeUp.ID: Bell] = [:]
     /// The hub tells this phone at once when something changes.
     private(set) var isListening = false
     private var hubIsAhead: TimeInterval = 0
@@ -64,19 +66,31 @@ final class LiveHub {
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
     func followBoard() async {
         while !Task.isCancelled {
-            let heard = bell.rings
+            let heard = boardBell.rings
             await readBoard()
-            await news(since: heard)
+            await news(on: boardBell, since: heard, isGood: boardFailure == nil)
         }
     }
 
-    /// Until something changed, or for a few seconds. While the hub tells, the app still looks now and then: a line can
-    /// be dead for a while before anyone notices.
-    private func news(since heard: Int) async {
-        await bell.wait(since: heard, upTo: .seconds(isListening ? 10 : 3))
-        // (every phone hears it at the same moment: they don't all ask at once, unless it can't wait)
-        if bell.rings != heard, !bell.isUrgent { try? await Task.sleep(for: .milliseconds(.random(in: 0...800))) }
+    /// Until something changed, or for a few seconds. The app looks now and then also while the hub tells: a line can be
+    /// dead for a while before anyone notices.
+    private func news(on bell: Bell, since heard: Bell.Rings, isGood: Bool) async {
+        let answer = await bell.wait(since: heard, upTo: isListening && isGood ? Self.idle : .seconds(3))
+        // (every phone hears it at the same moment: they don't all ask in the same instant, and least of all for what can wait)
+        switch answer {
+        case .nothing: break
+        case .urgent: try? await Task.sleep(for: .milliseconds(.random(in: 0...200)))
+        case .news: try? await Task.sleep(for: .milliseconds(.random(in: 0...800)))
+        }
     }
+
+    private static let idle: Duration = {
+        #if DEBUG
+        // `SIZEUP_IDLE`: for the tests, so that only what the hub tells can be on time.
+        if let seconds = ProcessInfo.processInfo.environment["SIZEUP_IDLE"].flatMap(Double.init) { return .seconds(seconds) }
+        #endif
+        return .seconds(5)
+    }()
 
     /// Listens for changes until cancelled. Without it nothing is lost, only later.
     func listen() async {
@@ -87,16 +101,14 @@ final class LiveHub {
             do {
                 for try await news in client.news() {
                     failures = 0
-                    switch news {
-                    case .listening:
-                        isListening = true
-                        bell.ring()
-                    case .changed(let kind, _): bell.ring(isUrgent: kind == "alarm" || kind == "incident")
-                    case .quiet, .closing: break
-                    }
+                    hear(news)
                 }
             } catch { isServed = error as? HubFailure != .notServed }
-            isListening = false
+            if isListening {
+                // (whoever waits thinks the hub will tell: they look now, and go on as without it)
+                isListening = false
+                ringAll()
+            }
             failures += 1
             // (after a deploy every phone comes back at once: not all in the same second)
             let wait = isServed ? Double(min(failures * failures, 30)) : 60
@@ -104,12 +116,34 @@ final class LiveHub {
         }
     }
 
+    private func hear(_ news: News) {
+        switch news {
+        case .listening:
+            isListening = true
+            ringAll()
+        case .changed("incident", let id):
+            boardBell.ring(isUrgent: true)
+            callBells[id]?.ring(isUrgent: true)
+        case .changed("alarm", _): boardBell.ring(isUrgent: true)
+        case .changed: ringAll()
+        case .quiet, .closing: break
+        }
+    }
+
+    private func ringAll() {
+        boardBell.ring()
+        for bell in callBells.values { bell.ring() }
+    }
+
     /// Reads one call in full every few seconds until cancelled.
     func follow(_ id: SizeUp.ID) async {
+        let bell = Bell()
+        callBells[id] = bell
+        defer { if callBells[id] === bell { callBells[id] = nil } }
         while !Task.isCancelled {
             let heard = bell.rings
             await readCall(id)
-            await news(since: heard)
+            await news(on: bell, since: heard, isGood: callFailure[id] == nil)
         }
     }
 
@@ -167,40 +201,6 @@ final class LiveHub {
     private func heard(_ time: Date) {
         hubIsAhead = time.timeIntervalSinceNow
     }
-}
-
-/// Wakes whoever waits for it.
-@MainActor
-private final class Bell {
-    private(set) var rings = 0
-    /// The last ring can't wait: a mayday, or a call.
-    private(set) var isUrgent = false
-    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
-
-    func ring(isUrgent: Bool = false) {
-        rings += 1
-        self.isUrgent = isUrgent
-        for id in waiting.keys { wake(id) }
-    }
-
-    /// `heard`: the rings already answered to.
-    func wait(since heard: Int, upTo limit: Duration) async {
-        guard rings == heard else { return }
-        let id = UUID()
-        let timer = Task {
-            try? await Task.sleep(for: limit)
-            wake(id)
-        }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation {
-                waiting[id] = $0
-                if Task.isCancelled { wake(id) }
-            }
-        } onCancel: { Task { @MainActor in wake(id) } }
-        timer.cancel()
-    }
-
-    private func wake(_ id: UUID) { waiting.removeValue(forKey: id)?.resume() }
 }
 
 /// Where a call is, as the hub looks around it: hydrants by its map point and street, earlier calls by its address too.

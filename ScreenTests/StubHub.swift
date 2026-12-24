@@ -43,6 +43,15 @@ final class StubHub: @unchecked Sendable {
         queue.sync { for one in listeners { one.send(content: Data("event: change\ndata: {\"kind\":\"\(kind)\",\"id\":\"1\"}\n\n".utf8), completion: .idempotent) } }
     }
 
+    /// Hangs up on everyone listening, and doesn't take them back.
+    func stopTelling() {
+        queue.sync {
+            tells = false
+            listeners.forEach { $0.cancel() }
+            listeners = []
+        }
+    }
+
     func forgetAnswers() { queue.sync { answers = [:] } }
 
     /// An admin takes this phone off the list.

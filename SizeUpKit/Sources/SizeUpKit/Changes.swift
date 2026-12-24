@@ -61,12 +61,8 @@ extension HubClient {
             let (bytes, response) = try await session.bytes(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200: break
-            case 401:
-                // (a new one for the next try; the reads find out what is wrong, if anything is)
-                _ = try await credential.token(insteadOf: RefusedToken(token: token, isRevoked: false))
-                throw HubFailure.busy
             case 404: throw HubFailure.notServed
-            default: throw HubFailure.busy
+            default: throw HubFailure.busy                       // (a 401 too: the reads renew the token, or find out why not)
             }
             var reader = NewsReader()
             for try await line in bytes.lines { if let news = reader.take(line) { tell(news) } }

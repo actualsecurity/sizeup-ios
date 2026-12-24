@@ -32,6 +32,32 @@ import Testing
     await #expect(throws: HubFailure.unreachable) { for try await _ in client.news() {} }
 }
 
+@MainActor @Test func aRingWakesAndOneMissedIsAnsweredAtOnce() async {
+    let bell = Bell(), heard = bell.rings
+    let waiting = Task { await bell.wait(since: heard, upTo: .seconds(60)) }
+    await Task.yield()
+    bell.ring()
+    #expect(await waiting.value == .news)
+    #expect(await bell.wait(since: heard, upTo: .seconds(60)) == .news)          // it rang while the app was reading
+    #expect(await bell.wait(since: bell.rings, upTo: .milliseconds(5)) == .nothing)
+}
+
+@MainActor @Test func whatCannotWaitIsNotHiddenByWhatCan() async {
+    let bell = Bell(), heard = bell.rings
+    bell.ring(isUrgent: true)
+    bell.ring()
+    #expect(await bell.wait(since: heard, upTo: .seconds(60)) == .urgent)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1))) func leavingEndsTheWait() async {
+    let bell = Bell()
+    let waiting = Task { await bell.wait(since: bell.rings, upTo: .seconds(600)) }
+    await Task.yield()
+    waiting.cancel()
+    #expect(await waiting.value == .nothing)
+    bell.ring()                                                  // nobody left to wake twice
+}
+
 /// Against a real hub on this Mac, as `aLocalHubsStructureFire`.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SIZEUP_HUB"] != nil), .timeLimit(.minutes(1)))
 func aLocalHubTells() async throws {
