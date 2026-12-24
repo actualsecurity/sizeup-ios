@@ -5,7 +5,7 @@ import SwiftUI
 /// Whether this phone is signed in, and the way in and out.
 @Observable @MainActor
 final class Account {
-    enum State { case unknown, signedOut, signedIn }
+    enum State { case unknown, noHub, signedOut, signedIn }
 
     private(set) var state: State
     /// Why the sign-in ended, or why the last try didn't work.
@@ -13,20 +13,26 @@ final class Account {
     private(set) var isBusy = false
     private let signIn: SignIn?
 
-    /// Without a sign-in: a local hub that takes a made-up device.
-    init(signIn: SignIn?) {
-        self.signIn = signIn
-        state = signIn == nil ? .signedIn : .unknown
+    init(hub: Hub) {
+        signIn = hub.signIn
+        state = hub.client == nil ? .noHub : hub.signIn == nil ? .signedIn : .unknown
     }
 
+    /// Not for a local hub that takes a made-up device.
     var canSignOut: Bool { signIn != nil }
 
-    /// `ended`: what a read of the hub failed with, when it may be the end of the sign-in.
-    func read(ended: HubFailure? = nil) async {
+    /// As the app comes on screen.
+    func read() async {
         // (nil: the phone hasn't been unlocked yet, so what was known stays)
-        guard let signIn, !isBusy, let isSignedIn = await signIn.isSignedIn else { return }
-        if !isSignedIn, state == .signedIn { failure = ended ?? .signInNeeded }
-        state = isSignedIn ? .signedIn : .signedOut
+        guard let signIn, let isSignedIn = await signIn.isSignedIn else { return }
+        if state == .unknown { state = isSignedIn ? .signedIn : .signedOut }
+        await signIn.sayGoodbyes()
+    }
+
+    /// Hears from the sign-in itself when the hub ends it.
+    func follow() async {
+        guard let signIn else { return }
+        for await why in signIn.endings { (state, failure) = (.signedOut, why) }
     }
 
     func signIn(through browser: WebAuthenticationSession) async {
@@ -37,7 +43,7 @@ final class Account {
         let visit = await signIn.visit(deviceName: UIDevice.current.name)
         do {
             // (in a browser of its own: nobody else's sign-in is there, and this one doesn't stay in Safari)
-            let returned = try await browser.authenticate(using: visit.page, callback: .customScheme(Hub.scheme), preferredBrowserSession: .ephemeral, additionalHeaderFields: [:])
+            let returned = try await browser.authenticate(using: visit.page, callback: Hub.callback, preferredBrowserSession: .ephemeral, additionalHeaderFields: [:])
             try await signIn.finish(visit, returned: returned)
             state = .signedIn
         } catch let error as HubFailure {
@@ -49,37 +55,48 @@ final class Account {
     }
 
     func signOut() async {
-        await signIn?.signOut()
         (state, failure) = (.signedOut, nil)
+        await signIn?.signOut()
     }
 }
 
 /// The hub this build speaks with, and what the app calls itself there.
-enum Hub {
-    /// Where the sign-in page sends the app back to: `<bundle ID>:/callback`, which the hub's settings must name.
-    static let scheme = Bundle.main.bundleIdentifier!
+struct Hub {
+    var client: HubClient?
+    var signIn: SignIn?
 
-    static let configured: (client: HubClient?, signIn: SignIn?) = {
-        #if DEBUG
+    private static let app = Bundle.main.bundleIdentifier!
+    private static let returnPath = "/app/signed-in"
+
+    /// `SIZEUP_HUB_HOST` in Config/Local.xcconfig. Never in the Simulator: that is for invented calls.
+    private static let host: String? = {
+        #if targetEnvironment(simulator)
+        nil
+        #else
+        (Bundle.main.object(forInfoDictionaryKey: "SizeupHubHost") as? String).flatMap { $0.wholeMatch(of: /[a-z0-9-]+(\.[a-z0-9-]+)+/) == nil ? nil : $0 }
+        #endif
+    }()
+
+    /// Where the sign-in page sends the app back to. The hub's settings must name it.
+    static let callback: ASWebAuthenticationSession.Callback = host.map { .https(host: $0, path: returnPath) } ?? .customScheme(app)
+
+    static let configured: Hub = {
+        if let host { return through(URL(string: "https://\(host)")!, returningTo: "https://\(host)\(returnPath)", keptAs: app) }
+        #if DEBUG && targetEnvironment(simulator)
         // sizeup's tools/mobile_hub.py on this Mac. `SIZEUP_HUB` in the scheme points at another port, and `SIZEUP_SIGN_IN`
         // asks for the real sign-in there, not the made-up device.
         let facts = ProcessInfo.processInfo.environment
-        if host.isEmpty || facts["SIZEUP_HUB"] != nil {
-            guard let hub = URL(string: facts["SIZEUP_HUB"] ?? "http://127.0.0.1:8090"), ["127.0.0.1", "localhost"].contains(hub.host()) else { return (nil, nil) }
-            guard facts["SIZEUP_SIGN_IN"] != nil else { return (HubClient(hub: hub, credential: FixedToken("dev-local")), nil) }
-            return through(hub, keptAs: "\(scheme).local")
-        }
+        guard let hub = URL(string: facts["SIZEUP_HUB"] ?? "http://127.0.0.1:8090"), ["127.0.0.1", "localhost"].contains(hub.host()) else { return Hub() }
+        guard facts["SIZEUP_SIGN_IN"] != nil else { return Hub(client: HubClient(hub: hub, credential: FixedToken("dev-local"))) }
+        return through(hub, returningTo: "\(app):/callback", keptAs: "\(app).local")
+        #else
+        return Hub()
         #endif
-        guard !host.isEmpty, let hub = URL(string: "https://\(host)") else { return (nil, nil) }
-        return through(hub, keptAs: scheme)
     }()
 
-    /// `SIZEUP_HUB_HOST` in Config/Local.xcconfig.
-    private static let host = Bundle.main.object(forInfoDictionaryKey: "SizeupHubHost") as? String ?? ""
-
-    private static func through(_ hub: URL, keptAs service: String) -> (HubClient?, SignIn?) {
+    private static func through(_ hub: URL, returningTo redirect: String, keptAs service: String) -> Hub {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let signIn = SignIn(app: .init(hub: hub, client: "sizeup-ios", redirect: "\(scheme):/callback", version: version), store: Keychain(service: service))
-        return (HubClient(hub: hub, credential: signIn), signIn)
+        let signIn = SignIn(app: .init(hub: hub, client: "sizeup-ios", redirect: redirect, version: version), store: Keychain(service: service))
+        return Hub(client: HubClient(hub: hub, credential: signIn), signIn: signIn)
     }
 }

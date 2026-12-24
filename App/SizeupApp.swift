@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct SizeupApp: App {
-    @State private var account = Account(signIn: Hub.configured.signIn)
+    @State private var account = Account(hub: .configured)
     @State private var live = LiveHub(client: Hub.configured.client)
     @State private var alerts = Alerts()
     @State private var route = Route()
@@ -30,18 +30,39 @@ private struct Root: View {
     var body: some View {
         Group {
             switch account.state {
-            case .unknown: Color.clear
+            case .unknown: Waiting()
+            case .noHub: ContentUnavailableView("No hub set", systemImage: "exclamationmark.triangle", description: Text("This version of the app was built without one."))
             case .signedOut: SignInScreen()
             case .signedIn: Tabs()
             }
         }
         .task(id: phase == .active) { if phase == .active { await account.read() } }
-        .onChange(of: live.boardFailure) { _, failure in
-            if failure == .signInNeeded || failure == .accountInactive { Task { await account.read(ended: failure) } }
-        }
-        .onChange(of: account.state) { _, state in
+        .task { await account.follow() }
+        .onChange(of: account.state) { old, state in
             // Nothing of a call stays for whoever has the phone next.
-            if state == .signedOut { live.forget(); alerts.forget(); route.reset() }
+            guard old == .signedIn, state == .signedOut else { return }
+            live.forget()
+            alerts.forget(keepingTapped: account.failure != nil)
+            route.reset()
+        }
+    }
+
+    /// The keychain can't be read yet. It takes no time at all, unless the phone was just restarted.
+    private struct Waiting: View {
+        @Environment(Account.self) private var account
+        @State private var isLong = false
+
+        var body: some View {
+            VStack(spacing: 16) {
+                if isLong {
+                    Text("Can't read this phone's sign-in").font(.headline)
+                    Button("Try again") { Task { await account.read() } }.buttonStyle(.borderedProminent)
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(2))
+                isLong = true
+            }
         }
     }
 }

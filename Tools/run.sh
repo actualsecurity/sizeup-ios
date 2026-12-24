@@ -14,5 +14,6 @@ xcodebuild -quiet -project Sizeup.xcodeproj -scheme Sizeup -destination "id=$pho
 xcrun simctl bootstatus "$phone" -b >/dev/null
 # the window the simulated phones are in: Device Hub since Xcode 27, Simulator before
 open "$DEVELOPER_DIR/../Applications/DeviceHub.app" 2>/dev/null || open "$DEVELOPER_DIR/Applications/Simulator.app"
-xcrun simctl install "$phone" .build/xcode/Build/Products/Debug-iphonesimulator/Sizeup.app
-SIMCTL_CHILD_SIZEUP_HUB="http://127.0.0.1:${1:-8090}" xcrun simctl launch --terminate-running-process "$phone" org.example.sizeup
+app=.build/xcode/Build/Products/Debug-iphonesimulator/Sizeup.app
+xcrun simctl install "$phone" "$app"
+SIMCTL_CHILD_SIZEUP_HUB="http://127.0.0.1:${1:-8090}" xcrun simctl launch --terminate-running-process "$phone" "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"

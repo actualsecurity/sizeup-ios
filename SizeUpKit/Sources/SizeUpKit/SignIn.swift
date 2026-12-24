@@ -5,15 +5,27 @@ import Security
 /// What lets this phone read the hub. The access part lasts minutes; the refresh part gets the next one, and changes each time.
 public struct Tokens: Codable, Equatable, Sendable {
     public let access: String, refresh: String, device: String
-    public let expires: Date
+    public let issued: Date, expires: Date
     /// The refresh part before this one. A hub brought back from a copy may know only that.
     var previous: String?
 }
 
+/// What the phone holds of its sign-in.
+public struct Kept: Codable, Equatable, Sendable {
+    public var tokens: Tokens?
+    /// What the hub calls this phone. Kept when a sign-in ends, so that the next one doesn't count as another phone.
+    public var device: String?
+    /// Signed out here, and the hub hasn't heard of it yet.
+    public var goodbyes: [Goodbye] = []
+
+    public struct Goodbye: Codable, Equatable, Sendable { let device: String, refresh: String }
+    public init() {}
+}
+
 public protocol TokenStore: Sendable {
     /// Throws when it can't tell, as before the phone's first unlock. That isn't the same as having none.
-    func read() throws -> Tokens?
-    func write(_ tokens: Tokens?) throws
+    func read() throws -> Kept
+    func write(_ kept: Kept) throws
 }
 
 /// Kept on this phone only, never in a backup, and readable while it is locked: an alert can come then.
@@ -27,21 +39,16 @@ public struct Keychain: TokenStore {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "tokens"]
     }
 
-    public func read() throws -> Tokens? {
+    public func read() throws -> Kept {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(item.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found)
-        if status == errSecItemNotFound { return nil }
+        if status == errSecItemNotFound { return Kept() }
         guard status == errSecSuccess, let data = found as? Data else { throw Failure(status: status) }
-        return try? JSONDecoder().decode(Tokens.self, from: data)
+        return (try? JSONDecoder().decode(Kept.self, from: data)) ?? Kept()
     }
 
-    public func write(_ tokens: Tokens?) throws {
-        guard let tokens else {
-            let status = SecItemDelete(item as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
-            return
-        }
-        let value: [CFString: Any] = [kSecValueData: try JSONEncoder().encode(tokens),
+    public func write(_ kept: Kept) throws {
+        let value: [CFString: Any] = [kSecValueData: try JSONEncoder().encode(kept),
                                       kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
         if status == errSecItemNotFound { status = SecItemAdd(item.merging(value) { $1 } as CFDictionary, nil) }
@@ -51,8 +58,14 @@ public struct Keychain: TokenStore {
 
 /// Gives each request to the hub its token.
 public protocol Credential: Sendable {
-    /// `refused`: the token the hub has just said no to, so another is needed.
-    func token(insteadOf refused: String?) async throws(HubFailure) -> String
+    /// `refused`: the one the hub has just said no to, so another is needed.
+    func token(insteadOf refused: RefusedToken?) async throws(HubFailure) -> String
+}
+
+public struct RefusedToken: Sendable {
+    let token: String
+    /// The hub said more than that it ran out: this phone or its person may be off the list.
+    let isRevoked: Bool
 }
 
 /// The sign-in of this phone: through the department's own sign-in page once, then renewed by itself.
@@ -77,9 +90,13 @@ public actor SignIn: Credential {
     private let store: any TokenStore
     private let send: Send
     private let now: @Sendable () -> Date
-    private var tokens: Tokens?
-    private var isRead = false
+    private var kept: Kept?
+    private var isUnsaved = false
     private var renewal: Task<Result<Tokens, HubFailure>, Never>?
+    private let ending: AsyncStream<HubFailure>.Continuation
+
+    /// Each time the hub ends the sign-in, and why. Not for `signOut`.
+    public nonisolated let endings: AsyncStream<HubFailure>
 
     public init(app: App, store: any TokenStore) {
         self.init(app: app, store: store, send: { try await URLSession.hub.data(for: $0) })
@@ -87,12 +104,11 @@ public actor SignIn: Credential {
 
     init(app: App, store: any TokenStore, send: @escaping Send, now: @escaping @Sendable () -> Date = { .now }) {
         (self.app, self.store, self.send, self.now) = (app, store, send, now)
+        (endings, ending) = AsyncStream.makeStream()
     }
 
     /// Nil when it can't be told yet: the phone hasn't been unlocked since it started.
-    public var isSignedIn: Bool? {
-        do { return try current() != nil } catch { return nil }
-    }
+    public var isSignedIn: Bool? { (try? current()).map { $0.tokens != nil } }
 
     // MARK: signing in
 
@@ -105,6 +121,7 @@ public actor SignIn: Credential {
             .init(name: "code_challenge", value: Self.challenge(verifier)), .init(name: "code_challenge_method", value: "S256"),
             .init(name: "device_name", value: String(deviceName.prefix(60))),
         ]
+        if let device = kept?.device { page.queryItems?.append(.init(name: "device_id", value: device)) }
         // (a name with "+" in it: the hub reads a bare one as a space)
         page.percentEncodedQuery = page.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return Visit(page: page.url!, state: state, verifier: verifier)
@@ -118,29 +135,50 @@ public actor SignIn: Credential {
             return values.count == 1 ? values[0].value : nil
         }
         guard only("state") == visit.state, let code = only("code") else { throw .unexpected }
-        let new = try await ask(["grant_type": "authorization_code", "code": code, "code_verifier": visit.verifier,
-                                 "redirect_uri": app.redirect])
+        var facts = ["grant_type": "authorization_code", "code": code, "code_verifier": visit.verifier, "redirect_uri": app.redirect]
+        facts["device_id"] = kept?.device
+        let new = try await ask(facts)
         renewal = nil
-        keep(new)
+        change {
+            $0.tokens = new
+            $0.device = new.device
+            // (the same phone to the hub: it has dropped what came before, and a goodbye would be for this sign-in)
+            $0.goodbyes.removeAll { $0.device == new.device }
+        }
     }
 
-    /// Off this phone at once, whether or not the hub hears of it.
+    /// Off this phone at once. The hub hears of it now, or from `sayGoodbyes` later.
     public func signOut() async {
-        let old = try? current()
-        keep(nil)
         renewal = nil
-        guard let old else { return }
-        _ = try? await send(request("auth/v1/revoke", ["token": old.refresh]))
+        change {
+            if let old = $0.tokens { $0.goodbyes.append(.init(device: old.device, refresh: old.refresh)) }
+            $0.tokens = nil
+        }
+        await sayGoodbyes()
+    }
+
+    /// Tells the hub which sign-ins ended here without its knowing: until then they count as phones, and get alerts.
+    public func sayGoodbyes() async {
+        for goodbye in (try? current())?.goodbyes ?? [] {
+            guard let (_, response) = try? await send(request("auth/v1/revoke", ["token": goodbye.refresh])),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            change { $0.goodbyes.removeAll { $0 == goodbye } }
+        }
     }
 
     // MARK: staying signed in
 
-    public func token(insteadOf refused: String? = nil) async throws(HubFailure) -> String {
+    public func token(insteadOf refused: RefusedToken? = nil) async throws(HubFailure) -> String {
         let held: Tokens?
-        do { held = try current() } catch { throw .phoneLocked }
+        do { held = try current().tokens } catch { throw .phoneLocked }
         guard let held else { throw .signInNeeded }
+        if isUnsaved { change { _ in } }
+        let age = now().timeIntervalSince(held.issued)
+        if held.access == refused?.token {
+            // (new, and refused all the same: another won't help, and asking for one with every request would do harm)
+            if refused?.isRevoked == false, (0..<60).contains(age) { throw .unexpected }
         // (a minute early: a slow request must not arrive with one that has just ended)
-        if held.access != refused, held.expires.timeIntervalSince(now()) > 60 { return held.access }
+        } else if held.expires.timeIntervalSince(now()) > 60 { return held.access }
         return try await renewed(held).access
     }
 
@@ -158,11 +196,14 @@ public actor SignIn: Credential {
         do throws(HubFailure) {
             let new = try await next(after: old)
             // (signed out, or in as someone else, while it was on its way)
-            guard tokens?.refresh == old.refresh else { return .failure(.signInNeeded) }
-            keep(new)
+            guard kept?.tokens?.refresh == old.refresh else { return .failure(.signInNeeded) }
+            change { $0.tokens = new }
             return .success(new)
         } catch {
-            if [.signInNeeded, .accountInactive].contains(error), tokens?.refresh == old.refresh { keep(nil) }
+            if [.signInNeeded, .accountInactive].contains(error), kept?.tokens?.refresh == old.refresh {
+                change { $0.tokens = nil }
+                ending.yield(error)
+            }
             return .failure(error)
         }
     }
@@ -173,26 +214,28 @@ public actor SignIn: Credential {
             new = try await ask(["grant_type": "refresh_token", "refresh_token": old.refresh])
             new.previous = old.refresh
         } catch {
-            guard error == .signInNeeded, let previous = old.previous else { throw error }
+            // (only soon after it was replaced: later it isn't good for anything)
+            guard error == .signInNeeded, let previous = old.previous, now().timeIntervalSince(old.issued) < 86400 else { throw error }
             new = try await ask(["grant_type": "refresh_token", "refresh_token": previous])
             new.previous = previous
         }
         return new
     }
 
-    private func current() throws -> Tokens? {
-        if !isRead {
-            tokens = try store.read()
-            isRead = true
-        }
-        return tokens
+    private func current() throws -> Kept {
+        if let kept { return kept }
+        let read = try store.read()
+        kept = read
+        return read
     }
 
     /// The keychain first, so that what a request uses is never newer than what a restarted app finds. If it can't be
-    /// written, the sign-in still works until the app is closed.
-    private func keep(_ new: Tokens?) {
-        try? store.write(new)
-        (tokens, isRead) = (new, true)
+    /// written now, `token` tries again.
+    private func change(_ what: (inout Kept) -> Void) {
+        guard var new = try? current() else { return }
+        what(&new)
+        do { try store.write(new); isUnsaved = false } catch { isUnsaved = true }
+        kept = new
     }
 
     // MARK: the hub's answers
@@ -210,7 +253,7 @@ public actor SignIn: Credential {
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw .unexpected }
         if status == 200 {
             guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw .unexpected }
-            return Tokens(access: answer.access_token, refresh: answer.refresh_token, device: answer.device_id,
+            return Tokens(access: answer.access_token, refresh: answer.refresh_token, device: answer.device_id, issued: asked,
                           expires: asked.addingTimeInterval(answer.expires_in))
         }
         // Only the hub's own plain word ends a sign-in. Anything else may come from what is between it and the phone.

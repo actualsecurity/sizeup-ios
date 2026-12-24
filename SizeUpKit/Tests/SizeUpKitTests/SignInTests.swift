@@ -6,13 +6,17 @@ import Testing
 
 private final class Store: TokenStore {
     struct Locked: Error {}
-    let held: Mutex<Tokens?>, isLocked: Mutex<Bool>
+    let kept: Mutex<Kept>, isLocked: Mutex<Bool>
     init(_ tokens: Tokens? = nil, isLocked: Bool = false) {
-        held = Mutex(tokens)
+        var first = Kept()
+        (first.tokens, first.device) = (tokens, tokens?.device)
+        kept = Mutex(first)
         self.isLocked = Mutex(isLocked)
     }
-    func read() throws -> Tokens? { if isLocked.withLock({ $0 }) { throw Locked() }; return held.withLock { $0 } }
-    func write(_ tokens: Tokens?) { held.withLock { $0 = tokens } }
+    var now: Kept { kept.withLock { $0 } }
+    func lock(_ locked: Bool) { isLocked.withLock { $0 = locked } }
+    func read() throws -> Kept { if isLocked.withLock({ $0 }) { throw Locked() }; return now }
+    func write(_ new: Kept) throws { if isLocked.withLock({ $0 }) { throw Locked() }; kept.withLock { $0 = new } }
 }
 
 /// The hub's token endpoint: gives out numbered tokens, or answers as told.
@@ -20,24 +24,29 @@ private actor Desk {
     private(set) var asked: [[String: String]] = []
     private var answers: [Result<(Int, String), URLError>] = []
     private var isHeld = false
+    private var released: Set<Int> = []
 
     func next(_ status: Int, _ body: String) { answers.append(.success((status, body))) }
     func lose() { answers.append(.failure(URLError(.timedOut))) }
     func hold(_ held: Bool) { isHeld = held }
+    func release(_ n: Int) { released.insert(n) }
 
     func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         asked.append(try JSONDecoder().decode([String: String].self, from: try #require(request.httpBody)))
         let n = asked.count
-        while isHeld { try? await Task.sleep(for: .milliseconds(2)) }
         let made = (200, #"{"access_token":"a\#(n)","refresh_token":"r\#(n)","device_id":"d","token_type":"Bearer","expires_in":900}"#)
-        let (status, body) = answers.isEmpty ? made : try answers.removeFirst().get()
+        let answer = answers.isEmpty ? .success(made) : answers.removeFirst()
+        while isHeld, !released.contains(n) { try? await Task.sleep(for: .milliseconds(2)) }
+        let (status, body) = try answer.get()
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 }
 
 private let start = Date(timeIntervalSince1970: 1767225600)
 private let redirect = "org.example.sizeup:/callback"
-private func held(for seconds: Double = 900) -> Tokens { Tokens(access: "a0", refresh: "r0", device: "d", expires: start.addingTimeInterval(seconds)) }
+private func held(for seconds: Double = 900) -> Tokens { Tokens(access: "a0", refresh: "r0", device: "d", issued: start.addingTimeInterval(-900), expires: start.addingTimeInterval(seconds)) }
+
+private func revoked(_ token: String) -> RefusedToken { RefusedToken(token: token, isRevoked: true) }
 
 private func signIn(_ store: Store, _ desk: Desk, now: @escaping @Sendable () -> Date = { start }) -> SignIn {
     SignIn(app: .init(hub: hub, client: "sizeup-ios", redirect: redirect, version: "0.1.0"), store: store,
@@ -57,7 +66,7 @@ private func signIn(_ store: Store, _ desk: Desk, now: @escaping @Sendable () ->
     let asked = try #require(await desk.asked.first)
     #expect(asked == ["grant_type": "authorization_code", "code": "c1", "code_verifier": visit.verifier, "redirect_uri": redirect,
                       "client_id": "sizeup-ios", "app_version": "0.1.0"])
-    #expect(store.held.withLock { $0?.refresh } == "r1")
+    #expect(store.now.tokens?.refresh == "r1")
     #expect(await phone.isSignedIn == true)
     #expect(try await phone.token() == "a1")
 }
@@ -89,14 +98,14 @@ func aReturnThatIsNotThisVisitsIsRefused(query: String) async {
     await desk.hold(false)
     for one in all { #expect(try await one.value == "a1") }
     #expect(await desk.asked.map { $0["refresh_token"] } == ["r0"])
-    #expect(store.held.withLock { $0?.refresh } == "r1")
+    #expect(store.now.tokens?.refresh == "r1")
 }
 
 @Test func aLostAnswerIsNotTheEndOfTheSignIn() async throws {
     let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
     await desk.lose()
     await #expect(throws: HubFailure.unreachable) { try await phone.token() }
-    #expect(store.held.withLock { $0 } == held(for: 0))
+    #expect(store.now.tokens == held(for: 0))
     #expect(try await phone.token() == "a2")
     #expect(await desk.asked.map { $0["refresh_token"] } == ["r0", "r0"])
 }
@@ -107,7 +116,7 @@ func onlyThePlainWordOfTheHubEndsASignIn(status: Int, error: String, failure: Hu
     let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
     await desk.next(status, #"{"error":"\#(error)"}"#)
     await #expect(throws: failure) { try await phone.token() }
-    #expect(await phone.isSignedIn == true && store.held.withLock { $0 } != nil)
+    #expect(await phone.isSignedIn == true && store.now.tokens != nil)
 }
 
 @Test(arguments: [(400, "invalid_grant", HubFailure.signInNeeded), (401, "device_revoked", .signInNeeded), (401, "user_inactive", .accountInactive)])
@@ -115,26 +124,26 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
     await desk.next(status, #"{"error":"\#(error)"}"#)
     await #expect(throws: failure) { try await phone.token() }
-    #expect(await phone.isSignedIn == false && store.held.withLock { $0 } == nil)
+    #expect(await phone.isSignedIn == false && store.now.tokens == nil)
 }
 
 @Test func aHubBroughtBackFromACopyIsAskedWithTheTokenBefore() async throws {
     let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
     #expect(try await phone.token() == "a1")
     await desk.next(400, #"{"error":"invalid_grant"}"#)
-    #expect(try await phone.token(insteadOf: "a1") == "a3")
+    #expect(try await phone.token(insteadOf: revoked("a1")) == "a3")
     #expect(await desk.asked.map { $0["refresh_token"] } == ["r0", "r1", "r0"])
 
     for _ in 1...2 { await desk.next(400, #"{"error":"invalid_grant"}"#) }
-    await #expect(throws: HubFailure.signInNeeded) { try await phone.token(insteadOf: "a3") }
-    #expect(await phone.isSignedIn == false && store.held.withLock { $0 } == nil)
+    await #expect(throws: HubFailure.signInNeeded) { try await phone.token(insteadOf: revoked("a3")) }
+    #expect(await phone.isSignedIn == false && store.now.tokens == nil)
 }
 
 @Test func aPhoneNotUnlockedYetIsNotSignedOut() async throws {
     let store = Store(held(), isLocked: true), phone = signIn(store, Desk())
     #expect(await phone.isSignedIn == nil)
     await #expect(throws: HubFailure.phoneLocked) { try await phone.token() }
-    store.isLocked.withLock { $0 = false }
+    store.lock(false)
     #expect(try await phone.token() == "a0")
 }
 
@@ -144,17 +153,91 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     let renewal = Task { try await phone.token() }
     while await desk.asked.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
     let out = Task { await phone.signOut() }
-    while store.held.withLock({ $0 }) != nil { try await Task.sleep(for: .milliseconds(2)) }
+    while store.now.tokens != nil { try await Task.sleep(for: .milliseconds(2)) }
     await desk.hold(false)
     await out.value
     await #expect(throws: HubFailure.signInNeeded) { try await renewal.value }
-    #expect(await phone.isSignedIn == false && store.held.withLock { $0 } == nil)
+    #expect(await phone.isSignedIn == false && store.now.tokens == nil)
     #expect(await desk.asked.last?["token"] == "r0")
 }
 
 @Test func aTokenTheHubRefusesIsReplacedOnce() async throws {
     let desk = Desk(), phone = signIn(Store(held()), desk), fake = FakeHub(401, Data(#"{"error":{"code":"token_expired","message":"x"}}"#.utf8))
-    await #expect(throws: HubFailure.signInNeeded) { try await fake.client(phone).board() }
+    for _ in 1...3 { await #expect(throws: HubFailure.unexpected) { try await fake.client(phone).board() } }
     #expect(await fake.asked?.headerFields[.authorization] == "Bearer a1")
+    #expect(await phone.isSignedIn == true)
+    #expect(await desk.asked.count == 1)
+}
+
+@Test func aSignOutTheHubDidNotHearIsToldLater() async throws {
+    let store = Store(held()), desk = Desk()
+    await desk.lose()
+    await signIn(store, desk).signOut()
+    #expect(store.now.tokens == nil && store.now.goodbyes.map(\.refresh) == ["r0"])
+
+    let later = signIn(store, desk)                              // the app was closed since
+    await desk.next(503, "{}")
+    await later.sayGoodbyes()
+    #expect(store.now.goodbyes.count == 1)
+    await later.sayGoodbyes()
+    #expect(store.now.goodbyes.isEmpty && store.now.device == "d")
+    #expect(await desk.asked.map { $0["token"] } == ["r0", "r0", "r0"])
+}
+
+@Test func signingInAgainIsTheSamePhoneAndTakesBackItsGoodbye() async throws {
+    let store = Store(held()), desk = Desk(), phone = signIn(store, desk)
+    await desk.lose()
+    await phone.signOut()
+    let visit = await phone.visit(deviceName: "iPhone")
+    #expect(visit.page.query()?.contains("device_id=d") == true)
+    try await phone.finish(visit, returned: URL(string: "\(redirect)?code=c1&state=\(visit.state)")!)
+    #expect(await desk.asked.last?["device_id"] == "d")
+    #expect(store.now.goodbyes.isEmpty && store.now.tokens != nil)
+}
+
+@Test(arguments: [nil, "invalid_grant"]) func aRenewalOnItsWayDoesNotTouchTheNextSignIn(refusal: String?) async throws {
+    let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
+    if let refusal { await desk.next(400, #"{"error":"\#(refusal)"}"#) }
+    await desk.hold(true)
+    let renewal = Task { try await phone.token() }
+    while await desk.asked.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+    let visit = await phone.visit(deviceName: "iPhone")
+    let back = URL(string: "\(redirect)?code=c1&state=\(visit.state)")!
+    let again = Task { try await phone.finish(visit, returned: back) }
+    while await desk.asked.count < 2 { try await Task.sleep(for: .milliseconds(2)) }
+    await desk.release(2)
+    try await again.value
+    #expect(try await phone.token() == "a2")
+    await desk.hold(false)
+    _ = await renewal.result
+    #expect(try await phone.token() == "a2")
+    #expect(store.now.tokens?.refresh == "r2")
+}
+
+@Test func aFailedWriteIsTriedAgain() async throws {
+    let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
+    #expect(await phone.isSignedIn == true)
+    store.lock(true)
+    #expect(try await phone.token() == "a1")
+    #expect(store.now.tokens?.refresh == "r0")
+    store.lock(false)
+    #expect(try await phone.token() == "a1")
+    #expect(store.now.tokens?.refresh == "r1")
+}
+
+@Test func theEndIsTold() async throws {
+    let desk = Desk(), phone = signIn(Store(held(for: 0)), desk)
+    await desk.next(401, #"{"error":"user_inactive"}"#)
+    await #expect(throws: HubFailure.accountInactive) { try await phone.token() }
+    var endings = phone.endings.makeAsyncIterator()
+    #expect(await endings.next() == .accountInactive)
+}
+
+@Test func anOldTokenIsNotTriedLongAfterItWasReplaced() async {
+    let store = Store(held(for: 0)), desk = Desk()
+    store.kept.withLock { $0.tokens?.previous = "before" }
+    let phone = signIn(store, desk, now: { start.addingTimeInterval(31 * 86400) })
+    await desk.next(400, #"{"error":"invalid_grant"}"#)
+    await #expect(throws: HubFailure.signInNeeded) { try await phone.token() }
     #expect(await desk.asked.count == 1)
 }

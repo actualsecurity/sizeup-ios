@@ -243,6 +243,13 @@ final class ScreenTests: XCTestCase {
         signOut()
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
         XCTAssertFalse(text("100 Example Ave").exists)
+        // (nothing old for the next person, even when the hub has nothing to put in its place)
+        hub.forgetAnswers()
+        app.buttons["Sign in"].tap()
+        XCTAssert(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(text("100 Example Ave").waitForExistence(timeout: 3))
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
@@ -257,6 +264,17 @@ final class ScreenTests: XCTestCase {
         hub.revoke()
         XCTAssert(text("This phone was signed out").waitForExistence(timeout: 20))
         XCTAssertFalse(text("100 Example Ave").exists)
+        try audit()
+    }
+
+    func testAnAlertIsThereWhenItsTapFindsTheSignInEnded() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        app.terminate()
+        try alertOnScreen(["incident": "1042"]) { hub.revoke() }.tap()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 20))
+        XCTAssert(text("12 Example St").exists)
         try audit()
     }
 

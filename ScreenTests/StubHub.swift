@@ -32,6 +32,8 @@ final class StubHub: @unchecked Sendable {
     /// From now on it wants a sign-in. Its page sends the app straight back.
     func askForSignIn() { queue.sync { hasDesk = true } }
 
+    func forgetAnswers() { queue.sync { answers = [:] } }
+
     /// An admin takes this phone off the list.
     func revoke() { queue.sync { isRevoked = true } }
 

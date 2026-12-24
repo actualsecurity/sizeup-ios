@@ -37,7 +37,7 @@ actor FakeHub: ClientTransport {
 
 private struct NoToken: Credential {
     let why: HubFailure
-    func token(insteadOf _: String?) throws(HubFailure) -> String { throw why }
+    func token(insteadOf _: RefusedToken?) throws(HubFailure) -> String { throw why }
 }
 
 @Test(arguments: [HubFailure.signInNeeded, .unreachable, .phoneLocked]) func withNoTokenNothingIsAskedAndItSaysWhy(why: HubFailure) async {
@@ -46,11 +46,16 @@ private struct NoToken: Credential {
     #expect(await fake.asked == nil)
 }
 
-@Test(arguments: [(401, HubFailure.signInNeeded), (403, .accountInactive), (404, .noSuchCall), (429, .busy), (503, .busy),
+@Test(arguments: [(401, HubFailure.signInNeeded), (403, .notAllowed), (404, .noSuchCall), (429, .busy), (503, .busy),
                   (500, .unexpected)])
 func everyRefusalSaysWhatToDo(status: Int, failure: HubFailure) async {
     let fake = FakeHub(status, Data(#"{"error":{"code":"x","message":"y"}}"#.utf8))
     await #expect(throws: failure) { try await fake.client().sizeUp("1") }
+}
+
+@Test(arguments: [(#"{"error":{"code":"user_inactive","message":"y"}}"#, HubFailure.accountInactive), ("<html>Blocked</html>", .unexpected)])
+func onlyTheHubTurnsAnAccountOff(body: String, failure: HubFailure) async {
+    await #expect(throws: failure) { try await FakeHub(403, Data(body.utf8)).client().board() }
 }
 
 @Test func noNetworkIsNotABadAnswer() async {

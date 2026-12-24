@@ -92,6 +92,7 @@ extension HubFailure {
         switch self {
         case .signInNeeded: "Not signed in"
         case .accountInactive: "Account turned off"
+        case .notAllowed: "Not allowed"
         case .tooManyPhones: "Too many phones"
         case .updateNeeded: "Update the app"
         case .phoneLocked: "Phone not unlocked yet"
@@ -105,7 +106,7 @@ extension HubFailure {
     var advice: String {
         switch self {
         case .signInNeeded: "Sign in again."
-        case .accountInactive: "Ask a sizeup admin."
+        case .accountInactive, .notAllowed: "Ask a sizeup admin."
         case .tooManyPhones: "Ask a sizeup admin to remove one you no longer use."
         case .updateNeeded: "This version no longer works with the hub."
         case .phoneLocked: "Unlock it once."
