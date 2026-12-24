@@ -48,6 +48,19 @@ public struct HubClient: Sendable {
         }
     }
 
+    /// The hydrants around the call. They change rarely: no need to ask as often as for the call itself.
+    public func water(_ id: String) async throws(HubFailure) -> Known<Water> {
+        let answer = try await reaching { try await api.getSizeUp(path: .init(id: id)) }
+        switch answer {
+        case .ok(let ok): return Known(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .notFound: throw .noSuchCall
+        case .serviceUnavailable: throw .busy
+        case .notModified: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
     /// The open calls, newest first. Their facts are empty: `sizeUp` has them.
     public func board() async throws(HubFailure) -> Board {
         let answer = try await reaching { try await api.getSnapshot() }

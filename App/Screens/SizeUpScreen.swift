@@ -18,7 +18,8 @@ struct SizeUpScreen: View {
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
-                    if call.point != nil { CallMap(call: call).frame(height: 260).clipShape(.rect(cornerRadius: 12)) }
+                    if call.point != nil { CallMap(call: call, water: live.water[id]).frame(height: 300).clipShape(.rect(cornerRadius: 12)) }
+                    if !isLoading { WaterSection(water: live.water[id]) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     if !call.units.isEmpty { Units(units: call.units) }
                     ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
@@ -36,6 +37,7 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await live.refresh(id) }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
+        .task(id: phase == .active) { if phase == .active { await live.followWater(id) } }
     }
 }
 
@@ -116,7 +118,7 @@ private struct Units: View {
     }
 }
 
-private struct Section<Content: View>: View {
+struct Section<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
 

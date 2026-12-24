@@ -4,10 +4,14 @@ import SizeUpAPI
 public struct Point: Hashable, Sendable {
     public let latitude, longitude: Double
 
-    init?(_ latitude: Double?, _ longitude: Double?) {
-        guard let latitude, let longitude else { return nil }
+    init(latitude: Double, longitude: Double) {
         self.latitude = latitude
         self.longitude = longitude
+    }
+
+    init?(_ latitude: Double?, _ longitude: Double?) {
+        guard let latitude, let longitude else { return nil }
+        self.init(latitude: latitude, longitude: longitude)
     }
 }
 

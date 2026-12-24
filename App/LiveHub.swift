@@ -9,6 +9,8 @@ import SizeUpKit
 final class LiveHub {
     private(set) var calls: [SizeUp] = []
     private(set) var opened: [SizeUp.ID: SizeUp] = [:]
+    /// What the hub said of the hydrants around a call; none until it has. A failed read never replaces a good one.
+    private(set) var water: [SizeUp.ID: Known<Water>] = [:]
     /// The hub's clock when it last answered; nil until it has.
     private(set) var asOf: Date?
     private(set) var failure: HubFailure?
@@ -28,6 +30,18 @@ final class LiveHub {
         while !Task.isCancelled {
             await refresh(id)
             try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Reads the hydrants around a call until cancelled: soon again while they can't be read, else now and then, for one
+    /// put out of service since.
+    func followWater(_ id: SizeUp.ID) async {
+        while !Task.isCancelled {
+            let read = (try? await client?.water(id)) ?? .unread
+            if Task.isCancelled { return }
+            let settled = read != .unread
+            if settled || water[id] == nil { water[id] = read }
+            try? await Task.sleep(for: .seconds(settled ? 60 : 5))
         }
     }
 
