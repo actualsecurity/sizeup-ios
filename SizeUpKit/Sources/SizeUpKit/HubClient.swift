@@ -18,6 +18,8 @@ public enum HubFailure: Error, Hashable, Sendable {
     /// Not unlocked since it started, so the sign-in can't be read yet.
     case phoneLocked
     case noSuchCall
+    /// This hub doesn't offer that.
+    case notServed
     /// Up, but not answering now (a deploy, or too much at once).
     case busy
     /// No network, or no hub at that address.
@@ -37,12 +39,14 @@ public struct HubClient: Sendable {
     }
 
     private let api: Client
+    let hub: URL, credential: any Credential, session: URLSession
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
-        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)))
+        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)), session: session)
     }
 
-    init(hub: URL, credential: any Credential, transport: any ClientTransport) {
+    init(hub: URL, credential: any Credential, transport: any ClientTransport, session: URLSession = .hub) {
+        (self.hub, self.credential, self.session) = (hub, credential, session)
         api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(credential: credential)])
     }
 

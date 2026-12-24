@@ -30,6 +30,9 @@ final class LiveHub {
     }
 
     private let client: HubClient?
+    private let bell = Bell()
+    /// The hub tells this phone at once when something changes.
+    private(set) var isListening = false
     private var hubIsAhead: TimeInterval = 0
 
     init(client: HubClient?) {
@@ -61,16 +64,52 @@ final class LiveHub {
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
     func followBoard() async {
         while !Task.isCancelled {
+            let heard = bell.rings
             await readBoard()
-            try? await Task.sleep(for: .seconds(3))
+            await news(since: heard)
+        }
+    }
+
+    /// Until something changed, or for a few seconds. While the hub tells, the app still looks now and then: a line can
+    /// be dead for a while before anyone notices.
+    private func news(since heard: Int) async {
+        await bell.wait(since: heard, upTo: .seconds(isListening ? 10 : 3))
+        // (every phone hears it at the same moment: they don't all ask at once, unless it can't wait)
+        if bell.rings != heard, !bell.isUrgent { try? await Task.sleep(for: .milliseconds(.random(in: 0...800))) }
+    }
+
+    /// Listens for changes until cancelled. Without it nothing is lost, only later.
+    func listen() async {
+        guard let client else { return }
+        var failures = 0
+        while !Task.isCancelled {
+            var isServed = true
+            do {
+                for try await news in client.news() {
+                    failures = 0
+                    switch news {
+                    case .listening:
+                        isListening = true
+                        bell.ring()
+                    case .changed(let kind, _): bell.ring(isUrgent: kind == "alarm" || kind == "incident")
+                    case .quiet, .closing: break
+                    }
+                }
+            } catch { isServed = error as? HubFailure != .notServed }
+            isListening = false
+            failures += 1
+            // (after a deploy every phone comes back at once: not all in the same second)
+            let wait = isServed ? Double(min(failures * failures, 30)) : 60
+            try? await Task.sleep(for: .seconds(wait + .random(in: 0...4)))
         }
     }
 
     /// Reads one call in full every few seconds until cancelled.
     func follow(_ id: SizeUp.ID) async {
         while !Task.isCancelled {
+            let heard = bell.rings
             await readCall(id)
-            try? await Task.sleep(for: .seconds(3))
+            await news(since: heard)
         }
     }
 
@@ -128,6 +167,40 @@ final class LiveHub {
     private func heard(_ time: Date) {
         hubIsAhead = time.timeIntervalSinceNow
     }
+}
+
+/// Wakes whoever waits for it.
+@MainActor
+private final class Bell {
+    private(set) var rings = 0
+    /// The last ring can't wait: a mayday, or a call.
+    private(set) var isUrgent = false
+    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    func ring(isUrgent: Bool = false) {
+        rings += 1
+        self.isUrgent = isUrgent
+        for id in waiting.keys { wake(id) }
+    }
+
+    /// `heard`: the rings already answered to.
+    func wait(since heard: Int, upTo limit: Duration) async {
+        guard rings == heard else { return }
+        let id = UUID()
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            wake(id)
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation {
+                waiting[id] = $0
+                if Task.isCancelled { wake(id) }
+            }
+        } onCancel: { Task { @MainActor in wake(id) } }
+        timer.cancel()
+    }
+
+    private func wake(_ id: UUID) { waiting.removeValue(forKey: id)?.resume() }
 }
 
 /// Where a call is, as the hub looks around it: hydrants by its map point and street, earlier calls by its address too.

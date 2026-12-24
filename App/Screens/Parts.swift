@@ -97,6 +97,7 @@ extension HubFailure {
         case .updateNeeded: "Update the app"
         case .phoneLocked: "Phone not unlocked yet"
         case .noSuchCall: "Call not found"
+        case .notServed: "Not on this hub"
         case .busy: "Hub is busy"
         case .unreachable: "No connection"
         case .unexpected: "Can't read the hub"
@@ -112,7 +113,7 @@ extension HubFailure {
         case .phoneLocked: "Unlock it once."
         case .noSuchCall: "It may have been merged into another call."
         case .busy, .unreachable: "Trying again."
-        case .unexpected: "The app may need an update."
+        case .unexpected, .notServed: "The app may need an update."
         }
     }
 }

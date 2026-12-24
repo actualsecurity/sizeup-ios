@@ -335,6 +335,19 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    func testAMaydayShowsTheMomentTheHubTells() throws {
+        hub.startTelling()
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        let start = Date.now
+        while hub.listenerCount == 0, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        sleep(3)                                                 // (what it read on starting to listen is over)
+        try board([StubHub.example("Incident")], alarms: [alarm("1")])
+        XCTAssertFalse(text("Mayday · E60 P1").waitForExistence(timeout: 5))         // it no longer asks every three seconds
+        hub.tell("alarm")
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 2))
+    }
+
     func testNoOpenCalls() throws {
         try board([])
         open()
