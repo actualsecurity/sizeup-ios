@@ -32,9 +32,9 @@ import Testing
     await #expect(throws: HubFailure.unreachable) { for try await _ in client.news() {} }
 }
 
-@MainActor @Test func aRingWakesAndOneMissedIsAnsweredAtOnce() async {
+@MainActor @Test(.timeLimit(.minutes(1))) func aRingWakesAndOneMissedIsAnsweredAtOnce() async {
     let bell = Bell(), heard = bell.rings
-    let waiting = Task { await bell.wait(since: heard, upTo: .seconds(60)) }
+    let waiting = Task { await bell.wait(since: heard, upTo: .seconds(600)) }
     await Task.yield()
     bell.ring()
     #expect(await waiting.value == .news)

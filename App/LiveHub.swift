@@ -31,7 +31,7 @@ final class LiveHub {
 
     private let client: HubClient?
     private let boardBell = Bell()
-    /// For the calls on screen.
+    /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
     /// The hub tells this phone at once when something changes.
     private(set) var isListening = false
@@ -137,9 +137,8 @@ final class LiveHub {
 
     /// Reads one call in full every few seconds until cancelled.
     func follow(_ id: SizeUp.ID) async {
-        let bell = Bell()
+        let bell = callBells[id] ?? Bell()
         callBells[id] = bell
-        defer { if callBells[id] === bell { callBells[id] = nil } }
         while !Task.isCancelled {
             let heard = bell.rings
             await readCall(id)
