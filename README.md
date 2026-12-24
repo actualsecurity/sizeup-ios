@@ -14,7 +14,7 @@ Gives a responder the critical information about a call before they get on scene
 
 | Path | What |
 |---|---|
-| `App` | The app: the open calls, and one call's size-up |
+| `App` | The app: the open calls, one call's size-up, and the units |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |

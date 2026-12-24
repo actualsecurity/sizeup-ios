@@ -9,6 +9,7 @@ import SizeUpKit
 final class LiveHub {
     private(set) var calls: [SizeUp] = []
     private(set) var alarms: [Alarm] = []
+    private(set) var units: [Rig] = []
     private(set) var opened: [SizeUp.ID: SizeUp] = [:]
     /// What the hub knows around a call; none until it has answered. A failed read never replaces a good one.
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
@@ -86,6 +87,7 @@ final class LiveHub {
             let board = try await client.board()
             calls = board.calls
             alarms = board.alarms
+            units = board.units
             boardAsOf = board.asOf
             boardFailure = nil
             heard(board.asOf)

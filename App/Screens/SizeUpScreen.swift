@@ -40,6 +40,8 @@ struct SizeUpScreen: View {
         .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
         .navigationTitle(call?.number ?? "Call")
         .navigationBarTitleDisplayMode(.inline)
+        // (the whole screen for the call: the tabs would lie over its last lines)
+        .toolbarVisibility(.hidden, for: .tabBar)
         .refreshable {
             await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)

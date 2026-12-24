@@ -21,6 +21,8 @@ public struct Names: Decodable, Sendable {
     public func disposition(_ code: String) -> String { dispositions[code] ?? code }
     public func status(_ code: String) -> String { statuses[code]?.name ?? code }
 
+    func isOutOfService(_ code: String) -> Bool { statuses[code]?.role == "oos" }
+
     func progress(_ code: String) -> UnitOnCall.Progress {
         switch statuses[code]?.role {
         case "onscene": .onScene

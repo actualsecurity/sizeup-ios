@@ -49,6 +49,13 @@ struct StaleBanner: View {
     }
 }
 
+/// The system's own list headings are too faint outdoors, and stop growing with the text size.
+struct ListHeading: View {
+    let title: LocalizedStringKey
+
+    var body: some View { Text(title).font(.subheadline.bold()).foregroundStyle(.quiet).textCase(nil) }
+}
+
 extension Date {
     /// "15:16": 24-hour whatever the phone is set to, as it is said on the radio.
     var clock: String {

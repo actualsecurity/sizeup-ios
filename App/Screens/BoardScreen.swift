@@ -4,7 +4,6 @@ import SwiftUI
 /// The open calls.
 struct BoardScreen: View {
     @Environment(LiveHub.self) private var live
-    @Environment(\.scenePhase) private var phase
     @State private var path = Self.start
 
     var body: some View {
@@ -13,7 +12,7 @@ struct BoardScreen: View {
                 ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
-                    SwiftUI.Section("Radio and aircraft notices") { ForEach(quiet) { AlarmRow(alarm: $0) } }
+                    SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
             }
             .listStyle(.plain)
@@ -23,7 +22,6 @@ struct BoardScreen: View {
             .navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0) }
             .refreshable { await live.readBoard() }
         }
-        .task(id: phase == .active) { if phase == .active { await live.followBoard() } }
     }
 
     /// `SIZEUP_CALL` in the scheme opens on one call: a debug build's way straight to a screen.

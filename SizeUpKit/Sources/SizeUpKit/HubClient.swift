@@ -24,6 +24,7 @@ public struct HubClient: Sendable {
         public let calls: [SizeUp]
         /// The most pressing first. Without those the console keeps quiet about: a service the department doesn't list.
         public let alarms: [Alarm]
+        public let units: [Rig]
         public let asOf: Date
     }
 
@@ -71,6 +72,7 @@ public struct HubClient: Sendable {
             let snapshot = try reading { try ok.body.json }
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
+                         units: Rig.board(snapshot.units),
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime))
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy

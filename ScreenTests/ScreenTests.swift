@@ -21,8 +21,8 @@ final class ScreenTests: XCTestCase {
         try board([call])
     }
 
-    private func board(_ calls: [StubHub.JSON], alarms: [StubHub.JSON] = []) throws {
-        hub.answer("/snapshot", ["incidents": calls, "units": [], "alarms": alarms, "server_time": Date.now.timeIntervalSince1970,
+    private func board(_ calls: [StubHub.JSON], alarms: [StubHub.JSON] = [], units: [StubHub.JSON] = []) throws {
+        hub.answer("/snapshot", ["incidents": calls, "units": units, "alarms": alarms, "server_time": Date.now.timeIntervalSince1970,
                                  "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
     }
 
@@ -55,6 +55,8 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
             // (black on white, measured with the edge of the bar button's glass)
             if issue.auditType == .contrast, element.label == "Done" { return true }
+            // (a list's last heading, said not to grow with the text: testTheUnitsBoardInVeryLargeText measures that it does)
+            if issue.auditType == .dynamicType, element.label == "Available" { return true }
             XCTFail("\(issue.compactDescription): \(element.elementType.rawValue) “\(element.label)” \(element.frame)", line: line)
             return true
         }
@@ -137,6 +139,41 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         XCTAssert(text("Not getting maydays or alarms").waitForExistence(timeout: 10))
+    }
+
+    private func unitsBoard() throws {
+        func unit(_ id: String, _ name: String, _ changes: StubHub.JSON) throws -> StubHub.JSON {
+            try StubHub.example("Unit").merging(["id": id, "name": name, "title": "", "board": "main", "status": "AV", "incident_ids": [], "out_of_service": ""]) { $1 }.merging(changes) { $1 }
+        }
+        try board([StubHub.example("Incident")], units: [
+            unit("1", "E60", ["title": "Engine 60", "status": "RS", "incident_ids": ["1042"]]), unit("2", "E61", ["title": "Engine 61"]),
+            unit("3", "L31", ["title": "Ladder 31", "status": "OS", "out_of_service": "Pump test"]), unit("4", "X9", ["board": "ma-other"]),
+        ])
+    }
+
+    func testTheUnitsBoardSaysWhoIsOutAndOpensTheirCall() throws {
+        try unitsBoard()
+        open()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Responding").waitForExistence(timeout: 10))
+        XCTAssert(text("Pump test").exists && text("E61").exists)
+        XCTAssertFalse(text("X9").exists)
+        try audit()
+        text("Engine 60").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    func testTheUnitsBoardInVeryLargeText() throws {
+        try unitsBoard()
+        open(textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Responding").waitForExistence(timeout: 10))
+        try audit()
+        XCTAssert(reach("Pump test"))
+        // (the audit's word on the headings is not taken, below: about 20 points of text at the standard size)
+        XCTAssertGreaterThan(app.staticTexts["Out of service"].firstMatch.frame.height, 45)
+        XCTAssert(reach("E61"))
+        XCTAssertGreaterThan(app.staticTexts["Available"].firstMatch.frame.height, 45)
     }
 
     func testNoOpenCalls() throws {
