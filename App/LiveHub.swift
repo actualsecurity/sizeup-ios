@@ -114,7 +114,7 @@ final class LiveHub {
             failures += 1
             // (after a deploy every phone comes back at once: not all in the same second)
             let wait = isServed ? Double(min(failures * failures, 30)) : 60
-            try? await Task.sleep(for: .seconds(wait + .random(in: 0...4)))
+            try? await Task.sleep(for: .seconds(wait + .random(in: 0...5)))
         }
     }
 
