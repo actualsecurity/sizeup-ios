@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Vendors sizeup's /api/v1 OpenAPI spec at a pinned commit, as the one file the Swift generator reads.
+
+    python3 Tools/vendor-spec.py <sizeup checkout> <commit>
+
+The spec is many files joined by relative $refs, which swift-openapi-generator does not follow. Every file under
+schemas/ becomes #/components/schemas/<Name>, so a shape used twice is one Swift type; anything else is inlined.
+Also vendored, from the same commit: the spec's example answers (the tests' fixtures) and the names of the codes the API
+sends (sizeup's data/cad_lists.json), until the API sends names itself.
+Needs PyYAML: use sizeup's .venv/bin/python. Never edit the output by hand."""
+import json
+import posixpath
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+KIT = Path(__file__).resolve().parent.parent / "SizeUpKit"
+OUT = KIT / "Sources" / "SizeUpAPI" / "openapi.yaml"
+NAMES = KIT / "Sources" / "SizeUpKit" / "Resources" / "names.json"
+EXAMPLES = KIT / "Tests" / "SizeUpKitTests" / "Fixtures"
+ROOT = "api/openapi/v1"
+# Prose the generator would copy into the client, and examples it does not use.
+DROP = {"example", "examples"}
+
+
+def dump(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
+
+
+def main() -> None:
+    repo, commit = sys.argv[1:3]
+    git = lambda *a: subprocess.check_output(["git", "-C", repo, *a], text=True)
+    sha = git("rev-parse", f"{commit}^{{commit}}").strip()
+    load = lambda path: yaml.safe_load(git("show", f"{sha}:{path}"))
+    schemas: dict = {}
+
+    def walk(node, path):
+        if isinstance(node, list):
+            return [walk(v, path) for v in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and not ref.startswith("#"):
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), ref))
+            if not target.startswith(f"{ROOT}/schemas/"):
+                return walk(load(target), target)
+            name = Path(target).stem
+            if name not in schemas:
+                schemas[name] = None                     # taken first: a shape may refer to itself
+                schemas[name] = walk(load(target), target)
+            return {"$ref": f"#/components/schemas/{name}"}
+        return {k: walk(v, path) for k, v in node.items() if k not in DROP}
+
+    doc = walk(load(f"{ROOT}/openapi.yaml"), f"{ROOT}/openapi.yaml")
+    doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
+    head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
+    OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))
+    lists = json.loads(git("show", f"{sha}:data/cad_lists.json"))
+    names = {k: {x["code"]: x["name"] for x in lists[f"event_{k}"]} for k in ("types", "subtypes")}
+    names["statuses"] = {x["code"]: {"name": x["name"], "role": x.get("role", "")} for x in lists["unit_statuses"]}
+    dump(NAMES, names)
+    for f in git("ls-tree", "--name-only", sha, f"{ROOT}/examples/").split():
+        dump(EXAMPLES / f"{Path(f).stem}.json", load(f))
+    print(f"{OUT.name}: {len(doc['paths'])} paths, {len(schemas)} schemas, sizeup {sha[:12]}")
+
+
+if __name__ == "__main__":
+    main()

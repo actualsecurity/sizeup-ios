@@ -1,0 +1,178 @@
+import Foundation
+import SizeUpAPI
+
+public struct Point: Hashable, Sendable {
+    public let latitude, longitude: Double
+
+    init?(_ latitude: Double?, _ longitude: Double?) {
+        guard let latitude, let longitude else { return nil }
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+}
+
+public struct UnitOnCall: Hashable, Sendable, Identifiable {
+    /// How far along a unit is, first in first: the order the screen lists them.
+    public enum Progress: Int, Sendable, Comparable {
+        case onScene, responding, dispatched, other, clear
+        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    public let id, name, status: String
+    public let progress: Progress
+    /// When it reached that point, if the hub knows.
+    public let since: Date?
+}
+
+/// One thing known about the building: an address note or a pre-plan point.
+public struct Fact: Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title, text: String
+    public let isHighPriority: Bool
+    /// Known for a place next to this one, not for the address itself.
+    public let isNearby: Bool
+    /// Past its review date: say so, never hide it.
+    public let isReviewDue: Bool
+    public let floor: String?
+    public let point: Point?
+}
+
+/// What a responder needs before getting on scene, in the order it is needed.
+///
+/// Nothing the hub sent is ever left out: a category or kind this version of the app doesn't know lands in `.other`.
+public struct SizeUp: Sendable, Identifiable {
+    public enum Topic: Int, CaseIterable, Sendable {
+        case hazards, access, protection, shutoffs, occupants, other
+    }
+
+    public let id: String
+    public let number: String?
+    public let isEmergency, isOpen: Bool
+    public let kind, detail: String
+    public let address, crossStreets, place: String
+    public let point: Point?
+    public let remarks: String
+    public let created: Date
+    /// The hub's clock when it answered: "how old is this" must not depend on the phone's clock.
+    public let asOf: Date
+    public let units: [UnitOnCall]
+    public let facts: [Topic: [Fact]]
+
+    /// Every high-priority fact, hazards first: what the screen shows before anything has to be opened.
+    public var critical: [Fact] {
+        Topic.allCases.flatMap { facts[$0, default: []].filter(\.isHighPriority) }
+    }
+}
+
+extension SizeUp {
+    /// A call as a list shows it: everything but what is known about its building.
+    public init(_ call: Components.Schemas.Incident, asOf: Double, names: Names = .bundled) {
+        self.init(call, asOf: asOf, facts: [:], names: names)
+    }
+
+    init(_ call: Components.Schemas.Incident, asOf: Double, facts: [Topic: [Fact]], names: Names) {
+        id = call.id
+        number = call.number
+        isEmergency = call.emergency
+        isOpen = !["closed", "dismissed"].contains(call.status)
+        kind = names.type(call._type)
+        detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
+        address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")
+        crossStreets = call.crossStreet
+        place = call.place
+        point = Point(call.lat, call.lon)
+        remarks = call.remarks
+        created = Date(timeIntervalSince1970: call.createdAt)
+        self.asOf = Date(timeIntervalSince1970: asOf)
+        units = call.units.map { UnitOnCall($0, names: names) }
+            .sorted { ($0.progress, $0.since ?? .distantFuture, $0.name) < ($1.progress, $1.since ?? .distantFuture, $1.name) }
+        self.facts = facts
+    }
+
+    public init(_ answer: Components.Schemas.IncidentDetail, names: Names = .bundled) {
+        let more = answer.value2
+        // Notes come first in each topic: the hub already ranks them for this type of call.
+        var facts: [Topic: [Fact]] = [:]
+        for note in more.premise {
+            facts[Topic(note: note.category), default: []].append(Fact(
+                id: "note-\(note.id)", title: Fact.title(note: note.category), text: note.text,
+                isHighPriority: note.priority == 1, isNearby: note.nearby, isReviewDue: note.reviewDue,
+                floor: nil, point: nil))
+        }
+        for item in more.preplan {
+            let name = Fact.title(point: item.kind)
+            facts[Topic(point: item.kind), default: []].append(Fact(
+                id: "point-\(item.id)", title: name,
+                text: [item.label == name ? "" : item.label, item.note].filter { !$0.isEmpty }.joined(separator: ". "),
+                isHighPriority: item.priority == 1, isNearby: item.nearby, isReviewDue: item.reviewDue,
+                floor: item.level, point: Point(item.lat, item.lon)))
+        }
+        self.init(answer.value1, asOf: more.serverTime, facts: facts, names: names)
+    }
+}
+
+extension UnitOnCall {
+    init(_ unit: Components.Schemas.Assignment, names: Names) {
+        id = unit.unitId
+        name = unit.name
+        status = names.status(unit.status)
+        // The time it cleared this call decides, whatever its status says now: it may already be on another one.
+        progress = unit.clearedAt != nil ? .clear : names.progress(unit.status)
+        let time: Double? = switch progress {
+        case .clear: unit.clearedAt
+        case .onScene: unit.onsceneAt
+        case .responding: unit.enrouteAt
+        case .dispatched: unit.dispatchedAt
+        case .other: nil
+        }
+        since = time.map(Date.init(timeIntervalSince1970:))
+    }
+}
+
+extension SizeUp.Topic {
+    init(note category: String) {
+        self = switch category {
+        case "hazard", "hoarding": .hazards
+        case "access": .access
+        case "medical", "animals": .occupants
+        default: .other
+        }
+    }
+
+    init(point kind: String) {
+        self = switch kind {
+        case "hazmat_storage": .hazards
+        case "knox_box", "gate_access", "roof_access", "elevator": .access
+        case "fdc", "standpipe_riser", "sprinkler_valve", "alarm_panel": .protection
+        case "gas_shutoff", "electric_shutoff", "water_shutoff", "solar_disconnect": .shutoffs
+        default: .other
+        }
+    }
+}
+
+extension Fact {
+    static func title(note category: String) -> String {
+        switch category {
+        case "hazard": "Hazard"
+        case "hoarding": "Hoarding"
+        case "access": "Access"
+        case "medical": "Medical"
+        case "animals": "Animals"
+        case "other", "": "Note"
+        default: readable(category)
+        }
+    }
+
+    static func title(point kind: String) -> String {
+        switch kind {
+        case "fdc": "FDC"
+        case "other", "": "Pre-plan"
+        default: readable(kind)
+        }
+    }
+
+    private static func readable(_ code: String) -> String {
+        let words = code.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
