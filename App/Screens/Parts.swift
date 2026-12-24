@@ -18,21 +18,30 @@ struct Elapsed: View {
 
 /// Shown while the hub can't be reached: the screen under it is the last thing known, not the present.
 struct StaleBanner: View {
+    /// The call on screen; nil for the list.
+    var call: SizeUp.ID?
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if let failure = live.failure, let asOf = live.asOf {
-            HStack {
-                Image(systemName: "wifi.exclamationmark")
-                Text("\(failure.title). Last update \(asOf.clock)")
-                Spacer(minLength: 0)
-            }
-            .font(.subheadline.bold())
-            .foregroundStyle(.black)
-            .padding(.horizontal).padding(.vertical, 10)
-            .background(Color.stale, ignoresSafeAreaEdges: [])
-            .accessibilityElement(children: .combine)
+        if let words {
+            Label(words, systemImage: "wifi.exclamationmark")
+                .font(.subheadline.bold())
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal).padding(.vertical, 10)
+                .background(Color.stale, ignoresSafeAreaEdges: [])
+                .accessibilityElement(children: .combine)
         }
+    }
+
+    private var words: String? {
+        if let call, let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
+            return "\(failure.title). Last update \(read.clock)"
+        }
+        guard let failure = live.boardFailure else { return nil }
+        // The call is up to date, or the list was never read: either way, a mayday would not show.
+        guard let read = live.boardAsOf else { return call == nil ? nil : "Not getting maydays or alarms" }
+        return call == nil ? "\(failure.title). Last update \(read.clock)" : "No maydays or alarms since \(read.clock)"
     }
 }
 
@@ -113,4 +122,5 @@ extension Color {
     /// Behind white text: 6:1, by day and by night.
     static let critical = Color(red: 0.72, green: 0.05, blue: 0.16)
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
+    static let drill = Color(red: 0.16, green: 0.32, blue: 0.62)
 }

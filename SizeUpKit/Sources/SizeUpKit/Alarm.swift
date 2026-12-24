@@ -1,0 +1,77 @@
+import Foundation
+import SizeUpAPI
+
+/// A mayday heard, an emergency button, an aircraft emergency.
+public struct Alarm: Hashable, Sendable, Identifiable {
+    public enum Stage: Hashable, Sendable {
+        /// Nobody has acknowledged it.
+        case raised
+        /// Someone has seen it. That is not over: only the all clear is.
+        case acknowledged(by: String)
+        case cleared(by: String)
+        /// It ended by itself: an aircraft stopped sending its emergency code.
+        case ended
+    }
+
+    /// Most pressing first.
+    public enum Kind: Int, Sendable, Comparable {
+        /// Heard on a fire channel: "mayday", "firefighter down", "PAR … missing".
+        case mayday
+        case button
+        /// From public aircraft data. Not an official notice.
+        case aircraft
+        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    public let id: String
+    public let kind: Kind
+    /// "Mayday", "Emergency button".
+    public let what: String
+    /// The talker as the console labels it; empty when not known.
+    public let who: String
+    public let channel: String
+    /// What was heard, or what is known of the aircraft; empty for a button.
+    public let words: String
+    public let at: Date?
+    public let isDrill: Bool
+    /// Someone else's, or for information: never a banner over everything.
+    public let isNotice: Bool
+    public let stage: Stage
+    public let callID: SizeUp.ID?
+
+    /// Whether it belongs over every screen until it is over.
+    public var isUrgent: Bool {
+        switch stage {
+        case .raised, .acknowledged: !isNotice
+        case .cleared, .ended: false
+        }
+    }
+}
+
+extension Alarm {
+    /// The real before drills, then a mayday before a button however new, then the unacknowledged before the seen.
+    private var rank: Int { (isDrill ? 100 : 0) + kind.rawValue * 10 + (stage == .raised ? 0 : 1) }
+
+    static func inOrder(_ alarms: [Alarm]) -> [Alarm] {
+        alarms.sorted { ($0.rank, $1.at ?? .distantPast) < ($1.rank, $0.at ?? .distantPast) }
+    }
+
+    init(_ alarm: Components.Schemas.Alarm) {
+        id = alarm.id
+        kind = if alarm.source == "adsb" { .aircraft }
+            else if alarm.what.lowercased().hasPrefix("emergency button") { .button }
+            else { .mayday }
+        what = alarm.what.prefix(1).uppercased() + alarm.what.dropFirst()
+        who = alarm.who
+        channel = alarm.channel
+        words = alarm.text
+        at = (alarm.at ?? alarm.createdAt).map(Date.init(timeIntervalSince1970:))
+        isDrill = alarm.drill
+        isNotice = alarm.level == "notice"
+        stage = if alarm.clearAt != nil { .cleared(by: alarm.clearBy) }
+            else if alarm.source == "adsb", alarm.ackBy.hasPrefix("ADS-B:") { .ended }
+            else if alarm.ackAt != nil { .acknowledged(by: alarm.ackBy) }
+            else { .raised }
+        callID = alarm.incidentId
+    }
+}

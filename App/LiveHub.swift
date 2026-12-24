@@ -8,12 +8,15 @@ import SizeUpKit
 @Observable @MainActor
 final class LiveHub {
     private(set) var calls: [SizeUp] = []
+    private(set) var alarms: [Alarm] = []
     private(set) var opened: [SizeUp.ID: SizeUp] = [:]
     /// What the hub knows around a call; none until it has answered. A failed read never replaces a good one.
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
-    /// The hub's clock when it last answered; nil until it has.
-    private(set) var asOf: Date?
-    private(set) var failure: HubFailure?
+    /// The hub's clock when it last answered with the list; nil until it has.
+    private(set) var boardAsOf: Date?
+    /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
+    private(set) var boardFailure: HubFailure?
+    private(set) var callFailure: [SizeUp.ID: HubFailure] = [:]
 
     struct Around {
         let around: Surroundings
@@ -36,10 +39,18 @@ final class LiveHub {
     /// Now by the hub's clock: how long a call has run must not depend on the phone's.
     func now(_ phone: Date = .now) -> Date { phone.addingTimeInterval(hubIsAhead) }
 
-    /// Reads the calls, and the open one in full, every few seconds until cancelled.
-    func follow(_ id: SizeUp.ID? = nil) async {
+    /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
+    func followBoard() async {
         while !Task.isCancelled {
-            await refresh(id)
+            await readBoard()
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Reads one call in full every few seconds until cancelled.
+    func follow(_ id: SizeUp.ID) async {
+        while !Task.isCancelled {
+            await readCall(id)
             try? await Task.sleep(for: .seconds(3))
         }
     }
@@ -69,27 +80,30 @@ final class LiveHub {
         return read.isWhole
     }
 
-    func refresh(_ id: SizeUp.ID? = nil) async {
-        guard let client else { return failure = .signInNeeded }
+    func readBoard() async {
         do throws(HubFailure) {
-            if let id {
-                let call = try await client.sizeUp(id)
-                opened[id] = call
-                heard(call.asOf)
-            } else {
-                let board = try await client.board()
-                calls = board.calls
-                heard(board.asOf)
-            }
-        } catch {
-            if !Task.isCancelled { failure = error }
-        }
+            guard let client else { throw .signInNeeded }
+            let board = try await client.board()
+            calls = board.calls
+            alarms = board.alarms
+            boardAsOf = board.asOf
+            boardFailure = nil
+            heard(board.asOf)
+        } catch { if !Task.isCancelled { boardFailure = error } }
+    }
+
+    func readCall(_ id: SizeUp.ID) async {
+        do throws(HubFailure) {
+            guard let client else { throw .signInNeeded }
+            let call = try await client.sizeUp(id)
+            opened[id] = call
+            callFailure[id] = nil
+            heard(call.asOf)
+        } catch { if !Task.isCancelled { callFailure[id] = error } }
     }
 
     private func heard(_ time: Date) {
-        asOf = time
         hubIsAhead = time.timeIntervalSinceNow
-        failure = nil
     }
 }
 
