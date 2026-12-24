@@ -44,7 +44,7 @@ final class Alerts: NSObject {
         let isCriticalUnasked = Self.mayBeCritical && settings.criticalAlertSetting == .notSupported
         permission = Permission(isUnasked: settings.authorizationStatus == .notDetermined || settings.authorizationStatus == .authorized && isCriticalUnasked,
                                 isOn: settings.authorizationStatus == .authorized, hasSound: settings.soundSetting == .enabled || isCritical,
-                                isShown: settings.alertSetting == .enabled && settings.lockScreenSetting == .enabled,
+                                isShown: settings.alertSetting == .enabled && settings.alertStyle != .none && settings.lockScreenSetting == .enabled,
                                 isSummarized: settings.scheduledDeliverySetting == .enabled,
                                 isTimeSensitive: settings.timeSensitiveSetting == .enabled, isCritical: isCritical)
     }

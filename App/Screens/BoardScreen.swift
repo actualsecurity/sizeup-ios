@@ -24,7 +24,7 @@ struct BoardScreen: View {
             .callDestination()
             .refreshable { await live.readBoard() }
             .toolbar {
-                let isOn = alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown } ?? true
+                let isOn = alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 Button(isOn ? "Alerts" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
             }
         }
