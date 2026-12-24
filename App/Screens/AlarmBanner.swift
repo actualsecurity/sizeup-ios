@@ -7,14 +7,14 @@ struct Banners: View {
     var call: SizeUp.ID?
     @Environment(LiveHub.self) private var live
 
-    @State private var isAllShown = false
+    @Environment(Route.self) private var route
 
     var body: some View {
         let urgent = live.alarms.filter(\.isUrgent)
         VStack(spacing: 0) {
             ForEach(urgent.prefix(2)) { AlarmBanner(alarm: $0, isOnItsCall: $0.callID == call) }
             if urgent.count > 2 {
-                Button { isAllShown = true } label: {
+                Button { route.sheet = .emergencies } label: {
                     Label("\(urgent.count - 2) more", systemImage: "chevron.down").font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 44).background(Color.critical, ignoresSafeAreaEdges: [])
                 }
@@ -24,13 +24,6 @@ struct Banners: View {
         }
         // They don't scroll away: at the largest sizes they would leave no room for the call itself.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .sheet(isPresented: $isAllShown) {
-            NavigationStack {
-                List(live.alarms) { AlarmRow(alarm: $0) }
-                    .navigationTitle("Emergencies").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Done") { isAllShown = false }.tint(.primary) }
-            }
-        }
         .sensoryFeedback(.warning, trigger: raised) { $1.subtracting($0).isEmpty == false }
         .onChange(of: raised) { old, new in
             guard let first = urgent.first(where: { new.subtracting(old).contains($0.id) }) else { return }
@@ -41,6 +34,19 @@ struct Banners: View {
     }
 
     private var raised: Set<Alarm.ID> { Set(live.alarms.filter { $0.isUrgent && $0.stage == .raised }.map(\.id)) }
+}
+
+struct EmergenciesScreen: View {
+    @Environment(LiveHub.self) private var live
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(live.alarms) { AlarmRow(alarm: $0) }
+                .navigationTitle("Emergencies").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() }.tint(.primary) }
+        }
+    }
 }
 
 private struct AlarmBanner: View {

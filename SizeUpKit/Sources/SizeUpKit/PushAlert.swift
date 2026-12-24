@@ -1,0 +1,40 @@
+import Foundation
+
+/// An alert as the hub sends it to a locked phone (sizeup docs/mobile-api.md 4.3). All it says is in it: nothing is
+/// fetched to show one.
+public struct PushAlert: Hashable, Sendable, Identifiable {
+    public enum Kind: String, Sendable { case dispatch, prealert, emergency, aircraft, radio, other }
+    public enum Phase: String, Sendable { case new, changed, ended }
+
+    /// The same for every change of one alert: iOS keeps one notification for it.
+    public let id: String
+    /// Counts up with each change of the alert.
+    public let rev: Int
+    public let kind: Kind
+    public let phase: Phase
+    public let title, body: String
+    /// The call to open; none yet for a phone ringing.
+    public let callID: SizeUp.ID?
+    public let at, expires: Date
+    public let isDrill, isTest: Bool
+
+    /// Nil for a notification that isn't the hub's. A kind or phase this version doesn't know is still shown.
+    public init?(title: String, body: String, userInfo: [AnyHashable: Any]) {
+        guard let facts = userInfo["sizeup"] as? [String: Any], let id = facts["id"] as? String, !id.isEmpty,
+              let at = facts["at"] as? Double else { return nil }
+        self.id = id
+        rev = facts["rev"] as? Int ?? 0
+        self.title = title
+        self.body = body
+        kind = (facts["kind"] as? String).flatMap(Kind.init) ?? .other
+        phase = (facts["phase"] as? String).flatMap(Phase.init) ?? .changed
+        callID = (facts["incident"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        self.at = Date(timeIntervalSince1970: at)
+        expires = (facts["expires_at"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? self.at
+        isDrill = facts["drill"] as? Bool ?? false
+        isTest = facts["test"] as? Bool ?? false
+    }
+
+    /// Of one alert, the later change; of two, the one that began later.
+    public func isNewer(than other: PushAlert) -> Bool { id == other.id ? rev >= other.rev : at >= other.at }
+}

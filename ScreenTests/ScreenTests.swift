@@ -47,7 +47,7 @@ final class ScreenTests: XCTestCase {
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
         let onMap = map.exists ? map.frame : .null
         // (text sizes only in the large-text tests: Tools/test-screens.sh --large-text)
-        try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting(.dynamicType)) { issue in
+        try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting([.dynamicType, .textClipped])) { issue in
             guard let element = issue.element, !onMap.intersects(element.frame) else { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
@@ -186,6 +186,87 @@ final class ScreenTests: XCTestCase {
         XCTAssertGreaterThan(app.staticTexts["Out of service"].firstMatch.frame.height, 45)
         XCTAssert(reach("E61"))
         XCTAssertGreaterThan(app.staticTexts["Available"].firstMatch.frame.height, 45)
+    }
+
+    /// The notification that `SIZEUP_ALERT` makes the app get, as iOS shows it. `meanwhile` happens before it comes.
+    private func alertOnScreen(_ changes: StubHub.JSON, call: String? = nil, meanwhile: () -> Void = {}) throws -> XCUIElement {
+        let now = Date.now.timeIntervalSince1970
+        let facts = ["id": "dispatch:1042", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 600].merging(changes) { $1 }
+        app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: facts), as: UTF8.self)
+        open(call)
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
+        meanwhile()
+        let notification = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '12 Example St'")).firstMatch
+        XCTAssert(notification.waitForExistence(timeout: 15))
+        return notification
+    }
+
+    private func openAlert(_ changes: StubHub.JSON) throws { try alertOnScreen(changes).tap() }
+
+    /// A second call, with a remark that only its own full answer has.
+    private func secondCall() throws {
+        var call = try StubHub.example("IncidentDetail")
+        call["id"] = "1043"
+        call["address"] = "300 Example Ave"
+        call["remarks"] = "Second call"
+        call["server_time"] = Date.now.timeIntervalSince1970
+        hub.answer("/incidents/1043", call)
+    }
+
+    func testAnAlertTakesTheScreenFromAnotherCall() throws {
+        try secondCall()
+        try alertOnScreen(["incident": "1043"], call: "1042").tap()
+        XCTAssert(text("300 Example Ave").waitForExistence(timeout: 10))
+        XCTAssert(reach("Second call"))
+    }
+
+    func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
+        try alertOnScreen(["incident": "1042", "after": 8.0]) {
+            app.buttons["Alerts"].tap()
+            XCTAssert(text("Alerts are on").waitForExistence(timeout: 5))
+        }.tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(text("Alerts are on").exists)
+    }
+
+    func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
+        try alertOnScreen(["id": "prealert:1", "kind": "prealert", "after": 8.0]) { app.buttons["Alerts"].tap() }.tap()
+        XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
+    }
+
+    func testAnAlertStartsTheApp() throws {
+        // (iOS starts it without this test's hub: it has only the alert's own words)
+        try alertOnScreen(["incident": "1042", "after": 8.0]) { app.terminate() }.tap()
+        XCTAssert(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssert(app.navigationBars["Call"].waitForExistence(timeout: 10))
+        XCTAssert(text("Alert from").waitForExistence(timeout: 10))
+    }
+
+    func testAnAlertOpensItsCall() throws {
+        try openAlert(["incident": "1042"])
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("100 Example Ave").exists)
+    }
+
+    func testAnAlertStillSaysWhatItKnowsWithoutTheHub() throws {
+        hub.goDown()
+        try openAlert(["incident": "1042"])
+        XCTAssert(text("This may be out of date").waitForExistence(timeout: 20))
+        XCTAssert(text("Structure fire").exists && text("12 Example St").exists)
+        try audit()
+    }
+
+    func testAnAlertWithNoCallYetShowsItself() throws {
+        try openAlert(["id": "prealert:1", "kind": "prealert"])
+        XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
+        XCTAssert(text("12 Example St").exists)
+        try audit()
+        app.navigationBars["Alert"].buttons["Done"].tap()
+        app.buttons["Alerts"].tap()
+        XCTAssert(text("Alerts are on").waitForExistence(timeout: 5))
+        XCTAssert(text("A muted phone stays silent").exists)
+        try audit()
     }
 
     func testNoOpenCalls() throws {

@@ -56,6 +56,16 @@ SIZEUP_HUB=http://127.0.0.1:8090 Tools/test.sh
 Tools/test.sh
 ```
 
+## Alerts
+
+The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet**, and the phone isn't registered with it: that comes with sign-in. To see one in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
+
+```json
+{"id": "dispatch:1", "kind": "dispatch", "phase": "new", "incident": "1", "at": 1767225600, "expires_at": 1767226200}
+```
+
+**Critical alerts** (sound on a muted phone) need Apple's approval for this app. Once it's given: add `com.apple.developer.usernotifications.critical-alerts` to `Config/Sizeup.entitlements`, set `SizeupCriticalAlerts` to true in `Config/Info.plist`, and ship a new version. Until then alerts are time-sensitive: through a Focus, silent on a muted phone.
+
 ## Update the API
 
 After a spec change is merged in sizeup:
