@@ -4,10 +4,12 @@ import SwiftUI
 /// The open calls.
 struct BoardScreen: View {
     @Environment(LiveHub.self) private var live
-    @State private var path = Self.start
+    @Environment(Alerts.self) private var alerts
+    @Environment(Route.self) private var route
 
     var body: some View {
-        NavigationStack(path: $path) {
+        @Bindable var route = route
+        NavigationStack(path: $route.calls) {
             List {
                 ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
@@ -19,18 +21,13 @@ struct BoardScreen: View {
             .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Calls")
-            .navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0) }
+            .callDestination()
             .refreshable { await live.readBoard() }
+            .toolbar {
+                let isOn = alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown } ?? true
+                Button(isOn ? "Alerts" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
+            }
         }
-    }
-
-    /// `SIZEUP_CALL` in the scheme opens on one call: a debug build's way straight to a screen.
-    private static var start: [SizeUp.ID] {
-        #if DEBUG
-        [ProcessInfo.processInfo.environment["SIZEUP_CALL"]].compactMap(\.self)
-        #else
-        []
-        #endif
     }
 
     @ViewBuilder private var nothing: some View {

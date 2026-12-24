@@ -1,0 +1,108 @@
+import SizeUpKit
+import SwiftUI
+
+/// Whether alerts will wake this phone, and how to make them.
+struct AlertSettingsScreen: View {
+    @Environment(Alerts.self) private var alerts
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    @State private var isTestSent = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let permission = alerts.permission {
+                    SwiftUI.Section {
+                        if !permission.isOn {
+                            Fact(isGood: false, text: "Alerts are off on this phone")
+                        } else {
+                            Fact(isGood: permission.hasSound, text: permission.hasSound ? "Alerts are on" : "Alerts make no sound")
+                            if !permission.isShown { Fact(isGood: false, text: "They don't all show on the screen") }
+                            if permission.isSummarized { Fact(isGood: false, text: "The Scheduled Summary holds some back") }
+                            if !permission.isCritical { Fact(isGood: permission.isTimeSensitive, text: permission.isTimeSensitive ? "Allowed through a Focus" : "A Focus holds them back") }
+                            Fact(isGood: permission.isCritical, text: permission.isCritical ? "They sound on a muted phone" : "A muted phone stays silent")
+                        }
+                        if permission.isUnasked {
+                            Button(permission.isOn ? "Turn on critical alerts" : "Turn on alerts") { Task { await alerts.ask() } }.bold()
+                        } else if !permission.isGood {
+                            Button("Open Settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.bold()
+                        }
+                    } footer: {
+                        if !Alerts.mayBeCritical { Text("A Focus can have its own setting for time-sensitive alerts. Sounding on a muted phone needs Apple's approval, which this version doesn't have.").foregroundStyle(.quiet) }
+                    }
+                    if permission.isOn {
+                        SwiftUI.Section {
+                            Button(isTestSent ? "Sent. Lock the phone." : "Test alert in 5 seconds") {
+                                isTestSent = true
+                                Task {
+                                    await alerts.test()
+                                    try? await Task.sleep(for: .seconds(8))
+                                    isTestSent = false
+                                }
+                            }
+                            .disabled(isTestSent)
+                        } footer: {
+                            Text("This tests the phone, not the hub. The hub doesn't send alerts to the app yet: keep ntfy on.").foregroundStyle(.quiet)
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
+            .callDestination()
+            .toolbar { Button("Done") { dismiss() }.tint(.primary) }
+        }
+    }
+
+    private struct Fact: View {
+        let isGood: Bool
+        let text: LocalizedStringKey
+
+        var body: some View {
+            Label { Text(text).font(.headline) } icon: {
+                Image(systemName: isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(isGood ? Color.good : .critical)
+            }
+        }
+    }
+}
+
+private extension Alerts.Permission {
+    var isGood: Bool { isOn && hasSound && isShown && !isSummarized && isTimeSensitive && (isCritical || !Alerts.mayBeCritical) }
+}
+
+/// An alert in its own words: one with no call to open yet, or whose call can't be read.
+struct AlertCard: View {
+    let alert: PushAlert
+    @Environment(LiveHub.self) private var live
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { tick in
+            VStack(alignment: .leading, spacing: 6) {
+                if alert.isTest || alert.isDrill { Text(alert.isTest ? "TEST" : "DRILL").font(.headline) }
+                Text(alert.title).font(.title2.bold()).foregroundStyle(Color.emergency)
+                Text(alert.body).font(.title.bold()).textSelection(.enabled)
+                Text(Calendar.current.isDateInToday(alert.at) ? "Alert from \(alert.at.clock)" : "Alert from \(alert.at.formatted(.dateTime.weekday(.wide).day().month(.wide))), \(alert.at.clock)").font(.title3).foregroundStyle(.quiet)
+                if live.now(tick.date) > alert.expires { Text("This alert is old.").font(.headline) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// An alert with no call yet: a phone ringing, or a test.
+struct AlertScreen: View {
+    let alert: PushAlert
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView { AlertCard(alert: alert).padding() }
+                .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+                .navigationTitle("Alert").navigationBarTitleDisplayMode(.inline)
+                .callDestination()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.primary) } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

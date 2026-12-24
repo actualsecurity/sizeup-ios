@@ -4,11 +4,15 @@ import SwiftUI
 @main
 struct SizeupApp: App {
     @State private var live = LiveHub(client: .configured)
+    @State private var alerts = Alerts()
+    @State private var route = Route()
 
     var body: some Scene {
         WindowGroup {
             Tabs()
                 .environment(live)
+                .environment(alerts)
+                .environment(route)
                 .tint(.accentColor)
         }
     }
@@ -16,14 +20,36 @@ struct SizeupApp: App {
 
 private struct Tabs: View {
     @Environment(LiveHub.self) private var live
+    @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
+    @Environment(Route.self) private var route
 
     var body: some View {
-        TabView {
-            Tab("Calls", systemImage: "flame.fill") { BoardScreen() }.badge(live.calls.count)
-            Tab("Units", systemImage: "truck.box.fill") { UnitsScreen() }
+        @Bindable var route = route
+        TabView(selection: $route.place) {
+            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.count)
+            Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
         }
-        .task(id: phase == .active) { if phase == .active { await live.followBoard() } }
+        .sheet(item: $route.sheet) { sheet in
+            switch sheet {
+            case .alertSettings: AlertSettingsScreen()
+            case .emergencies: EmergenciesScreen()
+            case .alert(let alert): AlertScreen(alert: alert)
+            }
+        }
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
+            await alerts.readPermission()
+            await live.followBoard()
+        }
+        .onChange(of: alerts.tapped, initial: true) { _, tapped in
+            guard let tapped else { return }
+            alerts.tapped = nil
+            route.go(to: tapped)
+        }
+        #if DEBUG
+        .task { await alerts.playDebugAlert() }
+        #endif
     }
 }
 
