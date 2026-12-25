@@ -11,6 +11,12 @@ final class Account {
     /// Why the sign-in ended, or why the last try didn't work.
     private(set) var failure: HubFailure?
     private(set) var isBusy = false
+    /// When the person has to sign in themselves again; nil if the hub hasn't said.
+    private(set) var sessionEnds: Date?
+    /// Counts the times that someone signed in over someone else.
+    private(set) var person = 0
+    /// Has the app forget all it knows of the one before.
+    @ObservationIgnored var makeWay: @MainActor () -> Void = {}
     private let signIn: SignIn?
 
     init(hub: Hub) {
@@ -28,13 +34,19 @@ final class Account {
         if state == .unknown { state = isSignedIn ? .signedIn : .signedOut }
         // (`follow` missed it)
         if state == .signedIn, !isSignedIn { (state, failure) = (.signedOut, .signInNeeded) }
+        sessionEnds = await signIn.sessionEnds
         await signIn.sayGoodbyes()
     }
 
     /// Hears from the sign-in itself when the hub ends it.
     func follow() async {
         guard let signIn else { return }
-        for await why in signIn.endings { (state, failure) = (.signedOut, why) }
+        for await why in signIn.endings { (state, failure, sessionEnds) = (.signedOut, why, nil) }
+    }
+
+    func followEnds() async {
+        guard let signIn else { return }
+        for await ends in signIn.ends { sessionEnds = ends }
     }
 
     func signIn(through browser: WebAuthenticationSession) async {
@@ -46,8 +58,14 @@ final class Account {
         do {
             // (in a browser of its own: nobody else's sign-in is there, and this one doesn't stay in Safari)
             let returned = try await browser.authenticate(using: visit.page, callback: Hub.callback, preferredBrowserSession: .ephemeral, additionalHeaderFields: [:])
-            try await signIn.finish(visit, returned: returned)
+            if try await signIn.finish(visit, returned: returned, makeWay: { await self.makeWay() }) {
+                // (again: a request on its way may have brought something back)
+                makeWay()
+                person += 1
+                Task { await signIn.sayGoodbyes() }
+            }
             state = .signedIn
+            sessionEnds = await signIn.sessionEnds
         } catch let error as HubFailure {
             failure = error
         } catch {
@@ -57,7 +75,7 @@ final class Account {
     }
 
     func signOut() async {
-        (state, failure) = (.signedOut, nil)
+        (state, failure, sessionEnds) = (.signedOut, nil, nil)
         await signIn?.signOut()
     }
 }

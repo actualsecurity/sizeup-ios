@@ -17,9 +17,11 @@ struct BoardScreen: View {
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
+                // (below the calls: it can wait for them)
+                SignInAgainRow()
             }
             .listStyle(.plain)
-            .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing } }
+            .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Calls")
             .callDestination()
@@ -40,6 +42,25 @@ struct BoardScreen: View {
             ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
         } else {
             ProgressView()
+        }
+    }
+}
+
+/// In the last two weeks of a sign-in.
+private struct SignInAgainRow: View {
+    @Environment(Account.self) private var account
+    @Environment(\.webAuthenticationSession) private var browser
+
+    var body: some View {
+        if let ends = account.sessionEnds, SignInWarning.isDue(ends, now: .now) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Sign in again by \(SignInWarning.lastDay(before: ends).formatted(.dateTime.weekday(.wide).month().day()))").font(.headline)
+                Text("After that this phone gets no calls or alerts.")
+                if let failure = account.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+                Button { Task { await account.signIn(through: browser) } } label: { Text("Sign in again").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent).font(.headline).disabled(account.isBusy)
+            }
+            .padding(.vertical, 8)
         }
     }
 }

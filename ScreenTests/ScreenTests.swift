@@ -255,6 +255,40 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
     }
 
+    func testASignInAboutToEndSaysSoAndIsRenewed() throws {
+        hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
+        try audit()
+        hub.sessionEnds = .now.addingTimeInterval(180 * 86400)
+        app.buttons["Sign in again"].tap()
+        XCTAssert(text("Sign in again by").waitForNonExistence(timeout: 20))
+        XCTAssert(text("100 Example Ave").exists)
+    }
+
+    func testSomeoneElseSigningInFindsNothingOfTheFirst() throws {
+        hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        let registered = try StubHub.example("PushState")
+        hub.answer("/me/push", registered)
+        app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
+        XCTAssert(text("100 Example Ave").exists)
+        // (a hub with nothing to put in its place)
+        hub.forgetAnswers()
+        hub.answer("/me/push", registered)
+        let before = hub.sent("/me/push").count
+        hub.nextPerson("e")
+        app.buttons["Sign in again"].tap()
+        XCTAssert(text("100 Example Ave").waitForNonExistence(timeout: 20))
+        XCTAssert(app.tabBars.firstMatch.exists)
+        // (the phone's alerts are theirs from now on)
+        let again = expectation(for: NSPredicate { _, _ in self.hub.sent("/me/push").count > before }, evaluatedWith: nil)
+        wait(for: [again], timeout: 20)
+    }
+
     func testARevokedPhoneIsSignedOutAndSaysSo() throws {
         openSignedOut()
         app.buttons["Sign in"].tap()
@@ -407,6 +441,22 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?["to"] as? String, "scene")
         XCTAssertGreaterThan(sent.first?["age_s"] as? Double ?? 0, 0.5)
+    }
+
+    func testASignInThatEndsWithAnAnswerWaitingSaysSo() throws {
+        hub.askForSignIn()
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        app.terminate()
+        try openAnswering()
+        hub.goDown()
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
+        hub.revoke()
+        hub.comeBack()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 20))
+        XCTAssert(text("wasn't sent").exists)
     }
 
     /// With the real sign-in and keychain: what was said waits there.
