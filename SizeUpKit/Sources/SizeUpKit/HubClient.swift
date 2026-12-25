@@ -116,10 +116,12 @@ public struct HubClient: Sendable {
     }
 
     /// The person's tap: this phone stands in for their rig, or isn't in it.
-    public func rigPhone(inRig: Bool) async throws(HubFailure) -> MyRig? {
+    public func rigPhone(inRig: Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
         let answer = try await reaching { try await api.putMyRigPhone(body: .json(.init(inRig: inRig))) }
         switch answer {
-        case .ok(let ok): return try reading { try ok.body.json }.myRig.map(MyRig.init)
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.myRig.map(MyRig.init), Date(timeIntervalSince1970: said.serverTime))
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed

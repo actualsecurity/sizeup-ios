@@ -7,14 +7,18 @@ struct RigBanner: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        if let rig = sharer.share.rig, sharer.share.isSending {
+        if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Label(sharer.blocked == nil ? "Sharing \(rig.unit)'s location" : "\(rig.unit) is not being shared",
-                          systemImage: sharer.blocked == nil ? "location.fill" : "location.slash.fill")
+                    Label(sharer.share.isReading ? "Sharing \(rig.unit)'s location" : "\(rig.unit) is not being shared",
+                          systemImage: sharer.share.isReading ? "location.fill" : "location.slash.fill")
                         .font(.headline)
-                    if let blocked = sharer.blocked {
-                        Button(blocked == .off ? "Allow location in Settings" : "Turn on Precise Location") {
+                    if sharer.share.isLost {
+                        Text("No connection. Sharing stopped.").font(.subheadline)
+                    } else if sharer.share.location == .unasked {
+                        Button("Allow location") { sharer.ask() }.underline().frame(minHeight: 44)
+                    } else if sharer.share.location != .granted {
+                        Button(sharer.share.location == .off ? "Allow location in Settings" : "Turn on Precise Location") {
                             if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
                         }
                         .underline().frame(minHeight: 44)
@@ -41,7 +45,7 @@ struct RigRow: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, !sharer.share.isSending {
+        if let rig = sharer.share.rig, !sharer.share.isSending, !sharer.share.isLost {
             VStack(alignment: .leading, spacing: 8) {
                 if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
                     Text("You're not in \(rig.unit)").font(.headline)
@@ -54,7 +58,7 @@ struct RigRow: View {
                     Text("Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
                     button(rig.isThisPhone == false ? "Use this phone instead" : "Use this phone")
                 }
-                if let failure = sharer.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+                if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
             }
             .padding(.vertical, 8)
         }
@@ -62,6 +66,6 @@ struct RigRow: View {
 
     private func button(_ title: LocalizedStringKey) -> some View {
         Button { Task { await sharer.say(inRig: true) } } label: { Text(title).frame(maxWidth: .infinity, minHeight: 44) }
-            .buttonStyle(.borderedProminent).font(.headline).disabled(sharer.isBusy)
+            .buttonStyle(.borderedProminent).font(.headline).disabled(sharer.session.isBusy)
     }
 }

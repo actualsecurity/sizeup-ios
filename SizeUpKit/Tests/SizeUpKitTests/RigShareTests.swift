@@ -14,6 +14,7 @@ private func fix(_ after: TimeInterval, speed: Double = 10, accuracy: Double = 8
 
 private func sharing() -> RigShare {
     var share = RigShare()
+    share.location = .granted
     share.heard(rig(), at: start)
     return share
 }
@@ -21,6 +22,7 @@ private func sharing() -> RigShare {
 @Test func nothingIsSentUnlessTheHubWantsThisPhone() {
     for said in [nil, rig(false, reason: "in_quarters"), rig(phone: false), rig(phone: nil)] {
         var share = RigShare()
+        share.location = .granted
         share.heard(said, at: start)
         share.saw(fix(1))
         #expect(!share.isSending && share.due(at: start + 2) == nil)
@@ -72,7 +74,8 @@ private func sharing() -> RigShare {
     #expect(!share.isSending && share.isHeld && share.due(at: start + 3) == nil)
     share.heard(rig(), at: start + 4)                            // (read before the hub had the word)
     #expect(!share.isSending)
-    share.heard(rig(false, reason: "not_in_rig"), at: start + 5)
+    let took = share.confirmed(tap: share.taps, rig(false, reason: "not_in_rig"), asOf: start + 5, at: start + 5)
+    #expect(took)
     #expect(!share.isHeld)
     share.heard(rig(), at: start + 600)                          // another call
     share.saw(fix(1))
@@ -96,6 +99,6 @@ private func sharing() -> RigShare {
     let one = try #require((body["fixes"] as? [[String: Any]])?.first)
     #expect(Set(one.keys) == ["lat", "lon", "age_s", "accuracy"] && one["age_s"] as? Double == 3)    // unknown course and speed are left out
     let tap = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPhoneResult")))
-    #expect(try await tap.client().rigPhone(inRig: true) == MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call"))
+    #expect(try await tap.client().rigPhone(inRig: true).rig == MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call"))
     await #expect(throws: HubFailure.busy) { try await FakeHub(503, Data(#"{"error": {"code": "updating", "message": "x"}}"#.utf8)).client().rigPhone(inRig: true) }
 }

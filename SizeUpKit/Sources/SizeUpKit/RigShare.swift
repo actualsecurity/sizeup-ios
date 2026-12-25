@@ -28,36 +28,63 @@ public struct RigFix: Equatable, Sendable {
     }
 }
 
-/// Which place may be sent, and when. Nothing is read or sent except while `isSending`.
+/// Whether iOS lets this app read where the phone is.
+public enum RigLocation: Equatable, Sendable { case unasked, off, imprecise, granted }
+
+/// Which place may be sent, and when. Nothing is read or sent except while `isReading`.
 public struct RigShare: Sendable {
     public private(set) var rig: MyRig?
     /// The person said they aren't in the rig and the hub hasn't confirmed it: nothing is sent whatever it says.
     public private(set) var isHeld: Bool
+    /// The hub hasn't answered for too long while sharing: reading has stopped, as the phone can't learn that the share ended.
+    public private(set) var isLost = false
+    public var location = RigLocation.unasked
+    /// The last tap the hub hasn't had yet: in the rig or not.
+    public private(set) var pending: Bool?
+    /// Which tap was the last: an answer to an earlier one, or to anything asked before it, is not taken.
+    public private(set) var taps = 0
+    /// A tap is on its way to the hub: nothing said meanwhile lifts the hold.
+    public var isTelling = false
+    private var tapAsOf: Date?
+    private var answeredAt: Date?, askedAt: Date?
     /// No place taken before this is sent: when the share was first seen, or the person's last tap.
     private var since: Date?
     private var latest: RigFix?
     private var sentAt: Date?
 
     static let moving: TimeInterval = 5, stopped: TimeInterval = 30
+    /// Without an answer for this long, reading stops.
+    static let lost: TimeInterval = 600
+    /// A rig with no new place to send still asks the hub this often.
+    static let ask: TimeInterval = 120
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
-    public init(isHeld: Bool = false) { self.isHeld = isHeld }
+    public init(isHeld: Bool = false) {
+        self.isHeld = isHeld
+        pending = isHeld ? false : nil
+    }
 
-    public var isSending: Bool { !isHeld && rig?.isShared == true && rig?.isThisPhone == true }
+    /// The hub wants this phone's places.
+    public var isSending: Bool { !isHeld && !isLost && rig?.isShared == true && rig?.isThisPhone == true }
+    /// And the phone may read them: only then does it say it is sharing.
+    public var isReading: Bool { isSending && location == .granted }
 
-    /// What the hub says of the rig; nil for none.
-    public mutating func heard(_ said: MyRig?, at now: Date) {
+    /// What the hub says of the rig, nil for none. `asOf` is the hub's time of saying it.
+    public mutating func heard(_ said: MyRig?, asOf: Date? = nil, at now: Date) {
+        if let asOf, let tapAsOf, asOf < tapAsOf { return }     // (read before the hub had the last tap)
         let was = isSending
         rig = said
         // (it has the word, or there is nothing left to hold back)
-        if said?.isShared != true || said?.isThisPhone != true { isHeld = false }
+        if !isTelling, said?.isShared != true || said?.isThisPhone != true { (isHeld, pending) = (false, nil) }
+        (isLost, answeredAt) = (false, now)
         settle(was: was, at: now)
     }
 
     /// The hub's answer to a place.
     public mutating func answered(share: Bool, reason: String, at now: Date) {
         guard var rig else { return }
+        if isLost && share { return }     // (only a fresh read of the rig starts it again)
         rig.isShared = share
         rig.reason = reason
         if reason == "other_phone" { rig.isThisPhone = false }
@@ -65,10 +92,45 @@ public struct RigShare: Sendable {
         heard(rig, at: now)
     }
 
-    /// The person's tap: "use this phone" or "I'm in the rig", or "not in the rig".
-    public mutating func tapped(inRig: Bool, at now: Date) {
-        isHeld = !inRig
+    /// The person's tap: "use this phone" or "I'm in the rig", or "not in the rig". Returns its number.
+    @discardableResult
+    public mutating func tapped(inRig: Bool, at now: Date) -> Int {
+        taps += 1
+        (isHeld, pending, isLost) = (!inRig, inRig, false)
+        answeredAt = now
         (since, latest, sentAt) = (isSending ? now : nil, nil, nil)
+        return taps
+    }
+
+    /// The hub's answer to tap number `tap`; false and nothing changes if the person has tapped since.
+    public mutating func confirmed(tap: Int, _ said: MyRig?, asOf: Date, at now: Date) -> Bool {
+        guard tap == taps else { return false }
+        let inRig = pending == true
+        (pending, isTelling, tapAsOf) = (nil, false, asOf)
+        heard(said, at: now)
+        if inRig { (since, latest, sentAt) = (isSending ? now : nil, nil, nil) }
+        return true
+    }
+
+    /// The tap couldn't be told. "In the rig" is dropped, for the person to try again; "not in the rig" is kept and said again.
+    public mutating func unconfirmed(tap: Int) {
+        guard tap == taps else { return }
+        isTelling = false
+        if pending == true { pending = nil }
+    }
+
+    /// Stops a share the hub has said nothing about for too long.
+    public mutating func expire(at now: Date) {
+        guard isSending, let answeredAt, now.timeIntervalSince(answeredAt) >= Self.lost else { return }
+        isLost = true
+        (since, latest, sentAt) = (nil, nil, nil)
+    }
+
+    /// Whether to ask the hub for the rig now: nothing has been answered for a while, as when a still rig has nothing new.
+    public mutating func shouldAsk(at now: Date) -> Bool {
+        guard isSending, let answeredAt, now.timeIntervalSince(max(answeredAt, askedAt ?? answeredAt)) >= Self.ask else { return false }
+        askedAt = now
+        return true
     }
 
     /// A share that ends takes its places with it; one that begins starts from now.
@@ -84,7 +146,7 @@ public struct RigShare: Sendable {
 
     /// The place to send now, with its age at this send; nil when it isn't time or there is none.
     public mutating func due(at now: Date) -> (fix: RigFix, age: TimeInterval)? {
-        guard isSending, let latest else { return nil }
+        guard isReading, let latest else { return nil }
         let age = max(0, now.timeIntervalSince(latest.time))
         guard age <= Self.oldest else { return nil }
         if let sentAt, now.timeIntervalSince(sentAt) < (latest.speed > 1 ? Self.moving : Self.stopped) { return nil }
