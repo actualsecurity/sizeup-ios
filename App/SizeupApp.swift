@@ -11,6 +11,7 @@ struct SizeupApp: App {
     @State private var line: AlertLine
     @State private var alerts = Alerts()
     @State private var route = Route()
+    @State private var radio: RadioPlayer
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
 
@@ -21,6 +22,7 @@ struct SizeupApp: App {
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
+        _radio = State(initialValue: RadioPlayer(hub: hub.client))
         _lock = State(initialValue: LockScreen(client: hub.client))
     }
 
@@ -34,6 +36,7 @@ struct SizeupApp: App {
                 .environment(address)
                 .environment(alerts)
                 .environment(route)
+                .environment(radio)
                 .environment(incoming)
                 .environment(lock)
                 .tint(.accentColor)
@@ -50,6 +53,7 @@ private struct Root: View {
     @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
+    @Environment(RadioPlayer.self) private var radio
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
@@ -66,6 +70,11 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
+        // (no sound carries on out of sight)
+        .onChange(of: phase) { if phase == .background { radio.stop() } }
+        // (an alert must be heard, and so must what VoiceOver says of a mayday)
+        .onAppear { alerts.onArrival = { radio.stop() } }
+        .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
         .onAppear { account.makeWay = {
@@ -97,6 +106,7 @@ private struct Root: View {
         address.drop()
         lock.end()
         live.forget()
+        radio.forget()
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)
         route.reset()

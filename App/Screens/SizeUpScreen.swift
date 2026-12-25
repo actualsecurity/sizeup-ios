@@ -7,6 +7,7 @@ struct SizeUpScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
+    @Environment(RadioPlayer.self) private var radio
     @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
@@ -55,6 +56,8 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // (the whole screen for the call: the tabs would lie over its last lines)
         .toolbarVisibility(.hidden, for: .tabBar)
+        // (its pause button leaves with the screen)
+        .onDisappear { radio.stop() }
         .refreshable {
             await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)

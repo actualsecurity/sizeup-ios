@@ -123,6 +123,59 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    /// Two transmissions of the call with their recordings; `served`: the hub hands those out.
+    private func radio(served: Bool) throws {
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        var first = (call["radio"] as! [StubHub.JSON])[0]
+        first.merge(["id": "clip-1", "at": now - 90, "unit": "E60", "text": "On scene, smoke showing", "has_audio": true]) { $1 }
+        call["radio"] = [first, first.merging(["id": "clip-2", "at": now - 60, "unit": "L31", "text": "Water on the fire"]) { $1 }]
+        hub.answer("/incidents/1042", call)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["media": served], "server_time": now, "epoch": NSNull()])
+    }
+
+    func testRecordingsPlayOnOneAfterAnotherWithTheWordsInView() throws {
+        try radio(served: true)
+        hub.recording("clip-1", seconds: 4)
+        hub.recording("clip-2", seconds: 30)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        func button(_ verb: String, _ who: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(verb) recording, \(who)")).firstMatch
+        }
+        for _ in 0..<12 where !button("Play", "E60").isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertGreaterThanOrEqual(button("Play", "E60").frame.height, 44)
+        button("Play", "E60").tap()
+        XCTAssert(button("Pause", "E60").waitForExistence(timeout: 5))
+        XCTAssert(text("On scene, smoke showing").exists)
+        // (the later one follows by itself)
+        XCTAssert(button("Pause", "L31").waitForExistence(timeout: 15))
+        XCTAssert(button("Play", "E60").exists)
+        button("Pause", "L31").tap()
+        XCTAssert(button("Play", "L31").waitForExistence(timeout: 5))
+        try audit()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = ("recordings", .keepAlways)
+        add(shot)
+    }
+
+    func testARecordingThatIsGoneSaysSoAndAHubWithoutThemOffersNone() throws {
+        try radio(served: true)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play recording")).firstMatch
+        for _ in 0..<12 where !play.isHittable { app.swipeUp(velocity: .slow) }
+        play.tap()
+        XCTAssert(text("No recording any more").waitForExistence(timeout: 10))
+        app.terminate()
+        try radio(served: false)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Water on the fire"))
+        XCTAssertFalse(play.exists)
+    }
+
     func testVeryLargeTextIsNotCutOff() throws {
         open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
@@ -314,6 +367,17 @@ final class ScreenTests: XCTestCase {
         return isThere
     }
 
+    /// Back from the call just after the lock screen was looked at: a tap made while the app is still coming forward is
+    /// lost, on a busy machine often.
+    private func backToTheCalls() {
+        let back = app.navigationBars.buttons["BackButton"]
+        for _ in 1...3 {
+            if back.waitForExistence(timeout: 5) { back.tap() }
+            if back.waitForNonExistence(timeout: 5) { return }
+        }
+        XCTFail("still on the call")
+    }
+
     func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
         hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
         try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
@@ -357,7 +421,7 @@ final class ScreenTests: XCTestCase {
         text("100 Example Ave").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
         XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
-        app.navigationBars.buttons.firstMatch.tap()
+        backToTheCalls()
         signOut()
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
         XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
@@ -371,7 +435,7 @@ final class ScreenTests: XCTestCase {
         text("100 Example Ave").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
         XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
-        app.navigationBars.buttons.firstMatch.tap()
+        backToTheCalls()
         // (a hub with nothing to put in its place)
         hub.forgetAnswers()
         hub.nextPerson("e")

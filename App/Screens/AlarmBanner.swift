@@ -34,7 +34,7 @@ struct Banners: View {
         }
     }
 
-    private var raised: Set<Alarm.ID> { Set(live.alarms.filter { $0.isUrgent && $0.stage == .raised }.map(\.id)) }
+    private var raised: Set<Alarm.ID> { live.urgent }
 }
 
 /// Others decide by what the hub has: the person must know that it hasn't theirs, wherever they went in the app.
