@@ -1,44 +1,13 @@
-# A trial, not for main: does an alert wake the app and change the lock screen call?
 name: Try wake on alert
 on: {push: {branches: [try/wake-on-alert]}}
-permissions: {contents: write}
+permissions: {contents: read}
 jobs:
-  try:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: wake, ref: try/wake-on-alert, tests: testAnAlertWakesTheApp}
+  build:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {ref: "${{ matrix.ref }}"}
-      - run: |
-          rm -f /tmp/push-now
-          echo '{"aps":{"alert":{"title":"Example","body":"100 Example Ave"},"interruption-level":"active","thread-id":"dispatch","content-available":1}}' > /tmp/wake.json
-          echo '{"aps":{"content-available":1}}' > /tmp/silent.json
-          (while sleep 1; do [ -f /tmp/push-now ] && rm -f /tmp/push-now && date && xcrun simctl push booted org.example.sizeup /tmp/wake.json && sleep 5 && date && xcrun simctl push booted org.example.sizeup /tmp/silent.json; done) > /tmp/pushes.log 2>&1 &
-          Tools/test-screens.sh ${{ matrix.tests }}
-      - if: always()
-        run: |
-          cat /tmp/pushes.log
-          r=$(ls -d .build/xcode/Logs/Test/*.xcresult | head -1)
-          xcrun xcresulttool get test-results tests --path "$r" | grep -iE '"name"|result' | head -40
-          q() { xcrun simctl spawn booted log show --last 15m --info --debug --style compact --predicate "$1" | cut -c1-420; }
-          plutil -p "$(xcrun simctl get_app_container booted org.example.sizeup)/Info.plist" | grep -A4 -i background
-          echo "@@ app"; q 'eventMessage CONTAINS "TRYWAKE"' | tail -30
-          echo "@@ remote"; q 'subsystem == "com.apple.UserNotifications" AND category == "RemoteNotifications"' | tail -60
-          echo "@@ launch"; q '(process == "dasd" OR process == "runningboardd" OR process == "SpringBoard") AND eventMessage CONTAINS "org.example.sizeup" AND (eventMessage CONTAINS[c] "pushLaunch" OR eventMessage CONTAINS[c] "content-available" OR eventMessage CONTAINS[c] "remote-notification" OR eventMessage CONTAINS[c] "backgroundRefresh")' | tail -40
-          echo "@@ end"
-          xcrun xcresulttool export attachments --path "$r" --output-path /tmp/shots >/dev/null
-          mkdir -p /tmp/out && python3 - <<'P'
-          import json,re,shutil
-          for t in json.load(open('/tmp/shots/manifest.json')):
-              for a in t['attachments']:
-                  n=a['suggestedHumanReadableName']
-                  if n.endswith('.png'): shutil.copy('/tmp/shots/'+a['exportedFileName'],'/tmp/out/'+re.sub(r'[^a-z0-9]+','-',n[:30].lower())+'.png')
-          P
-          cd /tmp/out && for f in *.png; do sips -Z 1000 "$f" >/dev/null; done
-          git init -q . && git add -A && git -c user.name=trial -c user.email=trial@example.org commit -qm "Trial pictures"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/try/shots-${{ matrix.name }}
+        with: {ref: feat/wake-on-alert}
+      - run: git log -1 --format=%H
+      - run: Tools/test.sh
+      - run: Tools/testflight.sh --check
