@@ -29,6 +29,12 @@ final class Account {
 
     /// As the app comes on screen.
     func read() async {
+        #if DEBUG
+        // A screen test holds the first reading back, so that what comes before it (a tapped link) is seen to be kept.
+        if state == .unknown, let held = ProcessInfo.processInfo.environment["SIZEUP_SIGN_IN_AFTER"].flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(held))
+        }
+        #endif
         // (nil: the phone hasn't been unlocked yet, so what was known stays)
         guard let signIn, let isSignedIn = await signIn.isSignedIn else { return }
         if state == .unknown { state = isSignedIn ? .signedIn : .signedOut }

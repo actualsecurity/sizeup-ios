@@ -15,6 +15,17 @@
 	<false/>
 	<key>SizeupCriticalAlerts</key>
 	<false/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<!-- To take a closed call off the lock screen when the app isn't running (LockScreen.refresh). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).lockscreen</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

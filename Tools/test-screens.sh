@@ -15,5 +15,10 @@ case ${1-} in
     "") for test in $big; do set -- "$@" "-skip-testing:ScreenTests/ScreenTests/$test"; done; skip=yes ;;
 esac
 [ -n "${skip-}" ] || for test in "$@"; do set -- "$@" "-only-testing:ScreenTests/ScreenTests/$test"; shift; done
+# A Live Activity left by an earlier run makes iOS start the app by itself while it is being installed, without the
+# test's settings. Taking the app off the phone ends it.
+app=$(sed -n 's/^SIZEUP_BUNDLE_ID *= *//p' Config/App.xcconfig Config/Local.xcconfig 2>/dev/null | tail -1)
+xcrun simctl bootstatus "$phone" -b >/dev/null
+xcrun simctl uninstall "$phone" "$app"
 exec xcodebuild test -quiet -project Sizeup.xcodeproj -scheme Sizeup -destination "id=$phone" -derivedDataPath .build/xcode \
     -skipPackagePluginValidation "$@"
