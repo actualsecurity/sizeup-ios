@@ -25,7 +25,7 @@ ROOT = "api/openapi/v1"
 PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incidents/{id}/response": "me-response",
            "/api/v1/duty": "duty", "/api/v1/me/duty": "me-duty"}
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
-OPEN = [("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result")]
+OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result")]
 # Prose the generator would copy into the client, and examples it does not use.
 DROP = {"example", "examples"}
 

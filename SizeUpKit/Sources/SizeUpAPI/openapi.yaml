@@ -1,4 +1,4 @@
-# sizeup af2f5b2d898940cf15ef757028985aec0273702e api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 2f2ec5d1a6ee1c00d16868e658b56478041ae51c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -442,6 +442,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me:
+    get:
+      operationId: getMe
+      summary: Who this device is
+      description: 'The person this device''s token belongs to, as Settings > Users has them right now (the role
+        is read on every request, so a change shows on the next call). Needs the `auth` feature on. 401 `token_expired`
+        (refresh), `device_revoked` or `user_inactive` (wipe local data, sign in again), else `unauthorized`.
+
+        '
+      responses:
+        '200':
+          description: The signed-in person and device.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
         default:
           description: An error.
           content:
@@ -1066,7 +1088,9 @@ components:
                 pressed too long ago), bad_cursor and bad_request (400: a bad `after`, `limit` or query), unavailable
                 (503: the CAD could not answer, with Retry-After). With the responder writes (#567, not served yet):
                 call_closed (409), seq_reused (422). With in-the-area (not served yet): area_off and other_device
-                (409). Planned with sign-in (#558): token_expired, device_revoked, invalid_grant, upgrade_required.
+                (409). Sign-in (#558), all 401: token_expired (refresh silently), device_revoked and user_inactive
+                (wipe local data, sign in again). /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"},
+                see auth.openapi.yaml).
 
                 '
             message:
@@ -1519,6 +1543,30 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    Me:
+      type: object
+      required:
+      - email
+      - name
+      - role
+      - tier
+      - device_id
+      properties:
+        email:
+          type: string
+          description: The sign-in email, lower case.
+        name:
+          type: string
+          description: The name in Settings > Users (the email until someone names them).
+        role:
+          type: string
+          description: The console role now (/api/cad/whoami's `may`). A client reads an unknown value as viewer.
+        tier:
+          type: string
+          description: The highest level the role reaches.
+        device_id:
+          type: string
+          description: This device's id (also `did` in the access token and `device_id` of the token response).
     Meta:
       type: object
       required:
