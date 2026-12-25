@@ -8,6 +8,8 @@ public struct MyRig: Equatable, Sendable {
     /// Nil: no phone is set for the rig. False: another one is.
     public var isThisPhone: Bool?
     public var reason: String
+    /// The calls the board shows the rig on; nil where the answer didn't come with the board.
+    public var calls: Set<SizeUp.ID>? = nil
 
     public init(unit: String, isShared: Bool, isThisPhone: Bool?, reason: String) {
         (self.unit, self.isShared, self.isThisPhone, self.reason) = (unit, isShared, isThisPhone, reason)
@@ -28,6 +30,15 @@ public struct RigFix: Equatable, Sendable {
     }
 }
 
+/// "Not in the rig", until the hub says the rig is no longer shared: kept across launches.
+public struct RigHold: Codable, Equatable, Sendable {
+    public let at: Date
+    /// The calls the rig was on at the tap; empty when the app didn't know of one.
+    public let calls: Set<SizeUp.ID>
+    /// The hub never had it, and it may be another call by now: nothing is sent either way until the person says.
+    public var isUnsure = false
+}
+
 /// Whether iOS lets this app read where the phone is.
 public enum RigLocation: Equatable, Sendable { case unasked, off, imprecise, granted }
 
@@ -35,7 +46,9 @@ public enum RigLocation: Equatable, Sendable { case unasked, off, imprecise, gra
 public struct RigShare: Sendable {
     public private(set) var rig: MyRig?
     /// The person said they aren't in the rig and the hub hasn't confirmed it: nothing is sent whatever it says.
-    public private(set) var isHeld: Bool
+    public private(set) var held: RigHold?
+    /// The calls the last board showed the rig on.
+    private var calls: Set<SizeUp.ID> = []
     /// The hub hasn't answered for too long while sharing: reading has stopped, as the phone can't learn that the share ended.
     public private(set) var isLost = false
     public var location = RigLocation.unasked
@@ -55,14 +68,31 @@ public struct RigShare: Sendable {
     static let moving: TimeInterval = 5, stopped: TimeInterval = 30
     /// Without an answer for this long, reading stops.
     static let lost: TimeInterval = 600
+    /// An unsent "not in the rig" whose call can't be told is good for this long.
+    static let stale: TimeInterval = 3600
     /// A rig with no new place to send still asks the hub this often.
     static let ask: TimeInterval = 120
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
-    public init(isHeld: Bool = false) {
-        self.isHeld = isHeld
-        pending = isHeld ? false : nil
+    public init(held: RigHold? = nil) {
+        self.held = held
+        pending = held?.isUnsure == false ? false : nil
+    }
+
+    public var isHeld: Bool { held != nil }
+    public var isUnsure: Bool { held?.isUnsure == true }
+
+    /// Before an unsent "not in the rig" is told: is it still about what the rig is doing?
+    public mutating func weigh(at now: Date) {
+        guard pending == false, let held else { return }
+        if !held.calls.isEmpty, !calls.isEmpty {
+            // (on another call: the person never said it about this one)
+            if held.calls.isDisjoint(with: calls) { (self.held, pending) = (nil, nil) }
+        } else if !calls.isEmpty || now.timeIntervalSince(held.at) > Self.stale {
+            self.held?.isUnsure = true
+            pending = nil
+        }
     }
 
     /// The hub wants this phone's places.
@@ -75,8 +105,10 @@ public struct RigShare: Sendable {
         if let asOf, let tapAsOf, asOf < tapAsOf { return }     // (read before the hub had the last tap)
         let was = isSending
         rig = said
+        if said == nil { calls = [] } else if let on = said?.calls { calls = on }
         // (it has the word, or there is nothing left to hold back)
-        if !isTelling, said?.isShared != true || said?.isThisPhone != true { (isHeld, pending) = (false, nil) }
+        if !isTelling, said?.isShared != true || said?.isThisPhone != true { (held, pending) = (nil, nil) }
+        weigh(at: now)
         (isLost, answeredAt) = (false, now)
         settle(was: was, at: now)
     }
@@ -96,7 +128,7 @@ public struct RigShare: Sendable {
     @discardableResult
     public mutating func tapped(inRig: Bool, at now: Date) -> Int {
         taps += 1
-        (isHeld, pending, isLost) = (!inRig, inRig, false)
+        (held, pending, isLost) = (inRig ? nil : RigHold(at: now, calls: calls), inRig, false)
         answeredAt = now
         (since, latest, sentAt) = (isSending ? now : nil, nil, nil)
         return taps

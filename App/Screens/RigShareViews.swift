@@ -7,13 +7,16 @@ struct RigBanner: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost {
+        let unsure = sharer.share.isUnsure && sharer.share.rig?.isShared == true && sharer.share.rig?.isThisPhone == true
+        if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Label(sharer.share.isReading ? "Sharing \(rig.unit)'s location" : "\(rig.unit) is not being shared",
                           systemImage: sharer.share.isReading ? "location.fill" : "location.slash.fill")
                         .font(.headline)
-                    if sharer.share.isLost {
+                    if unsure {
+                        Button("I'm in the rig") { Task { await sharer.say(inRig: true) } }.underline().frame(minHeight: 44)
+                    } else if sharer.share.isLost {
                         Text("No connection. Sharing stopped.").font(.subheadline)
                     } else if sharer.share.location == .unasked {
                         Button("Allow location") { sharer.ask() }.underline().frame(minHeight: 44)
@@ -45,7 +48,7 @@ struct RigRow: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, !sharer.share.isSending, !sharer.share.isLost {
+        if let rig = sharer.share.rig, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
             VStack(alignment: .leading, spacing: 8) {
                 if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
                     Text("You're not in \(rig.unit)").font(.headline)

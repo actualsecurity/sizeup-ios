@@ -137,4 +137,56 @@ private func settle() async { for _ in 0..<50 { await Task.yield() }; try? await
     #expect(session.share.pending == nil && pauses == 2)
 }
 
+private func on(_ calls: Set<SizeUp.ID>) -> MyRig {
+    var mine = rig()
+    mine.calls = calls
+    return mine
+}
+
+/// "Not in the rig" tapped with no signal on a call, and the board read `after` seconds later.
+@MainActor private func unsent(tappedOn: Set<SizeUp.ID>, readOn: Set<SizeUp.ID>, after: TimeInterval) async -> (RigSession, [Bool]) {
+    let (hub, clock) = (Hub(), Clock())
+    let before = session(hub, clock)
+    before.location = .granted
+    before.heard(on(tappedOn), asOf: start)
+    await hub.unreachable()
+    await before.say(inRig: false)
+    // (the app is closed, and opened again)
+    let kept = try! JSONDecoder().decode(RigHold.self, from: JSONEncoder().encode(before.share.held))
+    await hub.unreachable(false)
+    clock.now = start + after
+    let later = RigSession(hub: .init(tell: { inRig throws(HubFailure) in try await hub.tell(inRig) },
+                                      send: { _, _ throws(HubFailure) in try await hub.send() },
+                                      read: { () throws(HubFailure) in try await hub.read() }),
+                           held: kept, now: { clock.now })
+    later.location = .granted
+    later.heard(on(readOn), asOf: clock.now)
+    await settle()
+    return (later, Array(await hub.told.dropFirst()))
+}
+
+@Test @MainActor func anUnsentNotInTheRigIsStillSaidOnTheSameCall() async {
+    for (after, call) in [(60.0, ["1042"] as Set), (7200, ["1042"])] {
+        let (later, told) = await unsent(tappedOn: ["1042"], readOn: call, after: after)
+        #expect(told == [false])
+        #expect(!later.share.isSending)
+    }
+}
+
+@Test @MainActor func itIsNeverSaidOfTheNextCall() async {
+    let (later, told) = await unsent(tappedOn: ["1042"], readOn: ["1043"], after: 60)
+    #expect(told.isEmpty)
+    #expect(later.share.isReading && later.share.held == nil)
+}
+
+@Test @MainActor func moreThanAnHourLaterAndNotSureItAsksNothingAndSharesNothing() async {
+    let (later, told) = await unsent(tappedOn: ["1042"], readOn: [], after: 3601)
+    #expect(told.isEmpty)
+    #expect(later.share.isUnsure && !later.share.isSending && later.share.pending == nil)
+    await later.say(inRig: true)
+    #expect(later.share.isReading)
+    let (soon, saidSoon) = await unsent(tappedOn: ["1042"], readOn: [], after: 3599)
+    #expect(saidSoon == [false] && !soon.share.isSending)
+}
+
 private extension Hub { func set(_ new: MyRig) { reading = new } }

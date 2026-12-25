@@ -85,11 +85,13 @@ public struct HubClient: Sendable {
         switch answer {
         case .ok(let ok):
             let snapshot = try reading { try ok.body.json }
+            var mine = snapshot.myRig.map(MyRig.init)
+            mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
-                         myRig: snapshot.myRig.map(MyRig.init))
+                         myRig: mine)
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected

@@ -13,10 +13,10 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
-    private static let held = "rigNotInIt"
+    private static let held = "rigHold"
 
     init(client: HubClient?) {
-        session = RigSession(hub: client.map { RigSession.Hub($0) }, isHeld: UserDefaults.standard.bool(forKey: Self.held))
+        session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) })
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
@@ -63,7 +63,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     }
 
     private func apply() {
-        UserDefaults.standard.set(share.isHeld, forKey: Self.held)
+        UserDefaults.standard.set(share.held.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.held)
         if share.isSending, share.location == .unasked, UIApplication.shared.applicationState == .active { ask() }
         let wants = share.isReading
         guard wants != isReading else { return }

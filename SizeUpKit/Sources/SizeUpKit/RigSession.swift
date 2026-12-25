@@ -38,9 +38,9 @@ public final class RigSession {
     @ObservationIgnored private var isSending = false
     @ObservationIgnored private var isAsking = false
 
-    public init(hub: Hub?, isHeld: Bool = false, now: @escaping () -> Date = { .now }) {
+    public init(hub: Hub?, held: RigHold? = nil, now: @escaping () -> Date = { .now }) {
         (self.hub, self.now) = (hub, now)
-        share = RigShare(isHeld: isHeld)
+        share = RigShare(held: held)
     }
 
     public var location: RigLocation {
@@ -71,7 +71,9 @@ public final class RigSession {
     private func tell() async {
         guard let hub, !share.isTelling else { return }
         share.isTelling = true
-        while share.isTelling, let inRig = share.pending {
+        while share.isTelling {
+            share.weigh(at: now())
+            guard let inRig = share.pending else { break }
             let tap = share.taps
             do throws(HubFailure) {
                 let said = try await hub.tell(inRig)
