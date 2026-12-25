@@ -8,6 +8,8 @@ final class Route {
     enum Sheet: Hashable, Identifiable {
         case alertSettings, emergencies, incoming
         case alert(PushAlert)
+        /// Which rig the person is getting for a call.
+        case rigs(SizeUp.ID)
         var id: Self { self }
     }
 
