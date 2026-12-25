@@ -2,9 +2,14 @@
 //   SIZEUP_HUB_HOST = hub.example.org          (the name alone, no https://)
 //   SIZEUP_BUNDLE_ID = org.example.sizeup
 //   DEVELOPMENT_TEAM = ABCDE12345
+// the Cloudflare Access service token that lets this app, and nothing else, reach the hub:
+//   SIZEUP_DOOR_ID = 0123456789abcdef.access
+//   SIZEUP_DOOR_SECRET = 0123456789abcdef
 // and for Tools/testflight.sh, the App Store Connect key (its file goes in ~/.appstoreconnect/private_keys):
 //   SIZEUP_KEY_ID = ABCDE12345
 //   SIZEUP_KEY_ISSUER = 00000000-0000-0000-0000-000000000000
 SIZEUP_HUB_HOST =
+SIZEUP_DOOR_ID =
+SIZEUP_DOOR_SECRET =
 SIZEUP_BUNDLE_ID = org.example.sizeup
 #include? "Local.xcconfig"
