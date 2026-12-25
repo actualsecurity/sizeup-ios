@@ -70,6 +70,46 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    func testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap() throws {
+        let now = Date.now.timeIntervalSince1970
+        var sent = try StubHub.example("IncomingPageResult"), page = try XCTUnwrap(sent["page"] as? StubHub.JSON)
+        page["sources"] = [["kind": "button", "at": now, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
+        page["delivery"] = ["state": "handed_off", "phones": 24]
+        sent["page"] = page
+        var list: StubHub.JSON = ["items": [StubHub.JSON](), "can_raise": true, "cooldown_until": NSNull(), "server_time": now, "rev": "0a1b2c3d4e5f6a7b"]
+        hub.answer("/incoming-page", list)
+        hub.answer("/me/incoming-pages/*", sent)
+        list["items"] = [page]
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*")
+        page["status"] = "cancelled"
+        hub.answer("/me/incoming-pages/*/cancellation", ["result": "cancelled", "page": page, "server_time": now])
+        list["items"] = [page]
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
+        open()
+        XCTAssert(app.buttons["Incoming call"].waitForExistence(timeout: 10))
+        app.buttons["Incoming call"].tap()
+        XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
+        try audit()
+        // A tap alone sends nothing.
+        app.buttons["Send incoming call"].tap()
+        XCTAssert(hub.sent("/me/incoming-pages/*").isEmpty)
+        app.buttons["Send incoming call"].press(forDuration: 1.5)
+        XCTAssert(text("Sent to 24 phones").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/incoming-pages/*").count, 1)
+        attach("incoming-sent")
+        app.buttons["Done"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssert(text("Canceled").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/incoming-pages/*/cancellation").count, 1)
+        attach("incoming-canceled")
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
     func testASizeUpFromTopToBottom() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))

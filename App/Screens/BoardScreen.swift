@@ -23,6 +23,7 @@ struct BoardScreen: View {
             .listStyle(.plain)
             .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
             .callDestination()
             .refreshable { await live.readBoard() }

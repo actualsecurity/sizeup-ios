@@ -31,6 +31,7 @@ final class LiveHub {
 
     private let client: HubClient?
     private let crew: Crew
+    private let incoming: IncomingButton
     private let boardBell = Bell()
     /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
@@ -43,8 +44,8 @@ final class LiveHub {
     private(set) var isListening = false
     private var hubIsAhead: TimeInterval = 0
 
-    init(client: HubClient?, crew: Crew) {
-        (self.client, self.crew) = (client, crew)
+    init(client: HubClient?, crew: Crew, incoming: IncomingButton) {
+        (self.client, self.crew, self.incoming) = (client, crew, incoming)
     }
 
     /// The full call, or what the list already knew while it loads.
@@ -118,6 +119,7 @@ final class LiveHub {
                 isListening = false
                 ringAll()
                 crew.lookAgain()
+                incoming.lookAgain()
             }
             failures += 1
             // (after a deploy every phone comes back at once: not all in the same second)
@@ -135,6 +137,8 @@ final class LiveHub {
             isListening = true
             ringAll()
             crew.lookAgain()
+            incoming.lookAgain()
+        case .changed("incoming_page", _): incoming.lookAgain()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)

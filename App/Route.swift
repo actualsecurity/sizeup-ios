@@ -6,7 +6,7 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies
+        case alertSettings, emergencies, incoming
         case alert(PushAlert)
         var id: Self { self }
     }
