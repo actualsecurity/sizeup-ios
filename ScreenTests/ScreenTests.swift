@@ -335,6 +335,33 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    /// The app is listening, and wouldn't look by itself for a minute.
+    private func openListening() throws {
+        hub.startTelling()
+        app.launchEnvironment["SIZEUP_IDLE"] = "60"
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        let start = Date.now
+        while hub.listenerCount == 0, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        sleep(3)                                                 // (what it read on starting to listen is over)
+        try board([StubHub.example("Incident")], alarms: [alarm("1")])
+    }
+
+    func testAMaydayShowsTheMomentTheHubTells() throws {
+        try openListening()
+        XCTAssertFalse(text("Mayday · E60 P1").waitForExistence(timeout: 5))
+        hub.tell("alarm")
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 2))
+    }
+
+    func testWhenTheHubStopsTellingTheAppLooksItself() throws {
+        try openListening()
+        hub.stopTelling()
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 3))
+        try board([StubHub.example("Incident")])
+        XCTAssert(text("Mayday · E60 P1").waitForNonExistence(timeout: 5))
+    }
+
     func testNoOpenCalls() throws {
         try board([])
         open()

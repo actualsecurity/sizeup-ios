@@ -10,6 +10,8 @@ final class StubHub: @unchecked Sendable {
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
     private var isDown = false
+    private var tells = false
+    private var listeners: [NWConnection] = []
     private var hasDesk = false, isRevoked = false
 
     init() throws {
@@ -31,6 +33,24 @@ final class StubHub: @unchecked Sendable {
 
     /// From now on it wants a sign-in. Its page sends the app straight back.
     func askForSignIn() { queue.sync { hasDesk = true } }
+
+    /// From now on it tells phones at once when something changes.
+    func startTelling() { queue.sync { tells = true } }
+
+    var listenerCount: Int { queue.sync { listeners.count } }
+
+    func tell(_ kind: String) {
+        queue.sync { for one in listeners { one.send(content: Data("event: change\ndata: {\"kind\":\"\(kind)\",\"id\":\"1\"}\n\n".utf8), completion: .idempotent) } }
+    }
+
+    /// Hangs up on everyone listening, and doesn't take them back.
+    func stopTelling() {
+        queue.sync {
+            tells = false
+            listeners.forEach { $0.cancel() }
+            listeners = []
+        }
+    }
 
     func forgetAnswers() { queue.sync { answers = [:] } }
 
@@ -56,6 +76,11 @@ final class StubHub: @unchecked Sendable {
             // (once there is a desk, only its token opens anything)
             let isRefused = hasDesk && !String(decoding: data, as: UTF8.self).contains("Bearer good")
             if isRefused || isRevoked { return send(("401 Unauthorized", ["error": ["code": "device_revoked", "message": "x"]], nil), on: connection) }
+            if tells, path == "/api/v1/stream" {
+                listeners.append(connection)
+                let start = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 3000\n\nevent: hello\ndata: {}\n\n"
+                return connection.send(content: Data(start.utf8), completion: .idempotent)
+            }
             let json = answers[path]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)

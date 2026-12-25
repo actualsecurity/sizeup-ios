@@ -91,6 +91,7 @@ private struct Tabs: View {
             await alerts.readPermission()
             await live.followBoard()
         }
+        .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .onChange(of: alerts.tapped, initial: true) { _, tapped in
             guard let tapped else { return }
             alerts.tapped = nil
