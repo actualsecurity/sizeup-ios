@@ -22,6 +22,7 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
     /// An alert that asks for it (`content-available`) wakes the app, or starts it. Not after the person force-quit it, and
     /// not with Background App Refresh off.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        NSLog("TRYWAKE state %d", application.applicationState.rawValue)
         guard application.applicationState != .active, let woken = Self.woken else { return .noData }
         let work = Task { await woken() }
         // (iOS ends an app that takes over 30 seconds)
@@ -30,6 +31,7 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
             work.cancel()
         }
         await work.value
+        NSLog("TRYWAKE done")
         limit.cancel()
         return .newData
     }
@@ -43,10 +45,11 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
         self.token = token
+        NSLog("TRYWAKE registered")
         isRefused = false
     }
 
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { isRefused = true }
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { NSLog("TRYWAKE refused %@", "\(error)"); isRefused = true }
 
     /// Whether this build's address is for Apple's test service: one that Xcode put on the phone. TestFlight's are not.
     static let isSandbox: Bool = {
