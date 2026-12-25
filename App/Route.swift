@@ -6,7 +6,7 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies
+        case alertSettings, emergencies, incoming
         case alert(PushAlert)
         var id: Self { self }
     }
@@ -25,12 +25,16 @@ final class Route {
 
     func reset() { (place, calls, sheet) = (.calls, [], nil) }
 
+    func go(toCall id: SizeUp.ID) {
+        sheet = nil
+        place = .calls
+        calls = [id]
+    }
+
     /// To the alert's call, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
-            sheet = nil
-            place = .calls
-            calls = [call]
+            go(toCall: call)
         } else {
             sheet = .alert(alert)
         }

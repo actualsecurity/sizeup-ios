@@ -1,0 +1,285 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import SizeUpKit
+
+private func page(_ status: String = "open", key: String? = "mine", phone: Bool = false, button: String? = "Casey Example",
+                  delivery: String = "handed_off", canceledAt: Double? = nil) throws -> [String: Any] {
+    var sources: [[String: Any]] = []
+    if phone { sources.append(["kind": "phone", "at": 1000, "by": NSNull(), "cancelled_at": NSNull()]) }
+    if let button {
+        sources.append(["kind": "button", "at": 1010, "by": ["id": "12", "name": button, "callsign": ""], "cancelled_at": canceledAt ?? NSNull() as Any])
+    }
+    var page = try #require(try fixture("IncomingPageResult")["page"] as? [String: Any])
+    page.merge(["status": status, "my_key": key ?? NSNull() as Any, "sources": sources, "delivery": ["state": delivery, "phones": 24],
+                "incident_id": status == "matched" ? "1042" : NSNull() as Any]) { $1 }
+    return page
+}
+
+private func raise(_ result: String, _ page: [String: Any]?, retry: Int? = nil) throws -> Data {
+    try JSONSerialization.data(withJSONObject: ["result": result, "page": page ?? NSNull() as Any, "retry_after_s": retry ?? NSNull() as Any,
+                                                "accepted_at": ["raised", "joined"].contains(result) ? 1020 : NSNull() as Any, "server_time": 1020])
+}
+
+private func stand(_ result: String, _ page: [String: Any]?) throws -> Data {
+    try JSONSerialization.data(withJSONObject: ["result": result, "page": page ?? NSNull() as Any, "server_time": 1020])
+}
+
+/// Answers as a test says, and keeps what it was sent.
+private final class TinyHub: IncomingHub {
+    struct State {
+        /// What the next presses and cancels get; with none, no answer.
+        var press: (status: Int, body: Data)?
+        var cancel: Data?
+        var items: [Data] = []
+        var canSend = true, wait = 0.0, isServed = true
+        var presses: [(key: String, age: TimeInterval, another: Bool)] = []
+        var cancels: [String] = []
+    }
+    private let state = Mutex(State())
+    func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
+    var presses: [(key: String, age: TimeInterval, another: Bool)] { state.withLock { $0.presses } }
+    var cancels: [String] { state.withLock { $0.cancels } }
+
+    func incoming() async throws(HubFailure) -> IncomingList {
+        let (isServed, items, canSend, wait) = state.withLock { ($0.isServed, $0.items, $0.canSend, $0.wait) }
+        guard isServed else { throw .notServed }
+        do {
+            let json: [String: Any] = ["items": try items.map { try JSONSerialization.jsonObject(with: $0) }, "can_raise": canSend,
+                                       "cooldown_until": wait > 0 ? 1000 + wait : NSNull() as Any, "server_time": 1000, "rev": "0a1b2c3d4e5f6a7b"]
+            return try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().incoming()
+        } catch let error as HubFailure { throw error } catch { throw .unexpected }
+    }
+
+    func press(key: String, age: TimeInterval, isAnotherCall: Bool) async throws(HubFailure) -> PressAnswer {
+        let answer = state.withLock { state in
+            state.presses.append((key, age, isAnotherCall))
+            return state.press
+        }
+        guard let answer else { throw .unreachable }
+        keep(answer.body)
+        return try await FakeHub(answer.status, answer.body).client().press(key: key, age: age, isAnotherCall: isAnotherCall)
+    }
+
+    func cancelPress(key: String) async throws(HubFailure) -> CancelAnswer {
+        let answer = state.withLock { state in
+            state.cancels.append(key)
+            return state.cancel
+        }
+        guard let answer else { throw .unreachable }
+        keep(answer)
+        return try await FakeHub(200, answer).client().cancelPress(key: key)
+    }
+
+    /// As the hub does, it lists from then on what it answered about.
+    private func keep(_ body: Data) {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any], let page = json["page"] as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: page) else { return }
+        set { $0.items = [data] }
+    }
+
+    func answers(_ status: Int = 200, _ body: Data) { set { $0.press = (status, body) } }
+    func lists(_ pages: [String: Any]...) throws {
+        let data = try pages.map { try JSONSerialization.data(withJSONObject: $0) }
+        set { $0.items = data }
+    }
+}
+
+private final class Drawer: PressStore {
+    let kept = Mutex<PendingPress?>(nil)
+    func read() throws -> PendingPress? { kept.withLock { $0 } }
+    func write(_ press: PendingPress?) throws { kept.withLock { $0 = press } }
+}
+
+@MainActor private func button(_ hub: TinyHub, _ store: Drawer = Drawer()) -> IncomingButton {
+    IncomingButton(hub: hub, store: store, patience: 0.3, tooOld: 0.8, retry: 0.05)
+}
+
+@MainActor private func until(_ what: () -> Bool) async -> Bool {
+    for _ in 0..<300 {
+        if what() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+}
+
+@MainActor private func running(_ button: IncomingButton, _ test: () async throws -> Void) async rethrows {
+    let task = Task { await button.deliver() }
+    defer { task.cancel() }
+    try await test()
+}
+
+@MainActor struct IncomingTests {
+    @Test func onlyWhoMaySendSeesAButtonAndOnlyWhereItIsOffered() async throws {
+        let hub = TinyHub(), button = button(hub)
+        #expect(!button.canSend && button.word == nil)
+        await button.read()
+        #expect(button.canSend && button.word == nil)
+        hub.set { $0.canSend = false }
+        await button.read()
+        #expect(!button.canSend)
+        hub.set { $0.isServed = false }
+        await button.read()
+        #expect(button.list == nil)
+    }
+
+    @Test func aPressIsSentOnlyOnceTheHubHasIt() async throws {
+        let hub = TinyHub(), store = Drawer(), button = button(hub, store)
+        try hub.answers(200, raise("raised", page()))
+        try hub.lists(page())
+        button.press(isAnotherCall: false)
+        #expect(button.word == .sending && button.canCancel)
+        // (a second tap while the first is on its way)
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { if case .sent = button.word { true } else { false } }) }
+        #expect(hub.presses.count == 1 && hub.presses[0].key.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil)
+        #expect(try store.read() == nil)
+        guard case .sent(let sent) = button.word else { return }
+        #expect(sent.phones == .sent(24) && button.canCancel)
+    }
+
+    @Test func whatTheHubSaysOfAPressIsWhatIsShown() async throws {
+        let cases: [(Int, Data, (IncomingButton.Word?) -> Bool)] = [
+            (200, try raise("joined", page(phone: true, delivery: "queued")), { if case .sent(let page) = $0 { page.phones == .sending(24) && page.phoneRang } else { false } }),
+            (200, try raise("raised", page(delivery: "failed")), { if case .sent(let page) = $0 { page.phones == .notSent } else { false } }),
+            (200, try raise("joined", page("matched")), { if case .callIsIn(let page) = $0 { page.callID == "1042" } else { false } }),
+            (200, try raise("already_raised", page(key: nil)), { if case .alreadySent(let page) = $0 { page.by == "Casey Example" } else { false } }),
+            (200, try raise("cooling_down", nil, retry: 20), { $0 == .notSent(.justCanceled) }),
+            (200, try raise("cooling_down", nil, retry: 0), { $0 == .canceled }),
+            (200, try raise("something_new", nil), { $0 == .notSent(.unavailable) }),
+            (409, Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8), { $0 == .notSent(.tooLate) }),
+            (403, Data(#"{"error":{"code":"forbidden","message":"x"}}"#.utf8), { $0 == .notSent(.notAllowed) }),
+            (404, Data(#"{"error":{"code":"not_found","message":"x"}}"#.utf8), { $0 == .notSent(.unavailable) }),
+        ]
+        for (status, body, isRight) in cases {
+            let hub = TinyHub(), button = button(hub)
+            hub.answers(status, body)
+            button.press(isAnotherCall: false)
+            await running(button) { #expect(await until { isRight(button.word) }, "\(status) \(String(decoding: body, as: UTF8.self)) \(String(describing: button.word))") }
+            // Put away; a warning of their own that is still open stays.
+            button.seen()
+            #expect(button.word == button.mine.map { .sent($0) })
+        }
+    }
+
+    @Test func aLostConnectionSendsTheSameKeyAndSaysWhenThereIsNoAnswer() async throws {
+        let hub = TinyHub(), button = button(hub)
+        button.press(isAnotherCall: false)
+        await running(button) {
+            #expect(await until { button.word == .noAnswer })
+            let tries = hub.presses
+            #expect(tries.count > 1 && Set(tries.map(\.key)).count == 1)
+            // Then it waits until the press is too old to raise anything, and asks what happened.
+            hub.answers(409, Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8))
+            #expect(await until { button.word == .notSent(.tooLate) })
+            #expect(hub.presses.last!.age > 0.8 && Set(hub.presses.map(\.key)).count == 1)
+        }
+    }
+
+    @Test func aPressNotAnsweredIsKeptWhenTheAppIsEnded() async throws {
+        let hub = TinyHub(), store = Drawer()
+        button(hub, store).press(isAnotherCall: true)
+        let key = try #require(try store.read()).key
+        try hub.answers(200, raise("raised", page()))
+        let again = button(hub, store)
+        await running(again) { #expect(await until { if case .sent = again.word { true } else { false } }) }
+        #expect(hub.presses.map(\.key) == [key] && hub.presses[0].another)
+    }
+
+    @Test func anotherCallIsItsOwnPress() async throws {
+        let hub = TinyHub(), button = button(hub)
+        try hub.answers(200, raise("raised", page()))
+        await running(button) {
+            button.press(isAnotherCall: false)
+            #expect(await until { hub.presses.count == 1 && button.word != .sending })
+            button.press(isAnotherCall: true)
+            #expect(await until { hub.presses.count == 2 && button.word != .sending })
+        }
+        #expect(hub.presses[0].key != hub.presses[1].key && !hub.presses[0].another && hub.presses[1].another)
+    }
+
+    @Test func oneTapCancelsAnOpenOneWhereverItWasPressed() async throws {
+        let hub = TinyHub(), button = button(hub)
+        try hub.lists(page())
+        await button.read()
+        #expect(button.canCancel)
+        let gone = try stand("cancelled", page("cancelled", canceledAt: 1020))
+        hub.set { $0.cancel = gone; $0.wait = 30 }
+        try hub.lists(page("cancelled", canceledAt: 1020))
+        button.cancel()
+        #expect(button.word == .canceling && !button.canCancel)
+        await running(button) { #expect(await until { button.word == .canceled && button.waitUntil != nil }) }
+        #expect(hub.cancels == ["mine"] && button.waitUntil!.timeIntervalSinceNow > 25)
+    }
+
+    @Test func aCancelIsSentUntilTheHubHasIt() async throws {
+        let hub = TinyHub(), button = button(hub)
+        button.press(isAnotherCall: false)
+        button.cancel()
+        try await running(button) {
+            #expect(await until { hub.cancels.count > 1 })
+            #expect(button.word == .canceling && hub.presses.isEmpty)
+            let never = try stand("not_raised", nil)
+            hub.set { $0.cancel = never }
+            #expect(await until { button.word == .canceled })
+        }
+        #expect(Set(hub.cancels).count == 1)
+    }
+
+    @Test func aCancelSaysWhatStoodInItsWay() async throws {
+        let cases: [(Data, (IncomingButton.Word?) -> Bool)] = [
+            (try stand("withdrawn", page(phone: true, canceledAt: 1020)), { $0 == .withdrawn }),
+            (try stand("already_ended", page("matched")), { if case .callIsIn = $0 { true } else { false } }),
+            (try stand("already_ended", page("dismissed")), { $0 == .dismissed }),
+            (try stand("already_ended", page("expired")), { $0 == .noCall }),
+        ]
+        for (body, isRight) in cases {
+            let hub = TinyHub(), button = button(hub)
+            try hub.lists(page())
+            await button.read()
+            hub.set { $0.cancel = body }
+            button.cancel()
+            await running(button) { #expect(await until { isRight(button.word) }) }
+        }
+    }
+
+    @Test func whatHappensToAWarningLaterIsShown() async throws {
+        let hub = TinyHub(), button = button(hub)
+        try hub.answers(200, raise("raised", page()))
+        try hub.lists(page())
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { if case .sent = button.word { true } else { false } }) }
+        try hub.lists(page("matched"))
+        await button.read()
+        guard case .callIsIn = button.word else { Issue.record("\(String(describing: button.word))"); return }
+        #expect(!button.canCancel)
+        try hub.lists(page("dismissed"))
+        await button.read()
+        #expect(button.word == .dismissed)
+        // Gone from the list: nothing is claimed of it, and nothing to cancel.
+        try hub.answers(200, raise("raised", page()))
+        try hub.lists(page())
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { if case .sent = button.word { true } else { false } }) }
+        try hub.lists()
+        await button.read()
+        #expect(button.word == nil && !button.canCancel)
+    }
+
+    @Test func someoneElsesAndThePhonesAreSeenBeforeAPress() async throws {
+        let hub = TinyHub(), button = button(hub)
+        try hub.lists(page(key: nil))
+        await button.read()
+        #expect(button.others?.by == "Casey Example" && button.word == nil && !button.isPhoneRinging)
+        try hub.lists(page(key: nil, phone: true, button: nil))
+        await button.read()
+        #expect(button.others == nil && button.isPhoneRinging)
+    }
+
+    @Test func signingOutForgetsThePress() throws {
+        let hub = TinyHub(), store = Drawer(), button = button(hub, store)
+        button.press(isAnotherCall: false)
+        button.forget()
+        #expect(try store.read() == nil && button.word == nil && button.list == nil)
+    }
+}

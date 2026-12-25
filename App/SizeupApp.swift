@@ -10,12 +10,15 @@ struct SizeupApp: App {
     @State private var line: AlertLine
     @State private var alerts = Alerts()
     @State private var route = Route()
+    @State private var incoming: IncomingButton
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
-        _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
+        let incoming = IncomingButton(hub: hub.client, store: hub.press)
+        _incoming = State(initialValue: incoming)
+        _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
     }
 
     var body: some Scene {
@@ -28,6 +31,7 @@ struct SizeupApp: App {
                 .environment(address)
                 .environment(alerts)
                 .environment(route)
+                .environment(incoming)
                 .tint(.accentColor)
         }
     }
@@ -41,6 +45,7 @@ private struct Root: View {
     @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
+    @Environment(IncomingButton.self) private var incoming
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -57,6 +62,7 @@ private struct Root: View {
         .task { await account.followEnds() }
         .onAppear { account.makeWay = {
             crew.forget()
+            incoming.forget()
             forget(keepingTapped: false)
         } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
@@ -67,6 +73,7 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            incoming.forget()
             alerts.warn(before: nil)
             address.drop()
             guard old == .signedIn else { return }
@@ -111,6 +118,7 @@ private struct Tabs: View {
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
+    @Environment(IncomingButton.self) private var incoming
 
     var body: some View {
         @Bindable var route = route
@@ -124,6 +132,7 @@ private struct Tabs: View {
             case .alertSettings: AlertSettingsScreen()
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
+            case .incoming: IncomingScreen()
             }
         }
         .task(id: phase == .active) {
@@ -136,6 +145,10 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
+        .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
+        .task { await incoming.deliver() }
+        // (the phone goes back into the pocket right after the press)
+        .onChange(of: phase) { _, phase in if phase == .background, incoming.isUnanswered { stayAwake() } }
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
@@ -148,6 +161,15 @@ private struct Tabs: View {
         #if DEBUG
         .task { await alerts.playDebugAlert() }
         #endif
+    }
+
+    /// Asks iOS to let the app go on until the press has its answer.
+    private func stayAwake() {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "incoming call")
+        Task {
+            for _ in 0..<25 where incoming.isUnanswered { try? await Task.sleep(for: .seconds(1)) }
+            UIApplication.shared.endBackgroundTask(task)
+        }
     }
 
     /// What the hub must know of this phone, once all of it is known.
