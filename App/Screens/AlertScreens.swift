@@ -147,7 +147,13 @@ struct AlertScreen: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView { AlertCard(alert: alert).padding() }
+            ScrollView {
+                VStack(spacing: 20) {
+                    AlertCard(alert: alert)
+                    if let page = alert.incomingPage { IncomingDetails(page: page) }
+                }
+                .padding()
+            }
                 .safeAreaInset(edge: .top, spacing: 0) { Banners() }
                 .navigationTitle("Alert").navigationBarTitleDisplayMode(.inline)
                 .callDestination()

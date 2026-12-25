@@ -35,6 +35,13 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
         isTest = facts["test"] as? Bool ?? false
     }
 
+    /// The hub's number for the warning of a possible call this is about, as the list of them has it.
+    public var incomingPage: String? {
+        guard kind == .prealert, !isTest, let mark = id.firstIndex(of: ":") else { return nil }
+        let number = id[id.index(after: mark)...].prefix { $0.isASCII && $0.isNumber }
+        return number.isEmpty ? nil : String(number)
+    }
+
     /// Of one alert, the later change; of two, the one that began later.
     public func isNewer(than other: PushAlert) -> Bool { id == other.id ? rev >= other.rev : at >= other.at }
 }

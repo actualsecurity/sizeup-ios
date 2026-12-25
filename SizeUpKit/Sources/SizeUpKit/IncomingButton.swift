@@ -4,7 +4,8 @@ import Observation
 /// What `IncomingButton` needs of the hub.
 public protocol IncomingHub: Sendable {
     func incoming() async throws(HubFailure) -> IncomingList
-    func press(key: String, age: TimeInterval, isAnotherCall: Bool) async throws(HubFailure) -> PressAnswer
+    func press(key: String, age: TimeInterval, isAnotherCall: Bool, details: CallDetails?) async throws(HubFailure) -> PressAnswer
+    func describePress(key: String, details: CallDetails) async throws(HubFailure) -> DetailsAnswer
     func cancelPress(key: String) async throws(HubFailure) -> CancelAnswer
 }
 
@@ -16,6 +17,8 @@ public struct PendingPress: Codable, Equatable, Sendable {
     let tap: Tap
     let isAnotherCall: Bool
     var isCancel = false
+    /// (optional: one kept by an older version has none)
+    var details: CallDetails?
 }
 
 public protocol PressStore: Sendable {
@@ -83,6 +86,10 @@ public final class IncomingButton {
     /// A press raises nothing until then.
     public private(set) var waitUntil: Date?
 
+    public enum Saving: Sendable { case idle, saving, failed }
+    /// How the last change to what this person said of their warning is going.
+    public private(set) var saving = Saving.idle
+
     private var pending: PendingPress?
     private var isLate = false
     /// How the last press or cancel ended, until the person puts it away.
@@ -121,6 +128,12 @@ public final class IncomingButton {
     /// Whether to show the button.
     public var canSend: Bool { list?.canSend ?? false }
 
+    /// What a sender may say it is. Empty where the hub takes no details.
+    public var types: [CallType] { list?.types ?? [] }
+
+    /// A warning by the hub's number for it, while the hub still lists it.
+    public func page(_ id: String) -> PreAlert? { list?.items.first { $0.id == id } }
+
     /// This person's own open warning, also one sent from another of their phones.
     public var mine: PreAlert? { list?.items.first(where: \.isMineAndOpen) }
 
@@ -157,11 +170,12 @@ public final class IncomingButton {
     public var isUnanswered: Bool { pending != nil }
 
     /// One press. Nothing while one is still unanswered.
-    public func press(isAnotherCall: Bool, at tap: Tap = .now) {
+    public func press(isAnotherCall: Bool, details: CallDetails = CallDetails(), at tap: Tap = .now) {
         load()
         guard pending == nil else { return }
-        keep(PendingPress(key: UUID().uuidString.lowercased(), tap: tap, isAnotherCall: isAnotherCall))
-        (ended, isLate) = (nil, false)
+        keep(PendingPress(key: UUID().uuidString.lowercased(), tap: tap, isAnotherCall: isAnotherCall,
+                          details: types.isEmpty || details.tidy.isEmpty ? nil : details.tidy))
+        (ended, isLate, saving) = (nil, false, .idle)
         phone.takeBack()
         hold()
         tapped.ring()
@@ -193,6 +207,22 @@ public final class IncomingButton {
         tapped.ring()
     }
 
+    /// Says, or changes, what this person's open warning may be. -> what the hub has now; nil when it didn't take it.
+    public func describe(_ details: CallDetails) async -> CallDetails? {
+        guard let hub, let key = sentKey, saving != .saving else { return nil }
+        saving = .saving
+        let said: DetailsAnswer?
+        do throws(HubFailure) { said = try await hub.describePress(key: key, details: details.tidy) } catch { said = nil }
+        // (canceled, or another sent, meanwhile: this is no longer on screen)
+        guard sentKey == key else { saving = .idle; return nil }
+        switch said?.result {
+        case .saved, .over: saving = .idle
+        case .notSaved, nil: saving = .failed
+        }
+        await read()
+        return said?.result == .saved ? said?.page?.details : nil
+    }
+
     private var sentKey: String? { if case .sent(let page) = word { page.myKey } else { nil } }
 
     /// The person has read how it ended.
@@ -204,7 +234,7 @@ public final class IncomingButton {
     public func forget() {
         load()
         keep(nil)
-        (list, ended, waitUntil, isLate, held) = (nil, nil, nil, false, nil)
+        (list, ended, waitUntil, isLate, held, saving) = (nil, nil, nil, false, nil, .idle)
         phone.takeBack()
         phone.rest()
     }
@@ -258,7 +288,7 @@ public final class IncomingButton {
                 guard pending == press else { return true }
                 finish(word(for: said), said.page, of: press)
             } else {
-                let said = try await hub.press(key: press.key, age: press.tap.age(at: .now), isAnotherCall: press.isAnotherCall)
+                let said = try await hub.press(key: press.key, age: press.tap.age(at: .now), isAnotherCall: press.isAnotherCall, details: press.details)
                 // (canceled meanwhile: that goes next)
                 guard pending == press else { return true }
                 if case .coolingDown(let time) = said.result, time > 0 { waitUntil = .now.addingTimeInterval(time) }

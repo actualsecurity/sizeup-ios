@@ -32,6 +32,7 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
         ("PushState", "environment"), ("PushTest", "state"),
         ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
         ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
+        ("IncomingPageDetailsResult", "result"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
 # Prose the generator would copy into the client, and examples it does not use.
 DROP = {"example", "examples"}

@@ -41,6 +41,11 @@ struct IncomingScreen: View {
     @Environment(\.dismiss) private var dismiss
     /// Asked to warn of a further call, past the one shown.
     @State private var isAnother = false
+    /// What the person says it may be, as typed.
+    @State private var draft = CallDetails()
+
+    /// Their own warning that went out and still stands.
+    private var standing: PreAlert? { if case .sent(let page) = incoming.word { page } else { nil } }
 
     var body: some View {
         NavigationStack {
@@ -52,10 +57,13 @@ struct IncomingScreen: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Incoming call").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.primary) } }
         }
+        // (one sent before this screen opened, or from another phone: what the hub has of it)
+        .onChange(of: standing?.id, initial: true) { if let standing { draft = standing.details } }
         .onDisappear { if incoming.word?.isOver == true { incoming.seen() } }
     }
 
@@ -70,12 +78,31 @@ struct IncomingScreen: View {
                 .buttonStyle(.borderedProminent).font(.title3.bold())
         }
         if incoming.canCancel {
-            Button { incoming.cancel() } label: { Text("Cancel").frame(maxWidth: .infinity, minHeight: 56) }
+            Button {
+                incoming.cancel()
+                draft = CallDetails()
+            } label: { Text("Cancel").frame(maxWidth: .infinity, minHeight: 56) }
                 .buttonStyle(.borderedProminent).font(.title2.bold())
         }
+        if let standing, incoming.canSend, !incoming.types.isEmpty { update(standing) }
         if incoming.canSend, word.allowsAnother {
-            Button { isAnother = true } label: { Text("Another call").frame(maxWidth: .infinity, minHeight: 48) }
+            Button {
+                isAnother = true
+                draft = CallDetails()
+            } label: { Text("Another call").frame(maxWidth: .infinity, minHeight: 48) }
                 .buttonStyle(.bordered).font(.title3.bold())
+        }
+    }
+
+    @ViewBuilder private func update(_ page: PreAlert) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            DetailsFields(title: "Add what you know", types: incoming.types, details: $draft)
+            if incoming.saving == .failed { Text("Not updated. Try again.").font(.headline).foregroundStyle(Color.critical) }
+            Button {
+                Task { if let saved = await incoming.describe(draft) { draft = saved } }
+            } label: { Text(incoming.saving == .saving ? "Updating…" : "Update everyone").frame(maxWidth: .infinity, minHeight: 48) }
+                .buttonStyle(.bordered).font(.title3.bold())
+                .disabled(incoming.saving == .saving || draft.tidy == page.details)
         }
     }
 
@@ -92,10 +119,83 @@ struct IncomingScreen: View {
             let wait = incoming.waitUntil.map { Int($0.timeIntervalSince(tick.date).rounded(.up)) } ?? 0
             HoldButton(title: wait > 0 ? "Wait \(wait) s" : isFurther ? "Hold to send another" : "Hold to send",
                        spoken: wait > 0 ? "Wait \(wait) s" : isFurther ? "Send another incoming call" : "Send incoming call") {
-                incoming.press(isAnotherCall: isFurther)
+                incoming.press(isAnotherCall: isFurther, details: draft)
                 isAnother = false
             }
             .disabled(wait > 0)
+        }
+        // (below the button: sending never waits for it)
+        if !incoming.types.isEmpty { DetailsFields(title: "What is it? Optional", types: incoming.types, details: $draft) }
+    }
+}
+
+/// The type in one tap, and a few words.
+private struct DetailsFields: View {
+    let title: LocalizedStringKey
+    let types: [CallType]
+    @Binding var details: CallDetails
+    @State private var showsAll = false
+    @ScaledMetric private var width = 104
+    /// How many of the types are there before More: the usual ones, which the hub lists first.
+    private static let usual = 6
+
+    private var shown: [CallType] {
+        guard !showsAll, types.count > Self.usual + 1 else { return types }
+        return types.enumerated().filter { $0.offset < Self.usual || $0.element.code == details.type }.map(\.element)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 8)], spacing: 8) {
+                ForEach(shown) { type in
+                    let isPicked = details.type == type.code
+                    Button { details.type = isPicked ? nil : type.code } label: { chip(type.name, isPicked: isPicked) }
+                        .accessibilityAddTraits(isPicked ? .isSelected : [])
+                }
+                if shown.count < types.count { Button { showsAll = true } label: { chip("More…", isPicked: false) } }
+            }
+            .buttonStyle(.plain)
+            TextField("Rough details", text: $details.note, prompt: Text("Street, floor, what was said").foregroundStyle(.quiet), axis: .vertical)
+                .font(.title3)
+                .lineLimit(1...4)
+                .padding(.horizontal, 12).padding(.vertical, 12)
+                .overlay { RoundedRectangle(cornerRadius: 12).stroke(.quiet) }
+        }
+    }
+
+    private func chip(_ name: String, isPicked: Bool) -> some View {
+        Text(name).font(.headline).multilineTextAlignment(.center)
+            .foregroundStyle(isPicked ? Color(.systemBackground) : .primary)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background { RoundedRectangle(cornerRadius: 12).fill(isPicked ? Color.primary : .clear) }
+            .overlay { RoundedRectangle(cornerRadius: 12).stroke(.quiet) }
+            .contentShape(.rect)
+    }
+}
+
+/// On an opened alert: what the sender of an incoming page says it may be, kept up to date while it is on screen.
+struct IncomingDetails: View {
+    /// The hub's number for the warning.
+    let page: String
+    @Environment(IncomingButton.self) private var incoming
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let page = incoming.page(page), !page.details.isEmpty, page.by != nil {
+                if let type = page.typeName { Text(type).font(.title.bold()) }
+                if !page.details.note.isEmpty { Text(page.details.note).font(.title3).textSelection(.enabled) }
+                if let at = page.pressedAt { Text("\(page.sender) sent it at \(at.clock). Unconfirmed.").font(.headline).foregroundStyle(.quiet) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .task {
+            while !Task.isCancelled {
+                await incoming.read()
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 }

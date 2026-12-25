@@ -1,4 +1,4 @@
-# sizeup e23ca7da886cd32b427e80d0c513c32eb729292e api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup f33fcc2deffb9b176070fd06b6cf04a89a7b34f8 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1463,6 +1463,79 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/incoming-pages/{key}/details:
+    put:
+      operationId: putMyIncomingPageDetails
+      summary: Say what my incoming page may be
+      description: 'The event type and a few words, added or changed after the press while the page is open. Only
+        the sender''s own page, and only while they may still send one. Safe to send again.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: A UUID the app makes for one press of the button and keeps until it knows the outcome. Per
+          person.
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncomingPageDetailsWrite'
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncomingPageDetailsResult'
+        '400':
+          description: A body or key that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The person may not send an incoming page (forbidden), or was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or no pre-alerts on this hub (unavailable), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/incoming-pages/{key}/cancellation:
     put:
       operationId: putMyIncomingPageCancellation
@@ -1833,6 +1906,138 @@ paths:
         '503':
           description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
             again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/rig/position:
+    put:
+      operationId: putMyRigPosition
+      summary: Where my rig is
+      description: 'From a person an admin tied to a unit, on the phone chosen for it, only while the hub says to
+        share: every 5 to 10 s while moving, every 30 s when stopped. Another phone gets share false (other_phone,
+        or no_phone) and its fixes are not kept. The hub keeps the newest fix of the unit, in memory: no track,
+        nothing written to a database. A retry is harmless. Don''t queue for long: after a dead spot send the last
+        few once. A fix the hub won''t use is not an error: the answer says to stop (share false) or to go on without
+        it (kept false).
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RigFixes'
+      responses:
+        '200':
+          description: Whether to go on. A person tied to no unit gets share false.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigFixResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/rig/phone:
+    put:
+      operationId: putMyRigPhone
+      summary: Use this phone for my rig, or not in the rig
+      description: 'Only on the person''s own tap. Fixes count from one phone only, the one chosen here; nothing
+        else moves it, however long it is quiet. Signing that phone out or revoking it frees the choice. Sent again
+        it changes nothing. A tap that isn''t allowed now (not in the rig from a phone that isn''t the chosen one,
+        say) changes nothing either: the answer shows my rig as it is.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RigPhoneWrite'
+      responses:
+        '200':
+          description: My rig as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigPhoneResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
           content:
             application/json:
               schema:
@@ -3289,6 +3494,8 @@ components:
             '
         delivery:
           $ref: '#/components/schemas/Delivery'
+        details:
+          $ref: '#/components/schemas/IncomingPageDetails'
     IncomingPageCancelResult:
       type: object
       required:
@@ -3306,6 +3513,62 @@ components:
           $ref: '#/components/schemas/IncomingPage'
         server_time:
           type: number
+    IncomingPageDetails:
+      type: object
+      description: What the sender said the call may be. Unconfirmed.
+      required:
+      - type
+      - type_name
+      - note
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+        type_name:
+          type:
+          - string
+          - 'null'
+          description: The type as the department names it.
+        note:
+          type: string
+          description: '"" when there is none.'
+    IncomingPageDetailsResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          description: 'saved: the page says this now, and the phones that have the alert are updated without a
+            sound. already_ended: cancelled, matched, dismissed or expired first; nothing changed. not_raised: the
+            hub has no page of theirs from this key. Read an unknown value as "not saved".
+
+            '
+        page:
+          $ref: '#/components/schemas/IncomingPage'
+        server_time:
+          type: number
+    IncomingPageDetailsWrite:
+      type: object
+      description: 'What the sender now says of their own page: all of it each time. A field left out or null is
+        empty, so {} takes everything back.
+
+        '
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+          description: 'What the sender thinks it is: a code from IncomingPageList.types. One the hub no longer
+            has is left out.'
+        note:
+          type:
+          - string
+          - 'null'
+          description: The sender's own words, 200 characters at most (longer is cut). Shown in the app and at the
+            console, never in a notification.
     IncomingPageList:
       type: object
       required:
@@ -3327,7 +3590,23 @@ components:
           type:
           - number
           - 'null'
-          description: Set for the 30 s after a cancel, when a press raises nothing.
+          description: 'Always null: there is no wait after a cancel. Kept for apps that read it.'
+        types:
+          type: array
+          description: 'The event types a sender may pick, the usual ones first. Absent from a hub that takes no
+            details: send none.
+
+            '
+          items:
+            type: object
+            required:
+            - code
+            - name
+            properties:
+              code:
+                type: string
+              name:
+                type: string
         server_time:
           type: number
         rev:
@@ -3352,6 +3631,18 @@ components:
             page, a ring, or a call already in): it gets a pre-alert of its own, which alerts. A new key.
 
             '
+        type:
+          type:
+          - string
+          - 'null'
+          description: 'What the sender thinks it is: a code from IncomingPageList.types. One the hub no longer
+            has is left out.'
+        note:
+          type:
+          - string
+          - 'null'
+          description: The sender's own words, 200 characters at most (longer is cut). Shown in the app and at the
+            console, never in a notification.
     IncomingPageResult:
       type: object
       required:
@@ -3364,8 +3655,9 @@ components:
           type: string
           description: 'raised: a new pre-alert. joined: added to the one there already (the phone rang, or its
             call just came in: see page.status). already_raised: one is open or its call is in, nothing new was
-            sent (see another_call); page.sources says who and when. cooling_down: just cancelled, nothing was raised;
-            press again after retry_after_s. Read an unknown value as "not raised".
+            sent (see another_call); page.sources says who and when. cooling_down: this press was cancelled before
+            it arrived, nothing was raised (retry_after_s is 0: a new press may be sent at once). Read an unknown
+            value as "not raised".
 
             '
         page:
@@ -3434,7 +3726,7 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3943,6 +4235,96 @@ components:
             '
           items:
             $ref: '#/components/schemas/RigOption'
+    RigFix:
+      type: object
+      description: One place of the phone's rig. Any other field is refused, a unit above all.
+      required:
+      - lat
+      - lon
+      - age_s
+      additionalProperties: false
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 3600
+          description: 'Seconds from when this was true to this send, worked out again for every retry. No phone
+            time is sent. A fix older than 300 s is dropped.
+
+            '
+        heading:
+          type: number
+          maximum: 360
+          description: 'Degrees true. A negative one (iOS: unknown) is dropped, not the fix.'
+        speed:
+          type: number
+          maximum: 100
+          description: Metres per second over the ground. A negative one is dropped, not the fix.
+        accuracy:
+          type: number
+          minimum: 0
+          description: Metres. A fix worse than 100 is not kept.
+    RigFixResult:
+      type: object
+      required:
+      - share
+      - unit_id
+      - kept
+      - server_time
+      properties:
+        share:
+          type: boolean
+          description: 'False: stop sending and stop the phone''s location updates.'
+        unit_id:
+          type:
+          - string
+          - 'null'
+          description: The unit the person is tied to; null when to none.
+        kept:
+          type: boolean
+          description: 'Whether the fix was taken. False with share true (too old, too inaccurate, too soon after
+            the last, a time ahead of the hub''s, too far from the last for the time between): drop it and go on
+            with the next.
+
+            '
+        reason:
+          type: string
+          description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
+            | off | not_in_rig | no_phone | other_phone (false). A client goes by `share` and reads an unknown reason
+            as none.
+
+            '
+        every_s:
+          type: number
+          exclusiveMinimum: 0
+          description: 'With share true, not required: send no oftener than this while moving (5 when left out).'
+        server_time:
+          type: number
+    RigFixes:
+      type: object
+      description: 'The newest fix, or after a dead spot the last few. The unit is the one the signed-in person
+        is tied to: a request cannot name one.
+
+        '
+      required:
+      - fixes
+      additionalProperties: false
+      properties:
+        fixes:
+          type: array
+          minItems: 1
+          maxItems: 10
+          description: Only the newest (least age_s) is used.
+          items:
+            $ref: '#/components/schemas/RigFix'
     RigOption:
       type: object
       description: A rig that can be taken now.
@@ -3978,6 +4360,29 @@ components:
           - 'null'
           description: 'Its home firehouse; null when none is set for it: show it under every firehouse, marked
             as such.'
+    RigPhoneResult:
+      type: object
+      required:
+      - server_time
+      properties:
+        my_rig:
+          $ref: '#/components/schemas/MyRig'
+        server_time:
+          type: number
+    RigPhoneWrite:
+      type: object
+      description: A person's own tap on this phone. Never sent by the app by itself.
+      required:
+      - in_rig
+      additionalProperties: false
+      properties:
+        in_rig:
+          type: boolean
+          description: 'True: use this phone for my rig. It takes over from any other, and undoes "not in the rig".
+            False: this phone is not in the rig; the hub forgets the place it gave at once and takes none until
+            the unit is put on another call.
+
+            '
     RigPlace:
       type: object
       description: Where one unit is on the console's map now.

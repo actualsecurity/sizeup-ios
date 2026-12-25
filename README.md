@@ -117,6 +117,7 @@ For people with "can send incoming page", under the list of calls; nobody else s
 - Sent only when held for a second. One press has one key however often it is sent, kept in the keychain until the answer.
 - No answer in 30 s: it says it may not have been sent. It asks again only once the press is over 60 s old, when nothing new can be raised.
 - Nothing is called sent until the hub says so, and nothing ever says a phone got it.
+- The sender can say what it may be, before the press or after it: a type in one tap, and a few words. Never needed to send, and only where the hub's list has `types`. The type is in the alert. The words are only in the app, on the alert's own screen, because anyone can read a lock screen.
 
 ## Update the API
 

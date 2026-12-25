@@ -4,7 +4,8 @@ import Testing
 @testable import SizeUpKit
 
 private func page(_ status: String = "open", key: String? = "mine", phone: Bool = false, button: String? = "Casey Example",
-                  delivery: String = "handed_off", canceledAt: Double? = nil, id: String = "318") throws -> [String: Any] {
+                  delivery: String = "handed_off", canceledAt: Double? = nil, id: String = "318",
+                  details: [String: Any]? = nil) throws -> [String: Any] {
     var sources: [[String: Any]] = []
     if phone { sources.append(["kind": "phone", "at": 1000, "by": NSNull(), "cancelled_at": NSNull()]) }
     if let button {
@@ -12,7 +13,7 @@ private func page(_ status: String = "open", key: String? = "mine", phone: Bool 
     }
     var page = try #require(try fixture("IncomingPageResult")["page"] as? [String: Any])
     page.merge(["id": id, "status": status, "my_key": key ?? NSNull() as Any, "sources": sources, "delivery": ["state": delivery, "phones": 24],
-                "incident_id": status == "matched" ? "1042" : NSNull() as Any]) { $1 }
+                "incident_id": status == "matched" ? "1042" : NSNull() as Any, "details": details ?? NSNull() as Any]) { $1 }
     return page
 }
 
@@ -38,30 +39,48 @@ private final class TinyHub: IncomingHub {
         var isBehind = false
         var presses: [(key: String, age: TimeInterval, another: Bool)] = []
         var cancels: [String] = []
+        /// The types it takes; nil: a hub from before details.
+        var types: [String]?
+        var details: Data?
+        var pressed: [CallDetails?] = [], described: [CallDetails] = []
     }
     private let state = Mutex(State())
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
     var presses: [(key: String, age: TimeInterval, another: Bool)] { state.withLock { $0.presses } }
+    var pressed: [CallDetails?] { state.withLock { $0.pressed } }
+    var described: [CallDetails] { state.withLock { $0.described } }
     var cancels: [String] { state.withLock { $0.cancels } }
 
     func incoming() async throws(HubFailure) -> IncomingList {
-        let (isServed, items, canSend, wait) = state.withLock { ($0.isServed, $0.items, $0.canSend, $0.wait) }
+        let (isServed, items, canSend, wait, types) = state.withLock { ($0.isServed, $0.items, $0.canSend, $0.wait, $0.types) }
         guard isServed else { throw .notServed }
         do {
-            let json: [String: Any] = ["items": try items.map { try JSONSerialization.jsonObject(with: $0) }, "can_raise": canSend,
+            var json: [String: Any] = ["items": try items.map { try JSONSerialization.jsonObject(with: $0) }, "can_raise": canSend,
                                        "cooldown_until": wait > 0 ? 1000 + wait : NSNull() as Any, "server_time": 1000, "rev": "0a1b2c3d4e5f6a7b"]
+            if let types { json["types"] = types.map { ["code": $0, "name": "\($0) by name"] } }
             return try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().incoming()
         } catch let error as HubFailure { throw error } catch { throw .unexpected }
     }
 
-    func press(key: String, age: TimeInterval, isAnotherCall: Bool) async throws(HubFailure) -> PressAnswer {
+    func press(key: String, age: TimeInterval, isAnotherCall: Bool, details: CallDetails?) async throws(HubFailure) -> PressAnswer {
         let answer = state.withLock { state in
             state.presses.append((key, age, isAnotherCall))
+            state.pressed.append(details)
             return state.press
         }
         guard let answer else { throw .unreachable }
         keep(answer.body)
-        return try await FakeHub(answer.status, answer.body).client().press(key: key, age: age, isAnotherCall: isAnotherCall)
+        return try await FakeHub(answer.status, answer.body).client().press(key: key, age: age, isAnotherCall: isAnotherCall, details: details)
+    }
+
+    func describePress(key: String, details: CallDetails) async throws(HubFailure) -> DetailsAnswer {
+        let answer = state.withLock { state in
+            state.described.append(details)
+            return state.details
+        }
+        guard let answer else { throw .unreachable }
+        keep(answer)
+        return try await FakeHub(200, answer).client().describePress(key: key, details: details)
     }
 
     func cancelPress(key: String) async throws(HubFailure) -> CancelAnswer {
@@ -382,6 +401,62 @@ private final class Drawer: PressStore {
         hub.set { $0.cancelStatus = 404; $0.cancel = Data(#"{"error":{"code":"not_found","message":"x"}}"#.utf8) }
         button.cancel()
         await running(button) { #expect(await until { button.word == .notCanceled }) }
+    }
+
+    @Test func detailsGoWithThePressOnlyToAHubThatTakesThem() async throws {
+        for types in [nil, ["ALARM", "STRU"]] as [[String]?] {
+            let hub = TinyHub(), button = button(hub)
+            hub.set { $0.types = types }
+            await button.read()
+            #expect(button.types.map(\.code) == types ?? [])
+            button.press(isAnotherCall: false, details: CallDetails(type: "STRU", note: " Smoke \n showing "))
+            await running(button) { #expect(await until { !hub.pressed.isEmpty }) }
+            #expect(hub.pressed.first == .some(types == nil ? nil : CallDetails(type: "STRU", note: "Smoke showing")))
+        }
+    }
+
+    @Test func detailsAreKeptWithAPressThatHasNoAnswerYet() async throws {
+        let hub = TinyHub(), store = Drawer(), first = button(hub, store)
+        hub.set { $0.types = ["STRU"] }
+        await first.read()
+        first.press(isAnotherCall: false, details: CallDetails(type: "STRU"))
+        await running(button(hub, store)) { #expect(await until { !hub.pressed.isEmpty }) }
+        #expect(hub.pressed.first == .some(CallDetails(type: "STRU")))
+        // One kept by the version before has none.
+        let press = try #require(try store.read())
+        var old = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(press)) as? [String: Any])
+        old["details"] = nil
+        #expect(try JSONDecoder().decode(PendingPress.self, from: JSONSerialization.data(withJSONObject: old)).details == nil)
+    }
+
+    @Test func detailsAreAddedAfterwards() async throws {
+        let hub = TinyHub(), button = button(hub)
+        hub.set { $0.types = ["STRU"] }
+        try hub.lists(page())
+        await button.read()
+        // No answer: said so, and nothing is claimed.
+        #expect(await button.describe(CallDetails(type: "STRU")) == nil && button.saving == .failed)
+        let saved = try stand("saved", page(details: ["type": "STRU", "type_name": "Structure fire", "note": "Smoke"]))
+        hub.set { $0.details = saved }
+        #expect(await button.describe(CallDetails(type: "STRU", note: "Smoke ")) == CallDetails(type: "STRU", note: "Smoke"))
+        #expect(button.saving == .idle && button.mine?.typeName == "Structure fire" && hub.described.last?.note == "Smoke")
+        // The call came in first.
+        let over = try stand("already_ended", page("matched"))
+        hub.set { $0.details = over }
+        #expect(await button.describe(CallDetails()) == nil && button.saving == .idle)
+        // Nothing of theirs is open now.
+        #expect(await button.describe(CallDetails(type: "STRU")) == nil && hub.described.count == 3)
+    }
+
+    @Test func aLongNoteIsCutAsTheHubCutsIt() {
+        #expect(CallDetails(note: String(repeating: "x", count: 300)).tidy.note.count == CallDetails.longestNote)
+        #expect(CallDetails(note: " \n ").tidy.isEmpty)
+    }
+
+    @Test func anAlertKnowsItsWarning() throws {
+        func alert(_ id: String, _ kind: String) -> PushAlert? { PushAlert(title: "", body: "", userInfo: ["sizeup": ["id": id, "kind": kind, "at": 1000.0]]) }
+        #expect(try #require(alert("prealert:318", "prealert")).incomingPage == "318")
+        #expect(try #require(alert("dispatch:318", "dispatch")).incomingPage == nil)
     }
 
     @Test func signingOutForgetsThePress() throws {
