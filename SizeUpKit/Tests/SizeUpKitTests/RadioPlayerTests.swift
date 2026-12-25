@@ -7,6 +7,10 @@ import Testing
     var onEnd: (@MainActor () -> Void)?
     var onInterrupt: (@MainActor () -> Void)?
     var played: [String] = [], isSounding = false, isBroken = false
+    var holdsSound = false, timesGivenBack = 0
+
+    func takeSound() throws { holdsSound = true }
+    func giveBackSound() { (holdsSound, timesGivenBack) = (false, timesGivenBack + 1) }
 
     func play(_ recording: Data) throws {
         if isBroken { throw CocoaError(.fileReadCorruptFile) }
@@ -15,7 +19,7 @@ import Testing
     }
     func pause() { isSounding = false }
     func resume() -> Bool { isSounding = true; return true }
-    func stop() { isSounding = false }
+    func hush() { isSounding = false }
 }
 
 private func line(_ id: String, at: Double, hasAudio: Bool = true) -> RadioLine {
@@ -101,6 +105,38 @@ private let lines = [line("d", at: 4), line("c", at: 3, hasAudio: false), line("
     radio.stop()
     try? await Task.sleep(for: .milliseconds(50))
     #expect(radio.current == nil && speaker.played == ["a"])
+}
+
+@MainActor @Test func theSoundIsKeptFromOneToTheNextAndGivenBackOnlyAtTheEnd() async {
+    let speaker = Quiet(), radio = player(speaker)
+    radio.tap("a", in: lines)
+    await settle(radio)
+    speaker.onEnd?()
+    // (the next is on its way: the person's music must not start up in between)
+    #expect(radio.current?.phase == .loading && !speaker.isSounding && speaker.holdsSound)
+    await settle(radio)
+    speaker.onEnd?()
+    await settle(radio)
+    speaker.onEnd?()
+    #expect(radio.current == nil && !speaker.holdsSound && speaker.timesGivenBack == 1)
+}
+
+@MainActor @Test func headphonesPulledBetweenTwoStopTheOneOnItsWay() async {
+    let speaker = Quiet(), radio = player(speaker)
+    radio.tap("a", in: lines)
+    await settle(radio)
+    speaker.onEnd?()
+    speaker.onInterrupt?()
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(radio.current == nil && speaker.played == ["a"] && !speaker.holdsSound)
+}
+
+@MainActor @Test func theSoundIsGivenBackWhenARecordingWontPlay() async {
+    let speaker = Quiet(), radio = player(speaker)
+    speaker.isBroken = true
+    radio.tap("a", in: lines)
+    await settle(radio)
+    #expect(radio.troubles["a"] == .failed && !speaker.holdsSound && speaker.timesGivenBack == 1)
 }
 
 @MainActor @Test func nothingIsOfferedUntilTheHubSaysSoAndSigningOutForgets() async {

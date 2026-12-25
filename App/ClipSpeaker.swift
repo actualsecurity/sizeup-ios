@@ -23,9 +23,14 @@ final class ClipSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         }
     }
 
-    func play(_ recording: Data) throws {
+    func takeSound() throws {
         try session.setCategory(.playback, mode: .spokenAudio)
         try session.setActive(true)
+    }
+
+    func giveBackSound() { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+
+    func play(_ recording: Data) throws {
         let player = try AVAudioPlayer(data: recording)
         player.delegate = self
         guard player.play() else { throw HubFailure.unexpected }
@@ -34,16 +39,15 @@ final class ClipSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
 
     func pause() { player?.pause() }
 
-    func resume() -> Bool { (try? session.setActive(true)) != nil && player?.play() == true }
+    func resume() -> Bool { player?.play() == true }
 
-    func stop() {
-        guard let player else { return }
-        player.stop()
-        self.player = nil
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    func hush() {
+        player?.stop()
+        player = nil
     }
 
-    private func interrupt() { if player != nil { onInterrupt?() } }
+    /// Also with nothing sounding: the next recording may be on its way.
+    private func interrupt() { onInterrupt?() }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully _: Bool) { over(ObjectIdentifier(player)) }
     nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error _: (any Error)?) { over(ObjectIdentifier(player)) }

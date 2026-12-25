@@ -62,6 +62,8 @@ private struct Line: View {
             .frame(width: 32, height: 40)
         }
         .buttonStyle(.bordered)
+        // (VoiceOver doesn't talk over the start of it)
+        .accessibilityAddTraits(.startsMediaSession)
         .accessibilityLabel("\(verb) recording, \(line.who.isEmpty ? line.channel : line.who), \(line.at.clock)")
     }
 

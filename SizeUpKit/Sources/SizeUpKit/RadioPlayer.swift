@@ -8,12 +8,16 @@ public protocol Speaker: AnyObject {
     var onEnd: (@MainActor () -> Void)? { get set }
     /// The phone needs the sound for something else: a call, Siri, headphones pulled out.
     var onInterrupt: (@MainActor () -> Void)? { get set }
+    /// Takes the phone's sound: whatever else was playing stops until it is given back.
+    func takeSound() throws
+    /// Lets whatever had it before go on.
+    func giveBackSound()
     func play(_ recording: Data) throws
     func pause()
     /// False when it can't go on from where it was.
     func resume() -> Bool
-    /// Ends the sound and gives it back to whatever had it before.
-    func stop()
+    /// Ends the recording, and keeps the sound: another may follow.
+    func hush()
 }
 
 /// A call's radio recordings, one at a time. It plays on to the next later one, as the console does.
@@ -36,6 +40,8 @@ public final class RadioPlayer {
     /// The call's lines, the latest first.
     @ObservationIgnored private var lines: [RadioLine] = []
     @ObservationIgnored private var fetching: Task<Void, Never>?
+    /// From the first recording until playback really ends: given back in between, music would start and be cut off.
+    @ObservationIgnored private var holdsSound = false
     private let speaker: any Speaker
     private let offered: @Sendable () async throws(HubFailure) -> Bool
     private let fetch: @Sendable (RadioLine.ID) async throws(HubFailure) -> Data
@@ -66,7 +72,7 @@ public final class RadioPlayer {
             speaker.pause()
             self.current?.phase = .paused
         case .paused:
-            if speaker.resume() { self.current?.phase = .playing } else { start(id) }
+            if (try? takeSound()) != nil, speaker.resume() { self.current?.phase = .playing } else { start(id) }
         }
     }
 
@@ -77,7 +83,16 @@ public final class RadioPlayer {
         fetching?.cancel()
         fetching = nil
         current = nil
-        speaker.stop()
+        speaker.hush()
+        if holdsSound {
+            holdsSound = false
+            speaker.giveBackSound()
+        }
+    }
+
+    private func takeSound() throws {
+        try speaker.takeSound()
+        holdsSound = true
     }
 
     /// Signed out: nothing of it stays.
@@ -100,7 +115,7 @@ public final class RadioPlayer {
     private func start(_ id: RadioLine.ID) {
         fetching?.cancel()
         // (whatever still sounds, before the wait for the next)
-        if current?.phase != nil { speaker.stop() }
+        speaker.hush()
         troubles[id] = nil
         current = Current(id: id, phase: .loading)
         fetching = Task { [weak self, fetch] in
@@ -115,7 +130,9 @@ public final class RadioPlayer {
     private func arrived(_ answer: Result<Data, HubFailure>, for id: RadioLine.ID) {
         guard current?.id == id else { return }
         do {
-            try speaker.play(try answer.get())
+            let recording = try answer.get()
+            try takeSound()
+            try speaker.play(recording)
             current?.phase = .playing
         } catch HubFailure.notServed {
             troubles[id] = .gone
