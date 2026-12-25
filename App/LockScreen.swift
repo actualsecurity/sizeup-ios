@@ -27,11 +27,20 @@ final class LockScreen {
     init(client: HubClient?) {
         self.client = client
         // (left from before iOS ended the app)
-        call = running?.attributes.call
+        call = Activity<CallAttributes>.activities.first(where: Self.isUp)?.attributes.call
     }
 
-    private var running: Activity<CallAttributes>? {
-        Activity<CallAttributes>.activities.first { $0.activityState == .active || $0.activityState == .stale }
+    /// Taken down, but listed by iOS a while yet.
+    private var ending: Set<String> = []
+
+    private func running(_ call: SizeUp.ID) -> Activity<CallAttributes>? {
+        let all = Activity<CallAttributes>.activities
+        let id = LockedCall.card(of: call, among: all.map { ($0.id, $0.attributes.call, Self.isUp($0)) }, ending: ending)
+        return all.first { $0.id == id }
+    }
+
+    private nonisolated static func isUp(_ activity: Activity<CallAttributes>) -> Bool {
+        activity.activityState == .active || activity.activityState == .stale
     }
 
     /// The person opened a call. One they are on their way to stays, unless they are on their way to this one too.
@@ -56,7 +65,7 @@ final class LockScreen {
     func show(_ new: LockedCall, isAnswerKnown: Bool, isLeaving: Bool = false) {
         guard let call else { return }
         var new = new
-        if let activity = running, activity.attributes.call == call {
+        if let activity = running(call) {
             isWanted = false
             let old = activity.content.state
             if !isAnswerKnown { new.answer = old.answer }
@@ -86,6 +95,7 @@ final class LockScreen {
 
     private func endAll() {
         let ids = Set(Activity<CallAttributes>.activities.map(\.id))
+        ending.formUnion(ids)
         Task { await Self.end(ids) }
     }
 
@@ -105,7 +115,7 @@ final class LockScreen {
 
     /// Asks iOS to wake the app some time, while something is on the lock screen. It may be minutes, hours or never.
     func askToBeWoken() {
-        guard running != nil else { return }
+        guard let call, running(call) != nil else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.refresh)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 5 * 60)
         try? BGTaskScheduler.shared.submit(request)
@@ -113,8 +123,7 @@ final class LockScreen {
 
     /// Woken in the background: takes a closed call off, else brings it up to date.
     func readAgain() async {
-        guard let client, let activity = running else { return }
-        let id = activity.attributes.call
+        guard let client, let id = call, let activity = running(id) else { return }
         askToBeWoken()
         do throws(HubFailure) {
             let board = try await client.board()
@@ -185,11 +194,5 @@ struct LockScreenUpkeep: ViewModifier {
                 lock.askToBeWoken()
             }
             .task(id: unread) { if let unread { await crew.follow(unread) } }
-            .onOpenURL { link in
-                guard let id = LockedCall.call(in: link) else { return }
-                route.sheet = nil
-                route.place = .calls
-                route.calls = [id]
-            }
     }
 }

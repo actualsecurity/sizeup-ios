@@ -4,7 +4,8 @@ import SizeUpLock
 extension LockedCall {
     /// `alarms`: as the hub client orders them. `asOf`: the hub's clock when the calls and alarms were last read.
     public init(_ call: SizeUp, answer: String?, coming: Int?, alarms: [SizeUpKit.Alarm], asOf: Date) {
-        self.init(type: call.kind, address: call.address, isEmergency: call.isEmergency, opened: call.created.timeIntervalSince1970,
+        // Anyone can read it: never the apartment, and words for an address (typed, paged) only where they are on the map.
+        self.init(type: call.kind, address: call.point == nil ? "" : call.street, isEmergency: call.isEmergency, opened: call.created.timeIntervalSince1970,
                   asOf: asOf.timeIntervalSince1970, answer: answer, coming: coming,
                   // (whichever call it is on: a mayday is over every screen)
                   alarm: alarms.first(where: \.isUrgent).map(LockedCall.Alarm.init))

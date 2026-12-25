@@ -1,4 +1,5 @@
 import SizeUpKit
+import SizeUpLock
 import SwiftUI
 
 @main
@@ -60,6 +61,8 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
+        // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
+        .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
         .onAppear { account.makeWay = {
             crew.forget()
             forget(keepingTapped: false)
@@ -74,6 +77,7 @@ private struct Root: View {
             crew.forget()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            route.linked = nil
             alerts.warn(before: nil)
             address.drop()
             guard old == .signedIn else { return }
@@ -153,6 +157,11 @@ private struct Tabs: View {
             guard let tapped else { return }
             alerts.tapped = nil
             route.go(to: tapped)
+        }
+        .onChange(of: route.linked, initial: true) { _, id in
+            guard let id else { return }
+            route.linked = nil
+            route.go(toCall: id)
         }
         #if DEBUG
         .task { await alerts.playDebugAlert() }

@@ -45,6 +45,11 @@ public struct LockedCall: Codable, Hashable, Sendable {
     }
 
     private static let scheme = "sizeup-call"
+
+    /// Which of the cards iOS lists is this call's: by its call, not the first one, which may be another's on its way out.
+    public static func card(of call: String, among cards: [(id: String, call: String, isUp: Bool)], ending: Set<String>) -> String? {
+        cards.first { $0.call == call && $0.isUp && !ending.contains($0.id) }?.id
+    }
 }
 
 #if os(iOS)

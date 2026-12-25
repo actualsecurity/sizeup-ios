@@ -24,7 +24,7 @@ struct CallActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let alarm = call.alarm { AlarmLine(alarm: alarm) }
-                        Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7)
+                        if !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7) }
                         Footer(call: call, isOld: context.isStale)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -54,7 +54,7 @@ private struct LockScreenCard: View {
                 Spacer()
                 Running(since: call.opened).font(.title3.bold())
             }
-            Text(call.address).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6)
+            if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6) }
             Footer(call: call, isOld: isOld).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

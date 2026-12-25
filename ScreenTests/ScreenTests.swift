@@ -293,6 +293,23 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
     }
 
+    /// What a tap on the card does when iOS has ended the app meanwhile. With a real sign-in, which has to be read from the
+    /// keychain first: the link is there before the screens are.
+    func testATapOnTheCardStartsTheAppOnItsCall() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        app.terminate()
+        // (a phone slow to give up the sign-in: the link is sure to come first)
+        app.launchEnvironment["SIZEUP_SIGN_IN_AFTER"] = "8"
+        app.open(try XCTUnwrap(URL(string: "sizeup-call:1042")))
+        // (the call's own title bar: the board's says "Calls")
+        XCTAssert(app.navigationBars["26-000123"].waitForExistence(timeout: 25), "not on the call")
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+    }
+
     func testSigningOutTakesTheCallOffTheLockScreen() throws {
         openSignedOut()
         app.buttons["Sign in"].tap()

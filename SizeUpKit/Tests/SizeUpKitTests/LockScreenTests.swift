@@ -26,12 +26,31 @@ struct LockScreenTests {
         let call = try call(["remarks": "example remarks", "subtype": "example_subtype"])
         let shown = LockedCall(call, answer: nil, coming: 3, alarms: [try alarm()], asOf: Date(timeIntervalSince1970: 1000))
         #expect(shown.type == call.kind)
-        #expect(shown.address == call.address)
+        #expect(shown.address == call.street)
         #expect(shown.alarm == .init(words: "MAYDAY · Example TAC", isDrill: false))
         let written = String(decoding: try JSONEncoder().encode(shown), as: UTF8.self)
         for hidden in ["example remarks", "Example Member", "example words", "xample_subtype", "xample subtype"] {
             #expect(!written.contains(hidden))
         }
+    }
+
+    @Test func theLockScreenHasNoApartmentAndNoWordsThatAreNotOnTheMap() throws {
+        func shown(_ changes: [String: Any]) throws -> String {
+            let call = try call(["address": "100 Example Ave", "unit": "Apt 9Z"].merging(changes) { $1 })
+            return LockedCall(call, answer: nil, coming: nil, alarms: [], asOf: .now).address
+        }
+        #expect(try shown([:]) == "100 Example Ave")
+        #expect(try shown(["lat": NSNull(), "lon": NSNull()]) == "")
+        // In the app it reads as before.
+        #expect(try call(["address": "100 Example Ave", "unit": "Apt 9Z"]).address == "100 Example Ave, Apt 9Z")
+    }
+
+    @Test func aCallsCardIsFoundByItsCallNotByItsPlaceInTheList() {
+        let cards = [(id: "a", call: "1041", isUp: true), (id: "b", call: "1042", isUp: false), (id: "c", call: "1042", isUp: true)]
+        #expect(LockedCall.card(of: "1042", among: cards, ending: []) == "c")
+        // Taken down a moment ago, and still listed.
+        #expect(LockedCall.card(of: "1041", among: cards, ending: ["a"]) == nil)
+        #expect(LockedCall.card(of: "1043", among: cards, ending: []) == nil)
     }
 
     @Test func onlyAnAlarmThatIsNotOverIsShown() throws {
