@@ -34,6 +34,8 @@ Gives a responder the critical information about a call before they get on scene
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
+- **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
+- **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
 - **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
 ## Run it
@@ -69,6 +71,15 @@ A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the h
 **The door pass** is a Cloudflare Access service token that every copy of the app sends along. Cloudflare turns away whatever comes without it, so nothing reaches the hub straight from the internet. It isn't a sign-in: someone who took it out of the app would only get as far as the hub asking who they are. To replace it, make a second token, send a build with it, and delete the first once everyone has updated.
 
 **TestFlight, once:** register the bundle ID at developer.apple.com, create the app in App Store Connect, and make a team key there (Users and Access, Integrations). Its file goes in `~/.appstoreconnect/private_keys`, never in this repo; its two IDs go in `Config/Local.xcconfig`. **Each time after:** `Tools/testflight.sh`. It refuses anything that isn't committed and on main, so that what testers have can always be found again. The hub must have the app's sign-in on (sizeup's `docs/mobile-api.md`, "Device sign-in"), with this team and bundle ID.
+
+**TestFlight, by itself:** a merge to main that changes the app runs the data tests and then `Tools/testflight.sh` on GitHub's Mac (`.github/workflows/testflight.yml`; "Run workflow" on the Actions page sends main at any time). App Store Connect numbers the builds, so sending one from a Mac too does no harm. It needs two repository secrets, set once from a Mac that can already send a build, and again when either file changes:
+
+```sh
+gh secret set SIZEUP_LOCAL_XCCONFIG < Config/Local.xcconfig
+gh secret set SIZEUP_KEY < ~/.appstoreconnect/private_keys/AuthKey_$(sed -nE 's/^SIZEUP_KEY_ID *= *([^ ]+) *$/\1/p' Config/Local.xcconfig).p8
+```
+
+The key needs the Admin role in App Store Connect: GitHub's Mac has no signing certificate, and Apple signs for it only with such a key.
 
 ## Alerts
 

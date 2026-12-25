@@ -53,6 +53,8 @@ public struct RadioLine: Hashable, Sendable, Identifiable {
     public let who: String
     public let words: String
     public let isEmergency: Bool
+    /// There is a recording of it.
+    public let hasAudio: Bool
 }
 
 /// What a responder needs before getting on scene, in the order it is needed.
@@ -136,7 +138,7 @@ extension SizeUp {
         }
         // (a transmission not transcribed yet, or with no words in it, says nothing to a reader)
         let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map {
-            RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency)
+            RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency, hasAudio: $0.hasAudio)
         }
         self.init(answer.value1, asOf: more.serverTime, facts: facts, radio: radio.sorted { $0.at > $1.at }, names: names)
     }

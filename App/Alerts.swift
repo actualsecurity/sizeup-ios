@@ -12,6 +12,8 @@ final class Alerts: NSObject {
     private(set) var isRefreshOff = false
     /// The alert someone tapped, until the app has gone to it.
     var tapped: PushAlert?
+    /// Told as an alert comes in with the app open, before it sounds.
+    @ObservationIgnored var onArrival: @MainActor () -> Void = {}
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -128,6 +130,7 @@ final class Alerts: NSObject {
     #endif
 
     private func open(_ alert: PushAlert) {
+        onArrival()
         if let call = alert.callID, about[call].map({ alert.isNewer(than: $0) }) ?? true { about[call] = alert }
         tapped = alert
         opened = alert
@@ -189,6 +192,7 @@ extension Alerts: UNUserNotificationCenterDelegate {
     /// With the app open too: it may be on another call, or lying on a seat.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
+        MainActor.assumeIsolated { onArrival() }
         show([.banner, .list, .sound])
     }
 

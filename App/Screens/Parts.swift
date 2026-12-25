@@ -107,8 +107,8 @@ extension HubFailure {
     var advice: String {
         switch self {
         case .signInNeeded: "Sign in again."
-        case .accountInactive, .notAllowed: "Ask a sizeup admin."
-        case .tooManyPhones: "Ask a sizeup admin to remove one you no longer use."
+        case .accountInactive, .notAllowed: "Ask a Sizeup admin."
+        case .tooManyPhones: "Ask a Sizeup admin to remove one you no longer use."
         case .updateNeeded: "This version no longer works."
         case .phoneLocked: "Unlock it once."
         case .noSuchCall: "It may have been merged into another call."

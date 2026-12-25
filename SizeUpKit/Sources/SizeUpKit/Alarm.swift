@@ -39,6 +39,19 @@ public struct Alarm: Hashable, Sendable, Identifiable {
     public let stage: Stage
     public let callID: SizeUp.ID?
 
+    /// Not over yet: no all clear, and it hasn't ended by itself.
+    public var isOpen: Bool {
+        switch stage {
+        case .raised, .acknowledged: true
+        case .cleared, .ended: false
+        }
+    }
+
+    /// Whether one is open on any of these calls.
+    public static func isOpen(_ alarms: [Alarm], on calls: some Collection<SizeUp.ID>) -> Bool {
+        alarms.contains { alarm in alarm.isOpen && alarm.callID.map(calls.contains) ?? false }
+    }
+
     /// Whether it belongs over every screen until it is over.
     public var isUrgent: Bool {
         switch stage {
