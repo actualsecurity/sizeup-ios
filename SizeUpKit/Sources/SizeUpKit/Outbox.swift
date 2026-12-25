@@ -62,6 +62,8 @@ public struct Outbox: Codable, Equatable, Sendable {
     public private(set) var count = 0
     private var waiting: [Change] = []
     private var taken: [Taken] = []
+    /// Never got to the hub, or wasn't taken there. Until the person has seen it.
+    public private(set) var lost: Set<Statement.Subject> = []
 
     public init() {}
 
@@ -74,6 +76,7 @@ public struct Outbox: Codable, Equatable, Sendable {
 
     public mutating func say(_ statement: Statement, at tap: Tap = .now) {
         count += 1
+        lost.remove(statement.subject)
         waiting.removeAll { $0.statement.subject == statement.subject }
         taken.removeAll { $0.change.statement.subject == statement.subject }
         waiting.append(Change(statement: statement, count: count, tap: tap))
@@ -114,6 +117,7 @@ public struct Outbox: Codable, Equatable, Sendable {
             return .settled
         case .refused:
             waiting.remove(at: place)
+            lost.insert(change.statement.subject)
             return .lost
         case .other(let time, let hubNow):
             // Newer than the tap (less what a request takes): said on another phone. Else only this phone's count was behind.
@@ -126,6 +130,7 @@ public struct Outbox: Codable, Equatable, Sendable {
         case .countUsed:
             if change.isAgain {
                 waiting.remove(at: place)
+                lost.insert(change.statement.subject)
                 return .lost
             }
         }
@@ -159,16 +164,21 @@ public struct Outbox: Codable, Equatable, Sendable {
         let old = waiting.filter { $0.tap.age(at: now) >= Self.limit }
         waiting.removeAll { old.contains($0) }
         taken.removeAll { $0.change.tap.age(at: now) >= Self.limit }
+        lost.formUnion(old.map(\.statement.subject))
         return old.map(\.statement)
     }
+
+    /// The person has seen that it wasn't recorded.
+    mutating func seen(_ subject: Statement.Subject) { lost.remove(subject) }
 
     /// This one was kept from an earlier run, and `later` was said before it could be read.
     func adding(_ later: Outbox) -> Outbox {
         var both = self
         for change in later.waiting { both.say(change.statement, at: change.tap) }
+        both.lost.formUnion(later.lost)
         return both
     }
 
     /// Signed out. The count goes on: to the hub this stays the same phone.
-    public mutating func forget() { (waiting, taken) = ([], []) }
+    public mutating func forget() { (waiting, taken, lost) = ([], [], []) }
 }

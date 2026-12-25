@@ -8,6 +8,8 @@ import Testing
 private final class TinyHub: CrewHub {
     struct State {
         var mine: [String: Any]?
+        var duty: [String: Any]?
+        var isServingDuty = false
         var isDown = false, isClosed = false, isBehind = false, isSlow = false
         var sent: [Outbox.Change] = []
         var reads = 0
@@ -30,7 +32,17 @@ private final class TinyHub: CrewHub {
         } catch { throw .unexpected }
     }
 
-    func roster() async throws(HubFailure) -> Roster { throw .notServed }
+    func roster() async throws(HubFailure) -> Roster {
+        let (isServed, mine) = state.withLock { state in
+            (state.isServingDuty, state.isBehind ? nil : state.duty.flatMap { try? JSONSerialization.data(withJSONObject: $0) })
+        }
+        guard isServed else { throw .notServed }
+        do {
+            var json = try fixture("DutyRoster")
+            if let mine { json["mine"] = try JSONSerialization.jsonObject(with: mine) }          // (else: off, never changed)
+            return try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().roster()
+        } catch { throw .unexpected }
+    }
 
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply {
         let (isDown, isClosed, isSlow) = state.withLock { state in
@@ -40,7 +52,15 @@ private final class TinyHub: CrewHub {
         if isSlow { try? await Task.sleep(for: .milliseconds(150)) }
         if isDown { throw .busy }
         if isClosed { return .init(outcome: .refused, last: nil, standing: nil) }
-        guard case .answer(let answer, _) = change.statement else { throw .unexpected }
+        guard case .answer(let answer, _) = change.statement else {
+            do {
+                var json = try fixture("DutyResult")
+                json["last_seq"] = change.count
+                let kept = try JSONSerialization.data(withJSONObject: json["current"]!)
+                state.withLock { $0.duty = try? JSONSerialization.jsonObject(with: kept) as? [String: Any] }
+                return try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().send(change)
+            } catch { throw .unexpected }
+        }
         do {
             var json = try fixture("ResponseResult")
             let write = Components.Schemas.ResponseWrite(answer, seq: 1, age: 0)
@@ -150,6 +170,64 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         #expect(crew.mine("1") == nil && isTold)
         crew.seen(.call("1"))
         #expect(crew.lost.isEmpty && !isTold)
+        delivery.cancel()
+    }
+
+    /// iOS may close the app before the person has read the notice.
+    @Test func whatWasLostIsStillSaidAfterARestart() async {
+        let hub = TinyHub(), store = Shelf(), first = crew(hub, store), sending = Task { await first.deliver() }
+        hub.set { $0.isClosed = true }
+        first.say(toStation)
+        #expect(await until { store.state.withLock { $0.kept?.lost == [.call("1")] } })
+        sending.cancel()
+
+        var takenBack = 0
+        let next = crew(hub, store, phone: .init(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: { takenBack += 1 }))
+        let delivery = Task { await next.deliver() }
+        #expect(await until { next.lost == [.call("1")] })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(takenBack == 0)
+        next.seen(.call("1"))
+        #expect(takenBack == 1 && store.state.withLock { $0.kept?.lost.isEmpty == true })
+        delivery.cancel()
+    }
+
+    @Test func whatIsTooOldToSendIsSaidToBeLost() async {
+        var old = Outbox()
+        old.say(toStation, at: Tap(boot: "before", clock: 0, wall: .now.addingTimeInterval(-25 * 3600)))
+        let hub = TinyHub(), store = Shelf()
+        store.state.withLock { $0.kept = old }
+        var told = 0
+        let crew = crew(hub, store, phone: .init(stayAwake: { _ in }, rest: {}, tellUnsent: { told += 1 }, takeBack: {}))
+        let delivery = Task { await crew.deliver() }
+        #expect(await until { crew.lost == [.call("1")] })
+        #expect(told == 1 && hub.sent.isEmpty && crew.allUnsent.isEmpty)
+        delivery.cancel()
+    }
+
+    @Test func dutyTheHubLostIsSentOnceMore() async {
+        let hub = TinyHub(), crew = crew(hub), on = Statement.duty(isOn: true, until: nil)
+        hub.set { $0.isServingDuty = true }
+        let tasks = [Task { await crew.followRoster() }, Task { await crew.deliver() }]
+        #expect(await until { crew.roster != nil })
+        crew.say(on)
+        #expect(await until { hub.sent.count == 1 && crew.knownDuty != nil })
+        hub.set { $0.isBehind = true }
+        #expect(await until { crew.hear(call: nil); return hub.sent.count == 2 })
+        #expect(hub.sent == [on, on])
+        tasks.forEach { $0.cancel() }
+    }
+
+    @Test func oneBusyReplyIsNotWorthAWord() async {
+        let hub = TinyHub(), crew = crew(hub)
+        hub.set { $0.isDown = true }
+        let delivery = Task { await crew.deliver() }
+        crew.say(toStation)
+        #expect(await until { hub.sent.count == 1 })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!crew.isStuck && crew.unsent(.call("1")) == toStation)
+        crew.say(standDown)                                      // (tries at once)
+        #expect(await until { crew.isStuck })
         delivery.cancel()
     }
 

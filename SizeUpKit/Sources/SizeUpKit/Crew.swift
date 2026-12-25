@@ -48,7 +48,7 @@ public final class Crew {
     public private(set) var comingFailure: [String: HubFailure] = [:]
     public private(set) var rosterFailure: HubFailure?
     /// Said here, and it never reached the hub or wasn't taken there. Until the person has seen it.
-    public private(set) var lost: Set<Statement.Subject> = []
+    public var lost: Set<Statement.Subject> { outbox.lost }
     /// Tried, and the hub couldn't be reached.
     public private(set) var isStuck = false
     /// The person was signed out before something they said had gone.
@@ -108,7 +108,6 @@ public final class Crew {
 
     public func say(_ statement: Statement) {
         load()
-        lost.remove(statement.subject)
         outbox.say(statement)
         save()
         // (the phone goes back into the pocket right after the tap)
@@ -122,7 +121,8 @@ public final class Crew {
 
     /// The person has seen that it wasn't recorded.
     public func seen(_ subject: Statement.Subject) {
-        lost.remove(subject)
+        outbox.seen(subject)
+        save()
         if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
     }
 
@@ -134,7 +134,7 @@ public final class Crew {
         save()
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
-        (lost, isStuck) = ([], false)
+        isStuck = false
         phone.takeBack()
         phone.rest()
     }
@@ -145,7 +145,10 @@ public final class Crew {
         while !Task.isCancelled {
             let heard = tapped.rings
             load()
-            lose(outbox.dropOld().map(\.subject))
+            if !outbox.dropOld().isEmpty {
+                save()
+                phone.tellUnsent()
+            }
             var failure: HubFailure?
             for change in outbox.changes {
                 // (changed while the one before it was on its way)
@@ -175,19 +178,13 @@ public final class Crew {
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
-        if end == .lost, unsent(subject) == nil { lose([subject]) }
+        if end == .lost { phone.tellUnsent() }
         switch (reply.standing, subject) {
         case (.answer(let answer), .call(let call)): answers[call] = answer
         case (.duty(let new), .duty): duty = new
         default: break
         }
         ring(subject)
-    }
-
-    private func lose(_ subjects: [Statement.Subject]) {
-        guard !subjects.isEmpty else { return }
-        lost.formUnion(subjects)
-        phone.tellUnsent()
     }
 
     // MARK: what the hub says
