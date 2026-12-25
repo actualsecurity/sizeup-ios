@@ -630,8 +630,10 @@ final class ScreenTests: XCTestCase {
         attach("rig-stations")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
         XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
-        XCTAssert(text("L99").exists && text("U99").exists)
-        XCTAssertFalse(text("E99").exists)
+        // (the rows only: the call's own screen, behind this one, names E99 too)
+        func offers(_ rig: String) -> Bool { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", rig)).firstMatch.exists }
+        XCTAssert(offers("L99") && offers("U99"))
+        XCTAssertFalse(offers("E99"))
         try audit()
         attach("rig-rigs")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
