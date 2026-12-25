@@ -35,6 +35,11 @@ final class LiveHub {
     private let boardBell = Bell()
     /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
+    /// Rings for what can't wait out a back-off.
+    private let pressing = Bell()
+    private var pressingNews = PressingNews()
+    /// The calls on screen now.
+    private var looking: [SizeUp.ID: Int] = [:]
     /// The hub tells this phone at once when something changes.
     private(set) var isListening = false
     private var hubIsAhead: TimeInterval = 0
@@ -63,13 +68,16 @@ final class LiveHub {
         (calls, alarms, units) = ([], [], [])
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
+        pressingNews = PressingNews()
     }
 
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
     func followBoard() async {
-        while !Task.isCancelled {
-            let heard = boardBell.rings
-            await readBoard()
+        var heard = boardBell.rings
+        await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
+            heard = boardBell.rings
+            return await readBoard()
+        } usually: {
             await news(on: boardBell, since: heard, isGood: boardFailure == nil)
         }
     }
@@ -120,7 +128,10 @@ final class LiveHub {
         }
     }
 
+    private func isUnderAlarm() -> Bool { Alarm.isOpen(alarms, on: looking.keys) }
+
     private func hear(_ news: News) {
+        if pressingNews.isPressing(news, listed: calls.map(\.id)) { pressing.ring() }
         switch news {
         case .listening:
             isListening = true
@@ -149,9 +160,16 @@ final class LiveHub {
     func follow(_ id: SizeUp.ID) async {
         let bell = callBells[id] ?? Bell()
         callBells[id] = bell
-        while !Task.isCancelled {
-            let heard = bell.rings
-            await readCall(id)
+        looking[id, default: 0] += 1
+        defer {
+            looking[id, default: 1] -= 1
+            if looking[id] == 0 { looking[id] = nil }
+        }
+        var heard = bell.rings
+        await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
+            heard = bell.rings
+            return await readCall(id)
+        } usually: {
             await news(on: bell, since: heard, isGood: callFailure[id] == nil)
         }
     }
@@ -164,28 +182,37 @@ final class LiveHub {
             if known.place != place { surroundings[id] = nil }
             else if let read = known.around.waterAsOf, now().timeIntervalSince(read) > 90 { surroundings[id]?.isWaterOld = true }
         }
-        while !Task.isCancelled {
-            let isWhole = await readSurroundings(id, at: place)
+        var isWhole = false
+        await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
+            let read = await readSurroundings(id, at: place)
+            isWhole = read.isWhole
+            return read.failure
+        } usually: {
             try? await Task.sleep(for: .seconds(isWhole ? 60 : 5))
         }
     }
 
-    /// Whether every part was read.
+    /// Whether every part was read, and why the hub gave no answer if it gave none.
     @discardableResult
-    func readSurroundings(_ id: SizeUp.ID, at place: CallPlace?) async -> Bool {
-        let read = (try? await client?.surroundings(id)) ?? .unread
+    func readSurroundings(_ id: SizeUp.ID, at place: CallPlace?) async -> (isWhole: Bool, failure: HubFailure?) {
+        var read = Surroundings.unread, failure: HubFailure?
+        do throws(HubFailure) {
+            if let client { read = try await client.surroundings(id) }
+        } catch { failure = error }
         // (the call was moved while the hub answered: that answer is for the old place)
-        guard !Task.isCancelled, place == call(id)?.whereabouts else { return false }
+        guard !Task.isCancelled, place == call(id)?.whereabouts else { return (false, failure) }
         let last = surroundings[id].flatMap { $0.place == place ? $0.around : nil }
         surroundings[id] = Around(around: read.keeping(last), place: place, isWaterOld: read.water == .unread)
-        return read.isWhole
+        return (read.isWhole, failure)
     }
 
-    func readBoard() async {
+    /// At once. Returns why it couldn't be read.
+    @discardableResult
+    func readBoard() async -> HubFailure? {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let board = try await client.board()
-            guard !Task.isCancelled else { return }              // (signed out meanwhile, perhaps)
+            guard !Task.isCancelled else { return nil }          // (signed out meanwhile, perhaps)
             calls = board.calls
             alarms = board.alarms
             units = board.units
@@ -193,18 +220,27 @@ final class LiveHub {
             boardReadAt = .now
             boardFailure = nil
             heard(board.asOf)
-        } catch { if !Task.isCancelled { boardFailure = error } }
+            return nil
+        } catch {
+            if !Task.isCancelled { boardFailure = error }
+            return error
+        }
     }
 
-    func readCall(_ id: SizeUp.ID) async {
+    @discardableResult
+    func readCall(_ id: SizeUp.ID) async -> HubFailure? {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let call = try await client.sizeUp(id)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return nil }
             opened[id] = call
             callFailure[id] = nil
             heard(call.asOf)
-        } catch { if !Task.isCancelled { callFailure[id] = error } }
+            return nil
+        } catch {
+            if !Task.isCancelled { callFailure[id] = error }
+            return error
+        }
     }
 
     private func heard(_ time: Date) {

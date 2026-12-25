@@ -319,6 +319,7 @@ struct BearerToken: ClientMiddleware {
         let token = try await credential.token(insteadOf: nil)
         request.headerFields[.authorization] = "Bearer \(token)"
         let answer = try await next(request, body, baseURL)
+        if [429, 503].contains(answer.0.status.code) { RetryNote.current?.seconds = answer.0.headerFields[.retryAfter].flatMap(TimeInterval.init) }
         guard let code = try await refusal(answer) else { return answer }
         // Ended early, by this phone's clock or the hub's: once more with a new one.
         let new = try await credential.token(insteadOf: RefusedToken(token: token, isRevoked: code == "device_revoked" || code == "user_inactive"))
