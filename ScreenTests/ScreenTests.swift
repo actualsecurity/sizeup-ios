@@ -86,8 +86,14 @@ final class ScreenTests: XCTestCase {
         list["items"] = [page]
         hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
         open()
-        XCTAssert(app.buttons["Incoming call"].waitForExistence(timeout: 10))
-        app.buttons["Incoming call"].tap()
+        // It is out of the way: nothing of it under the calls.
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Send incoming call"].exists)
+        try audit()
+        app.buttons["More"].tap()
+        XCTAssert(app.buttons["Send incoming call"].waitForExistence(timeout: 5))
+        attach("incoming-menu")
+        app.buttons["Send incoming call"].tap()
         XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
         try audit()
         // A tap alone sends nothing.
@@ -98,10 +104,21 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/incoming-pages/*").count, 1)
         attach("incoming-sent")
         app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Cancel"].waitForExistence(timeout: 5))
+        attach("incoming-open")
         app.buttons["Cancel"].tap()
         XCTAssert(text("Canceled").waitForExistence(timeout: 10))
         XCTAssertEqual(hub.sent("/me/incoming-pages/*/cancellation").count, 1)
         attach("incoming-canceled")
+        // Who may not send has no menu.
+        app.terminate()
+        (list["items"], list["can_raise"]) = ([StubHub.JSON](), false)
+        hub.answer("/incoming-page", list)
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*")
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
     private func attach(_ name: String) {
