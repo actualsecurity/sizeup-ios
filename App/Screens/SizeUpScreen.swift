@@ -7,6 +7,8 @@ struct SizeUpScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
+    @Environment(RadioPlayer.self) private var radio
+    @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
     private var call: SizeUp? { live.call(id) }
@@ -60,10 +62,14 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // (the whole screen for the call: the tabs would lie over its last lines)
         .toolbarVisibility(.hidden, for: .tabBar)
+        // (its pause button leaves with the screen)
+        .onDisappear { radio.stop() }
         .refreshable {
             await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)
         }
+        // (on the lock screen too, from the moment the call is known to be open)
+        .onChange(of: call?.isOpen == true, initial: true) { _, isOpen in if isOpen { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
         .task(id: phase == .active && call?.isOpen == true && call?.point != nil) {

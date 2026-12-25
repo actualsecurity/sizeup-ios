@@ -29,7 +29,9 @@ key=~/.appstoreconnect/private_keys/AuthKey_$(set_to SIZEUP_KEY_ID).p8
 [[ -f $key ]] || { echo "The key file isn't at $key" >&2; exit 1 }
 # What testers get can always be found again.
 [[ -z $(git status --porcelain) ]] || { echo "There are changes that aren't committed." >&2; exit 1 }
-git fetch -q origin main && [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || { echo "This isn't what is on main." >&2; exit 1 }
+# (On GitHub main may have moved on since the run began: being on it is enough there.)
+on_main() { [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || { [[ -n ${GITHUB_ACTIONS:-} ]] && git merge-base --is-ancestor HEAD origin/main } }
+git fetch -q origin main && on_main || { echo "This isn't what is on main." >&2; exit 1 }
 
 access=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$(set_to SIZEUP_KEY_ID)" -authenticationKeyIssuerID "$(set_to SIZEUP_KEY_ISSUER)")
 archive

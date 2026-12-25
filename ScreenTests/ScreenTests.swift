@@ -70,6 +70,46 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    func testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap() throws {
+        let now = Date.now.timeIntervalSince1970
+        var sent = try StubHub.example("IncomingPageResult"), page = try XCTUnwrap(sent["page"] as? StubHub.JSON)
+        page["sources"] = [["kind": "button", "at": now, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
+        page["delivery"] = ["state": "handed_off", "phones": 24]
+        sent["page"] = page
+        var list: StubHub.JSON = ["items": [StubHub.JSON](), "can_raise": true, "cooldown_until": NSNull(), "server_time": now, "rev": "0a1b2c3d4e5f6a7b"]
+        hub.answer("/incoming-page", list)
+        hub.answer("/me/incoming-pages/*", sent)
+        list["items"] = [page]
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*")
+        page["status"] = "cancelled"
+        hub.answer("/me/incoming-pages/*/cancellation", ["result": "cancelled", "page": page, "server_time": now])
+        list["items"] = [page]
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
+        open()
+        XCTAssert(app.buttons["Incoming call"].waitForExistence(timeout: 10))
+        app.buttons["Incoming call"].tap()
+        XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
+        try audit()
+        // A tap alone sends nothing.
+        app.buttons["Send incoming call"].tap()
+        XCTAssert(hub.sent("/me/incoming-pages/*").isEmpty)
+        app.buttons["Send incoming call"].press(forDuration: 1.5)
+        XCTAssert(text("Sent to 24 phones").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/incoming-pages/*").count, 1)
+        attach("incoming-sent")
+        app.buttons["Done"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssert(text("Canceled").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/incoming-pages/*/cancellation").count, 1)
+        attach("incoming-canceled")
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
     func testASizeUpFromTopToBottom() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
@@ -81,6 +121,59 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("Knox box at the side door"))
         XCTAssert(reach("2 in all"))
         try audit()
+    }
+
+    /// Two transmissions of the call with their recordings; `served`: the hub hands those out.
+    private func radio(served: Bool) throws {
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        var first = (call["radio"] as! [StubHub.JSON])[0]
+        first.merge(["id": "clip-1", "at": now - 90, "unit": "E60", "text": "On scene, smoke showing", "has_audio": true]) { $1 }
+        call["radio"] = [first, first.merging(["id": "clip-2", "at": now - 60, "unit": "L31", "text": "Water on the fire"]) { $1 }]
+        hub.answer("/incidents/1042", call)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["media": served], "server_time": now, "epoch": NSNull()])
+    }
+
+    func testRecordingsPlayOnOneAfterAnotherWithTheWordsInView() throws {
+        try radio(served: true)
+        hub.recording("clip-1", seconds: 4)
+        hub.recording("clip-2", seconds: 30)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        func button(_ verb: String, _ who: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(verb) recording, \(who)")).firstMatch
+        }
+        for _ in 0..<12 where !button("Play", "E60").isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertGreaterThanOrEqual(button("Play", "E60").frame.height, 44)
+        button("Play", "E60").tap()
+        XCTAssert(button("Pause", "E60").waitForExistence(timeout: 5))
+        XCTAssert(text("On scene, smoke showing").exists)
+        // (the later one follows by itself)
+        XCTAssert(button("Pause", "L31").waitForExistence(timeout: 15))
+        XCTAssert(button("Play", "E60").exists)
+        button("Pause", "L31").tap()
+        XCTAssert(button("Play", "L31").waitForExistence(timeout: 5))
+        try audit()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = ("recordings", .keepAlways)
+        add(shot)
+    }
+
+    func testARecordingThatIsGoneSaysSoAndAHubWithoutThemOffersNone() throws {
+        try radio(served: true)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play recording")).firstMatch
+        for _ in 0..<12 where !play.isHittable { app.swipeUp(velocity: .slow) }
+        play.tap()
+        XCTAssert(text("Recording no longer available").waitForExistence(timeout: 10))
+        app.terminate()
+        try radio(served: false)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Water on the fire"))
+        XCTAssertFalse(play.exists)
     }
 
     func testVeryLargeTextIsNotCutOff() throws {
@@ -274,6 +367,102 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
     }
 
+    /// Whether the lock screen has something with these words on it: pulled down over the home screen, and put away again.
+    private func isOnLockScreen(_ words: String, expecting: Bool) -> Bool {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.01))
+            .press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        // (the first one an app ever starts comes with iOS's own question under it)
+        if phone.buttons["Allow"].waitForExistence(timeout: 2) { phone.buttons["Allow"].tap() }
+        let found = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        let isThere = expecting ? found.waitForExistence(timeout: 10) : !found.waitForNonExistence(timeout: 10)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "lock screen, \(expecting ? "with" : "without") \(words)"
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        return isThere
+    }
+
+    /// Back from the call just after the lock screen was looked at: a tap made while the app is still coming forward is
+    /// lost, on a busy machine often.
+    private func backToTheCalls() {
+        let back = app.navigationBars.buttons["BackButton"]
+        for _ in 1...3 {
+            if back.waitForExistence(timeout: 5) { back.tap() }
+            if back.waitForNonExistence(timeout: 5) { return }
+        }
+        XCTFail("still on the call")
+    }
+
+    func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
+        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
+        try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(text("To station").waitForExistence(timeout: 10))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        // A mayday is on it, by the channel alone: not who called it.
+        XCTAssert(isOnLockScreen("MAYDAY", expecting: true))
+        XCTAssertFalse(isOnLockScreen("E60 P1", expecting: false))
+        var call = try StubHub.example("IncidentDetail")
+        call["status"] = "closed"
+        call["server_time"] = Date.now.timeIntervalSince1970
+        hub.answer("/incidents/1042", call)
+        try board([])
+        XCTAssert(text("Closed").waitForExistence(timeout: 20))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
+    /// What a tap on the card does when iOS has ended the app meanwhile. With a real sign-in, which has to be read from the
+    /// keychain first: the link is there before the screens are.
+    func testATapOnTheCardStartsTheAppOnItsCall() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        app.terminate()
+        // (a phone slow to give up the sign-in: the link is sure to come first)
+        app.launchEnvironment["SIZEUP_SIGN_IN_AFTER"] = "8"
+        app.open(try XCTUnwrap(URL(string: "sizeup-call:1042")))
+        // (the call's own title bar: the board's says "Calls")
+        XCTAssert(app.navigationBars["26-000123"].waitForExistence(timeout: 25), "not on the call")
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+    }
+
+    func testSigningOutTakesTheCallOffTheLockScreen() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        backToTheCalls()
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
+    func testSomeoneElseSigningInTakesTheCallOffTheLockScreen() throws {
+        hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        backToTheCalls()
+        // (a hub with nothing to put in its place)
+        hub.forgetAnswers()
+        hub.nextPerson("e")
+        app.buttons["Sign in again"].tap()
+        XCTAssert(text("100 Example Ave").waitForNonExistence(timeout: 20))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
     func testASignInAboutToEndSaysSoAndIsRenewed() throws {
         hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
         openSignedOut()
@@ -343,10 +532,10 @@ final class ScreenTests: XCTestCase {
     func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
         try alertOnScreen(["incident": "1042", "after": 8.0]) {
             app.buttons["Alerts"].tap()
-            XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
+            XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
         }.tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
-        XCTAssertFalse(text("Call alerts aren't in the app yet").exists)
+        XCTAssertFalse(app.navigationBars["Alerts"].exists)
     }
 
     func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
@@ -383,8 +572,8 @@ final class ScreenTests: XCTestCase {
         try audit()
         app.navigationBars["Alert"].buttons["Done"].tap()
         app.buttons["Alerts"].tap()
-        XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
-        XCTAssert(text("A muted phone stays silent").exists)
+        XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
+        XCTAssertFalse(text("A muted phone stays silent").exists)
         try audit()
     }
 

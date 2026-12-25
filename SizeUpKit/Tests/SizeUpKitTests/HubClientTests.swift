@@ -8,19 +8,22 @@ let hub = URL(string: "https://hub.example.org")!
 
 /// Answers every request the same way, and keeps the last one.
 actor FakeHub: ClientTransport {
-    let status: Int, body: Data, error: (any Error)?
+    let status: Int, body: Data, error: (any Error)?, type: String
+    private let retryAfter: String?
     private(set) var asked: HTTPRequest?
     private(set) var sent = Data()
 
-    init(_ status: Int = 200, _ body: Data = Data(), error: (any Error)? = nil) {
-        (self.status, self.body, self.error) = (status, body, error)
+    init(_ status: Int = 200, _ body: Data = Data(), error: (any Error)? = nil, type: String = "application/json", retryAfter: String? = nil) {
+        (self.status, self.body, self.error, self.type, self.retryAfter) = (status, body, error, type, retryAfter)
     }
 
     func send(_ request: HTTPRequest, body said: HTTPBody?, baseURL _: URL, operationID _: String) async throws -> (HTTPResponse, HTTPBody?) {
         asked = request
         if let said { sent = try await Data(collecting: said, upTo: 65536) }
         if let error { throw error }
-        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(body))
+        var headers: HTTPFields = [.contentType: type]
+        headers[.retryAfter] = retryAfter
+        return (HTTPResponse(status: .init(code: status), headerFields: headers), HTTPBody(body))
     }
 
     nonisolated func client(_ credential: any Credential = FixedToken("a-token")) -> HubClient {

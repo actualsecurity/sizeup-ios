@@ -23,6 +23,7 @@ struct BoardScreen: View {
             .listStyle(.plain)
             .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
             .callDestination()
             .refreshable { await live.readBoard() }
@@ -36,12 +37,10 @@ struct BoardScreen: View {
     }
 
     @ViewBuilder private var nothing: some View {
-        if live.boardAsOf != nil, live.boardFailure == nil {
-            ContentUnavailableView("No open calls", systemImage: "checkmark.circle")
-        } else if let failure = live.boardFailure {
-            ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
-        } else {
-            ProgressView()
+        switch EmptyBoard(asOf: live.boardAsOf, failure: live.boardFailure) {
+        case .noCalls: ContentUnavailableView("No open calls", systemImage: "checkmark.circle")
+        case .failed(let failure): ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
+        case .reading: ProgressView()
         }
     }
 }

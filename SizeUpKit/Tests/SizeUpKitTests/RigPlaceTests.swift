@@ -43,3 +43,9 @@ private func place(_ id: String, north: Double, live: Bool = true, age: TimeInte
     #expect(await fake.asked?.path == "/api/v1/rigs")
     #expect(try await FakeHub(304).client().rigs(since: "x") == nil)
 }
+
+@Test func aHubWithoutRigsSaysSoAndNothingMore() async {
+    await #expect(throws: HubFailure.notServed) {
+        try await FakeHub(404, Data(#"{"error": {"code": "not_found", "message": "x"}}"#.utf8)).client().rigs(since: nil)
+    }
+}

@@ -8,8 +8,12 @@ import UserNotifications
 final class Alerts: NSObject {
     /// What iOS lets the app do; nil until it has been asked.
     private(set) var permission: Permission?
+    /// iOS doesn't let the app run off screen: switched off for this app or the phone, or by Low Power Mode.
+    private(set) var isRefreshOff = false
     /// The alert someone tapped, until the app has gone to it.
     var tapped: PushAlert?
+    /// Told as an alert comes in with the app open, before it sounds.
+    @ObservationIgnored var onArrival: @MainActor () -> Void = {}
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -43,6 +47,7 @@ final class Alerts: NSObject {
     }
 
     func readPermission() async {
+        isRefreshOff = UIApplication.shared.backgroundRefreshStatus != .available
         let settings = await center.notificationSettings()
         let isCritical = settings.criticalAlertSetting == .enabled
         // (someone who allowed alerts in a version before Apple's approval has never been asked for critical ones)
@@ -125,6 +130,7 @@ final class Alerts: NSObject {
     #endif
 
     private func open(_ alert: PushAlert) {
+        onArrival()
         if let call = alert.callID, about[call].map({ alert.isNewer(than: $0) }) ?? true { about[call] = alert }
         tapped = alert
         opened = alert
@@ -151,23 +157,42 @@ extension Crew.Phone {
     static let this: Crew.Phone = {
         let awake = Awake()
         return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
-            guard UIApplication.shared.applicationState != .active else { return }       // (its banner says so)
-            let content = UNMutableNotificationContent()
-            content.title = "Not sent"
-            content.body = "Your last answer or duty change didn't go out. Tell them another way."
-            content.sound = .default
-            content.interruptionLevel = .timeSensitive
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "unsent", content: content, trigger: nil))
+            tell("unsent", title: "Not sent", body: "Your last answer or duty change didn't go out. Tell them another way.")
         }, takeBack: {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["unsent"])
         })
     }()
 }
 
+extension IncomingButton.Phone {
+    /// The same for the incoming-page button.
+    static let this: IncomingButton.Phone = {
+        let awake = Awake(), id = "incoming-unsent"
+        return IncomingButton.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
+            tell(id, title: "Use the radio", body: "Your incoming call warning may not have gone out.")
+        }, tellUncanceled: {
+            tell(id, title: "Not canceled yet", body: "Use the radio.")
+        }, takeBack: {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        })
+    }()
+}
+
+/// Only off screen: on it, the screen says so.
+@MainActor private func tell(_ id: String, title: String, body: String) {
+    guard UIApplication.shared.applicationState != .active else { return }
+    let content = UNMutableNotificationContent()
+    (content.title, content.body) = (title, body)
+    content.sound = .default
+    content.interruptionLevel = .timeSensitive
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+}
+
 extension Alerts: UNUserNotificationCenterDelegate {
     /// With the app open too: it may be on another call, or lying on a seat.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
+        MainActor.assumeIsolated { onArrival() }
         show([.banner, .list, .sound])
     }
 

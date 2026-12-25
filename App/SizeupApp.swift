@@ -1,4 +1,5 @@
 import SizeUpKit
+import SizeUpLock
 import SwiftUI
 
 @main
@@ -10,12 +11,21 @@ struct SizeupApp: App {
     @State private var line: AlertLine
     @State private var alerts = Alerts()
     @State private var route = Route()
+    @State private var radio: RadioPlayer
+    @State private var incoming: IncomingButton
+    @State private var lock: LockScreen
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
-        _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
+        let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
+        _incoming = State(initialValue: incoming)
+        _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
+        let lock = LockScreen(client: hub.client)
+        _lock = State(initialValue: lock)
+        AlertAddress.woken = { await lock.readAgain() }
+        _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
 
     var body: some Scene {
@@ -28,8 +38,12 @@ struct SizeupApp: App {
                 .environment(address)
                 .environment(alerts)
                 .environment(route)
+                .environment(radio)
+                .environment(incoming)
+                .environment(lock)
                 .tint(.accentColor)
         }
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
     }
 }
 
@@ -41,6 +55,9 @@ private struct Root: View {
     @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
+    @Environment(RadioPlayer.self) private var radio
+    @Environment(IncomingButton.self) private var incoming
+    @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -55,8 +72,16 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
+        // (no sound carries on out of sight)
+        .onChange(of: phase) { if phase == .background { radio.stop() } }
+        // (an alert must be heard, and so must what VoiceOver says of a mayday)
+        .onAppear { alerts.onArrival = { radio.stop() } }
+        .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
+        // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
+        .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
         .onAppear { account.makeWay = {
             crew.forget()
+            incoming.forget()
             forget(keepingTapped: false)
         } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
@@ -67,6 +92,10 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            incoming.forget()
+            // (also when the app starts signed out: one may be left from before)
+            lock.end()
+            route.linked = nil
             alerts.warn(before: nil)
             address.drop()
             guard old == .signedIn else { return }
@@ -77,7 +106,9 @@ private struct Root: View {
     /// All but what the crew keeps: forgetting that twice would lose that something was left unsent.
     private func forget(keepingTapped: Bool) {
         address.drop()
+        lock.end()
         live.forget()
+        radio.forget()
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)
         route.reset()
@@ -111,6 +142,7 @@ private struct Tabs: View {
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
+    @Environment(IncomingButton.self) private var incoming
 
     var body: some View {
         @Bindable var route = route
@@ -124,6 +156,7 @@ private struct Tabs: View {
             case .alertSettings: AlertSettingsScreen()
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
+            case .incoming: IncomingScreen()
             }
         }
         .task(id: phase == .active) {
@@ -136,6 +169,9 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
+        .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
+        .task { await incoming.deliver() }
+        .modifier(LockScreenUpkeep())
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
@@ -144,6 +180,11 @@ private struct Tabs: View {
             guard let tapped else { return }
             alerts.tapped = nil
             route.go(to: tapped)
+        }
+        .onChange(of: route.linked, initial: true) { _, id in
+            guard let id else { return }
+            route.linked = nil
+            route.go(toCall: id)
         }
         #if DEBUG
         .task { await alerts.playDebugAlert() }

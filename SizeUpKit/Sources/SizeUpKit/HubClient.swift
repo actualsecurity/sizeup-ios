@@ -39,7 +39,7 @@ public struct HubClient: Sendable {
         public let asOf: Date
     }
 
-    private let api: Client
+    let api: Client
     let hub: URL, credential: any Credential, session: URLSession
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
@@ -233,6 +233,35 @@ public struct HubClient: Sendable {
         }
     }
 
+    // MARK: radio recordings
+
+    /// Whether the hub hands them out.
+    public func servesRecordings() async throws(HubFailure) -> Bool {
+        switch try await reaching({ try await api.getMeta() }) {
+        case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["media"] == true
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// A recording's sound, as a WAV file of half the usual size. It is kept in memory only. `notServed`: the hub has
+    /// none (any more).
+    public func recording(_ id: String) async throws(HubFailure) -> Data {
+        let answer = try await reaching { try await api.getClipAudio(path: .init(id: id), query: .init(format: .mulaw)) }
+        let body: HTTPBody
+        switch answer {
+        case .ok(let ok): body = try reading { try ok.body.audioWav }
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        // (a whole file is asked for, and none is held: neither part nor "unchanged" can come)
+        case .partialContent, .notModified, .rangeNotSatisfiable: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+        // (a transmission is seconds long: 16 MB is half an hour)
+        do { return try await Data(collecting: body, upTo: 16 << 20) } catch { throw .unreachable }
+    }
+
     public func isAdmin() async throws(HubFailure) -> Bool {
         switch try await reaching({ try await api.getMe() }) {
         case .ok(let ok): return ["app_admin", "platform_admin"].contains(try reading { try ok.body.json.role })
@@ -240,7 +269,7 @@ public struct HubClient: Sendable {
         }
     }
 
-    private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
+    func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
             if let failure = error.underlyingError as? HubFailure { throw failure }
             if error.underlyingError is URLError { throw .unreachable }
@@ -249,7 +278,7 @@ public struct HubClient: Sendable {
         } catch { throw .unexpected }
     }
 
-    private func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
+    func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
         do { return try body() } catch { throw .unexpected }
     }
 }
@@ -333,6 +362,7 @@ struct BearerToken: ClientMiddleware {
         let token = try await credential.token(insteadOf: nil)
         request.headerFields[.authorization] = "Bearer \(token)"
         let answer = try await next(request, body, baseURL)
+        if [429, 503].contains(answer.0.status.code) { RetryNote.current?.seconds = answer.0.headerFields[.retryAfter].flatMap(TimeInterval.init) }
         guard let code = try await refusal(answer) else { return answer }
         // Ended early, by this phone's clock or the hub's: once more with a new one.
         let new = try await credential.token(insteadOf: RefusedToken(token: token, isRevoked: code == "device_revoked" || code == "user_inactive"))
