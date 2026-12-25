@@ -68,10 +68,11 @@ final class Alerts: NSObject {
     /// Tells the person before they are signed out, although the app isn't opened. Nil: nothing to tell.
     func warn(before ends: Date?) {
         center.removePendingNotificationRequests(withIdentifiers: SignInWarning.allIDs)
+        if ends.map({ !SignInWarning.isDue($0, now: .now) }) ?? true { center.removeDeliveredNotifications(withIdentifiers: SignInWarning.allIDs) }
         guard let ends else { return }
         for warning in SignInWarning.coming(before: ends, now: .now) {
             let content = UNMutableNotificationContent()
-            content.title = warning.days == 0 ? "Signed out" : "Sign in again by \(ends.formatted(.dateTime.weekday(.wide).month().day()))"
+            content.title = warning.days == 0 ? "Signed out" : "Sign in again by \(SignInWarning.lastDay(before: ends).formatted(.dateTime.weekday(.wide).month().day()))"
             content.body = warning.days == 0 ? "This phone gets no calls or alerts until you sign in again." : "After that this phone gets no calls or alerts."
             content.sound = .default
             content.interruptionLevel = warning.days > 1 ? .active : .timeSensitive

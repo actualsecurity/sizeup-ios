@@ -16,7 +16,7 @@ final class StubHub: @unchecked Sendable {
     private var refusals: Set<String> = []
     private var changes: [String: (path: String, json: JSON)] = [:]
     private var hasDesk = false, isRevoked = false
-    private var ends: Date?
+    private var ends: Date?, person = "d"
 
     init() throws {
         let parameters = NWParameters.tcp
@@ -41,6 +41,8 @@ final class StubHub: @unchecked Sendable {
     /// From now on it tells phones at once when something changes.
     func startTelling() { queue.sync { tells = true } }
 
+    /// Who signs in from now on, as the hub names their phone.
+    func nextPerson(_ device: String) { queue.sync { person = device } }
     /// When the sign-ins made from now on run out.
     var sessionEnds: Date? { get { queue.sync { ends } } set { queue.sync { ends = newValue } } }
     var listenerCount: Int { queue.sync { listeners.count } }
@@ -128,7 +130,7 @@ final class StubHub: @unchecked Sendable {
         }
         if isRevoked { return ("401 Unauthorized", ["error": "device_revoked"], nil) }
         let ends = ends.map { ["session_expires_at": $0.timeIntervalSince1970] as JSON } ?? [:]
-        return ("200 OK", ["access_token": "good", "refresh_token": "r", "device_id": "d", "token_type": "Bearer", "expires_in": 900].merging(ends) { $1 }, nil)
+        return ("200 OK", ["access_token": "good", "refresh_token": "r", "device_id": person, "token_type": "Bearer", "expires_in": 900].merging(ends) { $1 }, nil)
     }
 
     private func send(_ answer: Answer, on connection: NWConnection) {

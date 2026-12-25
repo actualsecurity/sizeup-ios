@@ -51,7 +51,7 @@ private struct SignInAgainRow: View {
     var body: some View {
         if let ends = account.sessionEnds, SignInWarning.isDue(ends, now: .now) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Sign in again by \(ends.formatted(.dateTime.weekday(.wide).month().day()))").font(.headline)
+                Text("Sign in again by \(SignInWarning.lastDay(before: ends).formatted(.dateTime.weekday(.wide).month().day()))").font(.headline)
                 Text("After that this phone gets no calls or alerts.")
                 if let failure = account.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
                 Button { Task { await account.signIn(through: browser) } } label: { Text("Sign in again").frame(maxWidth: .infinity, minHeight: 44) }

@@ -267,6 +267,20 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("100 Example Ave").exists)
     }
 
+    func testSomeoneElseSigningInFindsNothingOfTheFirst() throws {
+        hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
+        XCTAssert(text("100 Example Ave").exists)
+        // (a hub with nothing to put in its place)
+        hub.forgetAnswers()
+        hub.nextPerson("e")
+        app.buttons["Sign in again"].tap()
+        XCTAssert(text("100 Example Ave").waitForNonExistence(timeout: 20))
+        XCTAssert(app.tabBars.firstMatch.exists)
+    }
+
     func testARevokedPhoneIsSignedOutAndSaysSo() throws {
         openSignedOut()
         app.buttons["Sign in"].tap()

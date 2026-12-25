@@ -102,6 +102,9 @@ public actor SignIn: Credential {
 
     /// Each time the hub ends the sign-in, and why. Not for `signOut`.
     public nonisolated let endings: AsyncStream<HubFailure>
+    /// `sessionEnds`, each time it changes: a renewal can bring it, with the app on no screen.
+    public nonisolated let ends: AsyncStream<Date?>
+    private let endsChange: AsyncStream<Date?>.Continuation
 
     public init(app: App, store: any TokenStore) {
         self.init(app: app, store: store, send: { try await URLSession.hub.data(for: $0) })
@@ -110,6 +113,7 @@ public actor SignIn: Credential {
     init(app: App, store: any TokenStore, send: @escaping Send, now: @escaping @Sendable () -> Date = { .now }) {
         (self.app, self.store, self.send, self.now) = (app, store, send, now)
         (endings, ending) = AsyncStream.makeStream()
+        (ends, endsChange) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     /// Nil when it can't be told yet: the phone hasn't been unlocked since it started.
@@ -135,8 +139,10 @@ public actor SignIn: Credential {
         return Visit(page: page.url!, state: state, verifier: verifier)
     }
 
-    /// `returned`: where the sign-in page sent the app back to.
-    public func finish(_ visit: Visit, returned: URL) async throws(HubFailure) {
+    /// `returned`: where the sign-in page sent the app back to. Whether it is someone else than who was signed in here;
+    /// `makeWay` is called before their sign-in takes the place, so that nothing of the one before goes out under it.
+    @discardableResult
+    public func finish(_ visit: Visit, returned: URL, makeWay: @Sendable () async -> Void = {}) async throws(HubFailure) -> Bool {
         let items = URLComponents(url: returned, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func only(_ name: String) -> String? {
             let values = items.filter { $0.name == name }
@@ -146,13 +152,18 @@ public actor SignIn: Credential {
         var facts = ["grant_type": "authorization_code", "code": code, "code_verifier": visit.verifier, "redirect_uri": app.redirect]
         facts["device_id"] = kept?.device
         let new = try await ask(facts)
+        // (the hub gives a phone the same name again only for the same person)
+        let isOther = kept?.tokens.map { $0.device != new.device } ?? false
+        if isOther { await makeWay() }
         renewal = nil
         change {
+            if isOther, let old = $0.tokens { $0.goodbyes.append(.init(device: old.device, refresh: old.refresh)) }
             $0.tokens = new
             $0.device = new.device
             // (the same phone to the hub: it has dropped what came before, and a goodbye would be for this sign-in)
             $0.goodbyes.removeAll { $0.device == new.device }
         }
+        return isOther
     }
 
     /// Off this phone at once. The hub hears of it now, or from `sayGoodbyes` later.
@@ -243,7 +254,9 @@ public actor SignIn: Credential {
     /// written now, `token` tries again.
     private func change(_ what: (inout Kept) -> Void) {
         guard var new = try? current() else { return }
+        let ends = new.tokens?.sessionEnds
         what(&new)
+        if new.tokens?.sessionEnds != ends { endsChange.yield(new.tokens?.sessionEnds) }
         do { try store.write(new); isUnsaved = false } catch { isUnsaved = true }
         kept = new
     }

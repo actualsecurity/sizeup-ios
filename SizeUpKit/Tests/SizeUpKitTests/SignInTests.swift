@@ -261,6 +261,8 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     await desk.next(200, #"{"access_token":"a1","refresh_token":"r1","device_id":"d","token_type":"Bearer","expires_in":900,"session_expires_at":1782777600}"#)
     _ = try await phone.token()
     #expect(await phone.sessionEnds == Date(timeIntervalSince1970: 1_782_777_600))
+    var told = phone.ends.makeAsyncIterator()                    // (nobody had to ask)
+    #expect(await told.next() == .some(Date(timeIntervalSince1970: 1_782_777_600)))
     #expect(store.now.tokens?.sessionEnds == Date(timeIntervalSince1970: 1_782_777_600))
     // What a version before this one kept still reads.
     var old = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.now)) as? [String: Any]), tokens = old["tokens"] as! [String: Any]
@@ -278,5 +280,23 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     #expect(all.map(\.days) == [14, 3, 1, 0] && all.map(\.at) == [at(3, 6, 10), at(3, 17, 10), at(3, 19, 10), ends])
     #expect(SignInWarning.coming(before: ends, now: at(3, 18, 12), calendar: calendar).map(\.days) == [1, 0])
     #expect(SignInWarning.coming(before: ends, now: at(3, 21, 0), calendar: calendar).isEmpty)
-    #expect(!SignInWarning.isDue(ends, now: at(3, 1, 0)) && SignInWarning.isDue(ends, now: at(3, 10, 0)))
+    // Whoever comes from the first one finds the button, and the day it names is still good.
+    #expect(!SignInWarning.isDue(ends, now: at(3, 6, 9), calendar: calendar) && SignInWarning.isDue(ends, now: at(3, 6, 10), calendar: calendar))
+    #expect(calendar.component(.day, from: SignInWarning.lastDay(before: ends)) == 19 && calendar.component(.day, from: SignInWarning.lastDay(before: at(3, 20, 15))) == 20)
+}
+
+@Test func someoneElseSigningInHereTakesNothingOver() async throws {
+    let store = Store(held()), desk = Desk(), phone = signIn(store, desk)
+    #expect(await phone.isSignedIn == true)
+    func come(back device: String) async throws -> (isOther: Bool, before: String?) {
+        await desk.next(200, #"{"access_token":"n","refresh_token":"rn","device_id":"\#(device)","token_type":"Bearer","expires_in":900}"#)
+        let visit = await phone.visit(deviceName: "x"), before = Mutex<String?>(nil)
+        let isOther = try await phone.finish(visit, returned: URL(string: "\(redirect)?code=c&state=\(visit.state)")!) { before.withLock { $0 = store.now.tokens?.device } }
+        return (isOther, before.withLock { $0 })
+    }
+    let same = try await come(back: "d")
+    #expect(!same.isOther && same.before == nil && store.now.goodbyes.isEmpty)
+    let other = try await come(back: "e")
+    #expect(other.isOther && other.before == "d")                // (what they had could be put away while it was still theirs)
+    #expect(store.now.tokens?.device == "e" && store.now.goodbyes.map(\.device) == ["d"])
 }
