@@ -70,6 +70,15 @@ A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the h
 
 **TestFlight, once:** register the bundle ID at developer.apple.com, create the app in App Store Connect, and make a team key there (Users and Access, Integrations). Its file goes in `~/.appstoreconnect/private_keys`, never in this repo; its two IDs go in `Config/Local.xcconfig`. **Each time after:** `Tools/testflight.sh`. It refuses anything that isn't committed and on main, so that what testers have can always be found again. The hub must have the app's sign-in on (sizeup's `docs/mobile-api.md`, "Device sign-in"), with this team and bundle ID.
 
+**TestFlight, by itself:** a merge to main that changes the app runs the data tests and then `Tools/testflight.sh` on GitHub's Mac (`.github/workflows/testflight.yml`; "Run workflow" on the Actions page sends main at any time). App Store Connect numbers the builds, so sending one from a Mac too does no harm. It needs two repository secrets, set once from a Mac that can already send a build, and again when either file changes:
+
+```sh
+gh secret set SIZEUP_LOCAL_XCCONFIG < Config/Local.xcconfig
+gh secret set SIZEUP_KEY < ~/.appstoreconnect/private_keys/AuthKey_$(sed -nE 's/^SIZEUP_KEY_ID *= *([^ ]+) *$/\1/p' Config/Local.xcconfig).p8
+```
+
+The key needs the Admin role in App Store Connect: GitHub's Mac has no signing certificate, and Apple signs for it only with such a key.
+
 ## Alerts
 
 The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet** (sizeup#1243). The app is ready for it: at each start, and when anything changed, it tells the hub the phone's address and what iOS lets it do (`AlertLine`, `App/AlertAddress.swift`). `SIZEUP_ALERT_ADDRESS` in the scheme stands in for Apple's address. To see an alert in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
