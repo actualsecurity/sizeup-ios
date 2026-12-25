@@ -3,7 +3,7 @@ import CoreLocation
 import Foundation
 
 /// The CoreLocation side of `Presence`: asks iOS to watch the hub's circles and hands on what is to be sent. No
-/// logic of its own. No screen uses it yet, and nothing is sent: the hub's side of the contract is not merged.
+/// logic of its own. Nothing in the app creates one yet, and nothing is sent: the hub's side of the contract is not merged.
 ///
 /// Call `start` or `resume` as soon as the app launches, also when iOS launched it for a region: the events wait for a
 /// monitor of the same name. It needs "Always" and precise location, and both usage strings in Info.plist.

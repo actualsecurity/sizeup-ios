@@ -9,7 +9,9 @@
 	<key>SizeupDoorSecret</key>
 	<string>$(SIZEUP_DOOR_SECRET)</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Suggests the firehouse you're at when you go on duty. Your location stays on this phone.</string>
+	<string>Finds which firehouse you're at, and whether you're in the department's area. Only that answer is ever sent, never where you are.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Puts you on duty when you're at a firehouse, and shows you as in the area, also with the app closed. Only that answer is sent, never where you are.</string>
 	<!-- Only what iOS itself brings (https, a hash): no export papers. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
