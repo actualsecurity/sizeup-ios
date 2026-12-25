@@ -367,6 +367,17 @@ final class ScreenTests: XCTestCase {
         return isThere
     }
 
+    /// Back from the call just after the lock screen was looked at: a tap made while the app is still coming forward is
+    /// lost, on a busy machine often.
+    private func backToTheCalls() {
+        let back = app.navigationBars.buttons["BackButton"]
+        for _ in 1...3 {
+            if back.waitForExistence(timeout: 5) { back.tap() }
+            if back.waitForNonExistence(timeout: 5) { return }
+        }
+        XCTFail("still on the call")
+    }
+
     func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
         hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
         try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
@@ -410,7 +421,7 @@ final class ScreenTests: XCTestCase {
         text("100 Example Ave").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
         XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
-        app.navigationBars.buttons.firstMatch.tap()
+        backToTheCalls()
         signOut()
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
         XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
@@ -424,7 +435,7 @@ final class ScreenTests: XCTestCase {
         text("100 Example Ave").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
         XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
-        app.navigationBars.buttons.firstMatch.tap()
+        backToTheCalls()
         // (a hub with nothing to put in its place)
         hub.forgetAnswers()
         hub.nextPerson("e")
