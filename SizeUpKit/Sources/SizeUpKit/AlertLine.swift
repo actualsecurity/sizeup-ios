@@ -1,0 +1,171 @@
+import Foundation
+import Observation
+import SizeUpAPI
+
+/// What the hub must know of this phone for its alerts to reach it.
+public struct AlertPhone: Hashable, Sendable {
+    public enum Permission: String, Sendable { case authorized, provisional, denied, notDetermined = "not_determined" }
+    public enum Critical: String, Sendable { case authorized, denied, notDetermined = "not_determined", notSupported = "not_supported" }
+
+    public var token: Data
+    /// Whether the build's token is for Apple's test service.
+    public var isSandbox: Bool
+    public var permission: Permission
+    public var critical: Critical
+
+    public init(token: Data, isSandbox: Bool, permission: Permission, critical: Critical) {
+        (self.token, self.isSandbox, self.permission, self.critical) = (token, isSandbox, permission, critical)
+    }
+}
+
+/// Which alerts the person gets, and how loud. The same on all their phones.
+public struct AlertChoices: Hashable, Sendable {
+    public enum Kind: String, CaseIterable, Sendable {
+        case dispatch, prealert, emergency, aircraft, radio
+        /// As loud as this kind can be. A person can only lower it.
+        public var loudest: Level { self == .aircraft || self == .radio ? .ordinary : .critical }
+    }
+
+    public enum Level: String, CaseIterable, Comparable, Sendable {
+        case critical, ordinary, off
+        private var order: Int { switch self { case .off: 0; case .ordinary: 1; case .critical: 2 } }
+        public static func < (one: Level, other: Level) -> Bool { one.order < other.order }
+    }
+
+    /// As the hub words them: one that this version doesn't know goes back unchanged.
+    private var words: [Kind: String]
+
+    /// Nil for a level this version doesn't know.
+    public subscript(kind: Kind) -> Level? {
+        get { words[kind].flatMap(Level.init) }
+        set { if let newValue { words[kind] = newValue.rawValue } }
+    }
+
+    init(_ choices: Components.Schemas.PushChoices) {
+        words = [.dispatch: choices.dispatch, .prealert: choices.prealert, .emergency: choices.emergency, .aircraft: choices.aircraft, .radio: choices.radio]
+    }
+
+    var toSend: Components.Schemas.PushChoices {
+        .init(dispatch: words[.dispatch]!, prealert: words[.prealert]!, emergency: words[.emergency]!, aircraft: words[.aircraft]!, radio: words[.radio]!)
+    }
+}
+
+/// What the hub has of this phone.
+public struct AlertStanding: Hashable, Sendable {
+    public let isRegistered: Bool
+    public let choices: AlertChoices
+    /// Whether the hub sends critical alerts yet: not before Apple has approved them.
+    public let sendsCritical: Bool
+    /// Whether this person's role may get radio pre-alerts.
+    public let mayHaveRadio: Bool
+
+    init(_ state: Components.Schemas.PushState) {
+        (isRegistered, choices) = (state.registered, AlertChoices(state.choices))
+        (sendsCritical, mayHaveRadio) = (state.available.critical, state.available.radio)
+    }
+}
+
+/// What became of a test alert. The hub never knows whether one arrived.
+public enum AlertTest: Sendable { case onItsWay, handedOver, failed }
+
+public protocol AlertHub: Sendable {
+    func register(_ phone: AlertPhone) async throws(HubFailure) -> AlertStanding
+    func choose(_ choices: AlertChoices) async throws(HubFailure) -> AlertStanding
+    /// Asking again with the same key says what became of it, and sends nothing more.
+    func testAlert(_ level: AlertChoices.Level, key: String) async throws(HubFailure) -> AlertTest
+}
+
+extension HubClient: AlertHub {}
+
+/// Keeps this phone known to the hub, so that alerts reach it.
+@Observable @MainActor
+public final class AlertLine {
+    /// Nil until the hub has taken this phone since the app started.
+    public private(set) var standing: AlertStanding?
+    /// Why the last try didn't work.
+    public private(set) var failure: HubFailure?
+    /// Whether iOS wouldn't give this phone an address for alerts.
+    public private(set) var hasNoAddress = false
+
+    @ObservationIgnored private let hub: (any AlertHub)?
+    /// How long before the first new try; each one after waits twice as long, up to 5 minutes.
+    @ObservationIgnored private let patience: Duration
+    @ObservationIgnored private var phone: AlertPhone?
+    @ObservationIgnored private var choices = 0
+    @ObservationIgnored private let bell = Bell()
+
+    public convenience init(hub: (any AlertHub)?) { self.init(hub: hub, patience: .seconds(5)) }
+    init(hub: (any AlertHub)?, patience: Duration) { (self.hub, self.patience) = (hub, patience) }
+
+    /// Alerts can't reach this phone, and waiting won't mend it. Not for a hub that is away, or that sends none.
+    public var isBroken: Bool {
+        if hasNoAddress { return true }
+        return failure.map { ![.notServed, .unreachable, .busy, .signInNeeded, .phoneLocked].contains($0) } ?? (standing?.isRegistered == false)
+    }
+
+    /// As it is now. The hub hears of it when anything changed.
+    public func set(_ new: AlertPhone) {
+        hasNoAddress = false
+        guard new != phone else { return }
+        phone = new
+        bell.ring()
+    }
+
+    public func noAddress() { hasNoAddress = phone == nil }
+
+    /// Signed out.
+    public func forget() { (standing, failure, phone, hasNoAddress) = (nil, nil, nil, false) }
+
+    /// Tells the hub at every start of the app, once a day after that, and whenever something changed. Until cancelled.
+    public func keep() async {
+        var failures = 0
+        while !Task.isCancelled {
+            let heard = bell.rings
+            var wait = Duration.seconds(24 * 3600)
+            if let phone, let hub {
+                let before = choices
+                do throws(HubFailure) {
+                    let new = try await hub.register(phone)
+                    guard !Task.isCancelled else { return }
+                    // (its answer may be from before a choice made meanwhile)
+                    if before == choices { standing = new }
+                    (failure, failures) = (nil, 0)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    (failure, failures) = (error, failures + 1)
+                    if error == .notServed { standing = nil }
+                    // (after a deploy every phone tries again: not all in the same second)
+                    wait = error == .notServed ? .seconds(3600) : pause(after: failures)
+                }
+            }
+            _ = await bell.wait(since: heard, upTo: wait)
+        }
+    }
+
+    private func pause(after failures: Int) -> Duration {
+        var wait = patience
+        for _ in 1..<min(max(failures, 1), 10) + 1 where wait < .seconds(300) { wait += wait }
+        return min(wait / 2, .seconds(300)) + patience * Int.random(in: 0...3) / 10
+    }
+
+    /// Stands once the hub has it, and not before.
+    public func choose(_ level: AlertChoices.Level, for kind: AlertChoices.Kind) async throws(HubFailure) {
+        guard let hub, var new = standing?.choices else { throw .unreachable }
+        new[kind] = min(level, kind.loudest)
+        choices += 1
+        defer { choices += 1 }
+        standing = try await hub.choose(new)
+    }
+
+    /// One alert from the hub to this phone, until it is known what became of it.
+    public func test(_ level: AlertChoices.Level) async throws(HubFailure) -> AlertTest {
+        guard let hub else { throw .unreachable }
+        let key = UUID().uuidString
+        var state = AlertTest.onItsWay
+        for _ in 0..<10 {
+            state = try await hub.testAlert(level, key: key)
+            guard state == .onItsWay, (try? await Task.sleep(for: .seconds(1))) != nil else { break }
+        }
+        return state
+    }
+}
