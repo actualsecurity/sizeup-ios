@@ -32,7 +32,7 @@ Gives a responder the critical information about a call before they get on scene
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
-- **What the person says of themselves is all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
+- **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
 ## Run it
 
@@ -77,6 +77,14 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 ```
 
 **Critical alerts** (sound on a muted phone) need Apple's approval for this app. Once it's given: add `com.apple.developer.usernotifications.critical-alerts` to `Config/Sizeup.entitlements`, set `SizeupCriticalAlerts` to true in `Config/Info.plist`, and ship a new version. Until then alerts are time-sensitive: through a Focus, silent on a muted phone.
+
+## The incoming-page button
+
+For people with "can send incoming page", under the list of calls; nobody else sees anything, and nothing shows where the feature is off (`IncomingButton`, `App/Screens/IncomingScreen.swift`).
+
+- Sent only when held for a second. One press has one key however often it is sent, kept in the keychain until the answer.
+- No answer in 30 s: it says it may not have been sent. It asks again only once the press is over 60 s old, when nothing new can be raised.
+- Nothing is called sent until the hub says so, and nothing ever says a phone got it.
 
 ## Update the API
 
