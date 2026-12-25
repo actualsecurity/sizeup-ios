@@ -254,3 +254,29 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     await #expect(throws: HubFailure.signInNeeded) { try await phone.token() }
     #expect(await desk.asked.count == 1)
 }
+
+@Test func theEndOfTheSessionIsKeptThroughEveryRenewal() async throws {
+    let store = Store(held(for: 0)), desk = Desk(), phone = signIn(store, desk)
+    #expect(await phone.sessionEnds == nil)
+    await desk.next(200, #"{"access_token":"a1","refresh_token":"r1","device_id":"d","token_type":"Bearer","expires_in":900,"session_expires_at":1782777600}"#)
+    _ = try await phone.token()
+    #expect(await phone.sessionEnds == Date(timeIntervalSince1970: 1_782_777_600))
+    #expect(store.now.tokens?.sessionEnds == Date(timeIntervalSince1970: 1_782_777_600))
+    // What a version before this one kept still reads.
+    var old = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.now)) as? [String: Any]), tokens = old["tokens"] as! [String: Any]
+    tokens["sessionEnds"] = nil
+    old["tokens"] = tokens
+    #expect(try JSONDecoder().decode(Kept.self, from: JSONSerialization.data(withJSONObject: old)).tokens?.refresh == "r1")
+}
+
+@Test func theWarningsComeBeforeTheSignInEnds() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/New_York")!
+    func at(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { calendar.date(from: DateComponents(year: 2027, month: month, day: day, hour: hour, minute: minute))! }
+    let ends = at(3, 20, 2, 30)                                  // (the clocks change on March 14)
+    let all = SignInWarning.coming(before: ends, now: at(1, 1, 0), calendar: calendar)
+    #expect(all.map(\.days) == [14, 3, 1, 0] && all.map(\.at) == [at(3, 6, 10), at(3, 17, 10), at(3, 19, 10), ends])
+    #expect(SignInWarning.coming(before: ends, now: at(3, 18, 12), calendar: calendar).map(\.days) == [1, 0])
+    #expect(SignInWarning.coming(before: ends, now: at(3, 21, 0), calendar: calendar).isEmpty)
+    #expect(!SignInWarning.isDue(ends, now: at(3, 1, 0)) && SignInWarning.isDue(ends, now: at(3, 10, 0)))
+}

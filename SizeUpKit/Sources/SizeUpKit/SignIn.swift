@@ -6,6 +6,8 @@ import Security
 public struct Tokens: Codable, Equatable, Sendable {
     public let access: String, refresh: String, device: String
     public let issued: Date, expires: Date
+    /// When the person has to sign in themselves again. Nil from a hub, or a version of the app, that didn't say it.
+    var sessionEnds: Date?
     /// The refresh part before this one. A hub brought back from a copy may know only that.
     var previous: String?
 }
@@ -112,6 +114,9 @@ public actor SignIn: Credential {
 
     /// Nil when it can't be told yet: the phone hasn't been unlocked since it started.
     public var isSignedIn: Bool? { (try? current()).map { $0.tokens != nil } }
+
+    /// When the person has to sign in themselves again, whatever the app does until then.
+    public var sessionEnds: Date? { (try? current())?.tokens?.sessionEnds }
 
     // MARK: signing in
 
@@ -248,6 +253,7 @@ public actor SignIn: Credential {
     private struct Answer: Decodable {
         let access_token: String, refresh_token: String, device_id: String
         let expires_in: Double
+        let session_expires_at: Double?
     }
 
     private struct Refusal: Decodable { let error: String }
@@ -259,7 +265,8 @@ public actor SignIn: Credential {
         if status == 200 {
             guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw .unexpected }
             return Tokens(access: answer.access_token, refresh: answer.refresh_token, device: answer.device_id, issued: asked,
-                          expires: asked.addingTimeInterval(answer.expires_in))
+                          expires: asked.addingTimeInterval(answer.expires_in),
+                          sessionEnds: answer.session_expires_at.map(Date.init(timeIntervalSince1970:)))
         }
         // Only the hub's own plain word ends a sign-in. Anything else may come from what is between it and the phone.
         throw switch (status, (try? JSONDecoder().decode(Refusal.self, from: data))?.error) {

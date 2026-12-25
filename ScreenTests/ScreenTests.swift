@@ -255,6 +255,18 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
     }
 
+    func testASignInAboutToEndSaysSoAndIsRenewed() throws {
+        hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
+        try audit()
+        hub.sessionEnds = .now.addingTimeInterval(180 * 86400)
+        app.buttons["Sign in again"].tap()
+        XCTAssert(text("Sign in again by").waitForNonExistence(timeout: 20))
+        XCTAssert(text("100 Example Ave").exists)
+    }
+
     func testARevokedPhoneIsSignedOutAndSaysSo() throws {
         openSignedOut()
         app.buttons["Sign in"].tap()

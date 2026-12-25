@@ -11,6 +11,8 @@ final class Account {
     /// Why the sign-in ended, or why the last try didn't work.
     private(set) var failure: HubFailure?
     private(set) var isBusy = false
+    /// When the person has to sign in themselves again; nil if the hub hasn't said.
+    private(set) var sessionEnds: Date?
     private let signIn: SignIn?
 
     init(hub: Hub) {
@@ -28,13 +30,14 @@ final class Account {
         if state == .unknown { state = isSignedIn ? .signedIn : .signedOut }
         // (`follow` missed it)
         if state == .signedIn, !isSignedIn { (state, failure) = (.signedOut, .signInNeeded) }
+        sessionEnds = await signIn.sessionEnds
         await signIn.sayGoodbyes()
     }
 
     /// Hears from the sign-in itself when the hub ends it.
     func follow() async {
         guard let signIn else { return }
-        for await why in signIn.endings { (state, failure) = (.signedOut, why) }
+        for await why in signIn.endings { (state, failure, sessionEnds) = (.signedOut, why, nil) }
     }
 
     func signIn(through browser: WebAuthenticationSession) async {
@@ -48,6 +51,7 @@ final class Account {
             let returned = try await browser.authenticate(using: visit.page, callback: Hub.callback, preferredBrowserSession: .ephemeral, additionalHeaderFields: [:])
             try await signIn.finish(visit, returned: returned)
             state = .signedIn
+            sessionEnds = await signIn.sessionEnds
         } catch let error as HubFailure {
             failure = error
         } catch {
@@ -57,7 +61,7 @@ final class Account {
     }
 
     func signOut() async {
-        (state, failure) = (.signedOut, nil)
+        (state, failure, sessionEnds) = (.signedOut, nil, nil)
         await signIn?.signOut()
     }
 }

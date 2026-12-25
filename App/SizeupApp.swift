@@ -47,6 +47,7 @@ private struct Root: View {
         }
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
+        .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
         .onChange(of: account.state) { old, state in
             // Nothing of a call stays for whoever has the phone next.
             guard state == .signedOut else { return }
