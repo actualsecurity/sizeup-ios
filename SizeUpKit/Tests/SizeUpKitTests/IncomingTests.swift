@@ -124,6 +124,21 @@ private final class Drawer: PressStore {
 }
 
 @MainActor struct IncomingTests {
+    @Test func aNoticeThatItWasNotSentIsTakenBackOnceTheHubSaysItWas() async throws {
+        let hub = TinyHub(), said = Said(), button = button(hub, phone: said.phone)
+        try hub.answers(200, raise("raised", page(delivery: "none")))
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { said.told == 1 }) }
+        let before = said.takenBack
+        await button.read()                                   // still not sent: the notice stands
+        #expect(said.takenBack == before)
+        try hub.lists(page())
+        await button.read()
+        #expect(said.takenBack == before + 1)
+        await button.read()                                   // once
+        #expect(said.takenBack == before + 1 && said.told == 1)
+    }
+
     @Test func onlyWhoMaySendSeesAButtonAndOnlyWhereItIsOffered() async throws {
         let hub = TinyHub(), button = button(hub)
         #expect(!button.canSend && button.word == nil)
