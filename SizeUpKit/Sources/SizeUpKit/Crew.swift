@@ -29,13 +29,14 @@ public final class Crew {
     /// What only the app can do.
     @MainActor public struct Phone {
         /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
-        var stayAwake: (@escaping @MainActor () -> Void) -> Void
-        var rest: () -> Void
+        var stayAwake: @MainActor (@escaping @MainActor () -> Void) -> Void
+        var rest: @MainActor () -> Void
         /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
-        var tellUnsent: () -> Void
-        var takeBack: () -> Void
+        var tellUnsent: @MainActor () -> Void
+        var takeBack: @MainActor () -> Void
 
-        public init(stayAwake: @escaping (@escaping @MainActor () -> Void) -> Void, rest: @escaping () -> Void, tellUnsent: @escaping () -> Void, takeBack: @escaping () -> Void) {
+        public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
+                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void) {
             (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
         }
 

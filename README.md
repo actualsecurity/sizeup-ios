@@ -22,6 +22,7 @@ Gives a responder the critical information about a call before they get on scene
 | `ScreenTests` | The screens against made-up answers, each through Apple's accessibility audit |
 | `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes); `--large-text` for the largest text sizes, before a build goes to real phones |
 | `Tools/test.sh` | Runs the tests, with or without Xcode |
+| `Tools/testflight.sh` | Sends what is on main to TestFlight, for our own testers; `--check` only builds it for a phone |
 
 ## Rules the code keeps
 
@@ -62,6 +63,8 @@ Tools/test.sh
 `SignIn` (SizeUpKit) keeps this phone's tokens in its keychain and renews them; `App/Account.swift` opens the sign-in page. The app never sees a password. Only the hub's plain word ends a sign-in, never a lost connection, and then everything known of a call is forgotten.
 
 A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the hub's host, the bundle ID and the signing team (`Config/App.xcconfig` shows the names).
+
+**TestFlight, once:** register the bundle ID at developer.apple.com, create the app in App Store Connect, and make a team key there (Users and Access, Integrations). Its file goes in `~/.appstoreconnect/private_keys`, never in this repo; its two IDs go in `Config/Local.xcconfig`. **Each time after:** `Tools/testflight.sh`. It refuses anything that isn't committed and on main, so that what testers have can always be found again. The hub must have the app's sign-in on (sizeup's `docs/mobile-api.md`, "Device sign-in"), with this team and bundle ID.
 
 ## Alerts
 

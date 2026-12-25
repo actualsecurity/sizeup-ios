@@ -101,18 +101,26 @@ final class Alerts: NSObject {
     }
 }
 
+/// The moment more that iOS gives the app after it leaves the screen.
+@MainActor private final class Awake {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    func stay(until over: @escaping @MainActor () -> Void) {
+        if task == .invalid { task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(over) } }
+    }
+
+    func rest() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
 extension Crew.Phone {
     /// This phone's own: a moment more after the app leaves the screen, and a word when that wasn't enough.
     static let this: Crew.Phone = {
-        var task = UIBackgroundTaskIdentifier.invalid
-        func rest() {
-            guard task != .invalid else { return }
-            UIApplication.shared.endBackgroundTask(task)
-            task = .invalid
-        }
-        return Crew.Phone(stayAwake: { over in
-            if task == .invalid { task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(over) } }
-        }, rest: rest, tellUnsent: {
+        let awake = Awake()
+        return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
             guard UIApplication.shared.applicationState != .active else { return }       // (its banner says so)
             let content = UNMutableNotificationContent()
             content.title = "Not sent"
