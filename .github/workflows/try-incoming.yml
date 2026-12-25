@@ -1,0 +1,28 @@
+# A trial, not for main: the incoming call's details, on a Mac.
+name: Try incoming details
+on: {push: {branches: [try/incoming-details]}}
+permissions: {contents: write}
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: feat/incoming-details}
+      - run: git log -1 --format=%H
+      - run: Tools/test.sh
+      - run: Tools/test-screens.sh testTheSenderSaysWhatAnIncomingCallMayBe testAnAlertOfAnIncomingCallShowsWhatItsSenderSaid testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap
+      - if: always()
+        run: |
+          r=$(ls -d .build/xcode/Logs/Test/*.xcresult | head -1)
+          xcrun xcresulttool export attachments --path "$r" --output-path /tmp/shots >/dev/null
+          mkdir -p /tmp/out && python3 - <<'P'
+          import json,re,shutil
+          for t in json.load(open('/tmp/shots/manifest.json')):
+              for a in t['attachments']:
+                  n=a['suggestedHumanReadableName']
+                  if n.endswith('.png'): shutil.copy('/tmp/shots/'+a['exportedFileName'],'/tmp/out/'+re.sub(r'[^a-z0-9]+','-',n[:30].lower())+'.png')
+          P
+          cd /tmp/out && for f in *.png; do sips -Z 1000 "$f" >/dev/null; done
+          git init -q . && git add -A && git -c user.name=trial -c user.email=trial@example.org commit -qm "Trial pictures"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/try/shots-incoming-details
