@@ -86,8 +86,14 @@ final class ScreenTests: XCTestCase {
         list["items"] = [page]
         hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
         open()
-        XCTAssert(app.buttons["Incoming call"].waitForExistence(timeout: 10))
-        app.buttons["Incoming call"].tap()
+        // It is out of the way: nothing of it under the calls.
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Send incoming call"].exists)
+        try audit()
+        app.buttons["More"].tap()
+        XCTAssert(app.buttons["Send incoming call"].waitForExistence(timeout: 5))
+        attach("incoming-menu")
+        app.buttons["Send incoming call"].tap()
         XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
         try audit()
         // A tap alone sends nothing.
@@ -98,10 +104,21 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/incoming-pages/*").count, 1)
         attach("incoming-sent")
         app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Cancel"].waitForExistence(timeout: 5))
+        attach("incoming-open")
         app.buttons["Cancel"].tap()
         XCTAssert(text("Canceled").waitForExistence(timeout: 10))
         XCTAssertEqual(hub.sent("/me/incoming-pages/*/cancellation").count, 1)
         attach("incoming-canceled")
+        // Who may not send has no menu.
+        app.terminate()
+        (list["items"], list["can_raise"]) = ([StubHub.JSON](), false)
+        hub.answer("/incoming-page", list)
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*")
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
     private func attach(_ name: String) {
@@ -637,13 +654,13 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The hub takes answers for the open call, and has a roster.
-    private func openAnswering() throws {
-        let call = try StubHub.example("Incident")
-        try board([call])
-        hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
-        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList").merging(["mine": NSNull()]) { $1 })
+    private func openAnswering(asksRig: Bool = false) throws {
+        // (the call is setUp's, of now: an old one has the "Updating" bar come and go)
+        var list = try StubHub.example("ResponseList")
+        if !asksRig { list["rig_choice"] = nil }
+        hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
         hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
-        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"), after: "/me/incidents/1042/response")
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
         hub.answer("/duty", try StubHub.example("DutyRoster"))
         open("1042")
         XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
@@ -665,6 +682,50 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(sent.first?["status"] as? String, "responding")
         XCTAssertEqual(sent.first?["to"] as? String, "station")
         XCTAssert(reach("Casey Example"))
+    }
+
+    func testADriverSaysWhichRig() throws {
+        try openAnswering(asksRig: true)
+        // The hub's answers from here on: what the person has said so far.
+        func has(_ getting: StubHub.JSON) throws {
+            var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+            var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+            (mine["place"], mine["rig"]) = (nil, nil)
+            mine.merge(getting) { $1 }
+            (result["current"], items[0], list["mine"], list["server_time"]) = (mine, mine, mine, Date.now.timeIntervalSince1970)
+            list["items"] = items
+            hub.answer("/me/incidents/1042/response", result)
+            hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        }
+        try has([:])
+        XCTAssertFalse(app.buttons["Choose a rig"].exists)
+        app.buttons["To station"].tap()
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertNil(hub.sent("/me/incidents/1042/response").first?["rig"])          // (said before anything is picked)
+        try audit()
+        attach("rig-stations")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        // (the rows only: the call's own screen, behind this one, names E99 too)
+        func offers(_ rig: String) -> Bool { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", rig)).firstMatch.exists }
+        XCTAssert(offers("L99") && offers("U99"))
+        XCTAssertFalse(offers("E99"))
+        try audit()
+        attach("rig-rigs")
+        try has(["place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"], "rig": ["id": "5", "name": "L99"]])
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
+        while hub.sent("/me/incidents/1042/response").last?["rig"] == nil, Date.now.timeIntervalSince(start) < 15 { usleep(100_000) }
+        let last = hub.sent("/me/incidents/1042/response").last
+        XCTAssertEqual(last?["to"] as? String, "station")
+        XCTAssertEqual(last?["place"] as? String, "example-ladder-2")
+        XCTAssertEqual(last?["rig"] as? String, "5")
+        XCTAssert(app.buttons["Your rig: L99 · Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
+        XCTAssert(app.buttons["To station"].isSelected)
+        attach("rig-picked")
     }
 
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {

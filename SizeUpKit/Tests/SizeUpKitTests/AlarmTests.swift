@@ -46,7 +46,8 @@ private func alarm(_ changes: [String: Any] = [:]) throws -> Alarm {
 
 @Test func radioReadsNewestFirstWithoutTheWordlessOnes() throws {
     func line(_ id: String, _ at: Double, _ text: String, emergency: Bool = false) -> [String: Any] {
-        ["id": id, "at": at, "channel": "FG1", "text": text, "unit": "E60", "emergency": emergency, "has_audio": true]
+        ["id": id, "at": at, "channel": "FG1", "text": text, "unit": "E60", "emergency": emergency, "has_audio": true,
+         "duration_s": 4.2, "channel_key": "fm:FG1", "voice_at_s": 0.4]
     }
     let call = try call(["radio": [line("1", 1, "On scene"), line("2", 2, ""), line("3", 3, "", emergency: true), line("4", 4, "Water on")]])
     #expect(call.radio.map(\.id) == ["4", "3", "1"])

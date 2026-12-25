@@ -124,3 +124,47 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(houses.firehouse(at: nil) == nil && houses.nearest(to: nil) == houses)
     #expect(try await FakeHub(200, body("DutyRoster") { $0["places"] = nil }).client().roster().firehouses.isEmpty)
 }
+
+@Test func aDriverIsAskedWhichFirehouseAndRig() async throws {
+    let list = try await FakeHub(200, body("ResponseList")).client().coming(to: "1042"), choice = try #require(list.rigChoice)
+    #expect(choice.firehouses.map(\.id) == ["example-engine-1", "example-ladder-2"])
+    #expect(choice.rigs(at: "example-engine-1").map(\.name) == ["E99"] && choice.rigs(at: "example-engine-1")[0].isDue)
+    #expect(choice.rigs(at: nil).map(\.name) == ["U99"])                    // no firehouse set: under every one
+    #expect(list.answers[0].rig?.name == "E99" && list.answers[0].firehouse?.name == "Example Engine Co. 1")
+    #expect(try await FakeHub(200, body("ResponseList") { $0["rig_choice"] = nil }).client().coming(to: "1").rigChoice == nil)
+}
+
+@Test func whoElseIsGettingARig() async throws {
+    func getting(mine: Bool, _ status: String = "responding", to: Any = "station") async throws -> [String] {
+        try await FakeHub(200, body("ResponseList") {
+            var items = $0["items"] as! [[String: Any]]
+            items[0]["status"] = status
+            items[0]["to"] = to
+            $0["items"] = items
+            if !mine { $0["mine"] = NSNull() }
+        }).client().coming(to: "1").getting("3").map(\.name)
+    }
+    #expect(try await getting(mine: false) == ["Alex Sample"])
+    #expect(try await getting(mine: false, "arrived") == ["Alex Sample"])
+    #expect(try await getting(mine: true).isEmpty)
+    #expect(try await getting(mine: false, to: "scene").isEmpty)
+}
+
+@Test func theRigIsSentOnlyWithToStation() async throws {
+    func said(_ answer: Statement.Answer, _ getting: Statement.Getting?) async throws -> [String: Any] {
+        let fake = FakeHub(200, try body("ResponseResult"))
+        _ = try await fake.client().send(change(.answer(answer, call: "1", getting: getting)))
+        return try await sent(fake)
+    }
+    let both = try await said(.toStation, .init(place: "example-engine-1", rig: "3"))
+    #expect(both["place"] as? String == "example-engine-1" && both["rig"] as? String == "3")
+    #expect(try await said(.toStation, .init(place: "example-engine-1"))["rig"] == nil)
+    #expect(try await said(.toStation, nil).count == 4)
+    #expect(try await said(.toScene, .init(place: "example-engine-1", rig: "3")).count == 4)
+}
+
+/// Kept by a version of the app that didn't ask which rig.
+@Test func anAnswerKeptWithoutARigIsStillRead() throws {
+    let kept = Data(#"{"answer":{"_0":"toStation","call":"1042"}}"#.utf8)
+    #expect(try JSONDecoder().decode(Statement.self, from: kept) == .answer(.toStation, call: "1042"))
+}

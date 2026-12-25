@@ -166,6 +166,7 @@ private struct Tabs: View {
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
             case .incoming: IncomingScreen()
+            case .rigs(let call): RigChoiceScreen(call: call)
             }
         }
         .task(id: phase == .active) {

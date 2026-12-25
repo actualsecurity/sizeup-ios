@@ -6,7 +6,8 @@
   },
   "sound": "default",
   "interruption-level": "time-sensitive",
-  "thread-id": "dispatch"
+  "thread-id": "dispatch",
+  "content-available": 1
  },
  "sizeup": {
   "v": 1,

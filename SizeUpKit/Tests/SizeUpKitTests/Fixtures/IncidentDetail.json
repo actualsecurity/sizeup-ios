@@ -83,7 +83,10 @@
    "text": "Engine 60 on scene, smoke showing",
    "unit": "E60",
    "emergency": false,
-   "has_audio": true
+   "has_audio": true,
+   "duration_s": 4.2,
+   "channel_key": "fm:Example Fire",
+   "voice_at_s": null
   }
  ],
  "pages": [

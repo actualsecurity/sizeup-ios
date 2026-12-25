@@ -7,6 +7,7 @@ struct BoardScreen: View {
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
     @Environment(Route.self) private var route
+    @Environment(IncomingButton.self) private var incoming
 
     var body: some View {
         @Bindable var route = route
@@ -33,6 +34,17 @@ struct BoardScreen: View {
                 // (also when the person chose it: this is where they see it)
                 let isOn = canCome && [AlertChoices.Kind.dispatch, .prealert, .emergency].allSatisfy { line.standing?.choices[$0] != .off }
                 Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
+            }
+            .toolbar {
+                // (no menu with nothing in it)
+                if incoming.canSend {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu("More", systemImage: "ellipsis.circle") {
+                            Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming }
+                        }
+                        .tint(.primary)
+                    }
+                }
             }
         }
     }

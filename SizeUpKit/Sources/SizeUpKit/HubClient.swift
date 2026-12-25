@@ -183,8 +183,8 @@ public struct HubClient: Sendable {
     public func send(_ change: Outbox.Change) async throws(HubFailure) -> Reply {
         let age = min(change.tap.age(at: .now), Outbox.limit)
         switch change.statement {
-        case .answer(let answer, let call):
-            let body = Components.Schemas.ResponseWrite(answer, seq: change.count, age: age)
+        case .answer(let answer, let call, let getting):
+            let body = Components.Schemas.ResponseWrite(answer, getting: getting, seq: change.count, age: age)
             switch try await reaching({ try await api.putMyResponse(path: .init(id: call), body: .json(body)) }) {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }

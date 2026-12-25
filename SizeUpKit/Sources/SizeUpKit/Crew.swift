@@ -93,8 +93,26 @@ public final class Crew {
 
     /// What the person last said for a call, whether the hub has it or not.
     public func mine(_ call: String) -> Statement.Answer? {
-        if case .answer(let answer, _) = unsent(.call(call)) { return answer }
+        if case .answer(let answer, _, _) = unsent(.call(call)) { return answer }
         return answers[call]?.said
+    }
+
+    /// The firehouse and the rig the person last said they are going for, whether the hub has it or not.
+    public func getting(_ call: String) -> Statement.Getting? {
+        if case .answer(_, _, let getting) = unsent(.call(call)) { return getting }
+        guard let mine = answers[call], mine.firehouse != nil || mine.rig != nil else { return nil }
+        return .init(place: mine.firehouse?.id, rig: mine.rig?.id)
+    }
+
+    /// "E60 · Firehouse", of what the person is going for; nil for nothing.
+    public func gettingName(_ call: String) -> String? {
+        guard let getting = getting(call) else { return nil }
+        let choice = coming[call]?.rigChoice, mine = answers[call]
+        // (one that has left since is no longer in the choice)
+        let rig = getting.rig.flatMap { id in choice?.rigs.first { $0.id == id }?.name ?? (mine?.rig?.id == id ? mine?.rig?.name : nil) }
+        let place = getting.place.flatMap { id in choice?.firehouses.first { $0.id == id }?.name ?? (mine?.firehouse?.id == id ? mine?.firehouse?.name : nil) }
+        let words = [rig, place].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: " · ")
     }
 
     /// What the hub has of the person's own duty: what the others see.
