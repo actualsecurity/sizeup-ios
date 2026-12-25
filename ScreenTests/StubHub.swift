@@ -115,7 +115,8 @@ final class StubHub: @unchecked Sendable {
                 if let change = changes[path] { answers[change.path] = change.json }
             }
             if isPut, refusals.contains(path) { return send(("409 Conflict", ["error": ["code": "call_closed", "message": "x"]], nil), on: connection) }
-            let json = answers[path]
+            // (the last part of some paths is a key the app made up)
+            let json = answers[path] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)
         }

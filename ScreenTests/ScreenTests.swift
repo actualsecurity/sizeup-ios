@@ -269,16 +269,24 @@ final class ScreenTests: XCTestCase {
 
     func testSomeoneElseSigningInFindsNothingOfTheFirst() throws {
         hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        let registered = try StubHub.example("PushState")
+        hub.answer("/me/push", registered)
+        app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
         openSignedOut()
         app.buttons["Sign in"].tap()
         XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
         XCTAssert(text("100 Example Ave").exists)
         // (a hub with nothing to put in its place)
         hub.forgetAnswers()
+        hub.answer("/me/push", registered)
+        let before = hub.sent("/me/push").count
         hub.nextPerson("e")
         app.buttons["Sign in again"].tap()
         XCTAssert(text("100 Example Ave").waitForNonExistence(timeout: 20))
         XCTAssert(app.tabBars.firstMatch.exists)
+        // (the phone's alerts are theirs from now on)
+        let again = expectation(for: NSPredicate { _, _ in self.hub.sent("/me/push").count > before }, evaluatedWith: nil)
+        wait(for: [again], timeout: 20)
     }
 
     func testARevokedPhoneIsSignedOutAndSaysSo() throws {
@@ -316,10 +324,10 @@ final class ScreenTests: XCTestCase {
     func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
         try alertOnScreen(["incident": "1042", "after": 8.0]) {
             app.buttons["Alerts"].tap()
-            XCTAssert(text("Alerts are on").waitForExistence(timeout: 5))
+            XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
         }.tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
-        XCTAssertFalse(text("Alerts are on").exists)
+        XCTAssertFalse(text("Call alerts aren't in the app yet").exists)
     }
 
     func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
@@ -356,7 +364,7 @@ final class ScreenTests: XCTestCase {
         try audit()
         app.navigationBars["Alert"].buttons["Done"].tap()
         app.buttons["Alerts"].tap()
-        XCTAssert(text("Alerts are on").waitForExistence(timeout: 5))
+        XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
         XCTAssert(text("A muted phone stays silent").exists)
         try audit()
     }
@@ -545,6 +553,64 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["To station"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertFalse(app.tabBars.buttons["Duty"].exists)
+    }
+
+    func testTheHubLearnsOfThisPhoneAndHowLoudItsAlertsAre() throws {
+        var state = try StubHub.example("PushState"), choices = try XCTUnwrap(state["choices"] as? StubHub.JSON)
+        hub.answer("/me/push", state)
+        choices["dispatch"] = "ordinary"
+        state["choices"] = choices
+        hub.answer("/me/push-choices", state)
+        hub.answer("/me", ["email": "alex@example.org", "name": "Alex Sample", "role": "app_admin", "tier": "admin", "device_id": "d"])
+        hub.answer("/me/push-tests/*", try StubHub.example("PushTest").merging(["state": "accepted"]) { $1 })
+        app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
+        _ = try alertOnScreen(["after": 2.0])                    // (so that alerts are allowed)
+        app.buttons["Alerts"].tap()
+        XCTAssert(text("This phone gets call alerts").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/push").first?["token"] as? String, "6d616465207570")
+        XCTAssertEqual(hub.sent("/me/push").first?["environment"] as? String, "sandbox")
+        try audit()
+        func quieter() {
+            text("Calls, Critical").tap()
+            XCTAssert(app.buttons["Normal"].waitForExistence(timeout: 5))
+            var frame = CGRect.null
+            while frame != app.buttons["Normal"].frame { frame = app.buttons["Normal"].frame; usleep(300_000) }
+            app.buttons["Normal"].tap()
+            XCTAssert(app.alerts["You may miss a call"].waitForExistence(timeout: 5))
+        }
+        quieter()
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssert(text("Calls, Critical").waitForExistence(timeout: 5))
+        XCTAssert(hub.sent("/me/push-choices").isEmpty)
+        quieter()
+        app.alerts.buttons["Make it quieter"].tap()
+        XCTAssert(text("Calls, Normal").waitForExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/push-choices").map { $0["dispatch"] as? String }, ["ordinary"])
+        XCTAssert(reach("Send test alert"))
+        app.buttons["Send test alert"].tap()
+        XCTAssert(text("Sent. It should arrive").waitForExistence(timeout: 5))
+    }
+
+    func testWhatThePersonTurnedOffIsSaidFirst() throws {
+        var state = try StubHub.example("PushState"), choices = try XCTUnwrap(state["choices"] as? StubHub.JSON)
+        choices["dispatch"] = "off"
+        state["choices"] = choices
+        hub.answer("/me/push", state)
+        app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
+        _ = try alertOnScreen(["after": 2.0])
+        XCTAssert(app.buttons["Some alerts are off"].waitForExistence(timeout: 10))
+        app.buttons["Some alerts are off"].tap()
+        XCTAssert(text("You turned off alerts for calls").waitForExistence(timeout: 5))
+        XCTAssertFalse(text("This phone gets call alerts").exists)
+    }
+
+    func testAPhoneTheHubCantAlertSaysSoOnTheFirstScreen() throws {
+        hub.answer("/me/push", try StubHub.example("PushState").merging(["registered": false]) { $1 })
+        app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
+        open()
+        XCTAssert(app.buttons["Alerts are off"].waitForExistence(timeout: 10))
+        app.buttons["Alerts are off"].tap()
+        XCTAssert(text("This phone won't get call alerts").waitForExistence(timeout: 5))
     }
 
     func testNoOpenCalls() throws {
