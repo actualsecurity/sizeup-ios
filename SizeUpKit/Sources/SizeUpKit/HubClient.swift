@@ -275,12 +275,36 @@ extension HubFailure {
 extension URLSession {
     /// Nothing about a call is written to the phone's disk, and a dead connection is given up on quickly.
     public static let hub: URLSession = {
+        func set(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+        return hub(pass: DoorPass(id: set("SizeupDoorID"), secret: set("SizeupDoorSecret")))
+    }()
+
+    static func hub(pass: DoorPass?) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.waitsForConnectivity = false
         configuration.httpCookieStorage = nil
-        return URLSession(configuration: configuration)
-    }()
+        configuration.httpAdditionalHeaders = pass?.headers
+        return URLSession(configuration: configuration, delegate: StaysHere(), delegateQueue: nil)
+    }
+}
+
+/// What lets a request of this app past the door in front of the hub (a Cloudflare Access service token), so that nothing
+/// from anywhere else gets as far as the hub. The same in every copy of the app: it says which app it is, never who.
+/// Whoever is using it is for the hub to ask, with their own sign-in.
+struct DoorPass {
+    let headers: [String: String]
+
+    /// Nil without both: a local hub has no door.
+    init?(id: String, secret: String) {
+        guard !id.isEmpty, !secret.isEmpty else { return nil }
+        headers = ["CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret]
+    }
+}
+
+/// The hub never sends the app elsewhere. Following whoever does would hand them the pass.
+private final class StaysHere: NSObject, URLSessionTaskDelegate {
+    func urlSession(_: URLSession, task _: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest) async -> URLRequest? { nil }
 }
 
 /// A token that never changes: the made-up device of a local hub.
