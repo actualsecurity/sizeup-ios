@@ -1,0 +1,54 @@
+# A merge that changes the app sends what is on main to TestFlight, the same way as Tools/testflight.sh on a Mac.
+# The README ("TestFlight") says which two secrets it needs.
+name: TestFlight
+
+on:
+  push:
+    branches: [main]
+    paths: [App/**, Widget/**, Config/**, Sizeup.xcodeproj/**, SizeUpKit/Sources/**, SizeUpKit/Package.*]
+  workflow_dispatch:
+  # A change to how builds are sent is tried without sending anything. (A Mac's minutes cost, so not every pull request.)
+  pull_request:
+    paths: [.github/workflows/testflight.yml, Tools/testflight.sh]
+
+permissions:
+  contents: read
+
+# One at a time. Of the merges that wait, only the newest is built: it holds the others.
+concurrency:
+  group: testflight-${{ github.event_name == 'pull_request' && github.ref || 'send' }}
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: Tools/test.sh
+      - run: Tools/testflight.sh --check
+
+  send:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # also when an old run is started again: testers never get an older app as the newest build
+          fetch-depth: 0
+      - name: Settings and key
+        env:
+          SETTINGS: ${{ secrets.SIZEUP_LOCAL_XCCONFIG }}
+          KEY: ${{ secrets.SIZEUP_KEY }}
+        run: |
+          [[ -n $SETTINGS && -n $KEY ]] || { echo "::error::The secrets SIZEUP_LOCAL_XCCONFIG and SIZEUP_KEY aren't both set. The README says how."; exit 1; }
+          umask 077
+          printf '%s\n' "$SETTINGS" > Config/Local.xcconfig
+          # GitHub hides a secret in the log only as a whole, so each value is named too.
+          sed -nE 's/^[A-Z_]+ *= *([^ ]+) *$/::add-mask::\1/p' Config/Local.xcconfig
+          id=$(sed -nE 's/^SIZEUP_KEY_ID *= *([^ ]+) *$/\1/p' Config/Local.xcconfig | tail -1)
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$KEY" > ~/.appstoreconnect/private_keys/"AuthKey_$id.p8"
+      - run: Tools/test.sh
+      - run: Tools/testflight.sh
