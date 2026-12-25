@@ -449,6 +449,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/duty", roster)
         hub.answer("/me/duty", try StubHub.example("DutyResult"))
         try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "0,0"
         open()
         XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Duty"].tap()
@@ -458,15 +459,55 @@ final class ScreenTests: XCTestCase {
         app.buttons["Go on duty"].tap()
         let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
         XCTAssert(hours.waitForExistence(timeout: 5))
-        // (the menu slides open: a tap on the way hits its neighbour)
-        var frame = CGRect.null
-        while frame != hours.frame { frame = hours.frame; usleep(300_000) }
-        hours.tap()
+        settled(hours).tap()
         let start = Date.now
         while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)
         XCTAssertEqual(sent["on"] as? Bool, true)
         XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
+    }
+
+    func testDutySaysAtWhichFirehouse() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""], "since": now - 60, "until": now + 7200,
+                            "place": ["id": "example-engine-1", "name": "Example Engine Co. 1"]]]
+        hub.answer("/duty", roster)
+        roster["mine"] = ["on": true, "since": now, "until": now + 7200, "updated_at": now, "place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"]]
+        let result = ["result": "applied", "current": roster["mine"]!, "last_seq": 58, "server_time": now] as StubHub.JSON
+        hub.answer("/me/duty", result)
+        hub.answer("/duty", roster, after: "/me/duty")
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Example Engine Co. 1").waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Where: Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        try audit()
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '4 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        settled(hours).tap()
+        XCTAssert(text("You're on duty until").waitForExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/duty").last?["place"] as? String, "example-ladder-2")
+        // Moved: the end stays.
+        app.buttons["Where: Example Ladder Co. 2"].tap()
+        XCTAssert(app.buttons["Not at a firehouse"].waitForExistence(timeout: 5))
+        settled(app.buttons["Not at a firehouse"]).tap()
+        let start = Date.now
+        while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").count, 2)
+        XCTAssertEqual(hub.sent("/me/duty").last?["place"] as? String, "")
+        XCTAssertEqual(try XCTUnwrap(hub.sent("/me/duty").last?["until"] as? Double), now + 7200, accuracy: 1)
+    }
+
+    /// A menu slides open: a tap on the way hits its neighbour.
+    private func settled(_ element: XCUIElement) -> XCUIElement {
+        var frame = CGRect.null
+        while frame != element.frame { frame = element.frame; usleep(300_000) }
+        return element
     }
 
     func testWithoutAnswersOnTheHubNothingOfThemShows() throws {

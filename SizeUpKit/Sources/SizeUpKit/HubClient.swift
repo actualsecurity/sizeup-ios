@@ -146,8 +146,8 @@ public struct HubClient: Sendable {
             case .tooManyRequests, .serviceUnavailable: throw .busy
             case .default(let status, _): throw HubFailure(status: status)
             }
-        case .duty(let isOn, let until):
-            let body = Components.Schemas.DutyWrite(on: isOn, until: isOn ? until?.timeIntervalSince1970 : nil, seq: change.count, ageS: age)
+        case .duty(let isOn, let until, let place):
+            let body = Components.Schemas.DutyWrite(on: isOn, until: isOn ? until?.timeIntervalSince1970 : nil, place: isOn ? place : nil, seq: change.count, ageS: age)
             switch try await reaching({ try await api.putMyDuty(body: .json(body)) }) {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }

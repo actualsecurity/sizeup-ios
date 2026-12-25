@@ -86,3 +86,36 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     let end = try #require(roster.onDuty(at: roster.asOf).first?.until)
     #expect(roster.onDuty(at: end).isEmpty && !roster.mine.isOn(at: roster.asOf))
 }
+
+@Test func dutySaysWhere() async throws {
+    func said(_ statement: Statement) async throws -> [String: Any] {
+        let fake = FakeHub(200, try body("DutyResult"))
+        let reply = try await fake.client().send(change(statement))
+        guard case .duty(let duty) = reply.standing else { throw HubFailure.unexpected }
+        #expect(duty.place?.name == "Example Engine Co. 1")
+        return try await sent(fake)
+    }
+    #expect(try await said(.duty(isOn: true, until: nil, place: "example-engine-1"))["place"] as? String == "example-engine-1")
+    // (a null can't be told from nothing on the way: "" is the hub's word for no firehouse)
+    #expect(try await said(.duty(isOn: true, until: nil, place: ""))["place"] as? String == "")
+    #expect(try await said(.duty(isOn: true, until: nil))["place"] == nil)
+    #expect(try await said(.duty(isOn: false, until: nil, place: "example-engine-1"))["place"] == nil)
+}
+
+/// Kept by a version of the app that didn't ask where.
+@Test func aDutyKeptWithoutAPlaceIsStillRead() throws {
+    let kept = Data(#"{"duty":{"isOn":true}}"#.utf8)
+    #expect(try JSONDecoder().decode(Statement.self, from: kept) == .duty(isOn: true, until: nil))
+}
+
+@Test func theFirehouseSomeoneIsAtIsSuggested() async throws {
+    let roster = try await FakeHub(200, body("DutyRoster")).client().roster(), houses = roster.firehouses
+    #expect(houses.map(\.id) == ["example-engine-1", "example-ladder-2"] && roster.onDuty(at: roster.asOf).first?.place?.id == "example-engine-1")
+    func here(_ latitude: Double, _ accuracy: Double = 20) -> Here { Here(point: Point(latitude: latitude, longitude: 20.01), accuracy: accuracy) }
+    #expect(houses.firehouse(at: here(10.011))?.id == "example-ladder-2")
+    #expect(houses.nearest(to: here(10.011)).first?.id == "example-ladder-2")
+    #expect(houses.firehouse(at: here(10.02)) == nil)            // a kilometre off: at none of them
+    #expect(houses.firehouse(at: here(10.011, 2000)) == nil)     // iOS gave only the neighbourhood
+    #expect(houses.firehouse(at: nil) == nil && houses.nearest(to: nil) == houses)
+    #expect(try await FakeHub(200, body("DutyRoster") { $0["places"] = nil }).client().roster().firehouses.isEmpty)
+}
