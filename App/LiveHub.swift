@@ -42,6 +42,9 @@ final class LiveHub {
         (self.client, self.crew) = (client, crew)
     }
 
+    /// The emergencies that stand and are not yet acknowledged.
+    var urgent: Set<Alarm.ID> { Set(alarms.filter { $0.isUrgent && $0.stage == .raised }.map(\.id)) }
+
     /// The full call, or what the list already knew while it loads.
     func call(_ id: SizeUp.ID) -> SizeUp? { opened[id] ?? calls.first { $0.id == id } }
 

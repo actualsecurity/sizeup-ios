@@ -10,12 +10,14 @@ struct SizeupApp: App {
     @State private var line: AlertLine
     @State private var alerts = Alerts()
     @State private var route = Route()
+    @State private var radio: RadioPlayer
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
+        _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
 
     var body: some Scene {
@@ -28,6 +30,7 @@ struct SizeupApp: App {
                 .environment(address)
                 .environment(alerts)
                 .environment(route)
+                .environment(radio)
                 .tint(.accentColor)
         }
     }
@@ -41,6 +44,7 @@ private struct Root: View {
     @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
+    @Environment(RadioPlayer.self) private var radio
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -55,6 +59,11 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
+        // (no sound carries on out of sight)
+        .onChange(of: phase) { if phase == .background { radio.stop() } }
+        // (an alert must be heard, and so must what VoiceOver says of a mayday)
+        .onAppear { alerts.onArrival = { radio.stop() } }
+        .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         .onAppear { account.makeWay = {
             crew.forget()
             forget(keepingTapped: false)
@@ -78,6 +87,7 @@ private struct Root: View {
     private func forget(keepingTapped: Bool) {
         address.drop()
         live.forget()
+        radio.forget()
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)
         route.reset()
