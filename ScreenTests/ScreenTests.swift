@@ -275,9 +275,15 @@ final class ScreenTests: XCTestCase {
     }
 
     func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
+        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
+        try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(text("To station").waitForExistence(timeout: 10))
         XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        // A mayday is on it, by the channel alone: not who called it.
+        XCTAssert(isOnLockScreen("MAYDAY", expecting: true))
+        XCTAssertFalse(isOnLockScreen("E60 P1", expecting: false))
         var call = try StubHub.example("IncidentDetail")
         call["status"] = "closed"
         call["server_time"] = Date.now.timeIntervalSince1970
