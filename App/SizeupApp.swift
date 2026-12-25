@@ -1,4 +1,5 @@
 import SizeUpKit
+import SizeUpLock
 import SwiftUI
 
 @main
@@ -10,12 +11,14 @@ struct SizeupApp: App {
     @State private var line: AlertLine
     @State private var alerts = Alerts()
     @State private var route = Route()
+    @State private var lock: LockScreen
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
+        _lock = State(initialValue: LockScreen(client: hub.client))
     }
 
     var body: some Scene {
@@ -28,8 +31,10 @@ struct SizeupApp: App {
                 .environment(address)
                 .environment(alerts)
                 .environment(route)
+                .environment(lock)
                 .tint(.accentColor)
         }
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
     }
 }
 
@@ -41,6 +46,7 @@ private struct Root: View {
     @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
+    @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -55,6 +61,8 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
+        // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
+        .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
         .onAppear { account.makeWay = {
             crew.forget()
             forget(keepingTapped: false)
@@ -67,6 +75,9 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            // (also when the app starts signed out: one may be left from before)
+            lock.end()
+            route.linked = nil
             alerts.warn(before: nil)
             address.drop()
             guard old == .signedIn else { return }
@@ -77,6 +88,7 @@ private struct Root: View {
     /// All but what the crew keeps: forgetting that twice would lose that something was left unsent.
     private func forget(keepingTapped: Bool) {
         address.drop()
+        lock.end()
         live.forget()
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)
@@ -136,6 +148,7 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
+        .modifier(LockScreenUpkeep())
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
@@ -144,6 +157,11 @@ private struct Tabs: View {
             guard let tapped else { return }
             alerts.tapped = nil
             route.go(to: tapped)
+        }
+        .onChange(of: route.linked, initial: true) { _, id in
+            guard let id else { return }
+            route.linked = nil
+            route.go(toCall: id)
         }
         #if DEBUG
         .task { await alerts.playDebugAlert() }

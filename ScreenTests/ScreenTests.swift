@@ -255,6 +255,91 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
     }
 
+    /// Whether the lock screen has something with these words on it: pulled down over the home screen, and put away again.
+    private func isOnLockScreen(_ words: String, expecting: Bool) -> Bool {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.01))
+            .press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        // (the first one an app ever starts comes with iOS's own question under it)
+        if phone.buttons["Allow"].waitForExistence(timeout: 2) { phone.buttons["Allow"].tap() }
+        let found = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        let isThere = expecting ? found.waitForExistence(timeout: 10) : !found.waitForNonExistence(timeout: 10)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "lock screen, \(expecting ? "with" : "without") \(words)"
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        return isThere
+    }
+
+    func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
+        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
+        try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(text("To station").waitForExistence(timeout: 10))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        // A mayday is on it, by the channel alone: not who called it.
+        XCTAssert(isOnLockScreen("MAYDAY", expecting: true))
+        XCTAssertFalse(isOnLockScreen("E60 P1", expecting: false))
+        var call = try StubHub.example("IncidentDetail")
+        call["status"] = "closed"
+        call["server_time"] = Date.now.timeIntervalSince1970
+        hub.answer("/incidents/1042", call)
+        try board([])
+        XCTAssert(text("Closed").waitForExistence(timeout: 20))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
+    /// What a tap on the card does when iOS has ended the app meanwhile. With a real sign-in, which has to be read from the
+    /// keychain first: the link is there before the screens are.
+    func testATapOnTheCardStartsTheAppOnItsCall() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        app.terminate()
+        // (a phone slow to give up the sign-in: the link is sure to come first)
+        app.launchEnvironment["SIZEUP_SIGN_IN_AFTER"] = "8"
+        app.open(try XCTUnwrap(URL(string: "sizeup-call:1042")))
+        // (the call's own title bar: the board's says "Calls")
+        XCTAssert(app.navigationBars["26-000123"].waitForExistence(timeout: 25), "not on the call")
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+    }
+
+    func testSigningOutTakesTheCallOffTheLockScreen() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
+    func testSomeoneElseSigningInTakesTheCallOffTheLockScreen() throws {
+        hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("Sign in again by").waitForExistence(timeout: 20))
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        app.navigationBars.buttons.firstMatch.tap()
+        // (a hub with nothing to put in its place)
+        hub.forgetAnswers()
+        hub.nextPerson("e")
+        app.buttons["Sign in again"].tap()
+        XCTAssert(text("100 Example Ave").waitForNonExistence(timeout: 20))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
     func testASignInAboutToEndSaysSoAndIsRenewed() throws {
         hub.sessionEnds = .now.addingTimeInterval(5 * 86400)
         openSignedOut()
