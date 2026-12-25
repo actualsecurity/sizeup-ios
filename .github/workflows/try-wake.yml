@@ -24,7 +24,11 @@ jobs:
           cat /tmp/pushes.log
           r=$(ls -d .build/xcode/Logs/Test/*.xcresult | head -1)
           xcrun xcresulttool get test-results tests --path "$r" | grep -iE '"name"|result' | head -40
-          xcrun simctl spawn booted log show --last 15m --style compact --predicate 'eventMessage CONTAINS "TRYWAKE" OR (eventMessage CONTAINS "org.example.sizeup" AND (subsystem == "com.apple.UserNotifications" OR process == "dasd"))' | cut -c1-300 | tail -90
+          q() { xcrun simctl spawn booted log show --last 15m --info --debug --style compact --predicate "$1" | cut -c1-420; }
+          echo "@@ app"; q 'eventMessage CONTAINS "TRYWAKE"' | tail -30
+          echo "@@ remote"; q 'subsystem == "com.apple.UserNotifications" AND category == "RemoteNotifications"' | tail -60
+          echo "@@ launch"; q '(process == "dasd" OR process == "runningboardd" OR process == "SpringBoard") AND eventMessage CONTAINS "org.example.sizeup" AND (eventMessage CONTAINS[c] "pushLaunch" OR eventMessage CONTAINS[c] "content-available" OR eventMessage CONTAINS[c] "remote-notification" OR eventMessage CONTAINS[c] "backgroundRefresh")' | tail -40
+          echo "@@ end"
           xcrun xcresulttool export attachments --path "$r" --output-path /tmp/shots >/dev/null
           mkdir -p /tmp/out && python3 - <<'P'
           import json,re,shutil
