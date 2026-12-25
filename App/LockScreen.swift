@@ -7,8 +7,8 @@ import SwiftUI
 /// The one call on the lock screen and in the Dynamic Island.
 ///
 /// It starts when the person opens or answers a call (iOS allows that only with the app on screen), follows while the app
-/// runs, and goes when the call closes or the phone is signed out. Without a push from the hub, a closed app hears of
-/// neither: what is shown says its age, and a background refresh, when iOS grants one, brings it up to date.
+/// runs, and goes when the call closes or the phone is signed out. With the app off screen an alert from the hub wakes it
+/// to read the call again, and so does a background refresh, when iOS grants one. Between those it says its age.
 @Observable @MainActor
 final class LockScreen {
     /// The call shown, or about to be.
@@ -137,6 +137,8 @@ final class LockScreen {
             var new = LockedCall(listed, answer: activity.content.state.answer, coming: coming?.onTheWay, alarms: board.alarms, asOf: board.asOf)
             // (an answer given on this phone and not sent yet isn't in the hub's)
             if let said = coming?.mine?.said, activity.content.state.answer?.contains("·") != true { new.answer = said.title }
+            // (two alerts close together, or the app opened meanwhile: the newer one stays)
+            guard new.asOf >= activity.content.state.asOf else { return }
             await Self.update(activity.id, Self.content(new))
         } catch {
             if error == .signInNeeded || error == .accountInactive { end() }

@@ -38,6 +38,13 @@ struct AlertSettingsScreen: View {
                         if line.isRegistered, line.mayTest { RealTestSection(isCritical: permission.isCritical) } else { soundTest }
                     }
                 }
+                if alerts.isRefreshOff {
+                    SwiftUI.Section {
+                        Fact(isGood: false, text: "The call on the lock screen won't stay up to date")
+                        Text("Background App Refresh is off.")
+                        Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.bold()
+                    } footer: { Text("Low Power Mode turns it off too.").foregroundStyle(.quiet) }
+                }
                 if account.canSignOut {
                     SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
                 }
