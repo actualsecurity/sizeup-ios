@@ -354,6 +354,7 @@ final class ScreenTests: XCTestCase {
         func push() { FileManager.default.createFile(atPath: "/tmp/push-now", contents: nil); sleep(12) }
         hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
         open("1042")
+        if phone.buttons["Allow"].waitForExistence(timeout: 20) { phone.buttons["Allow"].tap() }
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
         XCTAssert(isShown("100 Example Ave", name: "1 opened"))
         var call = try StubHub.example("IncidentDetail")

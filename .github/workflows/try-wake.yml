@@ -9,8 +9,6 @@ jobs:
       matrix:
         include:
           - {name: wake, ref: try/wake-on-alert, tests: testAnAlertWakesTheApp}
-          - {name: signout-main, ref: main, tests: testSigningOutTakesTheCallOffTheLockScreen}
-          - {name: signout-new, ref: feat/wake-on-alert, tests: testSigningOutTakesTheCallOffTheLockScreen}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -26,7 +24,7 @@ jobs:
           cat /tmp/pushes.log
           r=$(ls -d .build/xcode/Logs/Test/*.xcresult | head -1)
           xcrun xcresulttool get test-results tests --path "$r" | grep -iE '"name"|result' | head -40
-          xcrun simctl spawn booted log show --last 15m --style compact --predicate 'eventMessage CONTAINS "TRYWAKE" OR (eventMessage CONTAINS "org.example.sizeup" AND (eventMessage CONTAINS[c] "push" OR eventMessage CONTAINS[c] "remote notification" OR eventMessage CONTAINS[c] "content-available" OR eventMessage CONTAINS[c] "background launch"))' | cut -c1-260 | tail -70
+          xcrun simctl spawn booted log show --last 15m --style compact --predicate 'eventMessage CONTAINS "TRYWAKE" OR (eventMessage CONTAINS "org.example.sizeup" AND (subsystem == "com.apple.UserNotifications" OR process == "dasd"))' | cut -c1-300 | tail -90
           xcrun xcresulttool export attachments --path "$r" --output-path /tmp/shots >/dev/null
           mkdir -p /tmp/out && python3 - <<'P'
           import json,re,shutil

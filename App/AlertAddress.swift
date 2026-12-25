@@ -1,5 +1,6 @@
 import SizeUpKit
 import UIKit
+import UserNotifications
 
 /// The address Apple gives this phone for alerts. It can change: the app asks each time it comes on screen.
 @Observable @MainActor
@@ -12,6 +13,7 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
         #if DEBUG
         if let made = ProcessInfo.processInfo.environment["SIZEUP_ALERT_ADDRESS"] { return token = Data(made.utf8) }
         #endif
+        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]); NSLog("TRYWAKE asked, refresh %d", UIApplication.shared.backgroundRefreshStatus.rawValue) }
         UIApplication.shared.registerForRemoteNotifications()
     }
 
