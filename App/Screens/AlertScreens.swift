@@ -4,6 +4,7 @@ import SwiftUI
 /// Whether alerts will wake this phone, and how to make them.
 struct AlertSettingsScreen: View {
     @Environment(Alerts.self) private var alerts
+    @Environment(AlertLine.self) private var line
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var isTestSent = false
@@ -22,7 +23,18 @@ struct AlertSettingsScreen: View {
                             if !permission.isShown { Fact(isGood: false, text: "They don't all show on the screen") }
                             if permission.isSummarized { Fact(isGood: false, text: "The Scheduled Summary holds some back") }
                             if !permission.isCritical { Fact(isGood: permission.isTimeSensitive, text: permission.isTimeSensitive ? "Allowed through a Focus" : "A Focus holds them back") }
-                            Fact(isGood: permission.isCritical, text: permission.isCritical ? "They sound on a muted phone" : "A muted phone stays silent")
+                            // (both the phone and the hub have to be ready for it)
+                            let isCritical = permission.isCritical && line.standing?.sendsCritical ?? true
+                            Fact(isGood: isCritical, text: isCritical ? "They sound on a muted phone" : "A muted phone stays silent")
+                        }
+                        if line.isBroken {
+                            Fact(isGood: false, text: "The hub can't send alerts to this phone")
+                            if let failure = line.failure { Text(failure.advice) }
+                        } else if line.failure == nil, line.standing?.isRegistered == true {
+                            Fact(isGood: true, text: "The hub knows this phone")
+                        } else if let failure = line.failure, !line.isNotServed {
+                            Fact(isGood: false, text: "The hub may not know this phone yet")
+                            Text("\(failure.title). \(failure.advice)")
                         }
                         if permission.isUnasked {
                             Button(permission.isOn ? "Turn on critical alerts" : "Turn on alerts") { Task { await alerts.ask() } }.bold()
@@ -32,6 +44,8 @@ struct AlertSettingsScreen: View {
                     } footer: {
                         if !Alerts.mayBeCritical { Text("A Focus can have its own setting for time-sensitive alerts. Sounding on a muted phone needs Apple's approval, which this version doesn't have.").foregroundStyle(.quiet) }
                     }
+                    if let standing = line.standing { AlertChoicesSection(standing: standing) }
+                    if permission.isOn, line.standing?.isRegistered == true, line.mayTest { HubTestSection(isCritical: permission.isCritical) }
                     if permission.isOn {
                         SwiftUI.Section {
                             Button(isTestSent ? "Sent. Lock the phone." : "Test alert in 5 seconds") {
@@ -44,7 +58,8 @@ struct AlertSettingsScreen: View {
                             }
                             .disabled(isTestSent)
                         } footer: {
-                            Text("This tests the phone, not the hub. The hub doesn't send alerts to the app yet: keep ntfy on.").foregroundStyle(.quiet)
+                            Text(line.standing == nil ? "This tests the phone, not the hub. The hub doesn't send alerts to the app yet: keep ntfy on."
+                                 : "This tests the phone, not the hub. Keep ntfy on until an admin says otherwise.").foregroundStyle(.quiet)
                         }
                     }
                 }
@@ -56,6 +71,7 @@ struct AlertSettingsScreen: View {
                 Button("Sign out", role: .destructive) { Task { await account.signOut() } }
             } message: { Text("This phone gets no calls or alerts until you sign in again.") }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .task { await line.readRole() }
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
             .callDestination()
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }

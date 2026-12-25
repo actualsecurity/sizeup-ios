@@ -179,6 +179,17 @@ public struct HubClient: Sendable {
         }
     }
 
+    public func alertStanding() async throws(HubFailure) -> AlertStanding {
+        switch try await reaching({ try await api.getMyPush() }) {
+        case .ok(let ok): return AlertStanding(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
     public func choose(_ choices: AlertChoices) async throws(HubFailure) -> AlertStanding {
         switch try await reaching({ try await api.putMyPushChoices(body: .json(choices.toSend)) }) {
         case .ok(let ok): return AlertStanding(try reading { try ok.body.json })
@@ -208,7 +219,6 @@ public struct HubClient: Sendable {
         }
     }
 
-    /// Whether this person looks after the hub's app settings.
     public func isAdmin() async throws(HubFailure) -> Bool {
         switch try await reaching({ try await api.getMe() }) {
         case .ok(let ok): return ["app_admin", "platform_admin"].contains(try reading { try ok.body.json.role })
@@ -219,7 +229,9 @@ public struct HubClient: Sendable {
     private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
             if let failure = error.underlyingError as? HubFailure { throw failure }
-            throw error.underlyingError is URLError ? .unreachable : .unexpected
+            if error.underlyingError is URLError { throw .unreachable }
+            // (a page of what stands before the hub, while the hub itself is starting)
+            throw (error.response?.status.code ?? 0) >= 500 ? .busy : .unexpected
         } catch { throw .unexpected }
     }
 

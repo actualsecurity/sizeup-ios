@@ -69,10 +69,13 @@ public struct AlertStanding: Hashable, Sendable {
 public enum AlertTest: Sendable { case onItsWay, handedOver, failed }
 
 public protocol AlertHub: Sendable {
+    func alertStanding() async throws(HubFailure) -> AlertStanding
     func register(_ phone: AlertPhone) async throws(HubFailure) -> AlertStanding
     func choose(_ choices: AlertChoices) async throws(HubFailure) -> AlertStanding
     /// Asking again with the same key says what became of it, and sends nothing more.
     func testAlert(_ level: AlertChoices.Level, key: String) async throws(HubFailure) -> AlertTest
+    /// Whether this person looks after the hub's app settings.
+    func isAdmin() async throws(HubFailure) -> Bool
 }
 
 extension HubClient: AlertHub {}
@@ -80,7 +83,7 @@ extension HubClient: AlertHub {}
 /// Keeps this phone known to the hub, so that alerts reach it.
 @Observable @MainActor
 public final class AlertLine {
-    /// Nil until the hub has taken this phone since the app started.
+    /// Nil until the hub has said it, since the app started.
     public private(set) var standing: AlertStanding?
     /// Why the last try didn't work.
     public private(set) var failure: HubFailure?
@@ -90,6 +93,7 @@ public final class AlertLine {
     @ObservationIgnored private let hub: (any AlertHub)?
     /// How long before the first new try; each one after waits twice as long, up to 5 minutes.
     @ObservationIgnored private let patience: Duration
+    private var failures = 0
     @ObservationIgnored private var phone: AlertPhone?
     @ObservationIgnored private var choices = 0
     @ObservationIgnored private let bell = Bell()
@@ -97,11 +101,19 @@ public final class AlertLine {
     public convenience init(hub: (any AlertHub)?) { self.init(hub: hub, patience: .seconds(5)) }
     init(hub: (any AlertHub)?, patience: Duration) { (self.hub, self.patience) = (hub, patience) }
 
+    /// Whether this person may have the hub send a test alert.
+    public private(set) var mayTest = false
+
     /// Alerts can't reach this phone, and waiting won't mend it. Not for a hub that is away, or that sends none.
     public var isBroken: Bool {
-        if hasNoAddress { return true }
-        return failure.map { ![.notServed, .unreachable, .busy, .signInNeeded, .phoneLocked].contains($0) } ?? (standing?.isRegistered == false)
+        // (one answer that can't be read may be some Wi-Fi's own page)
+        if let failure, ![.notServed, .unreachable, .busy, .signInNeeded, .phoneLocked].contains(failure), failure != .unexpected || failures > 2 { return true }
+        guard let standing else { return false }
+        return hasNoAddress || !standing.isRegistered
     }
+
+    /// The hub sends no alerts to apps.
+    public var isNotServed: Bool { failure == .notServed }
 
     /// As it is now. The hub hears of it when anything changed.
     public func set(_ new: AlertPhone) {
@@ -111,21 +123,26 @@ public final class AlertLine {
         bell.ring()
     }
 
-    public func noAddress() { hasNoAddress = phone == nil }
+    public func noAddress() {
+        guard phone == nil, !hasNoAddress else { return }
+        hasNoAddress = true
+        bell.ring()
+    }
 
     /// Signed out.
-    public func forget() { (standing, failure, phone, hasNoAddress) = (nil, nil, nil, false) }
+    public func forget() { (standing, failure, failures, phone, hasNoAddress, mayTest) = (nil, nil, 0, nil, false, false) }
 
     /// Tells the hub at every start of the app, once a day after that, and whenever something changed. Until cancelled.
     public func keep() async {
-        var failures = 0
+        failures = 0
         while !Task.isCancelled {
             let heard = bell.rings
             var wait = Duration.seconds(24 * 3600)
-            if let phone, let hub {
+            // (without an address it still asks: a hub that sends no alerts is no reason to warn anyone)
+            if let hub, phone != nil || hasNoAddress {
                 let before = choices
                 do throws(HubFailure) {
-                    let new = try await hub.register(phone)
+                    let new = if let phone { try await hub.register(phone) } else { try await hub.alertStanding() }
                     guard !Task.isCancelled else { return }
                     // (its answer may be from before a choice made meanwhile)
                     if before == choices { standing = new }
@@ -155,6 +172,10 @@ public final class AlertLine {
         choices += 1
         defer { choices += 1 }
         standing = try await hub.choose(new)
+    }
+
+    public func readRole() async {
+        if let hub, let isAdmin = try? await hub.isAdmin() { mayTest = isAdmin }
     }
 
     /// One alert from the hub to this phone, until it is known what became of it.

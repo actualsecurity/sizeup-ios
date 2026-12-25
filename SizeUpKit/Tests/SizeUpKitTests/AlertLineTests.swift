@@ -47,8 +47,8 @@ private let phone = AlertPhone(token: Data(repeating: 0x0a, count: 32), isSandbo
 }
 
 @Test func aHubWithoutAlertsSaysSo() async {
-    await #expect(throws: HubFailure.notServed) { try await FakeHub(404, Data()).client().register(phone) }
-    await #expect(throws: HubFailure.busy) { try await FakeHub(502, Data("{}".utf8)).client().register(phone) }
+    await #expect(throws: HubFailure.notServed) { try await FakeHub(404, Data(#"{"error": {"code": "not_found", "message": "x"}}"#.utf8)).client().register(phone) }
+    await #expect(throws: HubFailure.busy) { try await FakeHub(502, Data("<html>".utf8)).client().register(phone) }
 }
 
 private final class AlertDesk: AlertHub {
@@ -70,6 +70,13 @@ private final class AlertDesk: AlertHub {
         if isSlow { try? await Task.sleep(for: .milliseconds(150)) }
         return answer
     }
+
+    func alertStanding() async throws(HubFailure) -> AlertStanding {
+        if let failure = state.withLock({ $0.failure }) { throw failure }
+        return try now()
+    }
+
+    func isAdmin() async throws(HubFailure) -> Bool { true }
 
     func choose(_ choices: AlertChoices) async throws(HubFailure) -> AlertStanding {
         if let failure = state.withLock({ $0.failure }) { throw failure }
@@ -114,6 +121,8 @@ private final class AlertDesk: AlertHub {
         var other = phone
         other.critical = .authorized
         line.set(other)
+        #expect(await until { line.failure == .unexpected })
+        #expect(!line.isBroken)
         #expect(await until { line.isBroken })
         keeping.cancel()
     }
@@ -151,13 +160,20 @@ private final class AlertDesk: AlertHub {
         #expect(desk.tests.count == 2 && Set(desk.tests).count == 1)
     }
 
-    @Test func aPhoneWithoutAnAddressIsBroken() {
-        let line = AlertLine(hub: AlertDesk())
+    @Test func aPhoneWithoutAnAddressIsBrokenOnlyIfTheHubSendsAlerts() async {
+        let desk = AlertDesk(), line = AlertLine(hub: desk), keeping = Task { await line.keep() }
+        desk.set { $0.failure = .notServed }
         line.noAddress()
-        #expect(line.isBroken)
+        #expect(await until { line.isNotServed })
+        #expect(!line.isBroken)
+        desk.set { $0.failure = nil }
         line.set(phone)
+        #expect(await until { line.standing != nil })
         #expect(!line.isBroken)
         line.forget()
         #expect(line.standing == nil && !line.isBroken)
+        line.noAddress()
+        #expect(await until { line.isBroken })
+        keeping.cancel()
     }
 }
