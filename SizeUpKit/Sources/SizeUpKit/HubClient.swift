@@ -37,6 +37,8 @@ public struct HubClient: Sendable {
         public let alarms: [Alarm]
         public let units: [Rig]
         public let asOf: Date
+        /// Nil for a person tied to no rig, and from a hub without rigs.
+        public var myRig: MyRig? = nil
     }
 
     let api: Client
@@ -86,10 +88,43 @@ public struct HubClient: Sendable {
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
-                         asOf: Date(timeIntervalSince1970: snapshot.serverTime))
+                         asOf: Date(timeIntervalSince1970: snapshot.serverTime),
+                         myRig: snapshot.myRig.map(MyRig.init))
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// Sends my rig's place. The answer says whether to go on.
+    public func send(_ fix: RigFix, age: TimeInterval) async throws(HubFailure) -> (share: Bool, reason: String) {
+        let one = Components.Schemas.RigFix(lat: fix.latitude, lon: fix.longitude, ageS: age, heading: fix.heading < 0 ? nil : fix.heading,
+                                            speed: fix.speed < 0 ? nil : min(fix.speed, 100), accuracy: fix.accuracy)
+        let answer = try await reaching { try await api.putMyRigPosition(body: .json(.init(fixes: [one]))) }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.share, said.reason ?? "")
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// The person's tap: this phone stands in for their rig, or isn't in it.
+    public func rigPhone(inRig: Bool) async throws(HubFailure) -> MyRig? {
+        let answer = try await reaching { try await api.putMyRigPhone(body: .json(.init(inRig: inRig))) }
+        switch answer {
+        case .ok(let ok): return try reading { try ok.body.json }.myRig.map(MyRig.init)
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
         case .default(let status, _): throw HubFailure(status: status)
         }
     }
@@ -389,5 +424,11 @@ struct BearerToken: ClientMiddleware {
         case nil: HubFailure.unexpected
         default: HubFailure.notAllowed
         }
+    }
+}
+
+extension MyRig {
+    init(_ rig: Components.Schemas.MyRig) {
+        self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
     }
 }

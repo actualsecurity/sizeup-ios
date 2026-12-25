@@ -203,6 +203,38 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    func testAPhoneIsSetForARigAndSaysWhenItIsNotInIt() throws {
+        let now = Date.now.timeIntervalSince1970
+        func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {
+            ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig]
+        }
+        let none: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": true, "this_phone": NSNull(), "reason": "on_call"]
+        let mine: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": true, "this_phone": true, "reason": "on_call"]
+        let out: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": false, "this_phone": true, "reason": "not_in_rig"]
+        hub.answer("/snapshot", snapshot(none))
+        hub.answer("/me/rig/position", ["share": true, "unit_id": "7", "kept": true, "reason": "on_call", "server_time": now])
+        hub.answer("/me/rig/phone", ["my_rig": mine, "server_time": now])
+        hub.answer("/snapshot", snapshot(mine), after: "/me/rig/phone")
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open()
+        XCTAssert(app.buttons["Use this phone"].waitForExistence(timeout: 10))
+        XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
+        try audit()
+        app.buttons["Use this phone"].tap()
+        XCTAssert(text("Sharing E60's location").waitForExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
+        let start = Date.now
+        while hub.sent("/me/rig/position").isEmpty, Date.now.timeIntervalSince(start) < 8 { usleep(200_000) }
+        XCTAssertNotNil((hub.sent("/me/rig/position").last?["fixes"] as? [StubHub.JSON])?.first?["age_s"])
+        try audit()
+        hub.answer("/me/rig/phone", ["my_rig": out, "server_time": now])
+        hub.answer("/snapshot", snapshot(out), after: "/me/rig/phone")
+        app.buttons["Not in the rig"].tap()
+        XCTAssert(app.buttons["I'm in the rig"].waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Sharing E60's location").exists)
+        XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
+    }
+
     func testALostHubKeepsTheCallAndSaysSo() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))

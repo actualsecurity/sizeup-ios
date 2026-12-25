@@ -14,6 +14,7 @@ struct SizeupApp: App {
     @State private var radio: RadioPlayer
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
+    @State private var sharer: RigSharer
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
@@ -25,6 +26,7 @@ struct SizeupApp: App {
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
+        _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
 
@@ -41,6 +43,7 @@ struct SizeupApp: App {
                 .environment(radio)
                 .environment(incoming)
                 .environment(lock)
+                .environment(sharer)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -58,6 +61,7 @@ private struct Root: View {
     @Environment(RadioPlayer.self) private var radio
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
+    @Environment(RigSharer.self) private var sharer
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -72,6 +76,10 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
+        // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
+        .onChange(of: live.boardAsOf) { _, asOf in if asOf != nil { sharer.heard(live.myRig) } }
+        // (the person may have been in Settings)
+        .onChange(of: phase) { if phase == .active { sharer.look() } }
         // (no sound carries on out of sight)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
@@ -107,6 +115,7 @@ private struct Root: View {
     private func forget(keepingTapped: Bool) {
         address.drop()
         lock.end()
+        sharer.forget()
         live.forget()
         radio.forget()
         line.forget()

@@ -1,0 +1,101 @@
+import Foundation
+import Testing
+@testable import SizeUpKit
+
+private let start = Date(timeIntervalSince1970: 1_767_225_800)
+
+private func rig(_ share: Bool = true, phone: Bool? = true, reason: String = "on_call") -> MyRig {
+    MyRig(unit: "E99", isShared: share, isThisPhone: phone, reason: reason)
+}
+
+private func fix(_ after: TimeInterval, speed: Double = 10, accuracy: Double = 8) -> RigFix {
+    RigFix(latitude: 10, longitude: 20, time: start + after, accuracy: accuracy, heading: 90, speed: speed)
+}
+
+private func sharing() -> RigShare {
+    var share = RigShare()
+    share.heard(rig(), at: start)
+    return share
+}
+
+@Test func nothingIsSentUnlessTheHubWantsThisPhone() {
+    for said in [nil, rig(false, reason: "in_quarters"), rig(phone: false), rig(phone: nil)] {
+        var share = RigShare()
+        share.heard(said, at: start)
+        share.saw(fix(1))
+        #expect(!share.isSending && share.due(at: start + 2) == nil)
+    }
+}
+
+@Test func aPlaceFromBeforeTheShareWasSeenIsDropped() {
+    var share = sharing()
+    share.saw(fix(-1))
+    #expect(share.due(at: start + 1) == nil)
+    share.saw(fix(2))
+    #expect(share.due(at: start + 5)?.age == 3)
+    // (the same word again starts nothing over)
+    share.heard(rig(), at: start + 60)
+    share.saw(fix(20))
+    #expect(share.due(at: start + 61) != nil)
+}
+
+@Test func aPlaceFromBeforeTheLastTapIsDropped() {
+    var share = sharing()
+    share.tapped(inRig: true, at: start + 100)
+    share.saw(fix(99))
+    #expect(share.due(at: start + 101) == nil)
+    share.saw(fix(101))
+    #expect(share.due(at: start + 102) != nil)
+}
+
+@Test func theAgeIsAsOfEachSendAndOldOnesStayHome() {
+    var share = sharing()
+    share.saw(fix(0, speed: 0))
+    #expect(share.due(at: start + 1)?.age == 1)
+    #expect(share.due(at: start + 20) == nil)                    // standing: every 30 s
+    #expect(share.due(at: start + 31)?.age == 31)
+    #expect(share.due(at: start + 400) == nil)
+}
+
+@Test func movingEveryFiveSecondsAndOnlyGoodPlaces() {
+    var share = sharing()
+    share.saw(fix(0))
+    #expect(share.due(at: start) != nil && share.due(at: start + 4) == nil && share.due(at: start + 5) != nil)
+    for bad in [fix(9, accuracy: 101), fix(9, accuracy: -1)] { share.saw(bad) }
+    #expect(share.due(at: start + 11)?.fix.time == start)
+}
+
+@Test func notInTheRigStopsAtOnceWhateverTheHubStillSays() {
+    var share = sharing()
+    share.saw(fix(1))
+    share.tapped(inRig: false, at: start + 2)
+    #expect(!share.isSending && share.isHeld && share.due(at: start + 3) == nil)
+    share.heard(rig(), at: start + 4)                            // (read before the hub had the word)
+    #expect(!share.isSending)
+    share.heard(rig(false, reason: "not_in_rig"), at: start + 5)
+    #expect(!share.isHeld)
+    share.heard(rig(), at: start + 600)                          // another call
+    share.saw(fix(1))
+    #expect(share.isSending && share.due(at: start + 601) == nil)
+}
+
+@Test func theAnswerToAPlaceStopsIt() {
+    for (reason, phone) in [("in_quarters", true as Bool?), ("other_phone", false), ("no_phone", nil)] {
+        var share = sharing()
+        share.saw(fix(1))
+        share.answered(share: false, reason: reason, at: start + 2)
+        #expect(!share.isSending && share.rig?.isThisPhone == phone && share.due(at: start + 40) == nil)
+    }
+}
+
+@Test func thePlaceIsSentAsTheSpecSaysAndTheTapAnswered() async throws {
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigFixResult")))
+    let said = try await fake.client().send(RigFix(latitude: 10, longitude: 20, time: start, accuracy: 8), age: 3)
+    #expect(said.share && said.reason == "on_call")
+    let body = try #require(try JSONSerialization.jsonObject(with: await fake.sent) as? [String: Any])
+    let one = try #require((body["fixes"] as? [[String: Any]])?.first)
+    #expect(Set(one.keys) == ["lat", "lon", "age_s", "accuracy"] && one["age_s"] as? Double == 3)    // unknown course and speed are left out
+    let tap = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPhoneResult")))
+    #expect(try await tap.client().rigPhone(inRig: true) == MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call"))
+    await #expect(throws: HubFailure.busy) { try await FakeHub(503, Data(#"{"error": {"code": "updating", "message": "x"}}"#.utf8)).client().rigPhone(inRig: true) }
+}

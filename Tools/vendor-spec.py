@@ -26,6 +26,7 @@ PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incide
            "/api/v1/duty": "duty", "/api/v1/me/duty": "me-duty", "/api/v1/me/push": "me-push",
            "/api/v1/me/push-choices": "me-push-choices", "/api/v1/me/push-tests/{key}": "me-push-test",
            "/api/v1/rigs": "rig-places",
+           "/api/v1/me/rig/position": "me-rig-position", "/api/v1/me/rig/phone": "me-rig-phone",
            "/api/v1/clips/{id}/audio": "clip-audio"}
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
