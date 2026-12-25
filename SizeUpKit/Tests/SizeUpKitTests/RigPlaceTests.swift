@@ -1,0 +1,45 @@
+import Foundation
+import SizeUpAPI
+import Testing
+@testable import SizeUpKit
+
+private let now = Date(timeIntervalSince1970: 1_767_225_800)
+
+private func call() throws -> SizeUp {
+    var json = try #require(try fixture("IncidentDetail") as? [String: Any])
+    let unit = { (id: String, status: String) in ["unit_id": id, "name": "E9\(id)", "status": status] as [String: Any] }
+    json["lat"] = 10.0
+    json["lon"] = 20.0
+    json["units"] = [unit("1", "ET"), unit("2", "DP"), unit("3", "DP"), unit("4", "OL")]
+    return SizeUp(try JSONDecoder().decode(Components.Schemas.IncidentDetail.self, from: JSONSerialization.data(withJSONObject: json)))
+}
+
+private func place(_ id: String, north: Double, live: Bool = true, age: TimeInterval = 5, stale: Bool = false) -> RigPlace {
+    RigPlace(id: id, name: "E9\(id)", point: Point(latitude: 10 + north, longitude: 20), isLive: live, at: live ? now - age : nil, isStale: stale, heading: live ? 90 : nil)
+}
+
+@Test func onlyTheCallsRigsAreMarkedTheNearestFirst() throws {
+    let marks = RigMark.marks(of: [place("1", north: 0.02), place("4", north: 0.001), place("9", north: 0)], on: try call(), now: now)
+    #expect(marks.map(\.names) == [["E94"], ["E91"]])
+    #expect(marks.map(\.isComing) == [false, true])
+    #expect(marks[1].sureness == .live && marks[1].heading == 90 && abs(marks[1].away - 2226) < 5)
+}
+
+@Test func anOldLivePlaceSaysHowOld() throws {
+    let marks = RigMark.marks(of: [place("1", north: 0.02, age: 200)], on: try call(), now: now)
+    #expect(marks.first?.sureness == .stale(minutes: 3) && marks.first?.heading == nil)
+    #expect(RigMark.marks(of: [place("1", north: 0.02, age: 30, stale: true)], on: try call(), now: now).first?.sureness == .stale(minutes: 1))
+}
+
+@Test func rigsEstimatedAtOneSpotShareAMark() throws {
+    let marks = RigMark.marks(of: [place("3", north: 0.01, live: false), place("2", north: 0.01, live: false)], on: try call(), now: now)
+    #expect(marks.count == 1 && marks[0].names == ["E92", "E93"] && marks[0].sureness == .estimated && marks[0].isComing)
+}
+
+@Test func thePlacesAreReadAsTheSpecSaysThem() async throws {
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPlaces")))
+    let read = try #require(try await fake.client().rigs(since: nil))
+    #expect(read.places.map(\.name) == ["E99", "L99"] && read.places.map(\.isLive) == [true, false])
+    #expect(await fake.asked?.path == "/api/v1/rigs")
+    #expect(try await FakeHub(304).client().rigs(since: "x") == nil)
+}

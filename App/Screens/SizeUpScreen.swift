@@ -25,7 +25,13 @@ struct SizeUpScreen: View {
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
                     if call.isOpen, crew.mayAnswer(call.id) { MyAnswer(call: id) }
-                    if call.point != nil { CallMap(call: call, water: around?.water).frame(height: 300).clipShape(.rect(cornerRadius: 12)) }
+                    if call.point != nil {
+                        // (by the clock too: a place grows old while nothing comes in)
+                        TimelineView(.periodic(from: .now, by: 10)) { time in
+                            CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [])
+                        }
+                        .frame(height: 300).clipShape(.rect(cornerRadius: 12))
+                    }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     if let around { BuildingSection(building: around.building) }
@@ -60,6 +66,9 @@ struct SizeUpScreen: View {
         }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
+        .task(id: phase == .active && call?.isOpen == true && call?.point != nil) {
+            if phase == .active, call?.isOpen == true, call?.point != nil { await live.followRigs() }
+        }
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
