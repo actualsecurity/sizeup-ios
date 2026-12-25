@@ -492,7 +492,7 @@ final class ScreenTests: XCTestCase {
         settled(hours).tap()
         XCTAssert(text("You're on duty until").waitForExistence(timeout: 5))
         XCTAssertEqual(hub.sent("/me/duty").last?["place"] as? String, "example-ladder-2")
-        // Moved: the end stays.
+        // Moved: only that is sent, and the end stays as the hub has it.
         app.buttons["Where: Example Ladder Co. 2"].tap()
         XCTAssert(app.buttons["Not at a firehouse"].waitForExistence(timeout: 5))
         settled(app.buttons["Not at a firehouse"]).tap()
@@ -500,7 +500,7 @@ final class ScreenTests: XCTestCase {
         while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssertEqual(hub.sent("/me/duty").count, 2)
         XCTAssertEqual(hub.sent("/me/duty").last?["place"] as? String, "")
-        XCTAssertEqual(try XCTUnwrap(hub.sent("/me/duty").last?["until"] as? Double), now + 7200, accuracy: 1)
+        XCTAssertNil(hub.sent("/me/duty").last?["until"])
     }
 
     /// A menu slides open: a tap on the way hits its neighbour.

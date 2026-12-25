@@ -51,6 +51,8 @@ private struct MyDutyRow: View {
 
     private var firehouses: [Firehouse] { crew.roster?.firehouses ?? [] }
 
+    private var isOnNext: Bool { crew.isOnDuty(at: now) }
+
     /// What was said last, else what the hub has, else where the phone is. Nil when the hub doesn't ask.
     private var place: String? {
         if firehouses.isEmpty { return nil }
@@ -59,16 +61,7 @@ private struct MyDutyRow: View {
         return picked ?? firehouses.firehouse(at: whereabouts.here)?.id ?? ""
     }
 
-    /// On duty already, or about to be, until then: a new place doesn't change it.
-    private var end: Date? {
-        if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) { return isOnNext ? until : nil }
-        return isOn ? crew.knownDuty?.until : nil
-    }
-
-    private var isOnNext: Bool {
-        if case .duty(let isOnNext, _, _) = crew.unsent(.duty) { return isOnNext }
-        return isOn
-    }
+    private var placeName: String { !isOnNext && picked == nil && whereabouts.isLooking && place == "" ? "Finding where you are" : name(place ?? "") }
 
     private func name(_ place: String) -> String {
         firehouses.first { $0.id == place }?.name ?? (crew.knownDuty?.place?.id == place ? crew.knownDuty?.place?.name : nil) ?? "Not at a firehouse"
@@ -77,7 +70,7 @@ private struct MyDutyRow: View {
     private var placePicker: some View {
         Menu {
             Picker("Where", selection: .init { place ?? "" } set: { new in
-                if isOnNext { crew.say(.duty(isOn: true, until: end, place: new)) } else { picked = new }
+                if isOnNext { crew.stayOnDuty(at: new) } else { picked = new }
             }) {
                 ForEach(firehouses.nearest(to: whereabouts.here)) { Text($0.name).tag($0.id) }
                 Text("Not at a firehouse").tag("")
@@ -85,15 +78,19 @@ private struct MyDutyRow: View {
         } label: {
             HStack {
                 Image(systemName: "house.fill").accessibilityHidden(true)
-                Text(name(place ?? ""))
+                Text(placeName)
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
             }
             .frame(minHeight: 44).contentShape(.rect)
         }
         .font(.headline)
-        .accessibilityLabel("Where: \(name(place ?? ""))")
-        .task(id: phase == .active) { if phase == .active, !isOnNext { await whereabouts.look() } }
+        .accessibilityLabel("Where: \(placeName)")
+        .task(id: phase == .active && !isOnNext) {
+            // (what was picked is for now, not for the next time)
+            picked = nil
+            if phase == .active, !isOnNext { await whereabouts.look() }
+        }
     }
 
     var body: some View {
@@ -107,11 +104,11 @@ private struct MyDutyRow: View {
                 Menu {
                     ForEach([4, 8, 12, 24], id: \.self) { hours in
                         let end = now.addingTimeInterval(TimeInterval(hours) * 3600)
-                        Button("\(hours) hours, until \(end.day(from: now))") { crew.say(.duty(isOn: true, until: end, place: place)) }
+                        Button("\(hours) hours, until \(end.day(from: now))") { if isOnNext { crew.stayOnDuty(until: end) } else { crew.say(.duty(isOn: true, until: end, place: place)) } }
                     }
                 } label: { Text(isOn ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
-                if isOn || crew.unsent(.duty) != nil { Button { picked = nil; crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
+                if isOn || crew.unsent(.duty) != nil { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
             }
             .font(.headline)
         }

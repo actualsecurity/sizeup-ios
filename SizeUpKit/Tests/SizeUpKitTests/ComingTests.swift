@@ -116,6 +116,11 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(houses.nearest(to: here(10.011)).first?.id == "example-ladder-2")
     #expect(houses.firehouse(at: here(10.02)) == nil)            // a kilometre off: at none of them
     #expect(houses.firehouse(at: here(10.011, 2000)) == nil)     // iOS gave only the neighbourhood
+    // The two are 1.5 km apart; seen from between them, neither: and never a guess between two that are close.
+    #expect(houses.nearest(to: here(10.011, 2000)) == houses)
+    let close = [Firehouse(id: "a", name: "A", point: Point(latitude: 10, longitude: 20)), Firehouse(id: "b", name: "B", point: Point(latitude: 10.0007, longitude: 20))]
+    #expect(close.firehouse(at: Here(point: Point(latitude: 10.0001, longitude: 20), accuracy: 120)) == nil)
+    #expect(close.firehouse(at: Here(point: Point(latitude: 10.0001, longitude: 20), accuracy: 15))?.id == "a")
     #expect(houses.firehouse(at: nil) == nil && houses.nearest(to: nil) == houses)
     #expect(try await FakeHub(200, body("DutyRoster") { $0["places"] = nil }).client().roster().firehouses.isEmpty)
 }
