@@ -22,7 +22,7 @@ if [[ ${1:-} == --check ]]; then
 fi
 
 set_to() { [[ -f $local ]] && sed -nE "s/^$1 *= *([^ ]+) *$/\1/p" $local | tail -1 }
-for name in SIZEUP_HUB_HOST SIZEUP_BUNDLE_ID DEVELOPMENT_TEAM SIZEUP_KEY_ID SIZEUP_KEY_ISSUER; do
+for name in SIZEUP_HUB_HOST SIZEUP_DOOR_ID SIZEUP_DOOR_SECRET SIZEUP_BUNDLE_ID DEVELOPMENT_TEAM SIZEUP_KEY_ID SIZEUP_KEY_ISSUER; do
     [[ -n $(set_to $name) ]] || { echo "$local has no $name. Config/App.xcconfig shows how." >&2; exit 1 }
 done
 key=~/.appstoreconnect/private_keys/AuthKey_$(set_to SIZEUP_KEY_ID).p8
