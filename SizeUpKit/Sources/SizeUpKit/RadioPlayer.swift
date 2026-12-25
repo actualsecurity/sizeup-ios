@@ -25,6 +25,10 @@ public protocol Speaker: AnyObject {
 /// A recording is only ever in memory, and only while it plays.
 @Observable @MainActor
 public final class RadioPlayer {
+    /// A recording the hub is too busy to hand out is asked for again: this many times, with this much waiting in all.
+    private static let again = 3
+    private static let patience = Duration.seconds(10)
+
     public enum Phase: Equatable, Sendable { case loading, playing, paused }
     public struct Current: Equatable, Sendable {
         public let id: RadioLine.ID
@@ -46,9 +50,14 @@ public final class RadioPlayer {
     private let offered: @Sendable () async throws(HubFailure) -> Bool
     private let fetch: @Sendable (RadioLine.ID) async throws(HubFailure) -> Data
 
+    private let clock: any Clock<Duration>
+    private let random: @Sendable () -> Double
+
     public init(speaker: any Speaker, offered: @escaping @Sendable () async throws(HubFailure) -> Bool,
-                fetch: @escaping @Sendable (RadioLine.ID) async throws(HubFailure) -> Data) {
-        (self.speaker, self.offered, self.fetch) = (speaker, offered, fetch)
+                fetch: @escaping @Sendable (RadioLine.ID) async throws(HubFailure) -> Data,
+                clock: any Clock<Duration> = ContinuousClock(),
+                random: @escaping @Sendable () -> Double = { .random(in: 0..<1) }) {
+        (self.speaker, self.offered, self.fetch, self.clock, self.random) = (speaker, offered, fetch, clock, random)
         speaker.onEnd = { [weak self] in self?.playOn() }
         speaker.onInterrupt = { [weak self] in self?.stop() }
     }
@@ -118,12 +127,26 @@ public final class RadioPlayer {
         speaker.hush()
         troubles[id] = nil
         current = Current(id: id, phase: .loading)
-        fetching = Task { [weak self, fetch] in
-            let answer: Result<Data, HubFailure>
-            do throws(HubFailure) { answer = .success(try await fetch(id)) } catch { answer = .failure(error) }
-            // (stopped, or another one tapped, while it was on its way)
-            guard !Task.isCancelled else { return }
-            self?.arrived(answer, for: id)
+        // (stopping, or another one tapped, cancels it: also in a wait to ask again)
+        fetching = Task { [weak self, fetch, clock, random] in
+            var retries = Retries(), tries = 0, waited = Duration.zero
+            while !Task.isCancelled {
+                let note = RetryNote()
+                let answer = await RetryNote.$current.withValue(note) { () async -> Result<Data, HubFailure> in
+                    do throws(HubFailure) { return .success(try await fetch(id)) } catch { return .failure(error) }
+                }
+                // (stopped, or another one tapped, while it was on its way)
+                guard !Task.isCancelled else { return }
+                // (the line goes on saying that it is loading)
+                if case .failure(.busy) = answer, tries < Self.again,
+                   let wait = retries.wait(after: .busy, retryAfter: note.seconds, random: random()), waited + wait <= Self.patience {
+                    (tries, waited) = (tries + 1, waited + wait)
+                    try? await clock.sleep(for: wait)
+                } else {
+                    self?.arrived(answer, for: id)
+                    return
+                }
+            }
         }
     }
 

@@ -313,6 +313,9 @@ extension URLSession {
         configuration.timeoutIntervalForRequest = 10
         configuration.waitsForConnectivity = false
         configuration.httpCookieStorage = nil
+        // (an ephemeral session still keeps answers in memory, and the hub lets a recording be kept for a day: it could
+        // then be had again after a sign-out, without the hub being asked)
+        configuration.urlCache = nil
         configuration.httpAdditionalHeaders = pass?.headers
         return URLSession(configuration: configuration, delegate: StaysHere(), delegateQueue: nil)
     }

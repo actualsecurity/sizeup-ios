@@ -5,7 +5,7 @@ import Testing
 @testable import SizeUpKit
 
 /// A clock that only notes how long it was asked to sleep, and moves there at once.
-private final class InventedClock: Clock {
+final class InventedClock: Clock {
     /// Sleeps this long or longer don't end by themselves: only by being cancelled.
     let stallsFrom: Duration?
     init(stallsFrom: Duration? = nil) { self.stallsFrom = stallsFrom }
