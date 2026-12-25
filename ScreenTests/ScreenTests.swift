@@ -458,12 +458,26 @@ final class ScreenTests: XCTestCase {
         app.buttons["Go on duty"].tap()
         let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
         XCTAssert(hours.waitForExistence(timeout: 5))
-        settled(hours).tap()
+        // (the menu slides open: a tap on the way hits its neighbour)
+        var frame = CGRect.null
+        while frame != hours.frame { frame = hours.frame; usleep(300_000) }
+        hours.tap()
         let start = Date.now
         while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)
         XCTAssertEqual(sent["on"] as? Bool, true)
         XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
+    }
+
+    func testWithoutAnswersOnTheHubNothingOfThemShows() throws {
+        hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
+        try board([StubHub.example("Incident")])
+        open("1042")
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        sleep(2)
+        XCTAssertFalse(app.buttons["To station"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertFalse(app.tabBars.buttons["Duty"].exists)
     }
 
     func testTheHubLearnsOfThisPhoneAndHowLoudItsAlertsAre() throws {
@@ -484,7 +498,9 @@ final class ScreenTests: XCTestCase {
         func quieter() {
             text("Calls, Critical").tap()
             XCTAssert(app.buttons["Normal"].waitForExistence(timeout: 5))
-            settled(app.buttons["Normal"]).tap()
+            var frame = CGRect.null
+            while frame != app.buttons["Normal"].frame { frame = app.buttons["Normal"].frame; usleep(300_000) }
+            app.buttons["Normal"].tap()
             XCTAssert(app.alerts["You may miss a call"].waitForExistence(timeout: 5))
         }
         quieter()
@@ -507,24 +523,6 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Alerts are off"].waitForExistence(timeout: 10))
         app.buttons["Alerts are off"].tap()
         XCTAssert(text("The hub can't send alerts to this phone").waitForExistence(timeout: 5))
-    }
-
-    /// A menu slides open: a tap on the way hits its neighbour.
-    private func settled(_ element: XCUIElement) -> XCUIElement {
-        var frame = CGRect.null
-        while frame != element.frame { frame = element.frame; usleep(300_000) }
-        return element
-    }
-
-    func testWithoutAnswersOnTheHubNothingOfThemShows() throws {
-        hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
-        try board([StubHub.example("Incident")])
-        open("1042")
-        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
-        sleep(2)
-        XCTAssertFalse(app.buttons["To station"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertFalse(app.tabBars.buttons["Duty"].exists)
     }
 
     func testNoOpenCalls() throws {
