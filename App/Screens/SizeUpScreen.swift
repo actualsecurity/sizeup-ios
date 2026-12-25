@@ -7,6 +7,7 @@ struct SizeUpScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
+    @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
     private var call: SizeUp? { live.call(id) }
@@ -58,6 +59,8 @@ struct SizeUpScreen: View {
             await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)
         }
+        // (on the lock screen too, from the moment the call is known to be open)
+        .onChange(of: call?.isOpen == true, initial: true) { _, isOpen in if isOpen { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {

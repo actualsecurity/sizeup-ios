@@ -255,6 +255,51 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
     }
 
+    /// Whether the lock screen has something with these words on it: pulled down over the home screen, and put away again.
+    private func isOnLockScreen(_ words: String, expecting: Bool) -> Bool {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.01))
+            .press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        // (the first one an app ever starts comes with iOS's own question under it)
+        if phone.buttons["Allow"].waitForExistence(timeout: 2) { phone.buttons["Allow"].tap() }
+        let found = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        let isThere = expecting ? found.waitForExistence(timeout: 10) : !found.waitForNonExistence(timeout: 10)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "lock screen, \(expecting ? "with" : "without") \(words)"
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        return isThere
+    }
+
+    func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        var call = try StubHub.example("IncidentDetail")
+        call["status"] = "closed"
+        call["server_time"] = Date.now.timeIntervalSince1970
+        hub.answer("/incidents/1042", call)
+        try board([])
+        XCTAssert(text("Closed").waitForExistence(timeout: 20))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
+    func testSigningOutTakesTheCallOffTheLockScreen() throws {
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isOnLockScreen("100 Example Ave", expecting: true))
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
     func testARevokedPhoneIsSignedOutAndSaysSo() throws {
         openSignedOut()
         app.buttons["Sign in"].tap()

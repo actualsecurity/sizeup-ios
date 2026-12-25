@@ -8,11 +8,13 @@ struct SizeupApp: App {
     @State private var crew: Crew
     @State private var alerts = Alerts()
     @State private var route = Route()
+    @State private var lock: LockScreen
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
+        _lock = State(initialValue: LockScreen(client: hub.client))
     }
 
     var body: some Scene {
@@ -23,8 +25,10 @@ struct SizeupApp: App {
                 .environment(crew)
                 .environment(alerts)
                 .environment(route)
+                .environment(lock)
                 .tint(.accentColor)
         }
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
     }
 }
 
@@ -34,6 +38,7 @@ private struct Root: View {
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
+    @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -52,6 +57,7 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            lock.end()
             guard old == .signedIn else { return }
             live.forget()
             alerts.forget(keepingTapped: account.failure == .signInNeeded)
@@ -108,6 +114,7 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
+        .modifier(LockScreenUpkeep())
         .onChange(of: crew.roster == nil) { _, isGone in if isGone, route.place == .duty { route.place = .calls } }
         .onChange(of: alerts.tapped, initial: true) { _, tapped in
             guard let tapped else { return }

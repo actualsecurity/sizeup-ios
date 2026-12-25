@@ -15,7 +15,9 @@ Gives a responder the critical information about a call before they get on scene
 | Path | What |
 |---|---|
 | `App` | The app: the open calls, one call's size-up, and the units |
+| `Widget` | The call on the lock screen and in the Dynamic Island |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
+| `SizeUpKit/Sources/SizeUpLock` | What the app and the widget share |
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |
 | `Tools/run.sh` | Builds the app and opens it in a simulated iPhone |
@@ -72,6 +74,12 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 ```
 
 **Critical alerts** (sound on a muted phone) need Apple's approval for this app. Once it's given: add `com.apple.developer.usernotifications.critical-alerts` to `Config/Sizeup.entitlements`, set `SizeupCriticalAlerts` to true in `Config/Info.plist`, and ship a new version. Until then alerts are time-sensitive: through a Focus, silent on a muted phone.
+
+## The lock screen
+
+A call that a person opens or answers is on the lock screen and in the Dynamic Island as a Live Activity (`App/LockScreen.swift`, drawn by `Widget/`, iOS keeps it at most 8 hours): the type and address, as an alert shows them, the running time, the person's answer, how many are coming, and a mayday above it all. No names, notes or radio words: anyone can read a lock screen.
+
+It follows the call while the app runs, and says how old it is. **Nothing is pushed to it yet** (actualsecurity/sizeup#1270), so with the app closed a new mayday or the close of the call does not show; a closed call is taken off at the next run, or in a background refresh when iOS grants one. Signing out takes it off at once.
 
 ## Update the API
 
