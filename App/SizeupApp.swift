@@ -59,10 +59,10 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            address.drop()
             guard old == .signedIn else { return }
             live.forget()
             line.forget()
-            address.drop()
             alerts.forget(keepingTapped: account.failure == .signInNeeded)
             route.reset()
         }
@@ -114,6 +114,7 @@ private struct Tabs: View {
         .task(id: phase == .active) {
             guard phase == .active else { return }
             address.ask()
+            line.look()
             await alerts.readPermission()
             await live.followBoard()
         }

@@ -94,7 +94,11 @@ public final class AlertLine {
     /// How long before the first new try; each one after waits twice as long, up to 5 minutes.
     @ObservationIgnored private let patience: Duration
     private var failures = 0
-    @ObservationIgnored private var phone: AlertPhone?
+    private var phone: AlertPhone?
+    /// What the hub last took: an address from before doesn't count for the one the phone has now.
+    private var known: AlertPhone?
+    /// Counts the sign-outs: an answer from before one is about someone else.
+    @ObservationIgnored private var era = 0
     @ObservationIgnored private var choices = 0
     @ObservationIgnored private let bell = Bell()
 
@@ -112,6 +116,12 @@ public final class AlertLine {
         return hasNoAddress || !standing.isRegistered
     }
 
+    /// The hub has this phone as it is now, and alerts can come.
+    public var isRegistered: Bool { standing?.isRegistered == true && known != nil && known?.token == phone?.token }
+
+    /// The hub answers, but for minutes now it hasn't taken this phone. (With no signal the app says that by itself.)
+    public var isStuck: Bool { !isRegistered && failure == .busy && failures > 5 }
+
     /// The hub sends no alerts to apps.
     public var isNotServed: Bool { failure == .notServed }
 
@@ -123,6 +133,9 @@ public final class AlertLine {
         bell.ring()
     }
 
+    /// The app came on screen: the hub may have dropped this phone since, or be back.
+    public func look() { bell.ring() }
+
     public func noAddress() {
         guard phone == nil, !hasNoAddress else { return }
         hasNoAddress = true
@@ -130,7 +143,10 @@ public final class AlertLine {
     }
 
     /// Signed out.
-    public func forget() { (standing, failure, failures, phone, hasNoAddress, mayTest) = (nil, nil, 0, nil, false, false) }
+    public func forget() {
+        era += 1
+        (standing, failure, failures, phone, known, hasNoAddress, mayTest) = (nil, nil, 0, nil, nil, false, false)
+    }
 
     /// Tells the hub at every start of the app, once a day after that, and whenever something changed. Until cancelled.
     public func keep() async {
@@ -140,15 +156,18 @@ public final class AlertLine {
             var wait = Duration.seconds(24 * 3600)
             // (without an address it still asks: a hub that sends no alerts is no reason to warn anyone)
             if let hub, phone != nil || hasNoAddress {
-                let before = choices
+                let before = choices, person = era, phone = phone
                 do throws(HubFailure) {
                     let new = if let phone { try await hub.register(phone) } else { try await hub.alertStanding() }
                     guard !Task.isCancelled else { return }
+                    guard person == era else { continue }
+                    known = phone
                     // (its answer may be from before a choice made meanwhile)
                     if before == choices { standing = new }
                     (failure, failures) = (nil, 0)
                 } catch {
                     guard !Task.isCancelled else { return }
+                    guard person == era else { continue }
                     (failure, failures) = (error, failures + 1)
                     if error == .notServed { standing = nil }
                     // (after a deploy every phone tries again: not all in the same second)
@@ -171,11 +190,13 @@ public final class AlertLine {
         new[kind] = min(level, kind.loudest)
         choices += 1
         defer { choices += 1 }
-        standing = try await hub.choose(new)
+        let person = era, answer = try await hub.choose(new)
+        if person == era { standing = answer }
     }
 
     public func readRole() async {
-        if let hub, let isAdmin = try? await hub.isAdmin() { mayTest = isAdmin }
+        let person = era
+        if let hub, let isAdmin = try? await hub.isAdmin(), person == era { mayTest = isAdmin }
     }
 
     /// One alert from the hub to this phone, until it is known what became of it.

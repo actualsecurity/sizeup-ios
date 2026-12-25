@@ -4,6 +4,7 @@ import SwiftUI
 /// Which alerts the person gets, and how loud. The hub has the choice for all their phones.
 struct AlertChoicesSection: View {
     let standing: AlertStanding
+    let canSoundMuted: Bool
     @Environment(AlertLine.self) private var line
     @State private var lowering: Change?
     @State private var saving: AlertChoices.Kind?
@@ -29,14 +30,14 @@ struct AlertChoicesSection: View {
             .disabled(saving != nil)
             if let failure { Label("Not saved: \(failure.title)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
         } header: { ListHeading(title: "How loud, on all your phones") } footer: {
-            Text("Critical sounds on a muted phone and through a Focus. A new call is critical only if it is an emergency.").foregroundStyle(.quiet)
+            if canSoundMuted { Text("Critical sounds on a muted phone and through a Focus. A new call is critical only if it is an emergency.").foregroundStyle(.quiet) }
         }
         .alert("You may miss a call", isPresented: .init { lowering != nil } set: { if !$0 { lowering = nil } }, presenting: lowering) { change in
             Button(change.level == .off ? "Turn off" : "Make it quieter", role: .destructive) { save(change) }
             Button("Cancel", role: .cancel) {}
         } message: { change in
             Text(change.level == .off ? "You will not be told about \(change.kind.words) by this app."
-                 : "This phone will not sound for \(change.kind.words) when it is muted or in a Focus.")
+                 : "Your phones will not sound for \(change.kind.words) when they are muted or in a Focus.")
         }
     }
 
@@ -87,7 +88,7 @@ struct RealTestSection: View {
     }
 }
 
-private extension AlertChoices.Kind {
+extension AlertChoices.Kind {
     var title: LocalizedStringKey {
         switch self {
         case .dispatch: "Calls"

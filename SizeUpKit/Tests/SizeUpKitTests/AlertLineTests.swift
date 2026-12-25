@@ -154,6 +154,44 @@ private final class AlertDesk: AlertHub {
         keeping.cancel()
     }
 
+    /// Every start says "busy", as when Apple's side refuses the address: not a fault that mends itself unseen.
+    @Test func aPhoneTheHubKeepsNotTakingIsStuck() async {
+        let desk = AlertDesk(), line = AlertLine(hub: desk, patience: .milliseconds(1)), keeping = Task { await line.keep() }
+        desk.set { $0.failure = .busy }
+        line.set(phone)
+        #expect(await until { line.failure == .busy })
+        #expect(!line.isStuck && !line.isRegistered)
+        #expect(await until { line.isStuck })
+        desk.set { $0.failure = nil }
+        #expect(await until { line.isRegistered })
+        #expect(!line.isStuck)
+        // A new address is not known until the hub has it.
+        desk.set { $0.failure = .busy }
+        line.set(AlertPhone(token: Data([1]), isSandbox: true, permission: .authorized, critical: .notSupported))
+        #expect(!line.isRegistered && line.standing != nil)
+        keeping.cancel()
+    }
+
+    @Test func comingBackToTheAppAsksAgain() async {
+        let desk = AlertDesk(), line = AlertLine(hub: desk), keeping = Task { await line.keep() }
+        line.set(phone)
+        #expect(await until { line.isRegistered })
+        line.look()
+        #expect(await until { desk.phones == [phone, phone] })
+        keeping.cancel()
+    }
+
+    @Test func anAnswerFromBeforeTheSignOutIsNotKept() async {
+        let desk = AlertDesk(), line = AlertLine(hub: desk), keeping = Task { await line.keep() }
+        desk.set { $0.isSlow = true }
+        line.set(phone)
+        #expect(await until { desk.phones.count == 1 })
+        line.forget()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(line.standing == nil && !line.isRegistered)
+        keeping.cancel()
+    }
+
     @Test func aTestIsSentOnceAndFollowed() async throws {
         let desk = AlertDesk()
         #expect(try await AlertLine(hub: desk).test(.critical) == .handedOver)

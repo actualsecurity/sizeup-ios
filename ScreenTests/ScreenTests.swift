@@ -516,6 +516,19 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Sent. It should arrive").waitForExistence(timeout: 5))
     }
 
+    func testWhatThePersonTurnedOffIsSaidFirst() throws {
+        var state = try StubHub.example("PushState"), choices = try XCTUnwrap(state["choices"] as? StubHub.JSON)
+        choices["dispatch"] = "off"
+        state["choices"] = choices
+        hub.answer("/me/push", state)
+        app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
+        _ = try alertOnScreen(["after": 2.0])
+        XCTAssert(app.buttons["Some alerts are off"].waitForExistence(timeout: 10))
+        app.buttons["Some alerts are off"].tap()
+        XCTAssert(text("You turned off alerts for calls").waitForExistence(timeout: 5))
+        XCTAssertFalse(text("This phone gets call alerts").exists)
+    }
+
     func testAPhoneTheHubCantAlertSaysSoOnTheFirstScreen() throws {
         hub.answer("/me/push", try StubHub.example("PushState").merging(["registered": false]) { $1 })
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
