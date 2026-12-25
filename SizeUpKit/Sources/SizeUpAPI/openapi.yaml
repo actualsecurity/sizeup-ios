@@ -1,4 +1,4 @@
-# sizeup 828cbe95d21fdfc144e793d8efd57954b66bdd3b api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup c4f28f93e6bb004b65fcaabb35b79f149b5eb8db api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3149,8 +3149,8 @@ components:
               type: string
         features:
           type: object
-          description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page),
-            all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+          description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
+            rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3369,6 +3369,10 @@ components:
             passed the person is still responding, not arrived.
 
             '
+        place:
+          $ref: '#/components/schemas/DutyPlace'
+        rig:
+          $ref: '#/components/schemas/RigRef'
         updated_at:
           type: number
           description: 'When the person tapped, hub clock: show how old the answer is.'
@@ -3424,6 +3428,8 @@ components:
               minimum: 0
         mine:
           $ref: '#/components/schemas/Response'
+        rig_choice:
+          $ref: '#/components/schemas/RigChoice'
         last_seq:
           type:
           - integer
@@ -3490,6 +3496,21 @@ components:
           minimum: 0
           maximum: 7200
           description: 'Optional, only with responding: the estimated time to arrive, in seconds from the tap.'
+        place:
+          type: string
+          maxLength: 32
+          description: 'Optional, only with responding to the station: the firehouse''s id, from `rig_choice.places`.
+            An id the hub does not know is left out; the answer stands. Arrived keeps what was said while responding.
+
+            '
+        rig:
+          type: string
+          maxLength: 32
+          description: 'Optional, only with responding to the station: the rig''s id, from `rig_choice.rigs`. Taken
+            also when the rig has left since. Not kept, and the answer stands, when the hub does not know it or
+            does not ask this person. It changes nothing of the unit.
+
+            '
         seq:
           type: integer
           minimum: 1
@@ -3517,6 +3538,74 @@ components:
         also the ETag. A list''s rev hashes its items'' revs and its `next`.
 
         '
+    RigChoice:
+      type: object
+      description: The firehouses, and the rigs still there to be taken.
+      required:
+      - places
+      - rigs
+      properties:
+        places:
+          type: array
+          description: In the order to show them. One with no rig in `rigs` can still be gone to.
+          items:
+            $ref: '#/components/schemas/DutyPlace'
+        rigs:
+          type: array
+          description: 'The department''s apparatus that is available or in quarters and on no call, or dispatched
+            to this call and not out yet; those first, spares last. Who else is getting one is in `items`.
+
+            '
+          items:
+            $ref: '#/components/schemas/RigOption'
+    RigOption:
+      type: object
+      description: A rig that can be taken now.
+      required:
+      - id
+      - name
+      - title
+      - kind
+      - spare
+      - due
+      - place_id
+      properties:
+        id:
+          type: string
+          description: The unit's id.
+        name:
+          type: string
+          description: Its board code, E60.
+        title:
+          type: string
+          description: Empty for none.
+        kind:
+          type: string
+          description: As a unit's.
+        spare:
+          type: boolean
+        due:
+          type: boolean
+          description: Dispatched to this call.
+        place_id:
+          type:
+          - string
+          - 'null'
+          description: 'Its home firehouse; null when none is set for it: show it under every firehouse, marked
+            as such.'
+    RigRef:
+      type: object
+      description: A rig someone is getting.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: The unit's id.
+        name:
+          type: string
+          description: Its board code, E60.
     SizeUp:
       type: object
       description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls

@@ -586,13 +586,15 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The hub takes answers for the open call, and has a roster.
-    private func openAnswering() throws {
+    private func openAnswering(asksRig: Bool = false) throws {
         let call = try StubHub.example("Incident")
         try board([call])
         hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
-        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList").merging(["mine": NSNull()]) { $1 })
+        var list = try StubHub.example("ResponseList")
+        if !asksRig { list["rig_choice"] = nil }
+        hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
         hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
-        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"), after: "/me/incidents/1042/response")
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
         hub.answer("/duty", try StubHub.example("DutyRoster"))
         open("1042")
         XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
@@ -614,6 +616,32 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(sent.first?["status"] as? String, "responding")
         XCTAssertEqual(sent.first?["to"] as? String, "station")
         XCTAssert(reach("Casey Example"))
+    }
+
+    func testADriverSaysWhichRig() throws {
+        try openAnswering(asksRig: true)
+        XCTAssertFalse(app.buttons["Choose a rig"].exists)
+        app.buttons["To station"].tap()
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertNil(hub.sent("/me/incidents/1042/response").first?["rig"])          // (said before anything is picked)
+        try audit()
+        attach("rig-stations")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        XCTAssert(text("L99").exists && text("U99").exists)
+        XCTAssertFalse(text("E99").exists)
+        try audit()
+        attach("rig-rigs")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
+        while hub.sent("/me/incidents/1042/response").last?["rig"] == nil, Date.now.timeIntervalSince(start) < 15 { usleep(100_000) }
+        let last = hub.sent("/me/incidents/1042/response").last
+        XCTAssertEqual(last?["to"] as? String, "station")
+        XCTAssertEqual(last?["place"] as? String, "example-ladder-2")
+        XCTAssertEqual(last?["rig"] as? String, "5")
+        attach("rig-picked")
     }
 
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
