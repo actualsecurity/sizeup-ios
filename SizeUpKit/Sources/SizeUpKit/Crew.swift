@@ -29,13 +29,14 @@ public final class Crew {
     /// What only the app can do.
     @MainActor public struct Phone {
         /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
-        var stayAwake: (@escaping @MainActor () -> Void) -> Void
-        var rest: () -> Void
+        var stayAwake: @MainActor (@escaping @MainActor () -> Void) -> Void
+        var rest: @MainActor () -> Void
         /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
-        var tellUnsent: () -> Void
-        var takeBack: () -> Void
+        var tellUnsent: @MainActor () -> Void
+        var takeBack: @MainActor () -> Void
 
-        public init(stayAwake: @escaping (@escaping @MainActor () -> Void) -> Void, rest: @escaping () -> Void, tellUnsent: @escaping () -> Void, takeBack: @escaping () -> Void) {
+        public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
+                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void) {
             (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
         }
 
@@ -98,6 +99,26 @@ public final class Crew {
 
     /// What the hub has of the person's own duty: what the others see.
     public var knownDuty: MyDuty? { duty }
+
+    /// On duty by what was said here last, else by what the hub has.
+    public func isOnDuty(at now: Date) -> Bool {
+        if case .duty(let isOn, _, _) = unsent(.duty) { return isOn }
+        return duty?.isOn(at: now) ?? false
+    }
+
+    /// On duty already: a new end, or a new place. Only what the person touched is sent, with what still waits here: the
+    /// rest may have changed on another of their phones.
+    public func stayOnDuty(until: Date) {
+        var place: String?
+        if case .duty(true, _, let waiting) = unsent(.duty) { place = waiting }
+        say(.duty(isOn: true, until: until, place: place))
+    }
+
+    public func stayOnDuty(at place: String) {
+        var until: Date?
+        if case .duty(true, let waiting, _) = unsent(.duty) { until = waiting }
+        say(.duty(isOn: true, until: until, place: place))
+    }
 
     /// Whether to offer it: with a bad connection too, when nobody has said yet who is coming.
     public func mayAnswer(_ call: String) -> Bool {

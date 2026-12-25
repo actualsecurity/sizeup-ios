@@ -6,6 +6,8 @@ import Security
 public struct Tokens: Codable, Equatable, Sendable {
     public let access: String, refresh: String, device: String
     public let issued: Date, expires: Date
+    /// When the person has to sign in themselves again. Nil from a hub, or a version of the app, that didn't say it.
+    var sessionEnds: Date?
     /// The refresh part before this one. A hub brought back from a copy may know only that.
     var previous: String?
 }
@@ -96,10 +98,15 @@ public actor SignIn: Credential {
     private var kept: Kept?
     private var isUnsaved = false
     private var renewal: Task<Result<Tokens, HubFailure>, Never>?
+    /// What requests were given under this sign-in, and under those before it.
+    private var given: Set<String> = [], past: Set<String> = []
     private let ending: AsyncStream<HubFailure>.Continuation
 
     /// Each time the hub ends the sign-in, and why. Not for `signOut`.
     public nonisolated let endings: AsyncStream<HubFailure>
+    /// `sessionEnds`, each time it changes: a renewal can bring it, with the app on no screen.
+    public nonisolated let ends: AsyncStream<Date?>
+    private let endsChange: AsyncStream<Date?>.Continuation
 
     public init(app: App, store: any TokenStore) {
         self.init(app: app, store: store, send: { try await URLSession.hub.data(for: $0) })
@@ -108,10 +115,14 @@ public actor SignIn: Credential {
     init(app: App, store: any TokenStore, send: @escaping Send, now: @escaping @Sendable () -> Date = { .now }) {
         (self.app, self.store, self.send, self.now) = (app, store, send, now)
         (endings, ending) = AsyncStream.makeStream()
+        (ends, endsChange) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     /// Nil when it can't be told yet: the phone hasn't been unlocked since it started.
     public var isSignedIn: Bool? { (try? current()).map { $0.tokens != nil } }
+
+    /// When the person has to sign in themselves again, whatever the app does until then.
+    public var sessionEnds: Date? { (try? current())?.tokens?.sessionEnds }
 
     // MARK: signing in
 
@@ -130,8 +141,10 @@ public actor SignIn: Credential {
         return Visit(page: page.url!, state: state, verifier: verifier)
     }
 
-    /// `returned`: where the sign-in page sent the app back to.
-    public func finish(_ visit: Visit, returned: URL) async throws(HubFailure) {
+    /// `returned`: where the sign-in page sent the app back to. Whether it is someone else than who was signed in here;
+    /// `makeWay` is called before their sign-in takes the place, so that nothing of the one before goes out under it.
+    @discardableResult
+    public func finish(_ visit: Visit, returned: URL, makeWay: @Sendable () async -> Void = {}) async throws(HubFailure) -> Bool {
         let items = URLComponents(url: returned, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func only(_ name: String) -> String? {
             let values = items.filter { $0.name == name }
@@ -141,13 +154,19 @@ public actor SignIn: Credential {
         var facts = ["grant_type": "authorization_code", "code": code, "code_verifier": visit.verifier, "redirect_uri": app.redirect]
         facts["device_id"] = kept?.device
         let new = try await ask(facts)
+        // (the hub gives a phone the same name again only for the same person)
+        let isOther = kept?.tokens.map { $0.device != new.device } ?? false
+        if isOther { await makeWay() }
+        if kept?.tokens?.device != new.device { (past, given) = (past.union(given), []) }
         renewal = nil
         change {
+            if isOther, let old = $0.tokens { $0.goodbyes.append(.init(device: old.device, refresh: old.refresh)) }
             $0.tokens = new
             $0.device = new.device
             // (the same phone to the hub: it has dropped what came before, and a goodbye would be for this sign-in)
             $0.goodbyes.removeAll { $0.device == new.device }
         }
+        return isOther
     }
 
     /// Off this phone at once. The hub hears of it now, or from `sayGoodbyes` later.
@@ -178,13 +197,20 @@ public actor SignIn: Credential {
         do { held = try current().tokens } catch { throw .phoneLocked }
         if isUnsaved { change { _ in } }
         guard let held else { throw .signInNeeded }
+        // (a request of whoever was signed in before must not go out again under this one's name)
+        if let refused, past.contains(refused.token) { throw .signInNeeded }
         let age = now().timeIntervalSince(held.issued)
         if held.access == refused?.token {
             // (new, and refused all the same: another won't help, and asking for one with every request would do harm)
             if refused?.isRevoked == false, (0..<60).contains(age) { throw .unexpected }
         // (a minute early: a slow request must not arrive with one that has just ended)
-        } else if held.expires.timeIntervalSince(now()) > 60 { return held.access }
-        return try await renewed(held).access
+        } else if held.expires.timeIntervalSince(now()) > 60 { return give(held) }
+        return try await give(renewed(held))
+    }
+
+    private func give(_ tokens: Tokens) -> String {
+        given.insert(tokens.access)
+        return tokens.access
     }
 
     /// One renewal at a time, and it isn't given up with the screen that wanted it: its answer holds the only next token.
@@ -238,7 +264,9 @@ public actor SignIn: Credential {
     /// written now, `token` tries again.
     private func change(_ what: (inout Kept) -> Void) {
         guard var new = try? current() else { return }
+        let ends = new.tokens?.sessionEnds
         what(&new)
+        if new.tokens?.sessionEnds != ends { endsChange.yield(new.tokens?.sessionEnds) }
         do { try store.write(new); isUnsaved = false } catch { isUnsaved = true }
         kept = new
     }
@@ -248,6 +276,7 @@ public actor SignIn: Credential {
     private struct Answer: Decodable {
         let access_token: String, refresh_token: String, device_id: String
         let expires_in: Double
+        let session_expires_at: Double?
     }
 
     private struct Refusal: Decodable { let error: String }
@@ -259,7 +288,8 @@ public actor SignIn: Credential {
         if status == 200 {
             guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw .unexpected }
             return Tokens(access: answer.access_token, refresh: answer.refresh_token, device: answer.device_id, issued: asked,
-                          expires: asked.addingTimeInterval(answer.expires_in))
+                          expires: asked.addingTimeInterval(answer.expires_in),
+                          sessionEnds: answer.session_expires_at.map(Date.init(timeIntervalSince1970:)))
         }
         // Only the hub's own plain word ends a sign-in. Anything else may come from what is between it and the phone.
         throw switch (status, (try? JSONDecoder().decode(Refusal.self, from: data))?.error) {

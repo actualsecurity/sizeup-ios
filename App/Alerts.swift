@@ -25,8 +25,10 @@ final class Alerts: NSObject {
         let isSummarized: Bool
         /// Through a Focus, unless that Focus says otherwise: the app can't tell.
         let isTimeSensitive: Bool
+        /// As the hub words them.
+        let status: AlertPhone.Permission, critical: AlertPhone.Critical
         /// Through the mute switch and every Focus.
-        let isCritical: Bool
+        var isCritical: Bool { critical == .authorized }
     }
 
     /// Whether this build carries Apple's Critical Alerts entitlement. A build without it may not even ask.
@@ -45,11 +47,23 @@ final class Alerts: NSObject {
         let isCritical = settings.criticalAlertSetting == .enabled
         // (someone who allowed alerts in a version before Apple's approval has never been asked for critical ones)
         let isCriticalUnasked = Self.mayBeCritical && settings.criticalAlertSetting == .notSupported
+        let status: AlertPhone.Permission = switch settings.authorizationStatus {
+        case .notDetermined: .notDetermined
+        case .denied: .denied
+        case .provisional: .provisional
+        default: .authorized
+        }
+        let critical: AlertPhone.Critical = switch settings.criticalAlertSetting {
+        case .enabled: .authorized
+        case .disabled: .denied
+        default: Self.mayBeCritical ? .notDetermined : .notSupported
+        }
         permission = Permission(isUnasked: settings.authorizationStatus == .notDetermined || settings.authorizationStatus == .authorized && isCriticalUnasked,
                                 isOn: settings.authorizationStatus == .authorized, hasSound: settings.soundSetting == .enabled || isCritical,
                                 isShown: settings.alertSetting == .enabled && settings.alertStyle != .none && settings.lockScreenSetting == .enabled,
                                 isSummarized: settings.scheduledDeliverySetting == .enabled,
-                                isTimeSensitive: settings.timeSensitiveSetting == .enabled, isCritical: isCritical)
+                                isTimeSensitive: settings.timeSensitiveSetting == .enabled,
+                                status: status, critical: critical)
     }
 
     /// Signed out: what the alerts said goes, on the lock screen too. All but the one that opened the app, if it isn't
@@ -63,6 +77,22 @@ final class Alerts: NSObject {
     func ask() async {
         _ = try? await center.requestAuthorization(options: Self.mayBeCritical ? [.alert, .sound, .criticalAlert] : [.alert, .sound])
         await readPermission()
+    }
+
+    /// Tells the person before they are signed out, although the app isn't opened. Nil: nothing to tell.
+    func warn(before ends: Date?) {
+        center.removePendingNotificationRequests(withIdentifiers: SignInWarning.allIDs)
+        if ends.map({ !SignInWarning.isDue($0, now: .now) }) ?? true { center.removeDeliveredNotifications(withIdentifiers: SignInWarning.allIDs) }
+        guard let ends else { return }
+        for warning in SignInWarning.coming(before: ends, now: .now) {
+            let content = UNMutableNotificationContent()
+            content.title = warning.days == 0 ? "Signed out" : "Sign in again by \(SignInWarning.lastDay(before: ends).formatted(.dateTime.weekday(.wide).month().day()))"
+            content.body = warning.days == 0 ? "This phone gets no calls or alerts until you sign in again." : "After that this phone gets no calls or alerts."
+            content.sound = .default
+            content.interruptionLevel = warning.days > 1 ? .active : .timeSensitive
+            let trigger = UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: warning.at), repeats: false)
+            center.add(UNNotificationRequest(identifier: warning.id, content: content, trigger: trigger))
+        }
     }
 
     /// One alert from this phone to itself, as loud as this build can be. The hub has no part in it.
@@ -101,18 +131,26 @@ final class Alerts: NSObject {
     }
 }
 
+/// The moment more that iOS gives the app after it leaves the screen.
+@MainActor private final class Awake {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    func stay(until over: @escaping @MainActor () -> Void) {
+        if task == .invalid { task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(over) } }
+    }
+
+    func rest() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
 extension Crew.Phone {
     /// This phone's own: a moment more after the app leaves the screen, and a word when that wasn't enough.
     static let this: Crew.Phone = {
-        var task = UIBackgroundTaskIdentifier.invalid
-        func rest() {
-            guard task != .invalid else { return }
-            UIApplication.shared.endBackgroundTask(task)
-            task = .invalid
-        }
-        return Crew.Phone(stayAwake: { over in
-            if task == .invalid { task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(over) } }
-        }, rest: rest, tellUnsent: {
+        let awake = Awake()
+        return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
             guard UIApplication.shared.applicationState != .active else { return }       // (its banner says so)
             let content = UNMutableNotificationContent()
             content.title = "Not sent"

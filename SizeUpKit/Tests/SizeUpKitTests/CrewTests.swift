@@ -218,6 +218,30 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         tasks.forEach { $0.cancel() }
     }
 
+    /// Another of their phones may have moved them or given them more hours since this one looked.
+    @Test func onlyWhatThePersonTouchedOfTheirDutyIsSent() async {
+        let hub = TinyHub(), me = crew(hub), end = Date(timeIntervalSince1970: 1_767_300_000)
+        hub.set { $0.isServingDuty = true }
+        let delivery = Task { await me.deliver() }
+        me.say(.duty(isOn: true, until: end, place: "a"))
+        #expect(await until { hub.sent.count == 1 && me.unsent(.duty) == nil })
+        me.stayOnDuty(at: "b")
+        #expect(await until { hub.sent.count == 2 && me.unsent(.duty) == nil })
+        me.stayOnDuty(until: end)
+        #expect(await until { hub.sent.count == 3 && me.unsent(.duty) == nil })
+        #expect(hub.sent.suffix(2) == [.duty(isOn: true, until: nil, place: "b"), .duty(isOn: true, until: end)])
+        delivery.cancel()
+        // Not at the hub yet: the one change that goes has both.
+        let quiet = crew(TinyHub())
+        quiet.say(.duty(isOn: true, until: end, place: "a"))
+        quiet.stayOnDuty(at: "b")
+        #expect(quiet.unsent(.duty) == .duty(isOn: true, until: end, place: "b") && quiet.isOnDuty(at: .now))
+        quiet.stayOnDuty(until: end.addingTimeInterval(60))
+        #expect(quiet.unsent(.duty) == .duty(isOn: true, until: end.addingTimeInterval(60), place: "b"))
+        quiet.say(.duty(isOn: false, until: nil))
+        #expect(!quiet.isOnDuty(at: .now))
+    }
+
     @Test func oneBusyReplyIsNotWorthAWord() async {
         let hub = TinyHub(), crew = crew(hub)
         hub.set { $0.isDown = true }
