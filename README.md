@@ -34,7 +34,7 @@ Gives a responder the critical information about a call before they get on scene
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
-- **What the person says of themselves is all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
+- **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
 ## Run it
 
@@ -85,6 +85,14 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 A call that a person opens or answers is on the lock screen and in the Dynamic Island as a Live Activity (`App/LockScreen.swift`, drawn by `Widget/`, iOS keeps it at most 8 hours): the type and address, as an alert shows them, the running time, the person's answer, how many are coming, and a mayday above it all. No names, notes or radio words: anyone can read a lock screen.
 
 It follows the call while the app runs, and says how old it is. **Nothing is pushed to it yet** (actualsecurity/sizeup#1270), so with the app closed a new mayday or the close of the call does not show; a closed call is taken off at the next run, or in a background refresh when iOS grants one. Signing out takes it off at once.
+
+## The incoming-page button
+
+For people with "can send incoming page", under the list of calls; nobody else sees anything, and nothing shows where the feature is off (`IncomingButton`, `App/Screens/IncomingScreen.swift`).
+
+- Sent only when held for a second. One press has one key however often it is sent, kept in the keychain until the answer.
+- No answer in 30 s: it says it may not have been sent. It asks again only once the press is over 60 s old, when nothing new can be raised.
+- Nothing is called sent until the hub says so, and nothing ever says a phone got it.
 
 ## Update the API
 
