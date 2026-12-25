@@ -27,7 +27,7 @@ struct BoardScreen: View {
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
-                let isOn = canCome && line.standing?.choices[.dispatch] != .off && line.standing?.choices[.emergency] != .off
+                let isOn = canCome && [AlertChoices.Kind.dispatch, .prealert, .emergency].allSatisfy { line.standing?.choices[$0] != .off }
                 Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
             }
         }

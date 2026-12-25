@@ -85,7 +85,7 @@ struct AlertSettingsScreen: View {
                 Fact(isGood: false, text: "A muted phone stays silent")
             } else if !quiet.isEmpty {
                 Fact(isGood: false, text: "A muted phone stays silent for \(quiet.map(\.words).formatted(.list(type: .and)))")
-            } else if !kinds.isEmpty {
+            } else if !kinds.isEmpty, line.isRegistered, !line.isBroken {
                 Fact(isGood: true, text: "Emergencies sound on a muted phone")
             }
         }
