@@ -30,7 +30,8 @@ struct SizeUpScreen: View {
                     if call.point != nil {
                         // (by the clock too: a place grows old while nothing comes in)
                         TimelineView(.periodic(from: .now, by: 10)) { time in
-                            CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [])
+                            CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
+                                    firehouses: crew.roster?.firehouses ?? [])
                         }
                         .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                     }
@@ -138,7 +139,8 @@ private struct FactRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                if fact.point != nil { Image(systemName: fact.symbol).foregroundStyle(isCritical ? .white : .blue).accessibilityHidden(true) }
+                // (the same drawing as on the map)
+                if fact.point != nil { Image(uiImage: MapArt.preplan(PreplanKind(code: fact.kind), side: 24)).accessibilityHidden(true) }
                 Text(fact.title).font(isCritical ? .subheadline.bold() : .headline)
                 if let floor = fact.floor { Text("Level \(floor)").font(.subheadline) }
                 if fact.isReviewDue { Text("Needs review").font(.subheadline.italic()) }

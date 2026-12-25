@@ -7,6 +7,8 @@ struct CallMap: UIViewRepresentable {
     let call: SizeUp
     let water: Known<Water>?
     var rigs: [RigMark] = []
+    /// Drawn where they fall in the view; they never widen it.
+    var firehouses: [Firehouse] = []
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,12 +29,12 @@ struct CallMap: UIViewRepresentable {
     func updateUIView(_ map: FramedMap, context: Context) {
         if map.styleURL != style { map.styleURL = style }
         let known: Water? = if case .known(let water) = water { water } else { nil }
-        let pins = Pin.all(on: call, water: known)
+        let pins = Pin.all(on: call, water: known, firehouses: firehouses)
         // Only the least hose is drawn: every lay at once is a tangle.
         let lay = known?.best?.lay?.path ?? []
         let last = context.coordinator
         move(rigs, on: map, last)
-        map.rigsSaid = rigs.map(\.spoken).joined(separator: ". ")
+        map.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken)).joined(separator: ". ")
         // (framed anew when other rigs are coming or one has driven out of sight, not at every move)
         let coming = rigs.filter { $0.isComing && $0.away <= Self.farthestFramed }
         let isOutOfSight = !map.bounds.isEmpty && coming.contains { !MLNCoordinateInCoordinateBounds($0.point.coordinate, map.visibleCoordinateBounds) }
@@ -58,8 +60,9 @@ struct CallMap: UIViewRepresentable {
                 (south, top) = (min(south, rig.point.latitude), max(top, rig.point.latitude))
                 (west, right) = (min(west, rig.point.longitude), max(right, rig.point.longitude))
             }
-            // (a rig's name stands around its place: it must not be cut off at the edge)
-            map.margin = coming.isEmpty ? .zero : UIEdgeInsets(top: 28, left: 56, bottom: 28, right: 56)
+            // (a mark stands around its place, a hydrant's words under it, a rig's name to both sides: none cut off at the edge)
+            let side: CGFloat = coming.isEmpty ? 28 : 56
+            map.margin = UIEdgeInsets(top: 28, left: side, bottom: 42, right: side)
             map.frameOn(.init(sw: .init(latitude: south, longitude: west), ne: .init(latitude: top, longitude: right)))
         }
         last.coming = Set(coming.map(\.id))
@@ -104,28 +107,41 @@ struct CallMap: UIViewRepresentable {
     }
 
     struct Pin: Hashable {
-        let title: String, detail: String, point: Point, symbol: String?
+        let title: String, detail: String, point: Point, sign: MapSign
         var hydrant: Hydrant?
+        /// Matched to the call by where it is, not by its address.
+        var isNearby = false
 
-        static func all(on call: SizeUp, water: Water?) -> [Pin] {
-            let here = call.point.map { Pin(title: call.address, detail: call.crossStreets, point: $0, symbol: nil) }
+        static func all(on call: SizeUp, water: Water?, firehouses: [Firehouse]) -> [Pin] {
+            let here = call.point.map { Pin(title: call.address, detail: call.crossStreets, point: $0, sign: .call) }
             let known = SizeUp.Topic.allCases.flatMap { call.facts[$0, default: []] }
-                .compactMap { fact in fact.point.map { Pin(title: fact.title, detail: fact.text, point: $0, symbol: fact.symbol) } }
-            let hydrants = ((water?.usable ?? []) + (water?.unusable ?? []))
-                .map { Pin(title: $0.name, detail: [$0.warning ?? "", $0.facts].filter { !$0.isEmpty }.joined(separator: " · "), point: $0.point, symbol: "hydrant", hydrant: $0) }
-            return [here].compactMap(\.self) + known + hydrants
+                .compactMap { fact in fact.point.map { Pin(title: fact.title, detail: fact.text, point: $0, sign: .preplan(PreplanKind(code: fact.kind)), isNearby: fact.nearby != nil) } }
+            let hydrants = ((water?.usable ?? []) + (water?.unusable ?? [])).map { hydrant in
+                Pin(title: hydrant.name, detail: [hydrant.warning ?? "", hydrant.facts].filter { !$0.isEmpty }.joined(separator: " · "),
+                    point: hydrant.point, sign: .hydrant(HydrantSign(hydrant, isLeast: hydrant.id == water?.best?.id)), hydrant: hydrant)
+            }
+            let stations = firehouses.map { Pin(title: $0.name, detail: String(localized: "Firehouse"), point: $0.point, sign: .firehouse) }
+            return [here].compactMap(\.self) + known + hydrants + stations
+        }
+
+        /// For VoiceOver, to which the map is one thing. The call itself is said above the map.
+        var spoken: String? {
+            switch sign {
+            case .call: nil
+            case .preplan: detail.isEmpty ? title : "\(title), \(detail)"
+            case .hydrant(let sign): sign.isLeast ? String(localized: "Least hose: \(hydrant?.spoken ?? title)") : hydrant?.spoken
+            case .firehouse: title
+            }
         }
 
         var annotation: PinAnnotation { PinAnnotation(self) }
     }
 
     final class PinAnnotation: MLNPointAnnotation {
-        let symbol: String?
-        let hydrant: Hydrant?
+        let pin: Pin
 
         init(_ pin: Pin) {
-            hydrant = pin.hydrant
-            symbol = pin.symbol
+            self.pin = pin
             super.init()
             title = pin.title
             subtitle = pin.detail
@@ -157,23 +173,31 @@ struct CallMap: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? {
             if let rig = annotation as? RigAnnotation { return RigView(rig.mark) }
-            guard let pin = annotation as? PinAnnotation else { return nil }
-            if let hydrant = pin.hydrant { return HydrantMark(hydrant) }
-            let kind = pin.symbol ?? "call"
-            if let ready = map.dequeueReusableAnnotationView(withIdentifier: kind) { return ready }
-            let view = MLNAnnotationView(reuseIdentifier: kind)
-            let size: CGFloat = 28
+            guard let pin = (annotation as? PinAnnotation)?.pin else { return nil }
+            if case .hydrant(let sign) = pin.sign, let hydrant = pin.hydrant { return HydrantMark(sign, color: UIColor(hydrant.color)) }
+            let view = MLNAnnotationView(reuseIdentifier: nil)
+            let size: CGFloat = pin.sign == .call ? 28 : 30
             view.frame = CGRect(x: 0, y: 0, width: size, height: size)
-            view.layer.cornerRadius = size / 2
-            view.layer.borderWidth = 2
-            view.layer.borderColor = UIColor.white.cgColor
-            view.backgroundColor = pin.symbol == nil ? UIColor(Color.critical) : .systemBlue
-            let image = UIImageView(image: UIImage(systemName: pin.symbol ?? "house.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)))
-            image.tintColor = .white
+            let image = UIImageView(frame: view.bounds)
             image.contentMode = .center
-            image.frame = view.bounds
+            switch pin.sign {
+            case .preplan(let kind):
+                image.image = MapArt.preplan(kind)
+                view.alpha = pin.isNearby ? 0.75 : 1
+                view.layer.zPosition = 0.5
+            case .firehouse:
+                image.image = MapArt.firehouse()
+                view.layer.zPosition = 0.2
+            case .call, .hydrant:
+                view.layer.cornerRadius = size / 2
+                view.layer.borderWidth = 2
+                view.layer.borderColor = UIColor.white.cgColor
+                view.backgroundColor = UIColor(Color.critical)
+                image.image = UIImage(systemName: "house.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+                image.tintColor = .white
+                view.layer.zPosition = 2                      // (the call over everything)
+            }
             view.addSubview(image)
-            view.layer.zPosition = pin.symbol == nil ? 2 : 0         // (the call over everything, hydrants over the rest)
             return view
         }
 
@@ -185,21 +209,28 @@ struct CallMap: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, regionDidChangeAnimated _: Bool) { keepClear(map) }
 
-        /// Zoomed out, a near hydrant falls under the call's pin. The pin stays on its point; the hydrant's mark is drawn
-        /// just clear of it, on the same side, so that its length can still be read.
+        /// Zoomed out past a few streets, the points of the building give way to the hydrants and the call. And a near
+        /// hydrant falls under the call's pin: the pin stays on its point, and the hydrant's mark is drawn just clear of it,
+        /// on the same side, so that its length can still be read.
         private func keepClear(_ map: MLNMapView) {
-            guard let call = pins.first, call.symbol == nil else { return }
+            guard let call = pins.first, call.sign == .call else { return }
             let pin = map.convert(call.point.coordinate, toPointTo: map)
             for annotation in map.annotations ?? [] {
-                guard let hydrant = annotation as? PinAnnotation, hydrant.hydrant != nil, let view = map.view(for: hydrant) else { continue }
-                let at = map.convert(hydrant.coordinate, toPointTo: map)
+                guard let mark = annotation as? PinAnnotation else { continue }
+                if case .preplan = mark.pin.sign { map.view(for: mark)?.isHidden = map.zoomLevel < 15 }
+                guard let view = map.view(for: mark) as? HydrantMark else { continue }
+                let at = map.convert(mark.coordinate, toPointTo: map)
                 let (east, south) = (at.x - pin.x, at.y - pin.y)
+                // (the middle of the mark as it rests, from the pin)
+                let (across, down) = (east + view.rest.dx, south + view.rest.dy)
                 // (centres this far apart, across or down, don't touch: half of each mark and a hair)
                 let (wide, high) = (view.bounds.width / 2 + 16, view.bounds.height / 2 + 16)
-                var offset = CGVector.zero
-                if abs(east) < wide, abs(south) < high {
-                    let out = min(east == 0 ? .infinity : wide / abs(east), south == 0 ? .infinity : high / abs(south))
-                    offset = out.isFinite ? CGVector(dx: east * (out - 1), dy: south * (out - 1)) : CGVector(dx: 0, dy: high)
+                var offset = view.rest
+                if abs(across) < wide, abs(down) < high {
+                    // (how far out along the hydrant's own direction until one of the two gaps is wide enough)
+                    let out = min(east == 0 ? .infinity : ((east > 0 ? wide : -wide) - across) / east,
+                                  south == 0 ? .infinity : ((south > 0 ? high : -high) - down) / south)
+                    if out.isFinite { (offset.dx, offset.dy) = (offset.dx + east * out, offset.dy + south * out) } else { offset.dy += high - down }
                 }
                 view.centerOffset = offset
             }
@@ -300,11 +331,12 @@ final class FramedMap: MLNMapView {
     private var wanted: MLNCoordinateBounds?
     private var fitted: CGSize = .zero
     var margin = UIEdgeInsets.zero
-    /// The rigs, for VoiceOver. (MapLibre says its zoom and how many marks as the value, and takes none set from outside.)
-    var rigsSaid = ""
+    /// The rigs and the marks, for VoiceOver. (MapLibre says its zoom and how many marks as the value, and takes none set
+    /// from outside.)
+    var said = ""
 
     override var accessibilityValue: String? {
-        get { rigsSaid.isEmpty ? super.accessibilityValue : rigsSaid }
+        get { said.isEmpty ? super.accessibilityValue : said }
         set { super.accessibilityValue = newValue }
     }
 
@@ -323,35 +355,6 @@ final class FramedMap: MLNMapView {
         fitted = bounds.size
         setVisibleCoordinateBounds(wanted, edgePadding: margin, animated: false, completionHandler: nil)
     }
-}
-
-/// A hydrant on the map: its hose length and class, edged in the class's color. Dashed, with a question mark, when that class
-/// is only assumed; a warning sign when it is restricted; a cross when it gives no water.
-private final class HydrantMark: MLNAnnotationView {
-    init(_ hydrant: Hydrant) {
-        super.init(reuseIdentifier: nil)
-        let label = UILabel()
-        label.font = .systemFont(ofSize: 13, weight: .bold)
-        label.textAlignment = .center
-        label.textColor = hydrant.status.hasNoWater ? .white : .black
-        label.text = hydrant.mark
-        label.sizeToFit()
-        frame = CGRect(x: 0, y: 0, width: max(26, label.bounds.width + 16), height: 26)
-        label.frame = bounds
-        layer.cornerRadius = 13
-        let ring = CAShapeLayer()
-        ring.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 11.5).cgPath
-        ring.fillColor = nil
-        ring.lineWidth = 3
-        ring.strokeColor = hydrant.status.hasNoWater ? UIColor.white.cgColor : UIColor(hydrant.color).cgColor
-        if !hydrant.isTested, !hydrant.status.hasNoWater { ring.lineDashPattern = [5, 3] }
-        backgroundColor = hydrant.status.hasNoWater ? UIColor(Color.critical) : .white
-        addSubview(label)
-        layer.addSublayer(ring)
-        layer.zPosition = 1
-    }
-
-    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 }
 
 private extension Point {
