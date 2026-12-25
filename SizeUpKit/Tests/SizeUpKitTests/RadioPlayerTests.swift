@@ -168,3 +168,78 @@ func theHubSaysWhetherItHasRecordings(serves: Bool, flag: String) async throws {
     let meta = #"{"api":"1.0","min_app":{"ios":"0.0.0","android":"0.0.0"},"features":{\#(flag)},"server_time":1,"epoch":null}"#
     #expect(try await FakeHub(200, Data(meta.utf8)).client().servesRecordings() == serves)
 }
+
+/// Too busy this many times, then the recording.
+private actor BusyHub {
+    private var refusals: Int
+    let retryAfter: TimeInterval?
+    private(set) var asked: [String] = []
+    init(refusals: Int, retryAfter: TimeInterval? = 2) { (self.refusals, self.retryAfter) = (refusals, retryAfter) }
+
+    func fetch(_ id: String) throws(HubFailure) -> Data {
+        asked.append(id)
+        // (as the client notes the header)
+        RetryNote.current?.seconds = retryAfter
+        if refusals > 0 {
+            refusals -= 1
+            throw .busy
+        }
+        return Data(id.utf8)
+    }
+}
+
+@MainActor private func player(_ speaker: Quiet, _ hub: BusyHub, clock: InventedClock) -> RadioPlayer {
+    RadioPlayer(speaker: speaker, offered: { () async throws(HubFailure) -> Bool in true },
+                fetch: { (id) async throws(HubFailure) -> Data in try await hub.fetch(id) },
+                clock: clock, random: { 0.5 })
+}
+
+@MainActor @Test func aBusyHubIsAskedAgainWithTheLineStillLoading() async {
+    let speaker = Quiet(), hub = BusyHub(refusals: 3), clock = InventedClock()
+    let radio = player(speaker, hub, clock: clock)
+    radio.tap("a", in: lines)
+    await settle(radio)
+    #expect(radio.current?.phase == .playing && speaker.played == ["a"] && radio.troubles.isEmpty)
+    #expect(clock.slept == Array(repeating: .seconds(2.5), count: 3))
+    #expect(await hub.asked.count == 4)
+}
+
+@MainActor @Test(arguments: [(TimeInterval(2), 4), (4, 3), (30, 1)]) func itGivesUpAfterThreeMoreTriesOrTenSeconds(retryAfter: TimeInterval, asked: Int) async {
+    let speaker = Quiet(), hub = BusyHub(refusals: 100, retryAfter: retryAfter), clock = InventedClock()
+    let radio = player(speaker, hub, clock: clock)
+    radio.tap("a", in: lines)
+    await settle(radio)
+    #expect(radio.current == nil && radio.troubles["a"] == .failed && !speaker.holdsSound)
+    #expect(await hub.asked.count == asked)
+    #expect(clock.slept.reduce(.zero, +) <= .seconds(10))
+}
+
+@MainActor @Test(arguments: ["stop", "another", "leave", "sign out"]) func nothingIsAskedAgainOnceItIsNotWanted(how: String) async {
+    let speaker = Quiet(), hub = BusyHub(refusals: 1), clock = InventedClock(stallsFrom: .seconds(1))
+    let radio = player(speaker, hub, clock: clock)
+    radio.tap("a", in: lines)
+    for _ in 0..<1000 where clock.slept.isEmpty { try? await Task.sleep(for: .milliseconds(2)) }
+    #expect(radio.current?.phase == .loading)
+    switch how {
+    case "stop": radio.tap("a", in: lines)
+    case "another": radio.tap("b", in: lines)
+    case "leave": radio.stop()
+    default: radio.forget()
+    }
+    await settle(radio)
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(await hub.asked == (how == "another" ? ["a", "b"] : ["a"]))
+    #expect(speaker.played == (how == "another" ? ["b"] : []) && radio.troubles.isEmpty)
+}
+
+@Test func nothingTheHubSendsIsKeptByTheSession() {
+    let configuration = URLSession.hub(pass: nil).configuration
+    #expect(configuration.urlCache == nil && configuration.httpCookieStorage == nil)
+}
+
+@Test func theHubsRetryAfterReachesWhoeverAsksForARecording() async {
+    let fake = FakeHub(503, Data(#"{"error":{"code":"busy","message":"y"}}"#.utf8), retryAfter: "2")
+    let note = RetryNote()
+    await RetryNote.$current.withValue(note) { _ = try? await fake.client().recording("FG1-1") }
+    #expect(note.seconds == 2)
+}
