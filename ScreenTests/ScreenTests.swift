@@ -606,9 +606,7 @@ final class ScreenTests: XCTestCase {
 
     /// The hub takes answers for the open call, and has a roster.
     private func openAnswering(asksRig: Bool = false) throws {
-        let call = try StubHub.example("Incident")
-        try board([call])
-        hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
+        // (the call is setUp's, of now: an old one has the "Updating" bar come and go)
         var list = try StubHub.example("ResponseList")
         if !asksRig { list["rig_choice"] = nil }
         hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
