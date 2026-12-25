@@ -289,14 +289,18 @@ func aRevokedPhoneForgetsItsTokens(status: Int, error: String, failure: HubFailu
     let store = Store(held()), desk = Desk(), phone = signIn(store, desk)
     #expect(await phone.isSignedIn == true)
     func come(back device: String) async throws -> (isOther: Bool, before: String?) {
-        await desk.next(200, #"{"access_token":"n","refresh_token":"rn","device_id":"\#(device)","token_type":"Bearer","expires_in":900}"#)
+        await desk.next(200, #"{"access_token":"n-\#(device)","refresh_token":"rn","device_id":"\#(device)","token_type":"Bearer","expires_in":900}"#)
         let visit = await phone.visit(deviceName: "x"), before = Mutex<String?>(nil)
         let isOther = try await phone.finish(visit, returned: URL(string: "\(redirect)?code=c&state=\(visit.state)")!) { before.withLock { $0 = store.now.tokens?.device } }
         return (isOther, before.withLock { $0 })
     }
     let same = try await come(back: "d")
     #expect(!same.isOther && same.before == nil && store.now.goodbyes.isEmpty)
+    let theirs = try await phone.token()
     let other = try await come(back: "e")
     #expect(other.isOther && other.before == "d")                // (what they had could be put away while it was still theirs)
     #expect(store.now.tokens?.device == "e" && store.now.goodbyes.map(\.device) == ["d"])
+    // What the first one still had on its way isn't sent again as the second.
+    await #expect(throws: HubFailure.signInNeeded) { try await phone.token(insteadOf: RefusedToken(token: theirs, isRevoked: true)) }
+    #expect(try await phone.token() == "n-e")
 }

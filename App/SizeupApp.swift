@@ -55,7 +55,10 @@ private struct Root: View {
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
         .task { await account.followEnds() }
-        .onAppear { account.makeWay = { forget(keepingTapped: false) } }
+        .onAppear { account.makeWay = {
+            crew.forget()
+            forget(keepingTapped: false)
+        } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
         // (iOS takes none before the person has allowed them)
         .onChange(of: alerts.permission?.isOn) { if account.state == .signedIn { alerts.warn(before: account.sessionEnds) } }
@@ -71,9 +74,9 @@ private struct Root: View {
         }
     }
 
+    /// All but what the crew keeps: forgetting that twice would lose that something was left unsent.
     private func forget(keepingTapped: Bool) {
         address.drop()
-        crew.forget()
         live.forget()
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)

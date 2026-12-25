@@ -443,6 +443,22 @@ final class ScreenTests: XCTestCase {
         XCTAssertGreaterThan(sent.first?["age_s"] as? Double ?? 0, 0.5)
     }
 
+    func testASignInThatEndsWithAnAnswerWaitingSaysSo() throws {
+        hub.askForSignIn()
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        app.terminate()
+        try openAnswering()
+        hub.goDown()
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
+        hub.revoke()
+        hub.comeBack()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 20))
+        XCTAssert(text("wasn't sent").exists)
+    }
+
     /// With the real sign-in and keychain: what was said waits there.
     func testAnAnswerOutlivesTheApp() throws {
         hub.askForSignIn()

@@ -98,6 +98,8 @@ public actor SignIn: Credential {
     private var kept: Kept?
     private var isUnsaved = false
     private var renewal: Task<Result<Tokens, HubFailure>, Never>?
+    /// What requests were given under this sign-in, and under those before it.
+    private var given: Set<String> = [], past: Set<String> = []
     private let ending: AsyncStream<HubFailure>.Continuation
 
     /// Each time the hub ends the sign-in, and why. Not for `signOut`.
@@ -155,6 +157,7 @@ public actor SignIn: Credential {
         // (the hub gives a phone the same name again only for the same person)
         let isOther = kept?.tokens.map { $0.device != new.device } ?? false
         if isOther { await makeWay() }
+        if kept?.tokens?.device != new.device { (past, given) = (past.union(given), []) }
         renewal = nil
         change {
             if isOther, let old = $0.tokens { $0.goodbyes.append(.init(device: old.device, refresh: old.refresh)) }
@@ -194,13 +197,20 @@ public actor SignIn: Credential {
         do { held = try current().tokens } catch { throw .phoneLocked }
         if isUnsaved { change { _ in } }
         guard let held else { throw .signInNeeded }
+        // (a request of whoever was signed in before must not go out again under this one's name)
+        if let refused, past.contains(refused.token) { throw .signInNeeded }
         let age = now().timeIntervalSince(held.issued)
         if held.access == refused?.token {
             // (new, and refused all the same: another won't help, and asking for one with every request would do harm)
             if refused?.isRevoked == false, (0..<60).contains(age) { throw .unexpected }
         // (a minute early: a slow request must not arrive with one that has just ended)
-        } else if held.expires.timeIntervalSince(now()) > 60 { return held.access }
-        return try await renewed(held).access
+        } else if held.expires.timeIntervalSince(now()) > 60 { return give(held) }
+        return try await give(renewed(held))
+    }
+
+    private func give(_ tokens: Tokens) -> String {
+        given.insert(tokens.access)
+        return tokens.access
     }
 
     /// One renewal at a time, and it isn't given up with the screen that wanted it: its answer holds the only next token.
