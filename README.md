@@ -103,7 +103,12 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 
 A call that a person opens or answers is on the lock screen and in the Dynamic Island as a Live Activity (`App/LockScreen.swift`, drawn by `Widget/`, iOS keeps it at most 8 hours): the type and address, as an alert shows them, the running time, the person's answer, how many are coming, and a mayday above it all. No names, notes or radio words: anyone can read a lock screen.
 
-It follows the call while the app runs, and says how old it is. **Nothing is pushed to it yet** (actualsecurity/sizeup#1270), so with the app closed a new mayday or the close of the call does not show; a closed call is taken off at the next run, or in a background refresh when iOS grants one. Signing out takes it off at once.
+It follows the call while the app is on screen, and says how old it is. Off screen, the app reads the call again when:
+
+- **an alert wakes it.** The hub has to send alerts (actualsecurity/sizeup#1243) with `"content-available": 1` in `aps`, beside the `alert`. This is how a mayday, a new address or the close gets there.
+- **iOS grants a background refresh**, asked for after 5 minutes. It may be minutes, hours or never.
+
+Neither works after a force-quit, or with Background App Refresh off (Alerts says so). Between them the card says its age: nothing is pushed to the card itself yet (actualsecurity/sizeup#1270). Signing out takes it off at once.
 
 ## The incoming-page button
 

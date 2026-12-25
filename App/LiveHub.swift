@@ -10,6 +10,10 @@ final class LiveHub {
     private(set) var calls: [SizeUp] = []
     private(set) var alarms: [Alarm] = []
     private(set) var units: [Rig] = []
+    /// Where the units are, while a call's map is on screen.
+    private(set) var places: [RigPlace] = []
+    private var placesMark: String?
+    private var placesReadAt: Date?
     private(set) var opened: [SizeUp.ID: SizeUp] = [:]
     /// What the hub knows around a call; none until it has answered. A failed read never replaces a good one.
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
@@ -69,6 +73,7 @@ final class LiveHub {
     /// Signed out: everything goes.
     func forget() {
         (calls, alarms, units) = ([], [], [])
+        (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
         pressingNews = PressingNews()
@@ -192,6 +197,26 @@ final class LiveHub {
             return read.failure
         } usually: {
             try? await Task.sleep(for: .seconds(isWhole ? 60 : 5))
+        }
+    }
+
+    /// Reads where the units are until cancelled: only while a call's map is on screen, since nothing tells of a move.
+    func followRigs() async {
+        while !Task.isCancelled {
+            var wait = 5.0
+            do throws(HubFailure) {
+                guard let client else { return }
+                let read = try await client.rigs(since: placesMark)
+                guard !Task.isCancelled else { return }
+                if let read { (places, placesMark) = (read.places, read.mark) }
+                placesReadAt = .now
+            } catch {
+                // (a hub without them: ask now and then, for the day it has them)
+                if error == .notServed { wait = 60; (places, placesMark) = ([], nil) }
+                // (too old to show: a rig is somewhere else by now)
+                else if placesReadAt.map({ Date.now.timeIntervalSince($0) > 300 }) ?? false { (places, placesMark) = ([], nil) }
+            }
+            try? await Task.sleep(for: .seconds(wait + .random(in: 0...0.5)))
         }
     }
 

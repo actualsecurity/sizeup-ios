@@ -184,6 +184,25 @@ final class ScreenTests: XCTestCase {
         try audit(textSizes: true)
     }
 
+    func testTheCallsRigsAreOnItsMap() throws {
+        let now = Date.now.timeIntervalSince1970
+        hub.answer("/rigs", ["items": [["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225]],
+                             "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reach("Map of the call"))
+        let says = NSPredicate(format: "value CONTAINS %@", "E60, live")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
+        // (the tiles may take a moment, or not come at all: the marks are the app's own)
+        sleep(3)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "rigs on the map"
+        picture.lifetime = .keepAlways
+        add(picture)
+        try audit()
+    }
+
     func testALostHubKeepsTheCallAndSaysSo() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
@@ -620,6 +639,18 @@ final class ScreenTests: XCTestCase {
 
     func testADriverSaysWhichRig() throws {
         try openAnswering(asksRig: true)
+        // The hub's answers from here on: what the person has said so far.
+        func has(_ getting: StubHub.JSON) throws {
+            var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+            var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+            (mine["place"], mine["rig"]) = (nil, nil)
+            mine.merge(getting) { $1 }
+            (result["current"], items[0], list["mine"], list["server_time"]) = (mine, mine, mine, Date.now.timeIntervalSince1970)
+            list["items"] = items
+            hub.answer("/me/incidents/1042/response", result)
+            hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        }
+        try has([:])
         XCTAssertFalse(app.buttons["Choose a rig"].exists)
         app.buttons["To station"].tap()
         XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
@@ -636,6 +667,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(offers("E99"))
         try audit()
         attach("rig-rigs")
+        try has(["place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"], "rig": ["id": "5", "name": "L99"]])
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
         XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
         while hub.sent("/me/incidents/1042/response").last?["rig"] == nil, Date.now.timeIntervalSince(start) < 15 { usleep(100_000) }
@@ -643,6 +675,9 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(last?["to"] as? String, "station")
         XCTAssertEqual(last?["place"] as? String, "example-ladder-2")
         XCTAssertEqual(last?["rig"] as? String, "5")
+        XCTAssert(app.buttons["Your rig: L99 · Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
+        XCTAssert(app.buttons["To station"].isSelected)
         attach("rig-picked")
     }
 

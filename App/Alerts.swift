@@ -8,6 +8,8 @@ import UserNotifications
 final class Alerts: NSObject {
     /// What iOS lets the app do; nil until it has been asked.
     private(set) var permission: Permission?
+    /// iOS doesn't let the app run off screen: switched off for this app or the phone, or by Low Power Mode.
+    private(set) var isRefreshOff = false
     /// The alert someone tapped, until the app has gone to it.
     var tapped: PushAlert?
     /// Told as an alert comes in with the app open, before it sounds.
@@ -45,6 +47,7 @@ final class Alerts: NSObject {
     }
 
     func readPermission() async {
+        isRefreshOff = UIApplication.shared.backgroundRefreshStatus != .available
         let settings = await center.notificationSettings()
         let isCritical = settings.criticalAlertSetting == .enabled
         // (someone who allowed alerts in a version before Apple's approval has never been asked for critical ones)

@@ -6,7 +6,12 @@ import SwiftUI
 struct CallMap: UIViewRepresentable {
     let call: SizeUp
     let water: Known<Water>?
+    var rigs: [RigMark] = []
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A rig farther off than this is left off the first view, so that the call's own streets can still be read.
+    private static let farthestFramed = 8000.0
 
     func makeUIView(context: Context) -> FramedMap {
         let map = FramedMap(frame: .zero, styleURL: style)
@@ -26,24 +31,69 @@ struct CallMap: UIViewRepresentable {
         // Only the least hose is drawn: every lay at once is a tangle.
         let lay = known?.best?.lay?.path ?? []
         let last = context.coordinator
-        guard pins != last.pins || lay != last.lay else { return }    // (nothing moved: the person may be looking around)
-        if let old = map.annotations { map.removeAnnotations(old) }
-        if lay.count > 1 {
-            var line = lay.map(\.coordinate)
-            map.addAnnotation(MLNPolyline(coordinates: &line, count: UInt(line.count)))
+        move(rigs, on: map, last)
+        map.rigsSaid = rigs.map(\.spoken).joined(separator: ". ")
+        // (framed anew when other rigs are coming or one has driven out of sight, not at every move)
+        let coming = rigs.filter { $0.isComing && $0.away <= Self.farthestFramed }
+        let isOutOfSight = !map.bounds.isEmpty && coming.contains { !MLNCoordinateInCoordinateBounds($0.point.coordinate, map.visibleCoordinateBounds) }
+        let isNews = Set(coming.map(\.id)) != last.coming || isOutOfSight
+        let isDrawn = pins != last.pins || lay != last.lay
+        guard isDrawn || isNews else { return }    // (nothing moved: the person may be looking around)
+        if isDrawn {
+            if let old = map.annotations?.filter({ !($0 is RigAnnotation) }) { map.removeAnnotations(old) }
+            if lay.count > 1 {
+                var line = lay.map(\.coordinate)
+                map.addAnnotation(MLNPolyline(coordinates: &line, count: UInt(line.count)))
+            }
+            map.addAnnotations(pins.map(\.annotation))
         }
-        map.addAnnotations(pins.map(\.annotation))
         if last.pins.first?.point != pins.first?.point { last.isTheirs = false }    // (the call itself moved: show it)
         if let point = call.point, !last.isTheirs {
             // Wide enough for the first hydrants, with the call kept in the middle.
             let shown = lay + (known?.usable.prefix(3).map(\.point) ?? [])
             let north = max(shown.map { abs($0.latitude - point.latitude) }.max() ?? 0, 0.0004) * 1.35
             let east = max(shown.map { abs($0.longitude - point.longitude) }.max() ?? 0, 0.0004) * 1.35
-            map.frameOn(.init(sw: .init(latitude: point.latitude - north, longitude: point.longitude - east),
-                              ne: .init(latitude: point.latitude + north, longitude: point.longitude + east)))
+            var (south, west, top, right) = (point.latitude - north, point.longitude - east, point.latitude + north, point.longitude + east)
+            for rig in coming {
+                (south, top) = (min(south, rig.point.latitude), max(top, rig.point.latitude))
+                (west, right) = (min(west, rig.point.longitude), max(right, rig.point.longitude))
+            }
+            // (a rig's name stands around its place: it must not be cut off at the edge)
+            map.margin = coming.isEmpty ? .zero : UIEdgeInsets(top: 28, left: 56, bottom: 28, right: 56)
+            map.frameOn(.init(sw: .init(latitude: south, longitude: west), ne: .init(latitude: top, longitude: right)))
         }
+        last.coming = Set(coming.map(\.id))
         last.pins = pins
         last.lay = lay
+    }
+
+    /// Each mark keeps its view, and glides to where its rig is now.
+    private func move(_ rigs: [RigMark], on map: MLNMapView, _ last: Coordinator) {
+        for (id, old) in last.marks where !rigs.contains(where: { $0.id == id }) {
+            map.removeAnnotation(old)
+            last.marks[id] = nil
+        }
+        for rig in rigs {
+            guard let shown = last.marks[rig.id] else {
+                let new = RigAnnotation(rig)
+                last.marks[rig.id] = new
+                map.addAnnotation(new)
+                continue
+            }
+            guard shown.mark != rig else { continue }
+            let isMoved = shown.mark.point != rig.point
+            shown.show(rig)
+            (map.view(for: shown) as? RigView)?.show(rig)
+            guard isMoved else { continue }
+            if reduceMotion {
+                shown.coordinate = rig.point.coordinate
+            } else {
+                // (as long as it is until the next place comes)
+                UIView.animate(withDuration: 5, delay: 0, options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
+                    shown.coordinate = rig.point.coordinate
+                }
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -89,6 +139,8 @@ struct CallMap: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
         var pins: [Pin] = []
         var lay: [Point] = []
+        var marks: [String: RigAnnotation] = [:]
+        var coming: Set<String> = []
         /// The person moved the map: leave it where they put it.
         var isTheirs = false
 
@@ -104,6 +156,7 @@ struct CallMap: UIViewRepresentable {
         func mapView(_: MLNMapView, lineWidthForPolylineAnnotation _: MLNPolyline) -> CGFloat { 5 }
 
         func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? {
+            if let rig = annotation as? RigAnnotation { return RigView(rig.mark) }
             guard let pin = annotation as? PinAnnotation else { return nil }
             if let hydrant = pin.hydrant { return HydrantMark(hydrant) }
             let kind = pin.symbol ?? "call"
@@ -128,10 +181,106 @@ struct CallMap: UIViewRepresentable {
     }
 }
 
+/// A rig's mark: not a PinAnnotation, which is redrawn whole when the call's notes change.
+final class RigAnnotation: MLNPointAnnotation {
+    private(set) var mark: RigMark
+
+    init(_ mark: RigMark) {
+        self.mark = mark
+        super.init()
+        coordinate = mark.point.coordinate
+        show(mark)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+    func show(_ mark: RigMark) {
+        self.mark = mark
+        title = mark.names.joined(separator: ", ")
+        subtitle = mark.detail
+    }
+}
+
+/// Live is filled and solid; old is grey and says how old; estimated is white with a dashed edge and says "est.".
+/// The words differ as well as the looks.
+private final class RigView: MLNAnnotationView {
+    private let label = UILabel()
+    private let edge = CAShapeLayer()
+
+    init(_ mark: RigMark) {
+        super.init(reuseIdentifier: nil)
+        label.font = .systemFont(ofSize: 14, weight: .heavy)
+        label.textAlignment = .center
+        addSubview(label)
+        edge.fillColor = nil
+        layer.addSublayer(edge)
+        show(mark)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+    func show(_ mark: RigMark) {
+        let names = mark.names.count > 3 ? "\(mark.names[0]) +\(mark.names.count - 1)" : mark.names.joined(separator: " ")
+        let (text, fill, ink, line): (String, UIColor, UIColor, UIColor) = switch mark.sureness {
+        case .live: ((mark.heading == nil ? "" : "\(Self.arrow(mark.heading!)) ") + names, .systemIndigo, .white, .white)
+        case .stale(let minutes): ("\(names) · \(minutes) min", .darkGray, .white, .white)
+        case .estimated: ("\(names) est.", .white, .black, .systemIndigo)
+        }
+        label.text = text
+        label.textColor = ink
+        label.sizeToFit()
+        bounds = CGRect(x: 0, y: 0, width: label.bounds.width + 14, height: 26)
+        label.frame = bounds
+        backgroundColor = fill
+        layer.cornerRadius = 7
+        edge.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerRadius: 6).cgPath
+        edge.strokeColor = line.cgColor
+        edge.lineWidth = 2
+        edge.lineDashPattern = mark.sureness == .estimated ? [4, 3] : nil
+        // (over the hydrants, under the call)
+        layer.zPosition = mark.sureness == .estimated ? 1.2 : 1.5
+    }
+
+    private static func arrow(_ heading: Double) -> String {
+        ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][Int((heading / 45).rounded()) % 8]
+    }
+}
+
+private extension RigMark {
+    var far: String { Measurement(value: away, unit: UnitLength.meters).formatted(.measurement(width: .wide, usage: .road)) }
+
+    var detail: String {
+        let how = switch sureness {
+        case .live: String(localized: "Live")
+        case .stale(let minutes): String(localized: "Last heard \(minutes) min ago")
+        case .estimated: String(localized: "Estimated, not from the rig")
+        }
+        return "\(how) · \(far)"
+    }
+
+    /// For VoiceOver, to which the map is one thing.
+    var spoken: String {
+        let how = switch sureness {
+        case .live: String(localized: "live")
+        case .stale(let minutes): String(localized: "last heard \(minutes) minutes ago")
+        case .estimated: String(localized: "estimated")
+        }
+        return String(localized: "\(names.joined(separator: ", ")), \(how), \(far) from the call")
+    }
+}
+
 /// A map told what to show before it has a size, as SwiftUI does: it shows it once it has one, and again when that changes.
 final class FramedMap: MLNMapView {
     private var wanted: MLNCoordinateBounds?
     private var fitted: CGSize = .zero
+    var margin = UIEdgeInsets.zero
+    /// The rigs, for VoiceOver. (MapLibre says its zoom and how many marks as the value, and takes none set from outside.)
+    var rigsSaid = ""
+
+    override var accessibilityValue: String? {
+        get { rigsSaid.isEmpty ? super.accessibilityValue : rigsSaid }
+        set { super.accessibilityValue = newValue }
+    }
 
     func frameOn(_ area: MLNCoordinateBounds) {
         wanted = area
@@ -146,7 +295,7 @@ final class FramedMap: MLNMapView {
         super.layoutSubviews()
         guard let wanted, !bounds.isEmpty, bounds.size != fitted else { return }
         fitted = bounds.size
-        setVisibleCoordinateBounds(wanted, animated: false)
+        setVisibleCoordinateBounds(wanted, edgePadding: margin, animated: false, completionHandler: nil)
     }
 }
 

@@ -22,8 +22,10 @@ struct SizeupApp: App {
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
+        let lock = LockScreen(client: hub.client)
+        _lock = State(initialValue: lock)
+        AlertAddress.woken = { await lock.readAgain() }
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
-        _lock = State(initialValue: LockScreen(client: hub.client))
     }
 
     var body: some Scene {

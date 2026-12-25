@@ -94,6 +94,20 @@ public struct HubClient: Sendable {
         }
     }
 
+    /// Where each unit is now. Nil when nothing has moved since the answer marked `since`.
+    public func rigs(since: String?) async throws(HubFailure) -> (places: [RigPlace], mark: String?)? {
+        let answer = try await reaching { try await api.getRigPlaces(headers: .init(ifNoneMatch: since)) }
+        switch answer {
+        case .ok(let ok): return (try reading { try ok.body.json }.items.map(RigPlace.init), ok.headers.eTag)
+        case .notModified: return nil
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
     /// Who has answered for a call. `notServed` also when the hub doesn't know the call.
     public func coming(to call: String) async throws(HubFailure) -> Coming {
         let answer = try await reaching { try await api.getResponders(path: .init(id: call)) }
