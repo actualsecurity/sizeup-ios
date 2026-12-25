@@ -513,10 +513,10 @@ final class ScreenTests: XCTestCase {
     func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
         try alertOnScreen(["incident": "1042", "after": 8.0]) {
             app.buttons["Alerts"].tap()
-            XCTAssert(text("This phone doesn't get call alerts yet").waitForExistence(timeout: 5))
+            XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
         }.tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
-        XCTAssertFalse(text("This phone doesn't get call alerts yet").exists)
+        XCTAssertFalse(app.navigationBars["Alerts"].exists)
     }
 
     func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
@@ -553,8 +553,8 @@ final class ScreenTests: XCTestCase {
         try audit()
         app.navigationBars["Alert"].buttons["Done"].tap()
         app.buttons["Alerts"].tap()
-        XCTAssert(text("This phone doesn't get call alerts yet").waitForExistence(timeout: 5))
-        XCTAssert(text("A muted phone stays silent").exists)
+        XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
+        XCTAssertFalse(text("A muted phone stays silent").exists)
         try audit()
     }
 

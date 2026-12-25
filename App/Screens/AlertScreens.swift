@@ -27,8 +27,9 @@ struct AlertSettingsScreen: View {
                         }
                         if permission.isUnasked {
                             Button(permission.isOn ? "Turn on critical alerts" : "Turn on alerts") { Task { await alerts.ask() } }.bold()
-                        } else if !permission.isGood {
-                            Button("Open Settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.bold()
+                        } else {
+                            // (straight to this app's own page in iOS Settings)
+                            Button("Notification settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.bold(!permission.isGood)
                         }
                     }
                     if let standing = line.standing { AlertChoicesSection(standing: standing, canSoundMuted: permission.isCritical && standing.sendsCritical) }
@@ -56,7 +57,7 @@ struct AlertSettingsScreen: View {
         if !permission.isOn {
             Fact(isGood: false, text: "Alerts are off on this phone")
         } else if line.isNotServed {
-            Fact(isGood: false, text: "This phone doesn't get call alerts yet")
+            EmptyView()
         } else if line.isBroken {
             Fact(isGood: false, text: "This phone won't get call alerts")
             Text(line.failure == .notAllowed ? "Ask a Sizeup admin." : "Sign out and in again. If that doesn't help, ask a Sizeup admin.")
@@ -74,16 +75,9 @@ struct AlertSettingsScreen: View {
 
     /// Said to be loud only when the phone, the hub and the person's own choices all allow it.
     @ViewBuilder private func loudness(_ permission: Alerts.Permission) -> some View {
-        if !permission.isCritical || line.isNotServed {
-            Fact(isGood: false, text: "A muted phone stays silent")
-        } else if let standing = line.standing {
+        if permission.isCritical, line.isRegistered, !line.isBroken, !line.isNotServed, let standing = line.standing, standing.sendsCritical {
             let kinds = [AlertChoices.Kind.dispatch, .emergency].filter { standing.choices[$0] != .off }
-            let quiet = kinds.filter { standing.choices[$0] != .critical }
-            if !standing.sendsCritical {
-                Fact(isGood: false, text: "A muted phone stays silent")
-            } else if !quiet.isEmpty {
-                Fact(isGood: false, text: "A muted phone stays silent for \(quiet.map(\.words).formatted(.list(type: .and)))")
-            } else if !kinds.isEmpty, line.isRegistered, !line.isBroken {
+            if !kinds.isEmpty, kinds.allSatisfy({ standing.choices[$0] == .critical }) {
                 Fact(isGood: true, text: "Emergencies sound on a muted phone")
             }
         }
