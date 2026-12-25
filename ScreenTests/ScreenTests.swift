@@ -184,6 +184,25 @@ final class ScreenTests: XCTestCase {
         try audit(textSizes: true)
     }
 
+    func testTheCallsRigsAreOnItsMap() throws {
+        let now = Date.now.timeIntervalSince1970
+        hub.answer("/rigs", ["items": [["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225]],
+                             "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reach("Map of the call"))
+        let says = NSPredicate(format: "value CONTAINS %@", "E60, live")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
+        // (the tiles may take a moment, or not come at all: the marks are the app's own)
+        sleep(3)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "rigs on the map"
+        picture.lifetime = .keepAlways
+        add(picture)
+        try audit()
+    }
+
     func testALostHubKeepsTheCallAndSaysSo() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))

@@ -1,0 +1,82 @@
+import Foundation
+import SizeUpAPI
+
+/// Where a unit is, as the console's map has it: a fix from the rig, or an estimate from its status.
+public struct RigPlace: Hashable, Sendable {
+    public let id, name: String
+    public let point: Point
+    public let isLive: Bool
+    /// When a live fix was true, by the hub's clock.
+    public let at: Date?
+    public let isStale: Bool
+    /// Degrees true.
+    public let heading: Double?
+
+    public init(id: String, name: String, point: Point, isLive: Bool, at: Date?, isStale: Bool, heading: Double?) {
+        (self.id, self.name, self.point, self.isLive, self.at, self.isStale, self.heading) = (id, name, point, isLive, at, isStale, heading)
+    }
+
+    init(_ place: Components.Schemas.RigPlace) {
+        self.init(id: place.unitId, name: place.name, point: Point(latitude: place.lat, longitude: place.lon), isLive: place.live,
+                  at: place.at.map(Date.init(timeIntervalSince1970:)), isStale: place.stale, heading: place.heading)
+    }
+
+    /// A live place older than this is stale, as on the console: also when it is the app that hasn't heard.
+    static let staleAfter: TimeInterval = 60
+}
+
+/// One mark on a call's map: a rig of the call, or several estimated at one spot.
+public struct RigMark: Hashable, Sendable, Identifiable {
+    public enum Sureness: Hashable, Sendable {
+        case live
+        /// The rig's own word, but old.
+        case stale(minutes: Int)
+        /// Nothing from the rig: worked out from its status.
+        case estimated
+    }
+
+    /// The units' ids: the same rigs keep their mark while they move.
+    public let id: String
+    public let names: [String]
+    public let point: Point
+    public let sureness: Sureness
+    public let heading: Double?
+    /// Not there yet: the map makes room for it.
+    public let isComing: Bool
+    /// From the call, in metres.
+    public let away: Double
+
+    /// The rigs of this call that are still on it, the nearest first. `now` is the hub's clock.
+    public static func marks(of places: [RigPlace], on call: SizeUp, now: Date) -> [RigMark] {
+        guard let scene = call.point else { return [] }
+        var marks: [RigMark] = [], estimated: [Point: [(RigPlace, Bool)]] = [:]
+        for unit in call.units where unit.progress != .clear {
+            guard let place = places.first(where: { $0.id == unit.id }) else { continue }
+            let isComing = unit.progress != .onScene
+            guard place.isLive else {
+                estimated[place.point, default: []].append((place, isComing))
+                continue
+            }
+            let age = place.at.map { max(0, now.timeIntervalSince($0)) } ?? 0
+            let sureness: Sureness = place.isStale || age > RigPlace.staleAfter ? .stale(minutes: max(1, Int(age / 60))) : .live
+            marks.append(RigMark(id: place.id, names: [place.name], point: place.point, sureness: sureness,
+                                 heading: sureness == .live ? place.heading : nil, isComing: isComing, away: place.point.metres(to: scene)))
+        }
+        for (point, here) in estimated {
+            let here = here.sorted { $0.0.name < $1.0.name }
+            marks.append(RigMark(id: here.map(\.0.id).joined(separator: "+"), names: here.map(\.0.name), point: point, sureness: .estimated,
+                                 heading: nil, isComing: here.contains { $0.1 }, away: point.metres(to: scene)))
+        }
+        return marks.sorted { ($0.away, $0.id) < ($1.away, $1.id) }
+    }
+}
+
+extension Point {
+    /// Over a town the earth is flat enough.
+    func metres(to other: Point) -> Double {
+        let degree = 111_320.0
+        let north = (other.latitude - latitude) * degree
+        let east = (other.longitude - longitude) * degree * cos(latitude * .pi / 180)
+        return (north * north + east * east).squareRoot()
+    }
+}

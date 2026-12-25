@@ -1,4 +1,4 @@
-# sizeup 828cbe95d21fdfc144e793d8efd57954b66bdd3b api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 99d086807aca39d640aaa75ac028b738e60ac196 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -44,9 +44,9 @@ paths:
       summary: The screens' first load
       description: 'The open incidents, the units and the alarms, in one answer, with the hub''s clock and the change
         log''s epoch (null until there is one). Needs a signed-in device, the `reads` feature and the least role
-        (`read`); another role gets nothing more here than the console shows it. The snapshot is the same for every
-        role: its cached lists carry no premise notes, pre-plan points or radio rows (those are in an incident''s
-        detail, per role). `ETag` is the snapshot''s rev.
+        (`read`); another role gets nothing more here than the console shows it. But for `my_rig` (#1285), the snapshot
+        is the same for every role: its cached lists carry no premise notes, pre-plan points or radio rows (those
+        are in an incident''s detail, per role). `ETag` is the snapshot''s rev.
 
         '
       parameters:
@@ -700,6 +700,336 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/push:
+    get:
+      operationId: getMyPush
+      summary: This phone's registration and my alert choices
+      description: 'For the phone whose token is used. `choices` are the person''s, the same on all their phones.
+
+        '
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushState'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `push` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
+            Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: putMyPush
+      summary: Register this phone's push token, and what it may do
+      description: 'Registers or replaces this phone''s APNs token and what the person has allowed. The phone is
+        the bearer token''s device: no id is sent. Idempotent. The app calls it at EVERY launch, after sign-in,
+        whenever iOS hands it a new token, and whenever a permission has changed (checked on return to the foreground).
+        The hub keeps the push service''s endpoint for the token, never the token, and never answers either.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushRegistration'
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushState'
+        '400':
+          description: A body that is not the schema's, or none at all (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Too many phones are registered (push_full).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: A body over 4 KB (body_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The push service refused the token or did not answer (push_failed). Try again later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `push` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
+            Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMyPush
+      summary: Remove this phone's push token
+      description: 'The app calls it at sign-out. A revoked device''s registration is removed by the hub itself.
+        The answer is the same whether or not the phone was registered.
+
+        '
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushState'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `push` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
+            Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/push-choices:
+    put:
+      operationId: putMyPushChoices
+      summary: Which alerts I get, and how loud
+      description: 'For the signed-in person, on all their phones. The whole set is sent; the last one the hub receives
+        stands, and the app does not queue it. A choice can only be lowered from the kind''s default, never raised:
+        `critical` is refused for a kind that is not critical.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushChoices'
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushState'
+        '400':
+          description: A body that is not the schema's (bad_request), or a level this kind cannot have.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `push` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
+            Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/push-tests/{key}:
+    put:
+      operationId: putMyPushTest
+      summary: Send a test alert to this phone only
+      description: 'For app admins. One alert, to the phone whose token is used and no other, marked TEST. `key`
+        is made by the app: a repeat of the key answers what became of it and sends nothing. `critical` sends a
+        real critical alert even while the hub''s critical switch is off, so it can be proven before the switch;
+        the phone must have reported critical alerts authorized, else 409.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9-]{8,36}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushTestRequest'
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushTest'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: This phone is not registered (not_registered), or critical was asked and it has not allowed
+            critical alerts (critical_not_allowed).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive), or is not an app admin (forbidden).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `push` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
+            Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/incoming-page:
     get:
       operationId: getIncomingPages
@@ -1233,299 +1563,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/me/push:
+  /api/v1/rigs:
     get:
-      operationId: getMyPush
-      summary: This phone's registration and my alert choices
-      description: 'For the phone whose token is used. `choices` are the person''s, the same on all their phones.
-
-        '
-      responses:
-        '200':
-          description: The answer.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PushState'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the `push` feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
-            Retry-After where it helps.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    put:
-      operationId: putMyPush
-      summary: Register this phone's push token, and what it may do
-      description: 'Registers or replaces this phone''s APNs token and what the person has allowed. The phone is
-        the bearer token''s device: no id is sent. Idempotent. The app calls it at EVERY launch, after sign-in,
-        whenever iOS hands it a new token, and whenever a permission has changed (checked on return to the foreground).
-        The hub keeps the push service''s endpoint for the token, never the token, and never answers either.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PushRegistration'
-      responses:
-        '200':
-          description: The answer.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PushState'
-        '400':
-          description: A body that is not the schema's, or none at all (bad_request).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Too many phones are registered (push_full).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '413':
-          description: A body over 4 KB (body_too_large).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '502':
-          description: The push service refused the token or did not answer (push_failed). Try again later.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the `push` feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
-            Retry-After where it helps.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    delete:
-      operationId: deleteMyPush
-      summary: Remove this phone's push token
-      description: 'The app calls it at sign-out. A revoked device''s registration is removed by the hub itself.
-        The answer is the same whether or not the phone was registered.
-
-        '
-      responses:
-        '200':
-          description: The answer.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PushState'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the `push` feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
-            Retry-After where it helps.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/v1/me/push-choices:
-    put:
-      operationId: putMyPushChoices
-      summary: Which alerts I get, and how loud
-      description: 'For the signed-in person, on all their phones. The whole set is sent; the last one the hub receives
-        stands, and the app does not queue it. A choice can only be lowered from the kind''s default, never raised:
-        `critical` is refused for a kind that is not critical.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PushChoices'
-      responses:
-        '200':
-          description: The answer.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PushState'
-        '400':
-          description: A body that is not the schema's (bad_request), or a level this kind cannot have.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the `push` feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
-            Retry-After where it helps.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/v1/me/push-tests/{key}:
-    put:
-      operationId: putMyPushTest
-      summary: Send a test alert to this phone only
-      description: 'For app admins. One alert, to the phone whose token is used and no other, marked TEST. `key`
-        is made by the app: a repeat of the key answers what became of it and sends nothing. `critical` sends a
-        real critical alert even while the hub''s critical switch is off, so it can be proven before the switch;
-        the phone must have reported critical alerts authorized, else 409.
+      operationId: getRigPlaces
+      summary: Where each unit is now
+      description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
+        map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
+        event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
 
         '
       parameters:
-      - name: key
-        in: path
-        required: true
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
         schema:
           type: string
-          pattern: ^[A-Za-z0-9-]{8,36}$
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PushTestRequest'
       responses:
         '200':
-          description: The answer.
+          description: The places.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PushTest'
-        '400':
-          description: A body that is not the schema's (bad_request).
-          content:
-            application/json:
+                $ref: '#/components/schemas/RigPlaces'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
               schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: This phone is not registered (not_registered), or critical was asked and it has not allowed
-            critical alerts (critical_not_allowed).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                type: string
         '401':
           description: No signed-in device (unauthorized).
           content:
@@ -1533,13 +1606,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: The account was deactivated (user_inactive), or is not an app admin (forbidden).
+          description: The account was deactivated (user_inactive).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Mobile or the `push` feature is off (not_found).
+          description: Mobile or the feature is off (not_found).
           content:
             application/json:
               schema:
@@ -1551,8 +1624,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
-            Retry-After where it helps.
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
           content:
             application/json:
               schema:
@@ -2412,18 +2484,18 @@ components:
                 so far: unauthorized (401), user_inactive (403: the person''s account was deactivated), forbidden
                 (403: their role may not do this), not_found (404), method_not_allowed (405, with Allow), uri_too_long
                 (414), body_too_large (413), push_full (409), push_failed (502), not_registered and critical_not_allowed
-                (409) and push_unavailable (503) (device push, #563, not served yet), station (409: this host is
-                a station, not the hub), updating (503 during a deploy handover, with Retry-After), internal (500:
-                the handler failed), busy (503: v1''s share of concurrent requests is used up, with Retry-After),
-                rate_limited (429, with Retry-After), too_old (409: an incoming page pressed too long ago), bad_cursor
-                and bad_request (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer,
-                or the change log is not ready, with Retry-After). Change log (#561): bad_limit (400), epoch_changed
-                (409, with `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap
-                on all streams). With the responder writes (#567, not served yet): call_closed (409), seq_reused
-                (422). With in-the-area (not served yet): area_off and other_device (409). Radio audio (#564): no_channel
-                (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401:
-                token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign in again).
-                /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
+                (409) and push_unavailable (503) (device push, #563), station (409: this host is a station, not
+                the hub), updating (503 during a deploy handover, with Retry-After), internal (500: the handler
+                failed), busy (503: v1''s share of concurrent requests is used up, with Retry-After), rate_limited
+                (429, with Retry-After), too_old (409: an incoming page pressed too long ago), bad_cursor and bad_request
+                (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer, or the change
+                log is not ready, with Retry-After). Change log (#561): bad_limit (400), epoch_changed (409, with
+                `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap on all streams).
+                With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). With in-the-area
+                (not served yet): area_off and other_device (409). Radio audio (#564): no_channel (404); live listening
+                adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401: token_expired (refresh
+                silently), device_revoked and user_inactive (wipe local data, sign in again). /auth/v1/token''s
+                own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
 
                 '
             message:
@@ -3161,6 +3233,44 @@ components:
           - string
           - 'null'
           description: The change log's epoch (opaque); null until there is one.
+    MyRig:
+      type: object
+      description: 'The unit an admin tied the signed-in person to, and whether their app should send its location
+        now. The hub decides; the app never does.
+
+        '
+      required:
+      - unit_id
+      - name
+      - share
+      - this_phone
+      properties:
+        unit_id:
+          type: string
+        name:
+          type: string
+          description: The board code, E60.
+        this_phone:
+          type:
+          - boolean
+          - 'null'
+          description: 'Whether the phone asking is the one chosen to stand in for the rig. Null: none is chosen;
+            false: another is. Only with true does this phone send.
+
+            '
+        share:
+          type: boolean
+          description: 'About the unit, whichever phone asks: true from the moment the unit is put on a call until
+            it is back in quarters (docs/mobile-api.md section 6.1).
+
+            '
+        reason:
+          type: string
+          description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
+            | off | not_in_rig (false). Which phone is chosen is this_phone''s to say. A client goes by `share`
+            and reads an unknown reason as none.
+
+            '
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -3517,6 +3627,66 @@ components:
         also the ETag. A list''s rev hashes its items'' revs and its `next`.
 
         '
+    RigPlace:
+      type: object
+      description: Where one unit is on the console's map now.
+      required:
+      - unit_id
+      - name
+      - lat
+      - lon
+      - live
+      - at
+      - stale
+      - heading
+      properties:
+        unit_id:
+          type: string
+        name:
+          type: string
+          description: The board code, E60.
+        lat:
+          type: number
+        lon:
+          type: number
+        live:
+          type: boolean
+          description: 'True: a fix from the rig. False: estimated from its status (at its station, at the call,
+            or on the way back), and a client must show it as such.
+
+            '
+        at:
+          type:
+          - number
+          - 'null'
+          description: 'Live: when the fix was true, hub clock. Estimated: null.'
+        stale:
+          type: boolean
+          description: A live place over 60 s old. False for an estimated one.
+        heading:
+          type:
+          - number
+          - 'null'
+          description: Degrees true; only a live place.
+    RigPlaces:
+      type: object
+      description: 'Every unit the console''s map draws, where it draws it. A unit it doesn''t draw (no known place)
+        is not listed. `rev` hashes `items`.
+
+        '
+      required:
+      - items
+      - server_time
+      - rev
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RigPlace'
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
     SizeUp:
       type: object
       description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls
@@ -3676,8 +3846,8 @@ components:
     Snapshot:
       type: object
       description: 'The screens'' first load: the open incidents (at most 200), the units, the alarms, the hub''s
-        clock and the change log''s epoch (null until there is one). `rev` is a hash of the three lists'' item revs:
-        if it is unchanged, so is everything here.
+        clock and the change log''s epoch (null until there is one). `rev` is a hash of the three lists'' item revs
+        (and of `my_rig` where there is one): if it is unchanged, so is everything here but `server_time`.
 
         '
       required:
@@ -3700,6 +3870,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Alarm'
+        my_rig:
+          $ref: '#/components/schemas/MyRig'
         server_time:
           type: number
         epoch:
