@@ -167,7 +167,7 @@ final class ScreenTests: XCTestCase {
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play recording")).firstMatch
         for _ in 0..<12 where !play.isHittable { app.swipeUp(velocity: .slow) }
         play.tap()
-        XCTAssert(text("No recording any more").waitForExistence(timeout: 10))
+        XCTAssert(text("Recording no longer available").waitForExistence(timeout: 10))
         app.terminate()
         try radio(served: false)
         open("1042")
@@ -513,10 +513,10 @@ final class ScreenTests: XCTestCase {
     func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
         try alertOnScreen(["incident": "1042", "after": 8.0]) {
             app.buttons["Alerts"].tap()
-            XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
+            XCTAssert(text("This phone doesn't get call alerts yet").waitForExistence(timeout: 5))
         }.tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
-        XCTAssertFalse(text("Call alerts aren't in the app yet").exists)
+        XCTAssertFalse(text("This phone doesn't get call alerts yet").exists)
     }
 
     func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
@@ -553,7 +553,7 @@ final class ScreenTests: XCTestCase {
         try audit()
         app.navigationBars["Alert"].buttons["Done"].tap()
         app.buttons["Alerts"].tap()
-        XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
+        XCTAssert(text("This phone doesn't get call alerts yet").waitForExistence(timeout: 5))
         XCTAssert(text("A muted phone stays silent").exists)
         try audit()
     }

@@ -36,7 +36,7 @@ struct AlertChoicesSection: View {
             Button(change.level == .off ? "Turn off" : "Make it quieter", role: .destructive) { save(change) }
             Button("Cancel", role: .cancel) {}
         } message: { change in
-            Text(change.level == .off ? "You will not be told about \(change.kind.words) by this app."
+            Text(change.level == .off ? "This app won't alert you about \(change.kind.words)."
                  : "Your phones will not sound for \(change.kind.words) when they are muted or in a Focus.")
         }
     }
