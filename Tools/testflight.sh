@@ -37,8 +37,6 @@ archive
 # app's rights here, and signed once, for TestFlight.)
 sed "s/\$(SIZEUP_HUB_HOST)/$(set_to SIZEUP_HUB_HOST)/" Config/Sizeup.entitlements > "$work/rights"
 plutil -replace aps-environment -string production "$work/rights"
-# (the widget first: an app can't be signed over an unsigned one. It asks for no rights of its own.)
-codesign --force --sign - "$app/PlugIns/SizeupWidget.appex"
 codesign --force --sign - --entitlements "$work/rights" "$app"
 # (App Store Connect gives each build its number)
 cat > "$work/options.plist" <<PLIST
