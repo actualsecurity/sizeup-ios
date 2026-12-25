@@ -93,6 +93,8 @@ public final class IncomingButton {
         let at = Date.now
         /// A list has had its page. Until one has, the list may only be behind.
         var isListed = false
+        /// The person was told it may not have gone out to phones.
+        var isToldUnsent = false
     }
     @ObservationIgnored private var endings = 0
 
@@ -323,8 +325,10 @@ public final class IncomingButton {
         default: false
         }
         if word == .notCanceled { phone.tellUncanceled() }
-        else if isUnsent, !press.isCancel { phone.tellUnsent() }
-        else { phone.takeBack() }
+        else if isUnsent, !press.isCancel {
+            ended?.isToldUnsent = true
+            phone.tellUnsent()
+        } else { phone.takeBack() }
         held = nil
         phone.rest()
     }
@@ -358,6 +362,11 @@ public final class IncomingButton {
                 case .sent, .alreadySent, .withdrawn: self.ended = nil
                 default: break
                 }
+            }
+            // Said to be not sent, and the hub says since that it was: what the person was told is taken back.
+            if pending == nil, ended?.isToldUnsent == true, case .sent? = read.items.first(where: { $0.id == ended?.pageID })?.phones {
+                ended?.isToldUnsent = false
+                phone.takeBack()
             }
             // Listed under the key of a press that has had no answer: it did get there.
             if let press = pending, !press.isCancel, let page = read.items.first(where: { $0.myKey == press.key }) {
