@@ -17,10 +17,12 @@
 	<false/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
-	<!-- To take a closed call off the lock screen when the app isn't running (LockScreen.refresh). -->
+	<!-- To keep the call on the lock screen up to date when the app isn't on screen: a refresh when iOS grants one
+	     (LockScreen.refresh), and an alert that wakes the app (AlertAddress.woken). -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>remote-notification</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
