@@ -178,6 +178,32 @@ struct CallMap: UIViewRepresentable {
         }
 
         func mapView(_: MLNMapView, annotationCanShowCallout _: any MLNAnnotation) -> Bool { true }
+
+        func mapView(_ map: MLNMapView, didAdd _: [MLNAnnotationView]) { keepClear(map) }
+
+        func mapViewRegionIsChanging(_ map: MLNMapView) { keepClear(map) }
+
+        func mapView(_ map: MLNMapView, regionDidChangeAnimated _: Bool) { keepClear(map) }
+
+        /// Zoomed out, a near hydrant falls under the call's pin. The pin stays on its point; the hydrant's mark is drawn
+        /// just clear of it, on the same side, so that its length can still be read.
+        private func keepClear(_ map: MLNMapView) {
+            guard let call = pins.first, call.symbol == nil else { return }
+            let pin = map.convert(call.point.coordinate, toPointTo: map)
+            for annotation in map.annotations ?? [] {
+                guard let hydrant = annotation as? PinAnnotation, hydrant.hydrant != nil, let view = map.view(for: hydrant) else { continue }
+                let at = map.convert(hydrant.coordinate, toPointTo: map)
+                let (east, south) = (at.x - pin.x, at.y - pin.y)
+                // (centres this far apart, across or down, don't touch: half of each mark and a hair)
+                let (wide, high) = (view.bounds.width / 2 + 16, view.bounds.height / 2 + 16)
+                var offset = CGVector.zero
+                if abs(east) < wide, abs(south) < high {
+                    let out = min(east == 0 ? .infinity : wide / abs(east), south == 0 ? .infinity : high / abs(south))
+                    offset = out.isFinite ? CGVector(dx: east * (out - 1), dy: south * (out - 1)) : CGVector(dx: 0, dy: high)
+                }
+                view.centerOffset = offset
+            }
+        }
     }
 }
 
