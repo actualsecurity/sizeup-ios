@@ -28,7 +28,7 @@ public enum HubFailure: Error, Hashable, Sendable {
     case unexpected
 }
 
-/// Everything the app reads from the hub. It has no way to change anything there.
+/// Everything the app reads from the hub. All it can change there is what the person says of themselves (`send`).
 public struct HubClient: Sendable {
     public struct Board: Sendable {
         public let calls: [SizeUp]
@@ -93,6 +93,75 @@ public struct HubClient: Sendable {
         }
     }
 
+    /// Who has answered for a call. `notServed` also when the hub doesn't know the call.
+    public func coming(to call: String) async throws(HubFailure) -> Coming {
+        let answer = try await reaching { try await api.getResponders(path: .init(id: call)) }
+        switch answer {
+        case .ok(let ok): return Coming(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .notModified: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    public func roster() async throws(HubFailure) -> Roster {
+        let answer = try await reaching { try await api.getDuty() }
+        switch answer {
+        case .ok(let ok): return Roster(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .notModified: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    public struct Reply: Sendable {
+        public enum Standing: Sendable { case answer(Answer?), duty(MyDuty) }
+        public let outcome: Outbox.Outcome
+        /// The highest count the hub has from this phone.
+        public let last: Int?
+        /// What the hub has now of the person's own, whatever became of the change.
+        public let standing: Standing?
+    }
+
+    /// Tells the hub what the person said. Throws when it can't be told whether the hub has it: send it again.
+    public func send(_ change: Outbox.Change) async throws(HubFailure) -> Reply {
+        let age = min(change.tap.age(at: .now), Outbox.limit)
+        switch change.statement {
+        case .answer(let answer, let call):
+            let body = Components.Schemas.ResponseWrite(answer, seq: change.count, age: age)
+            switch try await reaching({ try await api.putMyResponse(path: .init(id: call), body: .json(body)) }) {
+            case .ok(let ok):
+                let said = try reading { try ok.body.json }
+                return Reply(result: said.result, at: said.current?.updatedAt, now: said.serverTime, last: said.lastSeq, standing: .answer(said.current.map(Answer.init)))
+            case .badRequest, .notFound, .conflict: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .unprocessableContent: return Reply(outcome: .countUsed, last: nil, standing: nil)
+            case .unauthorized: throw .signInNeeded
+            case .forbidden: throw .notAllowed
+            case .tooManyRequests, .serviceUnavailable: throw .busy
+            case .default(let status, _): throw HubFailure(status: status)
+            }
+        case .duty(let isOn, let until):
+            let body = Components.Schemas.DutyWrite(on: isOn, until: isOn ? until?.timeIntervalSince1970 : nil, seq: change.count, ageS: age)
+            switch try await reaching({ try await api.putMyDuty(body: .json(body)) }) {
+            case .ok(let ok):
+                let said = try reading { try ok.body.json }
+                return Reply(result: said.result, at: said.current.updatedAt, now: said.serverTime, last: said.lastSeq, standing: .duty(MyDuty(said.current)))
+            case .badRequest, .notFound: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .unprocessableContent: return Reply(outcome: .countUsed, last: nil, standing: nil)
+            case .unauthorized: throw .signInNeeded
+            case .forbidden: throw .notAllowed
+            case .tooManyRequests, .serviceUnavailable: throw .busy
+            case .default(let status, _): throw HubFailure(status: status)
+            }
+        }
+    }
+
     private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
             if let failure = error.underlyingError as? HubFailure { throw failure }
@@ -102,6 +171,14 @@ public struct HubClient: Sendable {
 
     private func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
         do { return try body() } catch { throw .unexpected }
+    }
+}
+
+private extension HubClient.Reply {
+    init(result: String, at time: Double?, now: Double, last: Int?, standing: Standing) {
+        let time = time.map(Date.init(timeIntervalSince1970:))
+        let isTaken = result == "applied" || result == "unchanged"
+        self.init(outcome: isTaken ? .taken(at: time) : .other(at: time, now: Date(timeIntervalSince1970: now)), last: last, standing: standing)
     }
 }
 

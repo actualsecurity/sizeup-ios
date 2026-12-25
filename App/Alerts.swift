@@ -1,5 +1,6 @@
 import SizeUpKit
 import SwiftUI
+import UIKit
 import UserNotifications
 
 /// The alerts this phone gets, whether it may sound them, and the one that was tapped.
@@ -98,6 +99,31 @@ final class Alerts: NSObject {
         tapped = alert
         opened = alert
     }
+}
+
+extension Crew.Phone {
+    /// This phone's own: a moment more after the app leaves the screen, and a word when that wasn't enough.
+    static let this: Crew.Phone = {
+        var task = UIBackgroundTaskIdentifier.invalid
+        func rest() {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        return Crew.Phone(stayAwake: { over in
+            if task == .invalid { task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(over) } }
+        }, rest: rest, tellUnsent: {
+            guard UIApplication.shared.applicationState != .active else { return }       // (its banner says so)
+            let content = UNMutableNotificationContent()
+            content.title = "Not sent"
+            content.body = "Your last answer or duty change didn't go out. Tell them another way."
+            content.sound = .default
+            content.interruptionLevel = .timeSensitive
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "unsent", content: content, trigger: nil))
+        }, takeBack: {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["unsent"])
+        })
+    }()
 }
 
 extension Alerts: UNUserNotificationCenterDelegate {

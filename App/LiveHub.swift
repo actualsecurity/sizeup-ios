@@ -30,6 +30,7 @@ final class LiveHub {
     }
 
     private let client: HubClient?
+    private let crew: Crew
     private let boardBell = Bell()
     /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
@@ -37,8 +38,8 @@ final class LiveHub {
     private(set) var isListening = false
     private var hubIsAhead: TimeInterval = 0
 
-    init(client: HubClient?) {
-        self.client = client
+    init(client: HubClient?, crew: Crew) {
+        (self.client, self.crew) = (client, crew)
     }
 
     /// The full call, or what the list already knew while it loads.
@@ -108,11 +109,12 @@ final class LiveHub {
                 // (whoever waits thinks the hub will tell: they look now, and go on as without it)
                 isListening = false
                 ringAll()
+                crew.lookAgain()
             }
             failures += 1
             // (after a deploy every phone comes back at once: not all in the same second)
             let wait = isServed ? Double(min(failures * failures, 30)) : 60
-            try? await Task.sleep(for: .seconds(wait + .random(in: 0...4)))
+            try? await Task.sleep(for: .seconds(wait + .random(in: 0...5)))
         }
     }
 
@@ -121,10 +123,14 @@ final class LiveHub {
         case .listening:
             isListening = true
             ringAll()
+            crew.lookAgain()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)
         case .changed("alarm", _): boardBell.ring(isUrgent: true)
+        // (sixty people answer within a minute: nobody reads a whole call again for that)
+        case .changed("responders", let call): crew.hear(call: call)
+        case .changed("duty", _): crew.hear(call: nil)
         case .changed: ringAll()
         case .quiet, .closing: break
         }

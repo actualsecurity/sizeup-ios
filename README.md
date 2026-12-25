@@ -26,12 +26,12 @@ Gives a responder the critical information about a call before they get on scene
 ## Rules the code keeps
 
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
-- **The app only reads.** `HubClient` has no call that changes anything on the hub.
 - **Nothing about a call is written to disk.** (The map keeps its tiles.)
 - **A mayday is over every screen until the all clear.** Acknowledging it only says someone has seen it.
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
+- **What the person says of themselves is all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
 ## Run it
 

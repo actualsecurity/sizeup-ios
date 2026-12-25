@@ -5,12 +5,14 @@ import SwiftUI
 struct SignInScreen: View {
     @Environment(Account.self) private var account
     @Environment(Alerts.self) private var alerts
+    @Environment(Crew.self) private var crew
     @Environment(\.webAuthenticationSession) private var browser
 
     var body: some View {
         VStack(spacing: 24) {
             // (signed out or not, the alert they came for)
             if let alert = alerts.tapped { AlertCard(alert: alert) }
+            if crew.leftUnsent { Warning(text: "Your last answer or duty change wasn't sent. Tell them another way.") }
             Spacer()
             Image(systemName: "flame.fill").font(.system(size: 64)).foregroundStyle(Color.emergency).accessibilityHidden(true)
             Text("Sizeup").font(.largeTitle.bold())

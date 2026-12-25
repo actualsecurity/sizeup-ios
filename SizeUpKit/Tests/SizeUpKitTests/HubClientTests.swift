@@ -10,13 +10,15 @@ let hub = URL(string: "https://hub.example.org")!
 actor FakeHub: ClientTransport {
     let status: Int, body: Data, error: (any Error)?
     private(set) var asked: HTTPRequest?
+    private(set) var sent = Data()
 
     init(_ status: Int = 200, _ body: Data = Data(), error: (any Error)? = nil) {
         (self.status, self.body, self.error) = (status, body, error)
     }
 
-    func send(_ request: HTTPRequest, body _: HTTPBody?, baseURL _: URL, operationID _: String) async throws -> (HTTPResponse, HTTPBody?) {
+    func send(_ request: HTTPRequest, body said: HTTPBody?, baseURL _: URL, operationID _: String) async throws -> (HTTPResponse, HTTPBody?) {
         asked = request
+        if let said { sent = try await Data(collecting: said, upTo: 65536) }
         if let error { throw error }
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(body))
     }

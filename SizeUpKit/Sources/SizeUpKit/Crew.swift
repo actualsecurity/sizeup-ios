@@ -1,0 +1,283 @@
+import Foundation
+import Observation
+
+/// What `Crew` needs of the hub.
+public protocol CrewHub: Sendable {
+    func coming(to call: String) async throws(HubFailure) -> Coming
+    func roster() async throws(HubFailure) -> Roster
+    func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply
+}
+
+extension HubClient: CrewHub {}
+
+public protocol OutboxStore: Sendable {
+    /// Nil when nothing was ever kept. Throws when that can't be told, as before the phone's first unlock.
+    func read() throws -> Outbox?
+    func write(_ outbox: Outbox) throws
+}
+
+public struct KeychainOutbox: OutboxStore {
+    private let keychain: Keychain
+    public init(service: String) { keychain = Keychain(service: service, account: "outbox") }
+    public func read() throws -> Outbox? { try keychain.value() }
+    public func write(_ outbox: Outbox) throws { try keychain.set(outbox) }
+}
+
+/// Who is coming and who is on duty, and what the person said of themselves on this phone.
+@Observable @MainActor
+public final class Crew {
+    /// What only the app can do.
+    @MainActor public struct Phone {
+        /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
+        var stayAwake: (@escaping @MainActor () -> Void) -> Void
+        var rest: () -> Void
+        /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
+        var tellUnsent: () -> Void
+        var takeBack: () -> Void
+
+        public init(stayAwake: @escaping (@escaping @MainActor () -> Void) -> Void, rest: @escaping () -> Void, tellUnsent: @escaping () -> Void, takeBack: @escaping () -> Void) {
+            (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
+        }
+
+        static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: {})
+    }
+
+    public private(set) var coming: [String: Coming] = [:]
+    public private(set) var roster: Roster?
+    /// Why it couldn't be read last time.
+    public private(set) var comingFailure: [String: HubFailure] = [:]
+    public private(set) var rosterFailure: HubFailure?
+    /// Said here, and it never reached the hub or wasn't taken there. Until the person has seen it.
+    public var lost: Set<Statement.Subject> { outbox.lost }
+    /// Tried, and the hub couldn't be reached.
+    public private(set) var isStuck = false
+    /// The person was signed out before something they said had gone.
+    public private(set) var leftUnsent = false
+
+    /// What the hub has of the person's own. Apart from the lists: those can be a moment behind it.
+    private var answers: [String: Answer] = [:]
+    private var duty: MyDuty?
+    private var outbox = Outbox()
+    /// Whether the hub offers this at all; nil until it has said.
+    private var isServed: Bool?
+
+    @ObservationIgnored private let hub: (any CrewHub)?
+    /// Nil for a local hub's made-up device: nothing outlives a run there.
+    @ObservationIgnored private let store: (any OutboxStore)?
+    @ObservationIgnored private let phone: Phone
+    /// How long after it took something the hub's lists may still say what was before.
+    @ObservationIgnored private let settling: Duration
+    /// The least time between two reads of one list: sixty people answer within a minute.
+    @ObservationIgnored private let spacing: Duration
+    @ObservationIgnored private var takenAt: [Statement.Subject: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private var saved: Outbox?
+    @ObservationIgnored private let tapped = Bell()
+    @ObservationIgnored private let rosterBell = Bell()
+    @ObservationIgnored private var comingBells: [String: Bell] = [:]
+
+    public convenience init(hub: (any CrewHub)?, store: (any OutboxStore)?, phone: Phone) {
+        self.init(hub: hub, store: store, phone: phone, settling: .seconds(2), spacing: .seconds(3))
+    }
+
+    init(hub: (any CrewHub)?, store: (any OutboxStore)?, phone: Phone, settling: Duration, spacing: Duration) {
+        (self.hub, self.store, self.phone, self.settling, self.spacing) = (hub, store, phone, settling, spacing)
+    }
+
+    // MARK: what the person said
+
+    /// Said here, and not at the hub yet.
+    public func unsent(_ subject: Statement.Subject) -> Statement? { outbox.unsent(subject) }
+    public var allUnsent: [Statement.Subject] { outbox.changes.map(\.statement.subject) }
+
+    /// What the person last said for a call, whether the hub has it or not.
+    public func mine(_ call: String) -> Statement.Answer? {
+        if case .answer(let answer, _) = unsent(.call(call)) { return answer }
+        return answers[call]?.said
+    }
+
+    /// What the hub has of the person's own duty: what the others see.
+    public var knownDuty: MyDuty? { duty }
+
+    /// Whether to offer it: with a bad connection too, when nobody has said yet who is coming.
+    public func mayAnswer(_ call: String) -> Bool {
+        if let list = coming[call] { return list.isOpen }
+        guard let failure = comingFailure[call] else { return isServed ?? false }
+        return failure != .notServed && isServed != false
+    }
+
+    public func say(_ statement: Statement) {
+        load()
+        outbox.say(statement)
+        save()
+        // (the phone goes back into the pocket right after the tap)
+        phone.stayAwake { [weak self] in
+            guard let self else { return }
+            if !outbox.changes.isEmpty { phone.tellUnsent() }
+            phone.rest()
+        }
+        tapped.ring()
+    }
+
+    /// The person has seen that it wasn't recorded.
+    public func seen(_ subject: Statement.Subject) {
+        outbox.seen(subject)
+        save()
+        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+    }
+
+    /// Signed out: nothing goes on to whoever signs in next.
+    public func forget() {
+        load()
+        leftUnsent = !outbox.changes.isEmpty
+        outbox.forget()
+        save()
+        (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
+        (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
+        isStuck = false
+        phone.takeBack()
+        phone.rest()
+    }
+
+    /// Sends what was said until the hub has it. Runs whenever the app does, not only on screen.
+    public func deliver() async {
+        var failures = 0
+        while !Task.isCancelled {
+            let heard = tapped.rings
+            load()
+            if !outbox.dropOld().isEmpty {
+                save()
+                phone.tellUnsent()
+            }
+            var failure: HubFailure?
+            for change in outbox.changes {
+                // (changed while the one before it was on its way)
+                guard outbox.changes.contains(change) else { continue }
+                do throws(HubFailure) { try await deliver(change) } catch { failure = error }
+                guard !Task.isCancelled else { return }
+                save()
+            }
+            failures = failure == nil ? 0 : failures + 1
+            // (once isn't worth a word, unless there is no connection at all)
+            isStuck = failure == .unreachable || failures > 1
+            if failure == nil {
+                if !outbox.changes.isEmpty { continue }          // under a new count, at once
+                if lost.isEmpty { phone.takeBack() }
+                phone.rest()
+            }
+            // (after a deploy every phone tries again: not all in the same second)
+            let wait = failure == nil ? Duration.seconds(3600) : .seconds(Double(min(2 * failures, 10)) + .random(in: 0...1))
+            _ = await tapped.wait(since: heard, upTo: wait)
+        }
+    }
+
+    private func deliver(_ change: Outbox.Change) async throws(HubFailure) {
+        guard let hub else { throw .signInNeeded }
+        let reply = try await hub.send(change)
+        guard !Task.isCancelled else { return }
+        let subject = change.statement.subject
+        takenAt[subject] = .now
+        let end = outbox.heard(reply.outcome, of: change, last: reply.last)
+        if end == .lost { phone.tellUnsent() }
+        switch (reply.standing, subject) {
+        case (.answer(let answer), .call(let call)): answers[call] = answer
+        case (.duty(let new), .duty): duty = new
+        default: break
+        }
+        ring(subject)
+    }
+
+    // MARK: what the hub says
+
+    /// Someone's answer or duty changed. `call`: nil for duty.
+    public func hear(call: String?) { ring(call.map { .call($0) } ?? .duty) }
+
+    /// Listening just began, or ended: look now.
+    public func lookAgain() {
+        rosterBell.ring()
+        for bell in comingBells.values { bell.ring() }
+    }
+
+    private func ring(_ subject: Statement.Subject) {
+        switch subject {
+        case .call(let call): comingBells[call]?.ring()
+        case .duty: rosterBell.ring()
+        }
+    }
+
+    /// Reads who is coming to a call until cancelled.
+    public func follow(_ call: String) async {
+        let bell = comingBells[call] ?? Bell()
+        comingBells[call] = bell
+        await read(.call(call), on: bell, every: .seconds(5)) { hub throws(HubFailure) in
+            let asked = ContinuousClock.now, list = try await hub.coming(to: call)
+            guard !Task.isCancelled else { return true }
+            (coming[call], isServed) = (list, true)
+            guard isSettled(.call(call), asked) else { return false }
+            answers[call] = list.mine
+            if outbox.saw(list, for: call) { tapped.ring() }
+            return true
+        } failed: { failure in
+            comingFailure[call] = failure
+            if failure == .notServed { coming[call] = nil }
+        }
+    }
+
+    /// Reads who is on duty until cancelled.
+    public func followRoster() async {
+        await read(.duty, on: rosterBell, every: .seconds(15)) { hub throws(HubFailure) in
+            let asked = ContinuousClock.now, new = try await hub.roster()
+            guard !Task.isCancelled else { return true }
+            (roster, isServed) = (new, true)
+            guard isSettled(.duty, asked) else { return false }
+            duty = new.mine
+            if outbox.saw(new) { tapped.ring() }
+            return true
+        } failed: { failure in
+            rosterFailure = failure
+            if failure == .notServed { (roster, isServed) = (nil, false) }
+        }
+    }
+
+    /// `one` returns whether the answer can be relied on for the person's own.
+    private func read(_ subject: Statement.Subject, on bell: Bell, every interval: Duration, _ one: (any CrewHub) async throws(HubFailure) -> Bool, failed: (HubFailure?) -> Void) async {
+        while !Task.isCancelled {
+            let heard = bell.rings, start = ContinuousClock.now
+            var wait = interval
+            do throws(HubFailure) {
+                guard let hub else { throw .signInNeeded }
+                if try await !one(hub) { wait = settling }
+                guard !Task.isCancelled else { return }
+                failed(nil)
+                save()
+            } catch {
+                guard !Task.isCancelled else { return }
+                failed(error)
+                if error == .notServed { wait = .seconds(60) }
+            }
+            // (every phone hears it at the same moment: they don't all ask in the same instant)
+            if await bell.wait(since: heard, upTo: wait) != .nothing { try? await Task.sleep(for: spacing * Double.random(in: 0...0.3)) }
+            try? await Task.sleep(until: start.advanced(by: spacing), clock: .continuous)
+        }
+    }
+
+    private func isSettled(_ subject: Statement.Subject, _ asked: ContinuousClock.Instant) -> Bool {
+        takenAt[subject].map { $0.advanced(by: settling) <= asked } ?? true
+    }
+
+    // MARK: keeping it
+
+    private func load() {
+        guard !isLoaded, let store else { return }
+        do {
+            let kept = try store.read()
+            isLoaded = true
+            if let kept { outbox = outbox == Outbox() ? kept : kept.adding(outbox) }
+        } catch {}                                               // (not unlocked yet: later)
+    }
+
+    private func save() {
+        guard isLoaded, outbox != saved, let store else { return }
+        if (try? store.write(outbox)) != nil { saved = outbox }
+    }
+}

@@ -362,6 +362,124 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Mayday · E60 P1").waitForNonExistence(timeout: 5))
     }
 
+    /// The hub takes answers for the open call, and has a roster.
+    private func openAnswering() throws {
+        let call = try StubHub.example("Incident")
+        try board([call])
+        hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
+        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList").merging(["mine": NSNull()]) { $1 })
+        hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
+        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"), after: "/me/incidents/1042/response")
+        hub.answer("/duty", try StubHub.example("DutyRoster"))
+        open("1042")
+        XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
+    }
+
+    func testOneTapSaysImComing() throws {
+        try openAnswering()
+        XCTAssert(text("1 to station · 1 not coming").exists)
+        XCTAssertFalse(app.buttons["To station"].isSelected)
+        app.buttons["To station"].tap()
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
+        sleep(4)                                                 // (nothing it reads after that takes it back)
+        XCTAssert(app.buttons["To station"].isSelected)
+        try audit()
+        let sent = hub.sent("/me/incidents/1042/response")
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?["status"] as? String, "responding")
+        XCTAssertEqual(sent.first?["to"] as? String, "station")
+        XCTAssert(reach("Casey Example"))
+    }
+
+    func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
+        try openAnswering()
+        hub.goDown()
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
+        // Wherever they go in the app.
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(text("Your answer for 100 Example Ave not sent yet").waitForExistence(timeout: 5))
+        hub.comeBack()
+        XCTAssert(text("not sent yet").waitForNonExistence(timeout: 20))
+        let sent = hub.sent("/me/incidents/1042/response")
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?["to"] as? String, "scene")
+        XCTAssertGreaterThan(sent.first?["age_s"] as? Double ?? 0, 0.5)
+    }
+
+    /// With the real sign-in and keychain: what was said waits there.
+    func testAnAnswerOutlivesTheApp() throws {
+        hub.askForSignIn()
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        app.terminate()
+        try openAnswering()
+        hub.goDown()
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
+        app.terminate()
+        hub.comeBack()
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+        app.launch()
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 15 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").first?["to"] as? String, "scene")
+        app.navigationBars.buttons.firstMatch.tap()
+        signOut()
+    }
+
+    func testAnAnswerToAClosedCallIsSaidToBeLost() throws {
+        try openAnswering()
+        hub.refuse("/me/incidents/1042/response")
+        app.buttons["To scene"].tap()
+        XCTAssert(text("Your answer wasn't recorded").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["To scene"].isSelected)
+        text("Your answer wasn't recorded").tap()
+        XCTAssert(text("Your answer wasn't recorded").waitForNonExistence(timeout: 3))
+    }
+
+    func testDutyShowsWhoIsOnAndSetsMine() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""], "since": now - 60, "until": now + 7200]]
+        hub.answer("/duty", roster)
+        hub.answer("/me/duty", try StubHub.example("DutyResult"))
+        try board([])
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Casey Example").waitForExistence(timeout: 5))
+        XCTAssert(text("You're off duty").exists)
+        try audit()
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        // (the menu slides open: a tap on the way hits its neighbour)
+        var frame = CGRect.null
+        while frame != hours.frame { frame = hours.frame; usleep(300_000) }
+        hours.tap()
+        let start = Date.now
+        while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        let sent = try XCTUnwrap(hub.sent("/me/duty").first)
+        XCTAssertEqual(sent["on"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
+    }
+
+    func testWithoutAnswersOnTheHubNothingOfThemShows() throws {
+        hub.answer("/incidents/1042", try StubHub.example("IncidentDetail"))
+        try board([StubHub.example("Incident")])
+        open("1042")
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        sleep(2)
+        XCTAssertFalse(app.buttons["To station"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertFalse(app.tabBars.buttons["Duty"].exists)
+    }
+
     func testNoOpenCalls() throws {
         try board([])
         open()

@@ -31,24 +31,27 @@ public protocol TokenStore: Sendable {
 /// Kept on this phone only, never in a backup, and readable while it is locked: an alert can come then.
 public struct Keychain: TokenStore {
     struct Failure: Error { let status: OSStatus }
-    private let service: String
+    private let service: String, account: String
 
-    public init(service: String) { self.service = service }
+    public init(service: String, account: String = "tokens") { (self.service, self.account) = (service, account) }
 
     private var item: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "tokens"]
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
     }
 
-    public func read() throws -> Kept {
+    public func read() throws -> Kept { try value() ?? Kept() }
+    public func write(_ kept: Kept) throws { try set(kept) }
+
+    public func value<Value: Decodable>() throws -> Value? {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(item.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found)
-        if status == errSecItemNotFound { return Kept() }
+        if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = found as? Data else { throw Failure(status: status) }
-        return (try? JSONDecoder().decode(Kept.self, from: data)) ?? Kept()
+        return try? JSONDecoder().decode(Value.self, from: data)
     }
 
-    public func write(_ kept: Kept) throws {
-        let value: [CFString: Any] = [kSecValueData: try JSONEncoder().encode(kept),
+    public func set(_ new: some Encodable) throws {
+        let value: [CFString: Any] = [kSecValueData: try JSONEncoder().encode(new),
                                       kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
         if status == errSecItemNotFound { status = SecItemAdd(item.merging(value) { $1 } as CFDictionary, nil) }
