@@ -121,17 +121,20 @@ final class StubHub: @unchecked Sendable {
                 let start = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 3000\n\nevent: hello\ndata: {}\n\n"
                 return connection.send(content: Data(start.utf8), completion: .idempotent)
             }
-            if isPut, let body = try? JSONSerialization.jsonObject(with: Data(parts[1].utf8)) as? JSON {
+            // (some paths have a key the app made up in them)
+            let shape = path.replacing(/[0-9a-f]{8}-[0-9a-f-]{27}/, with: "*")
+            if isPut {
+                let body = (try? JSONSerialization.jsonObject(with: Data(parts[1].utf8)) as? JSON) ?? [:]
                 bodies[path, default: []].append(body)
-                if let change = changes[path] { answers[change.path] = change.json }
+                if shape != path { bodies[shape, default: []].append(body) }
+                if let change = changes[path] ?? changes[shape] { answers[change.path] = change.json }
             }
             if isPut, refusals.contains(path) { return send(("409 Conflict", ["error": ["code": "call_closed", "message": "x"]], nil), on: connection) }
             if let sound = recordings[path] {
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: \(sound.count)\r\nConnection: close\r\n\r\n"
                 return connection.send(content: Data(head.utf8) + sound, completion: .contentProcessed { _ in connection.cancel() })
             }
-            // (the last part of some paths is a key the app made up)
-            let json = answers[path] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
+            let json = answers[path] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)
         }

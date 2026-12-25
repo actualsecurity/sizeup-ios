@@ -39,7 +39,7 @@ public struct HubClient: Sendable {
         public let asOf: Date
     }
 
-    private let api: Client
+    let api: Client
     let hub: URL, credential: any Credential, session: URLSession
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
@@ -255,7 +255,7 @@ public struct HubClient: Sendable {
         }
     }
 
-    private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
+    func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
             if let failure = error.underlyingError as? HubFailure { throw failure }
             if error.underlyingError is URLError { throw .unreachable }
@@ -264,7 +264,7 @@ public struct HubClient: Sendable {
         } catch { throw .unexpected }
     }
 
-    private func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
+    func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
         do { return try body() } catch { throw .unexpected }
     }
 }

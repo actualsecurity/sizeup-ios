@@ -12,13 +12,16 @@ struct SizeupApp: App {
     @State private var alerts = Alerts()
     @State private var route = Route()
     @State private var radio: RadioPlayer
+    @State private var incoming: IncomingButton
     @State private var lock: LockScreen
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
-        _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
+        let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
+        _incoming = State(initialValue: incoming)
+        _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
         _lock = State(initialValue: LockScreen(client: hub.client))
     }
@@ -34,6 +37,7 @@ struct SizeupApp: App {
                 .environment(alerts)
                 .environment(route)
                 .environment(radio)
+                .environment(incoming)
                 .environment(lock)
                 .tint(.accentColor)
         }
@@ -50,6 +54,7 @@ private struct Root: View {
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
     @Environment(RadioPlayer.self) private var radio
+    @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
@@ -74,6 +79,7 @@ private struct Root: View {
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
         .onAppear { account.makeWay = {
             crew.forget()
+            incoming.forget()
             forget(keepingTapped: false)
         } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
@@ -84,6 +90,7 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            incoming.forget()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
             route.linked = nil
@@ -133,6 +140,7 @@ private struct Tabs: View {
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
+    @Environment(IncomingButton.self) private var incoming
 
     var body: some View {
         @Bindable var route = route
@@ -146,6 +154,7 @@ private struct Tabs: View {
             case .alertSettings: AlertSettingsScreen()
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
+            case .incoming: IncomingScreen()
             }
         }
         .task(id: phase == .active) {
@@ -158,6 +167,8 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
+        .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
+        .task { await incoming.deliver() }
         .modifier(LockScreenUpkeep())
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }

@@ -1,4 +1,4 @@
-# sizeup 4b0c45f2d35a5d514b30fad42eeefb38397e3063 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 828cbe95d21fdfc144e793d8efd57954b66bdd3b api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -439,6 +439,235 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: The CAD could not answer (`unavailable`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/changes:
+    get:
+      operationId: getChanges
+      summary: What changed since a cursor
+      description: 'References (kind, id, rev) to the objects that changed after `after`, oldest first, for the
+        app coming back to the foreground (then open `/api/v1/stream`). With no `after` it returns the log''s head
+        and epoch and no changes: where a live app starts, next to its snapshot. A cursor older than the log (kept
+        7 days, at most 100,000 entries) is a 410 `cursor_too_old` with `oldest`, the smallest cursor still served;
+        a different `epoch`, or an `after` beyond the head, is a 409 `epoch_changed` with the current `epoch`. An
+        `after` without its `epoch` is a 400 `bad_cursor` (a bare number could be from any run of the hub). The
+        epoch is new at every start of the hub, so a cursor never survives a restart or a deploy: the app gets a
+        409 once and loads a snapshot again. Either way the app loads a snapshot again. Served only while the `stream`
+        feature is on; needs a signed-in device with at least the `read` role.
+
+        '
+      parameters:
+      - name: after
+        in: query
+        required: false
+        description: The cursor (a seq).
+        schema:
+          type: integer
+          minimum: 0
+      - name: epoch
+        in: query
+        required: false
+        description: The epoch the cursor came from. Required with `after`.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+      responses:
+        '200':
+          description: The changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Changes'
+        '409':
+          description: The epoch changed (the log started over). The error code is epoch_changed and error.epoch
+            is the new one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: The cursor is older than the log. The error code is cursor_too_old and error.oldest the smallest
+            cursor served.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: 'Bad input: error.code is bad_cursor (after is digits only) or bad_limit.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The person was deactivated (user_inactive) or is below the route's role (forbidden), as on
+            the reads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the stream feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited).
+          headers:
+            Retry-After:
+              description: Seconds to wait; the same as error.retry_after_s.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Not available now: error.code is unavailable (the log is starting, there is none on this
+            host, or no visibility is configured), busy or updating.'
+          headers:
+            Retry-After:
+              description: Seconds to wait; the same as error.retry_after_s.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/stream:
+    get:
+      operationId: getStream
+      summary: Live changes (Server-Sent Events)
+      description: 'The change log as `text/event-stream`, for an app in the foreground. Events: `hello` (epoch,
+        head, server_time; its SSE `id` is `<epoch>-<seq>`, the cursor the stream starts from), `change` (a Change
+        with `server_time`; its SSE `id` is `<epoch>-<seq>`), `heartbeat` (every 15 s when idle, no id) and `close`
+        (reason: stopping, handover, slow, epoch_changed, revoked, superseded, max_age; then the connection ends
+        and the app reconnects). Resume with `Last-Event-ID` (EventSource sends it itself) or `after` and `epoch`
+        (a seq without its epoch is a 400 `bad_cursor`); with neither the stream starts at the head. The epoch is
+        new at every start of the hub. A cursor of another epoch is a 409 and one older than the log a 410, before
+        the stream opens, as for `/api/v1/changes`. At most 2 streams per device: a third replaces the device''s
+        oldest, which ends with reason `superseded` (a phone that changed networks leaves a stale stream open).
+        The global cap is a 429 `too_many_streams`. A client that cannot keep up is closed and resumes by its id.
+        Every stream ends with `max_age` within 30 minutes of opening: the app reconnects within 5 s, with a fresh
+        access token, and resumes by its id. Kinds: incident, unit, alarm (an item of GET /api/v1/alarms; an empty
+        rev: no longer listed). After `close` stopping, handover, epoch_changed or max_age, a 409 or a 503, wait
+        a random 0 to 5 s before reconnecting (every phone got it at once). Served only while the `stream` feature
+        is on.
+
+        '
+      parameters:
+      - name: after
+        in: query
+        required: false
+        description: The cursor (a seq) to resume after. Digits only.
+        schema:
+          type: integer
+          minimum: 0
+      - name: epoch
+        in: query
+        required: false
+        description: The epoch the cursor came from; another one is a 409.
+        schema:
+          type: string
+      - name: Last-Event-ID
+        in: header
+        required: false
+        description: The id of the last event the app saw, epoch and seq joined by a dash.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              x-events:
+                $ref: '#/components/schemas/StreamEvents'
+        '409':
+          description: The epoch changed (the hub restarted, or the log started over).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: The cursor is older than the log.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: 'Bad input: error.code is bad_cursor (after is digits only).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The person was deactivated (user_inactive) or is below the route's role (forbidden), as on
+            the reads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the stream feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 'Rate limited (rate_limited), or too_many_streams: the hub''s cap on all streams is reached
+            (a device over its own two replaces its oldest instead).'
+          headers:
+            Retry-After:
+              description: Seconds to wait; the same as error.retry_after_s.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Not available now: error.code is unavailable (the log is starting, there is none on this
+            host, or no visibility is configured), busy or updating.'
+          headers:
+            Retry-After:
+              description: Seconds to wait; the same as error.retry_after_s.
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -1877,6 +2106,73 @@ components:
           type:
           - number
           - 'null'
+    Change:
+      type: object
+      required:
+      - seq
+      - epoch
+      - kind
+      - id
+      - rev
+      - at
+      description: 'A reference to an object that changed, never the object: the app fetches it when it sees a rev
+        it does not have, and drops duplicates by (kind, id, rev). `rev` is empty when the object is gone. For `alarm`
+        it is the rev of the item in GET /api/v1/alarms, and empty means that list no longer has it.
+
+        '
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          description: The change log's sequence number, which is the cursor.
+        epoch:
+          type: string
+          description: The log's epoch. A different one means start over from a snapshot.
+        kind:
+          type: string
+          enum:
+          - incident
+          - unit
+          - alarm
+          description: An unknown kind is read as other and ignored.
+        id:
+          type: string
+        rev:
+          type: string
+          description: The object's content hash (16 hex digits), or an empty string when it is gone (an alarm,
+            when it is no longer listed).
+        at:
+          type: number
+          description: Unix seconds the change was recorded.
+    Changes:
+      type: object
+      required:
+      - epoch
+      - cursor
+      - head
+      - more
+      - changes
+      - server_time
+      properties:
+        epoch:
+          type: string
+        cursor:
+          type: integer
+          minimum: 0
+          description: Ask for after=cursor next.
+        head:
+          type: integer
+          minimum: 0
+          description: The log's newest seq.
+        more:
+          type: boolean
+          description: The page was full, so ask again with the cursor.
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Change'
+        server_time:
+          type: number
     Delivery:
       type: object
       description: 'What the hub knows about telling members'' phones. There is deliberately no "delivered": the
@@ -1889,11 +2185,6 @@ components:
       properties:
         state:
           type: string
-          enum:
-          - none
-          - queued
-          - handed_off
-          - failed
           description: 'none: nothing to send (no push on this hub, or nobody to send to). queued: not sent yet.
             handed_off: the push service took it, which is not delivery. failed: it was not taken. Read an unknown
             value as failed.
@@ -2126,7 +2417,9 @@ components:
                 the handler failed), busy (503: v1''s share of concurrent requests is used up, with Retry-After),
                 rate_limited (429, with Retry-After), too_old (409: an incoming page pressed too long ago), bad_cursor
                 and bad_request (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer,
-                with Retry-After). With the responder writes (#567, not served yet): call_closed (409), seq_reused
+                or the change log is not ready, with Retry-After). Change log (#561): bad_limit (400), epoch_changed
+                (409, with `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap
+                on all streams). With the responder writes (#567, not served yet): call_closed (409), seq_reused
                 (422). With in-the-area (not served yet): area_off and other_device (409). Radio audio (#564): no_channel
                 (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401:
                 token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign in again).
@@ -2136,6 +2429,12 @@ components:
             message:
               type: string
               description: Human text.
+            oldest:
+              type: integer
+              description: 'cursor_too_old: the smallest cursor still served.'
+            epoch:
+              type: string
+              description: 'epoch_changed: the log''s current epoch.'
             retry_after_s:
               type: integer
               description: Try again after this many seconds (also the Retry-After header).
@@ -2320,7 +2619,12 @@ components:
           items:
             $ref: '#/components/schemas/Assignment'
         rev:
-          $ref: '#/components/schemas/Rev'
+          description: 'An incident''s also moves when something only its detail returns does (radio rows, the type
+            note, place, aircraft), so it is not the hash of the fields here: compare it, never compute it.
+
+            '
+          allOf:
+          - $ref: '#/components/schemas/Rev'
     IncidentDetail:
       type: object
       description: 'One incident with its chronology, dispatches and, for the person''s role, the notes and points
@@ -2650,12 +2954,6 @@ components:
           description: A phone's notification about it has the id (and collapse id) `prealert:<id>`.
         status:
           type: string
-          enum:
-          - open
-          - matched
-          - cancelled
-          - dismissed
-          - expired
           description: 'matched: the call is in (incident_id). cancelled: whoever pressed the button withdrew it
             and nothing else stands behind it. dismissed: a dispatcher dismissed it at the console. Read an unknown
             value as ended.
@@ -2680,9 +2978,6 @@ components:
             properties:
               kind:
                 type: string
-                enum:
-                - phone
-                - button
                 description: Read an unknown value as other.
               at:
                 type: number
@@ -2718,11 +3013,6 @@ components:
       properties:
         result:
           type: string
-          enum:
-          - cancelled
-          - withdrawn
-          - already_ended
-          - not_raised
           description: 'cancelled: the pre-alert is over and the phones that were alerted are told. withdrawn: the
             button''s part is withdrawn but it stays open, because the station phone rang too. already_ended: matched,
             dismissed or expired first; see page. not_raised: the hub has no page from this key, and now never will.
@@ -2788,11 +3078,6 @@ components:
       properties:
         result:
           type: string
-          enum:
-          - raised
-          - joined
-          - already_raised
-          - cooling_down
           description: 'raised: a new pre-alert. joined: added to the one there already (the phone rang, or its
             call just came in: see page.status). already_raised: one is open or its call is in, nothing new was
             sent (see another_call); page.sources says who and when. cooling_down: just cancelled, nothing was raised;
@@ -3423,6 +3708,70 @@ components:
           - 'null'
         rev:
           $ref: '#/components/schemas/Rev'
+    StreamEvents:
+      description: 'The data of each SSE event of /api/v1/stream. The stream opens with `retry: 3000` (the reconnect
+        delay in milliseconds), then these events. `hello` and `change` have an SSE `id` (`<epoch>-<seq>`: for `hello`
+        the cursor the stream starts from, so a client that drops before its first change resumes there); `heartbeat`
+        and `close` move no cursor.
+
+        '
+      type: object
+      properties:
+        hello:
+          type: object
+          required:
+          - epoch
+          - head
+          - server_time
+          properties:
+            epoch:
+              type: string
+            head:
+              type: integer
+              minimum: 0
+            server_time:
+              type: number
+        change:
+          type: object
+          required:
+          - seq
+          - epoch
+          - kind
+          - id
+          - rev
+          - at
+          - server_time
+          allOf:
+          - $ref: '#/components/schemas/Change'
+          properties:
+            server_time:
+              type: number
+        heartbeat:
+          type: object
+          required:
+          - server_time
+          properties:
+            server_time:
+              type: number
+        close:
+          type: object
+          required:
+          - reason
+          - server_time
+          properties:
+            reason:
+              type: string
+              enum:
+              - stopping
+              - handover
+              - slow
+              - epoch_changed
+              - revoked
+              - superseded
+              - max_age
+              description: Then the connection ends and the app reconnects (an unknown reason is read as stopping).
+            server_time:
+              type: number
     Unit:
       type: object
       description: A unit on the board.

@@ -92,6 +92,8 @@ struct Hub {
     var signIn: SignIn?
     /// Where what the person said waits until the hub has it.
     var outbox: KeychainOutbox?
+    /// A press of the incoming-page button that has no answer yet.
+    var press: KeychainPress?
 
     private static let app = Bundle.main.bundleIdentifier!
     private static let returnPath = "/app/signed-in"
@@ -125,6 +127,6 @@ struct Hub {
     private static func through(_ hub: URL, returningTo redirect: String, keptAs service: String) -> Hub {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let signIn = SignIn(app: .init(hub: hub, client: "sizeup-ios", redirect: redirect, version: version), store: Keychain(service: service))
-        return Hub(client: HubClient(hub: hub, credential: signIn), signIn: signIn, outbox: KeychainOutbox(service: service))
+        return Hub(client: HubClient(hub: hub, credential: signIn), signIn: signIn, outbox: KeychainOutbox(service: service), press: KeychainPress(service: service))
     }
 }

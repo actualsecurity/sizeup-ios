@@ -29,6 +29,8 @@ PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incide
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("PushState", "environment"), ("PushTest", "state"),
+        ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
+        ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
 # Prose the generator would copy into the client, and examples it does not use.
 DROP = {"example", "examples"}
@@ -76,7 +78,10 @@ def main() -> None:
     for path, name in PENDING.items():
         doc["paths"].setdefault(path, walk(load(f"{ROOT}/paths/{name}.yaml"), f"{ROOT}/paths/{name}.yaml"))
     for schema, prop in OPEN:
-        schemas[schema]["properties"][prop].pop("enum")
+        at = schemas[schema]
+        for step in prop.split("."):                                  # (a list: what each of it has)
+            at = at.get("items", at)["properties"][step]
+        at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
