@@ -95,15 +95,17 @@ private final class Drawer: PressStore {
 }
 
 @MainActor private final class Said {
-    var told = 0
+    var told = 0, uncanceled = 0, takenBack = 0
     private var over: (@MainActor () -> Void)?
-    var phone: Crew.Phone {
-        Crew.Phone(stayAwake: { self.over = $0 }, rest: { self.over = nil }, tellUnsent: { self.told += 1 }, takeBack: {})
+    var isAwake: Bool { over != nil }
+    var phone: IncomingButton.Phone {
+        IncomingButton.Phone(stayAwake: { self.over = $0 }, rest: { self.over = nil }, tellUnsent: { self.told += 1 },
+                             tellUncanceled: { self.uncanceled += 1 }, takeBack: { self.takenBack += 1 })
     }
     func timeIsUp() { over?() }
 }
 
-@MainActor private func button(_ hub: TinyHub, _ store: Drawer = Drawer(), phone: Crew.Phone? = nil) -> IncomingButton {
+@MainActor private func button(_ hub: TinyHub, _ store: Drawer = Drawer(), phone: IncomingButton.Phone? = nil) -> IncomingButton {
     IncomingButton(hub: hub, store: store, phone: phone, patience: 0.3, tooOld: 0.8, retry: 0.05)
 }
 
@@ -343,6 +345,34 @@ private final class Drawer: PressStore {
         await running(button) { #expect(await until { !button.isUnanswered }) }
         said.timeIsUp()
         #expect(said.told == 3)
+    }
+
+    @Test func aCancelGetsTimeOffScreenAndSaysWhenItIsNotThrough() async throws {
+        let said = Said(), hub = TinyHub(), button = SizeUpKitTests.button(hub, phone: said.phone)
+        try hub.lists(page())
+        await button.read()
+        button.cancel()
+        #expect(said.isAwake)
+        said.timeIsUp()
+        #expect(said.uncanceled == 1 && said.told == 0 && !said.isAwake)
+        // Answered later: the word is taken back.
+        let gone = try stand("cancelled", page("cancelled", canceledAt: 1020)), before = said.takenBack
+        hub.set { $0.cancel = gone }
+        await running(button) { #expect(await until { button.word == .canceled }) }
+        #expect(said.takenBack > before && said.uncanceled == 1 && !said.isAwake)
+    }
+
+    @Test func aCancelKeptFromBeforeGetsTimeToo() async throws {
+        let said = Said(), hub = TinyHub(), store = Drawer()
+        let first = SizeUpKitTests.button(hub, store)
+        first.press(isAnotherCall: false)
+        first.cancel()
+        let again = SizeUpKitTests.button(hub, store, phone: said.phone)
+        await running(again) {
+            #expect(await until { said.isAwake })
+            said.timeIsUp()
+            #expect(said.uncanceled == 1 && said.told == 0)
+        }
     }
 
     @Test func aCancelTheHubDoesNotTakeSaysSo() async throws {

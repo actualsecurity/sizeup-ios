@@ -16,7 +16,7 @@ struct SizeupApp: App {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
-        let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .incoming)
+        let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
     }

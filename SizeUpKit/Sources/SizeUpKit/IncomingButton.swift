@@ -58,6 +58,26 @@ public final class IncomingButton {
     }
     public enum NotSent: Equatable, Sendable { case tooLate, justCanceled, notAllowed, unavailable }
 
+    /// What only the app can do, as `Crew.Phone` does for answers.
+    @MainActor public struct Phone {
+        /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
+        var stayAwake: @MainActor (@escaping @MainActor () -> Void) -> Void
+        var rest: @MainActor () -> Void
+        /// Tells the person, when the app isn't on screen, that a press may not have gone out, or that a cancel isn't through;
+        /// and takes either back.
+        var tellUnsent: @MainActor () -> Void
+        var tellUncanceled: @MainActor () -> Void
+        var takeBack: @MainActor () -> Void
+
+        public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
+                    tellUnsent: @escaping @MainActor () -> Void, tellUncanceled: @escaping @MainActor () -> Void,
+                    takeBack: @escaping @MainActor () -> Void) {
+            (self.stayAwake, self.rest, self.tellUnsent, self.tellUncanceled, self.takeBack) = (stayAwake, rest, tellUnsent, tellUncanceled, takeBack)
+        }
+
+        static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, tellUncanceled: {}, takeBack: {})
+    }
+
     /// Nil until read, and when this isn't offered.
     public private(set) var list: IncomingList?
     /// A press raises nothing until then.
@@ -78,8 +98,9 @@ public final class IncomingButton {
 
     @ObservationIgnored private let hub: (any IncomingHub)?
     @ObservationIgnored private let store: (any PressStore)?
-    /// A moment more off screen, and a word there when a press didn't go out.
-    @ObservationIgnored private let phone: Crew.Phone
+    @ObservationIgnored private let phone: Phone
+    /// What iOS was last asked for time for.
+    @ObservationIgnored private var held: PendingPress?
     /// How long it goes on trying before it says there is no answer, and how old a press the hub still takes.
     @ObservationIgnored private let patience: TimeInterval
     @ObservationIgnored private let tooOld: TimeInterval
@@ -88,11 +109,11 @@ public final class IncomingButton {
     @ObservationIgnored private let tapped = Bell()
     @ObservationIgnored private let changed = Bell()
 
-    public convenience init(hub: (any IncomingHub)?, store: (any PressStore)?, phone: Crew.Phone) {
+    public convenience init(hub: (any IncomingHub)?, store: (any PressStore)?, phone: Phone) {
         self.init(hub: hub, store: store, phone: phone, patience: 30, tooOld: 60, retry: 3)
     }
 
-    init(hub: (any IncomingHub)?, store: (any PressStore)?, phone: Crew.Phone? = nil, patience: TimeInterval, tooOld: TimeInterval, retry: TimeInterval) {
+    init(hub: (any IncomingHub)?, store: (any PressStore)?, phone: Phone? = nil, patience: TimeInterval, tooOld: TimeInterval, retry: TimeInterval) {
         (self.hub, self.store, self.phone) = (hub, store, phone ?? .none)
         (self.patience, self.tooOld, self.retry) = (patience, tooOld, retry)
     }
@@ -142,13 +163,20 @@ public final class IncomingButton {
         keep(PendingPress(key: UUID().uuidString.lowercased(), tap: tap, isAnotherCall: isAnotherCall))
         (ended, isLate) = (nil, false)
         phone.takeBack()
-        // (the phone goes back into the pocket right after the press)
+        hold()
+        tapped.ring()
+    }
+
+    /// Asks for the time until the pending press or cancel is answered: the phone goes back into the pocket right after the tap.
+    private func hold() {
+        guard let pending, held != pending else { return }
+        held = pending
         phone.stayAwake { [weak self] in
             guard let self else { return }
-            if let pending, !pending.isCancel { phone.tellUnsent() }
+            held = nil                                       // (asked for again when the app next runs)
+            if let pending = self.pending { pending.isCancel ? phone.tellUncanceled() : phone.tellUnsent() }
             phone.rest()
         }
-        tapped.ring()
     }
 
     public func cancel() {
@@ -161,6 +189,7 @@ public final class IncomingButton {
             keep(PendingPress(key: key, tap: .now, isAnotherCall: false, isCancel: true))
         } else { return }
         (ended, isLate) = (nil, false)
+        hold()
         tapped.ring()
     }
 
@@ -175,7 +204,7 @@ public final class IncomingButton {
     public func forget() {
         load()
         keep(nil)
-        (list, ended, waitUntil, isLate) = (nil, nil, nil, false)
+        (list, ended, waitUntil, isLate, held) = (nil, nil, nil, false, nil)
         phone.takeBack()
         phone.rest()
     }
@@ -189,6 +218,8 @@ public final class IncomingButton {
                 _ = await tapped.wait(since: heard, upTo: .seconds(3600))
                 continue
             }
+            // (also one kept from before the app was ended)
+            hold()
             let age = press.tap.age(at: .now)
             if !press.isCancel, age > patience {
                 late()
@@ -291,7 +322,10 @@ public final class IncomingButton {
         case .sent(let page): page.phones == .notSent
         default: false
         }
-        if isUnsent, !press.isCancel { phone.tellUnsent() } else { phone.takeBack() }
+        if word == .notCanceled { phone.tellUncanceled() }
+        else if isUnsent, !press.isCancel { phone.tellUnsent() }
+        else { phone.takeBack() }
+        held = nil
         phone.rest()
     }
 
