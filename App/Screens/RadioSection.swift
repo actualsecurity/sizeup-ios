@@ -17,7 +17,7 @@ struct RadioSection: View {
             if lines.count > first {
                 Button(isAll ? "Show fewer" : "Show all \(lines.count)") { isAll.toggle() }.frame(minHeight: 44)
             }
-            Text("Written by speech-to-text. It mishears.").font(.footnote).foregroundStyle(.quiet)
+            Text("Automatic transcript. It may be wrong.").font(.footnote).foregroundStyle(.quiet)
         }
         .onChange(of: lines) { radio.update(lines) }
         .task(id: phase == .active) {
@@ -47,7 +47,7 @@ private struct Line: View {
                 }
                 .foregroundStyle(line.isEmergency ? Color.emergency : .primary)
                 Text(line.words.isEmpty ? "No words yet" : line.words).fontWeight(phase == nil ? .regular : .semibold)
-                if let trouble { Text(trouble == .gone ? "No recording any more" : "Couldn't play it. Try again.").font(.subheadline.italic()) }
+                if let trouble { Text(trouble == .gone ? "Recording no longer available" : "Couldn't play it. Try again.").font(.subheadline.italic()) }
             }
             .accessibilityElement(children: .combine)
             if radio.isOffered, line.hasAudio, trouble != .gone { button }
