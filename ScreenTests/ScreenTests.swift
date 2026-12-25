@@ -290,10 +290,10 @@ final class ScreenTests: XCTestCase {
     func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
         try alertOnScreen(["incident": "1042", "after": 8.0]) {
             app.buttons["Alerts"].tap()
-            XCTAssert(text("Alerts are on").waitForExistence(timeout: 5))
+            XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
         }.tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
-        XCTAssertFalse(text("Alerts are on").exists)
+        XCTAssertFalse(text("Call alerts aren't in the app yet").exists)
     }
 
     func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
@@ -330,7 +330,7 @@ final class ScreenTests: XCTestCase {
         try audit()
         app.navigationBars["Alert"].buttons["Done"].tap()
         app.buttons["Alerts"].tap()
-        XCTAssert(text("Alerts are on").waitForExistence(timeout: 5))
+        XCTAssert(text("Call alerts aren't in the app yet").waitForExistence(timeout: 5))
         XCTAssert(text("A muted phone stays silent").exists)
         try audit()
     }
@@ -491,7 +491,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
         _ = try alertOnScreen(["after": 2.0])                    // (so that alerts are allowed)
         app.buttons["Alerts"].tap()
-        XCTAssert(text("The hub knows this phone").waitForExistence(timeout: 10))
+        XCTAssert(text("This phone gets call alerts").waitForExistence(timeout: 10))
         XCTAssertEqual(hub.sent("/me/push").first?["token"] as? String, "6d616465207570")
         XCTAssertEqual(hub.sent("/me/push").first?["environment"] as? String, "sandbox")
         try audit()
@@ -513,7 +513,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/push-choices").map { $0["dispatch"] as? String }, ["ordinary"])
         XCTAssert(reach("Send test alert"))
         app.buttons["Send test alert"].tap()
-        XCTAssert(text("The hub sent it").waitForExistence(timeout: 5))
+        XCTAssert(text("Sent. It should arrive").waitForExistence(timeout: 5))
     }
 
     func testAPhoneTheHubCantAlertSaysSoOnTheFirstScreen() throws {
@@ -522,7 +522,7 @@ final class ScreenTests: XCTestCase {
         open()
         XCTAssert(app.buttons["Alerts are off"].waitForExistence(timeout: 10))
         app.buttons["Alerts are off"].tap()
-        XCTAssert(text("The hub can't send alerts to this phone").waitForExistence(timeout: 5))
+        XCTAssert(text("This phone won't get call alerts").waitForExistence(timeout: 5))
     }
 
     func testNoOpenCalls() throws {

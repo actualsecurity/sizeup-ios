@@ -59,7 +59,7 @@ struct AlertChoicesSection: View {
 }
 
 /// For those who look after the app: an alert all the way from the hub.
-struct HubTestSection: View {
+struct RealTestSection: View {
     let isCritical: Bool
     @Environment(AlertLine.self) private var line
     @State private var isBusy = false
@@ -74,16 +74,16 @@ struct HubTestSection: View {
                     (isBusy, outcome) = (true, nil)
                     do throws(HubFailure) {
                         outcome = switch try await line.test(isCritical ? .critical : .ordinary) {
-                        case .handedOver: "The hub sent it. If it doesn't come, tell an admin."
-                        case .onItsWay: "The hub hasn't sent it yet."
-                        case .failed: "The hub couldn't send it."
+                        case .handedOver: "Sent. It should arrive now."
+                        case .onItsWay: "Still sending. Try again in a minute."
+                        case .failed: "It couldn't be sent."
                         }
                     } catch { outcome = "Not sent: \(error.title)" }
                     isBusy = false
                 }
             }
             .disabled(isBusy)
-        } footer: { Text("From the hub to this phone only.").foregroundStyle(.quiet) }
+        } footer: { Text("Only to this phone.").foregroundStyle(.quiet) }
     }
 }
 

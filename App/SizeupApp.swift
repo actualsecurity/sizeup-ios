@@ -47,7 +47,7 @@ private struct Root: View {
         Group {
             switch account.state {
             case .unknown: Waiting()
-            case .noHub: ContentUnavailableView("No hub set", systemImage: "exclamationmark.triangle", description: Text("This version of the app was built without one."))
+            case .noHub: ContentUnavailableView("Not set up", systemImage: "exclamationmark.triangle", description: Text("This version of the app can't connect."))
             case .signedOut: SignInScreen()
             case .signedIn: Tabs()
             }

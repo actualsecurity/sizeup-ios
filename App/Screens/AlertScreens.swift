@@ -16,25 +16,16 @@ struct AlertSettingsScreen: View {
             List {
                 if let permission = alerts.permission {
                     SwiftUI.Section {
-                        if !permission.isOn {
-                            Fact(isGood: false, text: "Alerts are off on this phone")
-                        } else {
-                            Fact(isGood: permission.hasSound, text: permission.hasSound ? "Alerts are on" : "Alerts make no sound")
+                        standing(permission)
+                        // (below it, only what has to be put right)
+                        if permission.isOn {
+                            if !permission.hasSound { Fact(isGood: false, text: "They make no sound") }
                             if !permission.isShown { Fact(isGood: false, text: "They don't all show on the screen") }
                             if permission.isSummarized { Fact(isGood: false, text: "The Scheduled Summary holds some back") }
-                            if !permission.isCritical { Fact(isGood: permission.isTimeSensitive, text: permission.isTimeSensitive ? "Allowed through a Focus" : "A Focus holds them back") }
+                            if !permission.isCritical, !permission.isTimeSensitive { Fact(isGood: false, text: "A Focus holds them back") }
                             // (both the phone and the hub have to be ready for it)
                             let isCritical = permission.isCritical && line.standing?.sendsCritical ?? true
-                            Fact(isGood: isCritical, text: isCritical ? "They sound on a muted phone" : "A muted phone stays silent")
-                        }
-                        if line.isBroken {
-                            Fact(isGood: false, text: "The hub can't send alerts to this phone")
-                            if let failure = line.failure { Text(failure.advice) }
-                        } else if line.failure == nil, line.standing?.isRegistered == true {
-                            Fact(isGood: true, text: "The hub knows this phone")
-                        } else if let failure = line.failure, !line.isNotServed {
-                            Fact(isGood: false, text: "The hub may not know this phone yet")
-                            Text("\(failure.title). \(failure.advice)")
+                            Fact(isGood: isCritical, text: isCritical ? "Emergencies sound on a muted phone" : "A muted phone stays silent")
                         }
                         if permission.isUnasked {
                             Button(permission.isOn ? "Turn on critical alerts" : "Turn on alerts") { Task { await alerts.ask() } }.bold()
@@ -42,25 +33,11 @@ struct AlertSettingsScreen: View {
                             Button("Open Settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.bold()
                         }
                     } footer: {
-                        if !Alerts.mayBeCritical { Text("A Focus can have its own setting for time-sensitive alerts. Sounding on a muted phone needs Apple's approval, which this version doesn't have.").foregroundStyle(.quiet) }
+                        if !line.isNotServed { Text("Keep ntfy on until you're told otherwise.").foregroundStyle(.quiet) }
                     }
                     if let standing = line.standing { AlertChoicesSection(standing: standing) }
-                    if permission.isOn, line.standing?.isRegistered == true, line.mayTest { HubTestSection(isCritical: permission.isCritical) }
                     if permission.isOn {
-                        SwiftUI.Section {
-                            Button(isTestSent ? "Sent. Lock the phone." : "Test alert in 5 seconds") {
-                                isTestSent = true
-                                Task {
-                                    await alerts.test()
-                                    try? await Task.sleep(for: .seconds(8))
-                                    isTestSent = false
-                                }
-                            }
-                            .disabled(isTestSent)
-                        } footer: {
-                            Text(line.standing == nil ? "This tests the phone, not the hub. The hub doesn't send alerts to the app yet: keep ntfy on."
-                                 : "This tests the phone, not the hub. Keep ntfy on until an admin says otherwise.").foregroundStyle(.quiet)
-                        }
+                        if line.standing?.isRegistered == true, line.mayTest { RealTestSection(isCritical: permission.isCritical) } else { soundTest }
                     }
                 }
                 if account.canSignOut {
@@ -75,6 +52,39 @@ struct AlertSettingsScreen: View {
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
             .callDestination()
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }
+        }
+    }
+
+    /// The one thing they came to know: whether a call will alert this phone.
+    @ViewBuilder private func standing(_ permission: Alerts.Permission) -> some View {
+        if !permission.isOn {
+            Fact(isGood: false, text: "Alerts are off on this phone")
+        } else if line.isNotServed {
+            Fact(isGood: false, text: "Call alerts aren't in the app yet. Keep ntfy on.")
+        } else if line.isBroken {
+            Fact(isGood: false, text: "This phone won't get call alerts")
+            Text(line.failure == .notAllowed ? "Ask a sizeup admin." : "Sign out and in again. If this stays, tell a sizeup admin.")
+        } else if line.standing?.isRegistered == true {
+            Fact(isGood: true, text: "This phone gets call alerts")
+        } else if line.failure != nil {
+            Fact(isGood: false, text: "Can't set up call alerts right now")
+            Text("Trying again.")
+        } else {
+            HStack { ProgressView(); Text("Setting up call alerts").font(.headline) }
+        }
+    }
+
+    private var soundTest: some View {
+        SwiftUI.Section {
+            Button(isTestSent ? "Lock the phone now" : "Test the sound in 5 seconds") {
+                isTestSent = true
+                Task {
+                    await alerts.test()
+                    try? await Task.sleep(for: .seconds(8))
+                    isTestSent = false
+                }
+            }
+            .disabled(isTestSent)
         }
     }
 
