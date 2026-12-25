@@ -1,0 +1,20 @@
+# A trial, not for main: does an alert wake the app and change the lock screen call?
+name: Try wake on alert
+on: {push: {branches: [try/wake-on-alert]}}
+permissions: {contents: read}
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rm -f /tmp/push-now
+          echo '{"aps":{"alert":{"title":"Example","body":"100 Example Ave"},"interruption-level":"active","thread-id":"dispatch","content-available":1}}' > /tmp/wake.json
+          (while sleep 1; do [ -f /tmp/push-now ] && rm -f /tmp/push-now && xcrun simctl push booted org.example.sizeup /tmp/wake.json; done) > /tmp/pushes.log 2>&1 &
+          Tools/test-screens.sh testAnAlertWakesTheApp testAnOpenedCallIsOnTheLockScreenUntilItCloses testSigningOutTakesTheCallOffTheLockScreen
+      - if: always()
+        run: cat /tmp/pushes.log; for r in .build/xcode/Logs/Test/*.xcresult; do xcrun xcresulttool export attachments --path "$r" --output-path shots || true; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: shots, path: shots}

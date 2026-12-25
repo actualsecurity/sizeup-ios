@@ -333,6 +333,46 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
     }
 
+    /// Trial: the workflow pushes an alert whenever /tmp/push-now appears.
+    func testAnAlertWakesTheApp() throws {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func isShown(_ words: String, name: String) -> Bool {
+            XCUIDevice.shared.press(.home)
+            phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.01))
+                .press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+            if phone.buttons["Allow"].waitForExistence(timeout: 2) { phone.buttons["Allow"].tap() }
+            sleep(2)
+            let card = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'as of'", words)).firstMatch
+            let any = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+            let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            (picture.name, picture.lifetime) = (name, .keepAlways)
+            add(picture)
+            let found = card.exists || any.exists
+            XCUIDevice.shared.press(.home)
+            return found
+        }
+        func push() { FileManager.default.createFile(atPath: "/tmp/push-now", contents: nil); sleep(12) }
+        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        XCTAssert(isShown("100 Example Ave", name: "1 opened"))
+        var call = try StubHub.example("IncidentDetail")
+        (call["created_at"], call["server_time"], call["address"]) = (Date.now.timeIntervalSince1970 - 300, Date.now.timeIntervalSince1970, "200 Changed Ave")
+        hub.answer("/incidents/1042", call)
+        try board([call])
+        sleep(10)
+        XCTAssertFalse(isShown("200 Changed Ave", name: "2 moved, no alert"), "it changed without an alert: this proves nothing")
+        push()
+        XCTAssert(isShown("200 Changed Ave", name: "3 moved, alert"))
+        (call["status"], call["server_time"]) = ("closed", Date.now.timeIntervalSince1970)
+        hub.answer("/incidents/1042", call)
+        try board([])
+        sleep(5)
+        XCTAssert(isShown("200 Changed Ave", name: "4 closed, no alert"))
+        push()
+        XCTAssertFalse(isShown("200 Changed Ave", name: "5 closed, alert"))
+    }
+
     /// What a tap on the card does when iOS has ended the app meanwhile. With a real sign-in, which has to be read from the
     /// keychain first: the link is there before the screens are.
     func testATapOnTheCardStartsTheAppOnItsCall() throws {
