@@ -1,4 +1,4 @@
-# sizeup 2f2ec5d1a6ee1c00d16868e658b56478041ae51c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 2ac2eac3a124e7a0a9aa0d15c9323b8810d89d61 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -715,7 +715,8 @@ paths:
       summary: Set my duty
       description: 'Turns the signed-in person''s own duty on (optionally until a time) or off. Safe to send again
         (`seq`); two phones of one person are ordered by when each was tapped. A change delivered after its own
-        `until` has passed is applied and `current` is off.
+        `until` has passed is applied and `current` is off. Going on duty can say where (`place`, one of our firehouses);
+        the phone picks the nearest to suggest by itself and never sends its position.
 
         '
       requestBody:
@@ -956,6 +957,8 @@ components:
           - number
           - 'null'
           description: Their last change; null if they never made one.
+        place:
+          $ref: '#/components/schemas/DutyPlace'
     DutyEntry:
       type: object
       description: One member on duty now. Schedules (later) add fields here.
@@ -973,6 +976,23 @@ components:
           - number
           - 'null'
           description: 'Hub clock. Null: no end set.'
+        place:
+          $ref: '#/components/schemas/DutyPlace'
+    DutyPlace:
+      type: object
+      description: 'The firehouse a member is on duty at. `name` is the hub''s current one for the id; for a firehouse
+        since taken off the hub''s list, the name it had when the member chose it.
+
+        '
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the name is reworded.'
+        name:
+          type: string
     DutyResult:
       type: object
       required:
@@ -1019,6 +1039,15 @@ components:
             $ref: '#/components/schemas/DutyEntry'
         mine:
           $ref: '#/components/schemas/Duty'
+        places:
+          type: array
+          description: 'The firehouses to choose from, in the order to show them. Not required: with none, the app
+            leaves the choice out. The app suggests the nearest one by itself, on the phone; it never sends its
+            position.
+
+            '
+          items:
+            $ref: '#/components/schemas/DutySite'
         last_seq:
           type:
           - integer
@@ -1031,6 +1060,23 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    DutySite:
+      type: object
+      description: A firehouse a member can go on duty at.
+      required:
+      - id
+      - name
+      - lat
+      - lon
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        lat:
+          type: number
+        lon:
+          type: number
     DutyWrite:
       type: object
       required:
@@ -1045,6 +1091,18 @@ components:
           description: 'Optional, only with on true: when duty ends, unix seconds on the HUB''s clock (the app converts
             the time picked using `server_time`). Must be after the tap, and at most 7 days after it. Left out:
             24 h after the tap.
+
+            '
+        place:
+          type:
+          - string
+          - 'null'
+          maxLength: 64
+          description: 'Optional: the id of the firehouse (from `places`), or null for "not at a firehouse". An
+            empty string means the same as null (a client that leaves a null out of the body sends that). Left out
+            while on duty: the place stays. With on false it is ignored: going off clears it. An id the hub does
+            not know is taken as null; the duty itself is never refused for it. With `place` and no `until`, a duty
+            already running keeps its `until` (and, as always, its `since`): this is how only the place is changed.
 
             '
         seq:
@@ -1082,15 +1140,17 @@ components:
               description: 'A machine code, stable. A code the app does not know is handled by the status. Codes
                 so far: unauthorized (401), user_inactive (403: the person''s account was deactivated), forbidden
                 (403: their role may not do this), not_found (404), method_not_allowed (405, with Allow), uri_too_long
-                (414), station (409: this host is a station, not the hub), updating (503 during a deploy handover,
-                with Retry-After), internal (500: the handler failed), busy (503: v1''s share of concurrent requests
-                is used up, with Retry-After), rate_limited (429, with Retry-After), too_old (409: an incoming page
-                pressed too long ago), bad_cursor and bad_request (400: a bad `after`, `limit` or query), unavailable
-                (503: the CAD could not answer, with Retry-After). With the responder writes (#567, not served yet):
-                call_closed (409), seq_reused (422). With in-the-area (not served yet): area_off and other_device
-                (409). Sign-in (#558), all 401: token_expired (refresh silently), device_revoked and user_inactive
-                (wipe local data, sign in again). /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"},
-                see auth.openapi.yaml).
+                (414), body_too_large (413), push_full (409), push_failed (502), not_registered and critical_not_allowed
+                (409) and push_unavailable (503) (device push, #563, not served yet), station (409: this host is
+                a station, not the hub), updating (503 during a deploy handover, with Retry-After), internal (500:
+                the handler failed), busy (503: v1''s share of concurrent requests is used up, with Retry-After),
+                rate_limited (429, with Retry-After), too_old (409: an incoming page pressed too long ago), bad_cursor
+                and bad_request (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer,
+                with Retry-After). With the responder writes (#567, not served yet): call_closed (409), seq_reused
+                (422). With in-the-area (not served yet): area_off and other_device (409). Radio audio (#564): no_channel
+                (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401:
+                token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign in again).
+                /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
 
                 '
             message:

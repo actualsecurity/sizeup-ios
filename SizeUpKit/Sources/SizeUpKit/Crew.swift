@@ -99,6 +99,26 @@ public final class Crew {
     /// What the hub has of the person's own duty: what the others see.
     public var knownDuty: MyDuty? { duty }
 
+    /// On duty by what was said here last, else by what the hub has.
+    public func isOnDuty(at now: Date) -> Bool {
+        if case .duty(let isOn, _, _) = unsent(.duty) { return isOn }
+        return duty?.isOn(at: now) ?? false
+    }
+
+    /// On duty already: a new end, or a new place. Only what the person touched is sent, with what still waits here: the
+    /// rest may have changed on another of their phones.
+    public func stayOnDuty(until: Date) {
+        var place: String?
+        if case .duty(true, _, let waiting) = unsent(.duty) { place = waiting }
+        say(.duty(isOn: true, until: until, place: place))
+    }
+
+    public func stayOnDuty(at place: String) {
+        var until: Date?
+        if case .duty(true, let waiting, _) = unsent(.duty) { until = waiting }
+        say(.duty(isOn: true, until: until, place: place))
+    }
+
     /// Whether to offer it: with a bad connection too, when nobody has said yet who is coming.
     public func mayAnswer(_ call: String) -> Bool {
         if let list = coming[call] { return list.isOpen }

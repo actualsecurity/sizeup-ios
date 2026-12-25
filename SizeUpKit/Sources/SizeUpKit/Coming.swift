@@ -65,15 +65,24 @@ public struct Coming: Hashable, Sendable {
     }
 }
 
+/// The firehouse someone is on duty at. It may have left the list since.
+public struct Place: Hashable, Sendable {
+    public let id, name: String
+    init(_ place: Components.Schemas.DutyPlace) { (id, name) = (place.id, place.name) }
+}
+
 /// The person's own duty.
 public struct MyDuty: Hashable, Sendable {
     public let isOn: Bool
     public let until: Date?
+    /// The firehouse they are at; nil for none.
+    public let place: Place?
     let changed: Date?
 
     init(_ duty: Components.Schemas.Duty) {
         isOn = duty.on
         until = duty.until.map(Date.init(timeIntervalSince1970:))
+        place = duty.place.map(Place.init)
         changed = duty.updatedAt.map(Date.init(timeIntervalSince1970:))
     }
 
@@ -86,16 +95,20 @@ public struct Roster: Hashable, Sendable {
         public let member: Member
         public let since: Date
         public let until: Date?
+        public let place: Place?
         public var id: String { member.id }
     }
 
     private let entries: [Entry]
+    /// Where one can be on duty. Empty when the hub doesn't ask.
+    public let firehouses: [Firehouse]
     public var mine: MyDuty
     public let asOf: Date
     public let last: Int?
 
     init(_ roster: Components.Schemas.DutyRoster) {
-        entries = roster.items.map { Entry(member: Member($0.person), since: Date(timeIntervalSince1970: $0.since), until: $0.until.map(Date.init(timeIntervalSince1970:))) }
+        entries = roster.items.map { Entry(member: Member($0.person), since: Date(timeIntervalSince1970: $0.since), until: $0.until.map(Date.init(timeIntervalSince1970:)), place: $0.place.map(Place.init)) }
+        firehouses = (roster.places ?? []).map(Firehouse.init)
         mine = MyDuty(roster.mine)
         asOf = Date(timeIntervalSince1970: roster.serverTime)
         last = roster.lastSeq

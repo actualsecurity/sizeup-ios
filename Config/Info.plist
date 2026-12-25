@@ -4,6 +4,8 @@
 <dict>
 	<key>SizeupHubHost</key>
 	<string>$(SIZEUP_HUB_HOST)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Suggests the firehouse you're at when you go on duty. Your location stays on this phone.</string>
 	<key>SizeupCriticalAlerts</key>
 	<false/>
 	<key>NSAppTransportSecurity</key>
