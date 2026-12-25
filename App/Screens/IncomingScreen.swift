@@ -1,9 +1,9 @@
 import SizeUpKit
 import SwiftUI
 
-/// Under the list of calls, for whoever may warn of one: the way to do it, and then what became of it, with the cancel.
+/// Under the list of calls: what became of the warning this person sent, with the cancel.
 ///
-/// Without the permission there is nothing here.
+/// With none there is nothing here. The way to send one is out of the way, in the list's menu.
 struct IncomingBar: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(Route.self) private var route
@@ -28,13 +28,6 @@ struct IncomingBar: View {
                         .buttonStyle(.bordered)
                 }
             }
-            .padding(.horizontal).padding(.vertical, 8)
-            .background(.bar)
-        } else if incoming.canSend {
-            Button { route.sheet = .incoming } label: {
-                Label("Incoming call", systemImage: "megaphone.fill").font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 48)
-            }
-            .buttonStyle(.borderedProminent)
             .padding(.horizontal).padding(.vertical, 8)
             .background(.bar)
         }
