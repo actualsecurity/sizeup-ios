@@ -34,6 +34,11 @@ final class LiveHub {
     private let boardBell = Bell()
     /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
+    /// Rings for what can't wait out a back-off.
+    private let pressing = Bell()
+    private var pressingNews = PressingNews()
+    /// The calls on screen now.
+    private var looking: [SizeUp.ID: Int] = [:]
     /// The hub tells this phone at once when something changes.
     private(set) var isListening = false
     private var hubIsAhead: TimeInterval = 0
@@ -62,12 +67,13 @@ final class LiveHub {
         (calls, alarms, units) = ([], [], [])
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
+        pressingNews = PressingNews()
     }
 
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
     func followBoard() async {
         var heard = boardBell.rings
-        await keepReading {
+        await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
             heard = boardBell.rings
             return await readBoard()
         } usually: {
@@ -120,7 +126,10 @@ final class LiveHub {
         }
     }
 
+    private func isUnderAlarm() -> Bool { Alarm.isOpen(alarms, on: looking.keys) }
+
     private func hear(_ news: News) {
+        if pressingNews.isPressing(news, listed: calls.map(\.id)) { pressing.ring() }
         switch news {
         case .listening:
             isListening = true
@@ -147,8 +156,13 @@ final class LiveHub {
     func follow(_ id: SizeUp.ID) async {
         let bell = callBells[id] ?? Bell()
         callBells[id] = bell
+        looking[id, default: 0] += 1
+        defer {
+            looking[id, default: 1] -= 1
+            if looking[id] == 0 { looking[id] = nil }
+        }
         var heard = bell.rings
-        await keepReading {
+        await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
             heard = bell.rings
             return await readCall(id)
         } usually: {
@@ -165,7 +179,7 @@ final class LiveHub {
             else if let read = known.around.waterAsOf, now().timeIntervalSince(read) > 90 { surroundings[id]?.isWaterOld = true }
         }
         var isWhole = false
-        await keepReading {
+        await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
             let read = await readSurroundings(id, at: place)
             isWhole = read.isWhole
             return read.failure
