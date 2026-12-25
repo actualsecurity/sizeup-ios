@@ -70,6 +70,8 @@ public struct SizeUp: Sendable, Identifiable {
     public let isEmergency, isOpen: Bool
     public let kind, detail: String
     public let address, crossStreets, place: String
+    /// The address alone: no apartment, and nothing typed beside it.
+    public let street: String
     public let point: Point?
     public let remarks: String
     public let created: Date
@@ -100,6 +102,7 @@ extension SizeUp {
         kind = names.type(call._type)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
         address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")
+        street = call.address
         crossStreets = call.crossStreet
         place = call.place
         point = Point(call.lat, call.lon)

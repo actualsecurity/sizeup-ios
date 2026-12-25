@@ -4,7 +4,8 @@ import PackageDescription
 let package = Package(
     name: "SizeUpKit",
     platforms: [.iOS(.v18), .macOS(.v15)],              // macOS: so its tests run without a Simulator
-    products: [.library(name: "SizeUpKit", targets: ["SizeUpKit"])],
+    // SizeUpLock: what the app and its widget extension share. No dependencies, so the extension stays small.
+    products: [.library(name: "SizeUpKit", targets: ["SizeUpKit"]), .library(name: "SizeUpLock", targets: ["SizeUpLock"])],
     dependencies: [
         .package(url: "https://github.com/apple/swift-openapi-generator", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-openapi-runtime", from: "1.8.0"),
@@ -16,9 +17,10 @@ let package = Package(
             dependencies: [.product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")],
             plugins: [.plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")]
         ),
+        .target(name: "SizeUpLock"),
         .target(
             name: "SizeUpKit",
-            dependencies: ["SizeUpAPI", .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession")],
+            dependencies: ["SizeUpAPI", "SizeUpLock", .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession")],
             resources: [.process("Resources")]
         ),
         .testTarget(name: "SizeUpKitTests", dependencies: ["SizeUpKit", "SizeUpAPI"], resources: [.copy("Fixtures")]),

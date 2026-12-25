@@ -5,6 +5,7 @@ import SwiftUI
 struct MyAnswer: View {
     let call: SizeUp.ID
     @Environment(Crew.self) private var crew
+    @Environment(LockScreen.self) private var lock
 
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
@@ -22,7 +23,10 @@ struct MyAnswer: View {
 
     private func choice(_ answer: Statement.Answer) -> some View {
         let isMine = crew.mine(call) == answer
-        return Button { crew.say(.answer(answer, call: call)) } label: {
+        return Button {
+            crew.say(.answer(answer, call: call))
+            lock.answered(answer, to: call)
+        } label: {
             // (filled only once the hub has it)
             Label(answer.title, systemImage: isMine ? (isUnsent ? "arrow.up.circle" : "checkmark.circle.fill") : answer.symbol)
                 .font(.headline)
