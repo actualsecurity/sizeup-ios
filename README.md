@@ -65,7 +65,7 @@ A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the h
 
 ## Alerts
 
-The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet**, and the phone isn't registered with it: that comes with sign-in. To see one in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
+The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet** (sizeup#1243). The app is ready for it: at each start, and when anything changed, it tells the hub the phone's address and what iOS lets it do (`AlertLine`, `App/AlertAddress.swift`). `SIZEUP_ALERT_ADDRESS` in the scheme stands in for Apple's address. To see an alert in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
 
 ```json
 {"id": "dispatch:1", "kind": "dispatch", "phase": "new", "incident": "1", "at": 1767225600, "expires_at": 1767226200}

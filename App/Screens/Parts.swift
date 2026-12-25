@@ -97,10 +97,10 @@ extension HubFailure {
         case .updateNeeded: "Update the app"
         case .phoneLocked: "Phone not unlocked yet"
         case .noSuchCall: "Call not found"
-        case .notServed: "Not on this hub"
-        case .busy: "Hub is busy"
+        case .notServed: "Not available yet"
+        case .busy: "Sizeup is busy"
         case .unreachable: "No connection"
-        case .unexpected: "Can't read the hub"
+        case .unexpected: "Something went wrong"
         }
     }
 
@@ -109,7 +109,7 @@ extension HubFailure {
         case .signInNeeded: "Sign in again."
         case .accountInactive, .notAllowed: "Ask a sizeup admin."
         case .tooManyPhones: "Ask a sizeup admin to remove one you no longer use."
-        case .updateNeeded: "This version no longer works with the hub."
+        case .updateNeeded: "This version no longer works."
         case .phoneLocked: "Unlock it once."
         case .noSuchCall: "It may have been merged into another call."
         case .busy, .unreachable: "Trying again."

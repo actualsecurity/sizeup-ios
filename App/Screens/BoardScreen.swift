@@ -5,6 +5,7 @@ import SwiftUI
 struct BoardScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(Alerts.self) private var alerts
+    @Environment(AlertLine.self) private var line
     @Environment(Route.self) private var route
 
     var body: some View {
@@ -24,8 +25,10 @@ struct BoardScreen: View {
             .callDestination()
             .refreshable { await live.readBoard() }
             .toolbar {
-                let isOn = alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
-                Button(isOn ? "Alerts" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
+                let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
+                // (also when the person chose it: this is where they see it)
+                let isOn = canCome && [AlertChoices.Kind.dispatch, .prealert, .emergency].allSatisfy { line.standing?.choices[$0] != .off }
+                Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
             }
         }
     }

@@ -3,15 +3,18 @@ import SwiftUI
 
 @main
 struct SizeupApp: App {
+    @UIApplicationDelegateAdaptor(AlertAddress.self) private var address
     @State private var account = Account(hub: .configured)
     @State private var live: LiveHub
     @State private var crew: Crew
+    @State private var line: AlertLine
     @State private var alerts = Alerts()
     @State private var route = Route()
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
+        _line = State(initialValue: AlertLine(hub: hub.client))
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew))
     }
 
@@ -21,6 +24,8 @@ struct SizeupApp: App {
                 .environment(account)
                 .environment(live)
                 .environment(crew)
+                .environment(line)
+                .environment(address)
                 .environment(alerts)
                 .environment(route)
                 .tint(.accentColor)
@@ -32,6 +37,8 @@ private struct Root: View {
     @Environment(Account.self) private var account
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
+    @Environment(AlertLine.self) private var line
+    @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
     @Environment(\.scenePhase) private var phase
@@ -40,7 +47,7 @@ private struct Root: View {
         Group {
             switch account.state {
             case .unknown: Waiting()
-            case .noHub: ContentUnavailableView("No hub set", systemImage: "exclamationmark.triangle", description: Text("This version of the app was built without one."))
+            case .noHub: ContentUnavailableView("Not set up", systemImage: "exclamationmark.triangle", description: Text("This version of the app can't connect."))
             case .signedOut: SignInScreen()
             case .signedIn: Tabs()
             }
@@ -52,8 +59,10 @@ private struct Root: View {
             guard state == .signedOut else { return }
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
+            address.drop()
             guard old == .signedIn else { return }
             live.forget()
+            line.forget()
             alerts.forget(keepingTapped: account.failure == .signInNeeded)
             route.reset()
         }
@@ -82,6 +91,8 @@ private struct Root: View {
 private struct Tabs: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
+    @Environment(AlertLine.self) private var line
+    @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
@@ -102,12 +113,17 @@ private struct Tabs: View {
         }
         .task(id: phase == .active) {
             guard phase == .active else { return }
+            address.ask()
+            line.look()
             await alerts.readPermission()
             await live.followBoard()
         }
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
+        .task { await line.keep() }
+        .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
+        .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
         .onChange(of: crew.roster == nil) { _, isGone in if isGone, route.place == .duty { route.place = .calls } }
         .onChange(of: alerts.tapped, initial: true) { _, tapped in
             guard let tapped else { return }
@@ -117,5 +133,11 @@ private struct Tabs: View {
         #if DEBUG
         .task { await alerts.playDebugAlert() }
         #endif
+    }
+
+    /// What the hub must know of this phone, once all of it is known.
+    private var phone: AlertPhone? {
+        guard let token = address.token, let permission = alerts.permission else { return nil }
+        return AlertPhone(token: token, isSandbox: AlertAddress.isSandbox, permission: permission.status, critical: permission.critical)
     }
 }
