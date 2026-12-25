@@ -220,6 +220,51 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    func testTheMapsMarks() throws {
+        let now = Date.now.timeIntervalSince1970
+        var call = try StubHub.example("IncidentDetail")
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        let point = (call["preplan"] as! [StubHub.JSON])[0]
+        call["preplan"] = [("knox_box", 0.00033, 0.0), ("fdc", 0.0, -0.00048), ("standpipe_riser", 0.0, 0.00048), ("gas_shutoff", -0.00033, 0.0),
+                           ("sprinkler_valve", 0.0003, 0.00055)].enumerated().map { at, one in
+            point.merging(["id": "\(at)", "kind": one.0, "label": "", "lat": 41.5 + one.1, "lon": -73.5 + one.2]) { $1 }
+        }
+        var around = try StubHub.example("SizeUp")
+        around["server_time"] = now
+        var water = around["hydrants"] as! StubHub.JSON
+        let first = (water["near"] as! [StubHub.JSON])[0]
+        func hydrant(_ id: String, _ north: Double, _ east: Double, _ changes: StubHub.JSON) -> StubHub.JSON {
+            first.merging(["id": id, "number": id, "lat": 41.5 + north, "lon": -73.5 + east, "flow_gpm": NSNull()]) { $1 }.merging(changes) { $1 }
+        }
+        func lay(_ feet: Int) -> StubHub.JSON { ["length_ft": feet, "path": [[-73.5009, 41.4993], [-73.5, 41.5]]] }
+        water["near"] = [hydrant("EX-1", -0.0007, -0.0009, ["lay": lay(210)]),
+                         hydrant("EX-2", 0.0007, 0.0009, ["status": "restricted", "tested_class": "B", "lay": lay(330)]),
+                         hydrant("EX-3", -0.0007, 0.0009, ["tested_class": NSNull(), "assumed_class": "C", "lay": lay(450)])]
+        water["out_of_service"] = [hydrant("EX-4", 0.0007, -0.0009, ["status": "oos", "tested_class": NSNull(), "lay": NSNull()])]
+        around["hydrants"] = water
+        var roster = try StubHub.example("DutyRoster")
+        roster["places"] = [["id": "example-engine-1", "name": "Example Engine Co. 1", "lat": 41.4993, "lon": -73.4999]]
+        hub.answer("/incidents/1042", call)
+        hub.answer("/incidents/1042/size-up", around)
+        hub.answer("/duty", roster)
+        try board([call])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reach("Map of the call"))
+        for _ in 0..<6 where map.frame.maxY > app.frame.maxY - 90 { app.swipeUp(velocity: .slow) }
+        for said in ["Knox box", "Standpipe riser", "Least hose: Hydrant EX-1", "OUT OF SERVICE", "Example Engine Co. 1"] {
+            let says = NSPredicate(format: "value CONTAINS %@", said)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
+        }
+        // (the tiles may take a moment, or not come at all: the marks are the app's own)
+        sleep(3)
+        let picture = XCTAttachment(screenshot: map.screenshot())
+        (picture.name, picture.lifetime) = ("map-marks", .keepAlways)
+        add(picture)
+        try audit()
+    }
+
     func testALostHubKeepsTheCallAndSaysSo() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
