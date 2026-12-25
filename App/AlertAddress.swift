@@ -38,6 +38,12 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
         return .newData
     }
 
+    // (trial: the Simulator calls this old one for `content-available`, Apple's bug FB7625283)
+    func application(_ application: UIApplication, performFetchWithCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        NSLog("TRYWAKE by performFetch")
+        Task { done(await self.application(application, didReceiveRemoteNotification: [:])) }
+    }
+
     /// Signed out: nothing more comes to this phone, even if the hub can't be told yet.
     func drop() {
         token = nil
