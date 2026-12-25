@@ -4,14 +4,14 @@ import Testing
 @testable import SizeUpKit
 
 private func page(_ status: String = "open", key: String? = "mine", phone: Bool = false, button: String? = "Casey Example",
-                  delivery: String = "handed_off", canceledAt: Double? = nil) throws -> [String: Any] {
+                  delivery: String = "handed_off", canceledAt: Double? = nil, id: String = "318") throws -> [String: Any] {
     var sources: [[String: Any]] = []
     if phone { sources.append(["kind": "phone", "at": 1000, "by": NSNull(), "cancelled_at": NSNull()]) }
     if let button {
         sources.append(["kind": "button", "at": 1010, "by": ["id": "12", "name": button, "callsign": ""], "cancelled_at": canceledAt ?? NSNull() as Any])
     }
     var page = try #require(try fixture("IncomingPageResult")["page"] as? [String: Any])
-    page.merge(["status": status, "my_key": key ?? NSNull() as Any, "sources": sources, "delivery": ["state": delivery, "phones": 24],
+    page.merge(["id": id, "status": status, "my_key": key ?? NSNull() as Any, "sources": sources, "delivery": ["state": delivery, "phones": 24],
                 "incident_id": status == "matched" ? "1042" : NSNull() as Any]) { $1 }
     return page
 }
@@ -31,8 +31,11 @@ private final class TinyHub: IncomingHub {
         /// What the next presses and cancels get; with none, no answer.
         var press: (status: Int, body: Data)?
         var cancel: Data?
+        var cancelStatus = 200
         var items: [Data] = []
         var canSend = true, wait = 0.0, isServed = true
+        /// The list is behind: it doesn't yet have what was just answered.
+        var isBehind = false
         var presses: [(key: String, age: TimeInterval, another: Bool)] = []
         var cancels: [String] = []
     }
@@ -68,14 +71,14 @@ private final class TinyHub: IncomingHub {
         }
         guard let answer else { throw .unreachable }
         keep(answer)
-        return try await FakeHub(200, answer).client().cancelPress(key: key)
+        return try await FakeHub(state.withLock { $0.cancelStatus }, answer).client().cancelPress(key: key)
     }
 
     /// As the hub does, it lists from then on what it answered about.
     private func keep(_ body: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any], let page = json["page"] as? [String: Any],
               let data = try? JSONSerialization.data(withJSONObject: page) else { return }
-        set { $0.items = [data] }
+        set { if !$0.isBehind { $0.items = [data] } }
     }
 
     func answers(_ status: Int = 200, _ body: Data) { set { $0.press = (status, body) } }
@@ -91,8 +94,17 @@ private final class Drawer: PressStore {
     func write(_ press: PendingPress?) throws { kept.withLock { $0 = press } }
 }
 
-@MainActor private func button(_ hub: TinyHub, _ store: Drawer = Drawer()) -> IncomingButton {
-    IncomingButton(hub: hub, store: store, patience: 0.3, tooOld: 0.8, retry: 0.05)
+@MainActor private final class Said {
+    var told = 0
+    private var over: (@MainActor () -> Void)?
+    var phone: Crew.Phone {
+        Crew.Phone(stayAwake: { self.over = $0 }, rest: { self.over = nil }, tellUnsent: { self.told += 1 }, takeBack: {})
+    }
+    func timeIsUp() { over?() }
+}
+
+@MainActor private func button(_ hub: TinyHub, _ store: Drawer = Drawer(), phone: Crew.Phone? = nil) -> IncomingButton {
+    IncomingButton(hub: hub, store: store, phone: phone, patience: 0.3, tooOld: 0.8, retry: 0.05)
 }
 
 @MainActor private func until(_ what: () -> Bool) async -> Bool {
@@ -145,7 +157,7 @@ private final class Drawer: PressStore {
             (200, try raise("joined", page("matched")), { if case .callIsIn(let page) = $0 { page.callID == "1042" } else { false } }),
             (200, try raise("already_raised", page(key: nil)), { if case .alreadySent(let page) = $0 { page.by == "Casey Example" } else { false } }),
             (200, try raise("cooling_down", nil, retry: 20), { $0 == .notSent(.justCanceled) }),
-            (200, try raise("cooling_down", nil, retry: 0), { $0 == .canceled }),
+            (200, try raise("cooling_down", nil, retry: 0), { $0 == .notSent(.justCanceled) }),
             (200, try raise("something_new", nil), { $0 == .notSent(.unavailable) }),
             (409, Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8), { $0 == .notSent(.tooLate) }),
             (403, Data(#"{"error":{"code":"forbidden","message":"x"}}"#.utf8), { $0 == .notSent(.notAllowed) }),
@@ -274,6 +286,72 @@ private final class Drawer: PressStore {
         try hub.lists(page(key: nil, phone: true, button: nil))
         await button.read()
         #expect(button.others == nil && button.isPhoneRinging)
+    }
+
+    @Test func cancelAfterAnotherCallCancelsThatOneThoughTheListIsBehind() async throws {
+        let hub = TinyHub(), button = button(hub)
+        try hub.answers(200, raise("raised", page()))
+        try await running(button) {
+            button.press(isAnotherCall: false)
+            #expect(await until { if case .sent = button.word { true } else { false } })
+            hub.set { $0.isBehind = true }
+            try hub.answers(200, raise("raised", page(key: "second", id: "319")))
+            button.press(isAnotherCall: true)
+            #expect(await until { hub.presses.count == 2 && !button.isUnanswered })
+            await button.read()
+            button.cancel()
+            #expect(await until { !hub.cancels.isEmpty })
+        }
+        #expect(hub.cancels.first == "second")
+    }
+
+    @Test func aPressTheListShowsDidGetThere() async throws {
+        let hub = TinyHub(), button = button(hub)
+        button.press(isAnotherCall: false)
+        try await running(button) {
+            #expect(await until { button.word == .noAnswer })
+            try hub.lists(page(key: hub.presses[0].key))
+            await button.read()
+            guard case .sent(let sent) = button.word else { Issue.record("\(String(describing: button.word))"); return }
+            #expect(sent.phones == .sent(24) && !button.isUnanswered)
+        }
+    }
+
+    @Test func aPressThatDidNotGoOutIsToldOffScreen() async throws {
+        let said = Said()
+        let tooLate = Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8)
+        // No answer in time.
+        var hub = TinyHub(), button = SizeUpKitTests.button(hub, phone: said.phone)
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { said.told == 1 }) }
+        // Turned down.
+        hub = TinyHub()
+        button = SizeUpKitTests.button(hub, phone: said.phone)
+        hub.answers(409, tooLate)
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { said.told == 2 }) }
+        // iOS takes the app's time back before there is an answer.
+        button = SizeUpKitTests.button(TinyHub(), phone: said.phone)
+        button.press(isAnotherCall: false)
+        said.timeIsUp()
+        #expect(said.told == 3)
+        // Sent: nothing to tell.
+        hub = TinyHub()
+        button = SizeUpKitTests.button(hub, phone: said.phone)
+        try hub.answers(200, raise("raised", page()))
+        button.press(isAnotherCall: false)
+        await running(button) { #expect(await until { !button.isUnanswered }) }
+        said.timeIsUp()
+        #expect(said.told == 3)
+    }
+
+    @Test func aCancelTheHubDoesNotTakeSaysSo() async throws {
+        let hub = TinyHub(), button = button(hub)
+        try hub.lists(page())
+        await button.read()
+        hub.set { $0.cancelStatus = 404; $0.cancel = Data(#"{"error":{"code":"not_found","message":"x"}}"#.utf8) }
+        button.cancel()
+        await running(button) { #expect(await until { button.word == .notCanceled }) }
     }
 
     @Test func signingOutForgetsThePress() throws {

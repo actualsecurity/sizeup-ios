@@ -148,20 +148,23 @@ final class Alerts: NSObject {
 
 extension Crew.Phone {
     /// This phone's own: a moment more after the app leaves the screen, and a word when that wasn't enough.
-    static let this: Crew.Phone = {
+    static let this = telling("unsent", title: "Not sent", body: "Your last answer or duty change didn't go out. Tell them another way.")
+    /// The same for the incoming-page button.
+    static let incoming = telling("incoming-unsent", title: "Use the radio", body: "Your incoming call warning may not have gone out.")
+
+    private static func telling(_ id: String, title: String, body: String) -> Crew.Phone {
         let awake = Awake()
         return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
             guard UIApplication.shared.applicationState != .active else { return }       // (its banner says so)
             let content = UNMutableNotificationContent()
-            content.title = "Not sent"
-            content.body = "Your last answer or duty change didn't go out. Tell them another way."
+            (content.title, content.body) = (title, body)
             content.sound = .default
             content.interruptionLevel = .timeSensitive
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "unsent", content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }, takeBack: {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["unsent"])
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
         })
-    }()
+    }
 }
 
 extension Alerts: UNUserNotificationCenterDelegate {

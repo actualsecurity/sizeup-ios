@@ -53,6 +53,8 @@ public final class IncomingButton {
         case withdrawn
         case dismissed, noCall
         case notSent(NotSent)
+        /// The hub doesn't take the cancel: what was sent may still stand.
+        case notCanceled
     }
     public enum NotSent: Equatable, Sendable { case tooLate, justCanceled, notAllowed, unavailable }
 
@@ -64,11 +66,20 @@ public final class IncomingButton {
     private var pending: PendingPress?
     private var isLate = false
     /// How the last press or cancel ended, until the person puts it away.
-    private var ended: (word: Word, pageID: String?)?
+    private var ended: Ended?
+    private struct Ended {
+        let word: Word
+        let pageID: String?
+        let at = Date.now
+        /// A list has had its page. Until one has, the list may only be behind.
+        var isListed = false
+    }
     @ObservationIgnored private var endings = 0
 
     @ObservationIgnored private let hub: (any IncomingHub)?
     @ObservationIgnored private let store: (any PressStore)?
+    /// A moment more off screen, and a word there when a press didn't go out.
+    @ObservationIgnored private let phone: Crew.Phone
     /// How long it goes on trying before it says there is no answer, and how old a press the hub still takes.
     @ObservationIgnored private let patience: TimeInterval
     @ObservationIgnored private let tooOld: TimeInterval
@@ -77,12 +88,13 @@ public final class IncomingButton {
     @ObservationIgnored private let tapped = Bell()
     @ObservationIgnored private let changed = Bell()
 
-    public convenience init(hub: (any IncomingHub)?, store: (any PressStore)?) {
-        self.init(hub: hub, store: store, patience: 30, tooOld: 60, retry: 3)
+    public convenience init(hub: (any IncomingHub)?, store: (any PressStore)?, phone: Crew.Phone) {
+        self.init(hub: hub, store: store, phone: phone, patience: 30, tooOld: 60, retry: 3)
     }
 
-    init(hub: (any IncomingHub)?, store: (any PressStore)?, patience: TimeInterval, tooOld: TimeInterval, retry: TimeInterval) {
-        (self.hub, self.store, self.patience, self.tooOld, self.retry) = (hub, store, patience, tooOld, retry)
+    init(hub: (any IncomingHub)?, store: (any PressStore)?, phone: Crew.Phone? = nil, patience: TimeInterval, tooOld: TimeInterval, retry: TimeInterval) {
+        (self.hub, self.store, self.phone) = (hub, store, phone ?? .none)
+        (self.patience, self.tooOld, self.retry) = (patience, tooOld, retry)
     }
 
     /// Whether to show the button.
@@ -129,6 +141,13 @@ public final class IncomingButton {
         guard pending == nil else { return }
         keep(PendingPress(key: UUID().uuidString.lowercased(), tap: tap, isAnotherCall: isAnotherCall))
         (ended, isLate) = (nil, false)
+        phone.takeBack()
+        // (the phone goes back into the pocket right after the press)
+        phone.stayAwake { [weak self] in
+            guard let self else { return }
+            if let pending, !pending.isCancel { phone.tellUnsent() }
+            phone.rest()
+        }
         tapped.ring()
     }
 
@@ -137,7 +156,8 @@ public final class IncomingButton {
         if var press = pending {
             press.isCancel = true
             keep(press)
-        } else if let key = mine?.myKey ?? sentKey {
+        // (the page the words on screen are about: a list that is behind may still have only an earlier one)
+        } else if let key = sentKey {
             keep(PendingPress(key: key, tap: .now, isAnotherCall: false, isCancel: true))
         } else { return }
         (ended, isLate) = (nil, false)
@@ -147,12 +167,17 @@ public final class IncomingButton {
     private var sentKey: String? { if case .sent(let page) = word { page.myKey } else { nil } }
 
     /// The person has read how it ended.
-    public func seen() { ended = nil }
+    public func seen() {
+        ended = nil
+        phone.takeBack()
+    }
 
     public func forget() {
         load()
         keep(nil)
         (list, ended, waitUntil, isLate) = (nil, nil, nil, false)
+        phone.takeBack()
+        phone.rest()
     }
 
     /// Sends what was pressed until the hub answers. Runs whenever the app does.
@@ -166,7 +191,7 @@ public final class IncomingButton {
             }
             let age = press.tap.age(at: .now)
             if !press.isCancel, age > patience {
-                isLate = true
+                late()
                 // (asked again only once the hub takes it no more: it says what happened, and raises nothing new)
                 if age <= tooOld {
                     _ = await tapped.wait(since: heard, upTo: .seconds(tooOld - age + 0.5))
@@ -176,7 +201,7 @@ public final class IncomingButton {
             // (a request can hang: the word that there is no answer doesn't wait for it)
             let timer = press.isCancel || age > patience ? nil : Task {
                 try? await Task.sleep(for: .seconds(patience - age))
-                if !Task.isCancelled, pending?.key == press.key { isLate = true }
+                if !Task.isCancelled, pending?.key == press.key { late() }
             }
             let isAnswered = await send(press)
             timer?.cancel()
@@ -186,6 +211,13 @@ public final class IncomingButton {
         }
     }
 
+    /// No answer in time.
+    private func late() {
+        guard !isLate, pending?.isCancel == false else { return }
+        isLate = true
+        phone.tellUnsent()
+    }
+
     /// Whether that was the end of it.
     private func send(_ press: PendingPress) async -> Bool {
         do throws(HubFailure) {
@@ -193,21 +225,21 @@ public final class IncomingButton {
             if press.isCancel {
                 let said = try await hub.cancelPress(key: press.key)
                 guard pending == press else { return true }
-                finish(word(for: said), said.page)
+                finish(word(for: said), said.page, of: press)
             } else {
                 let said = try await hub.press(key: press.key, age: press.tap.age(at: .now), isAnotherCall: press.isAnotherCall)
                 // (canceled meanwhile: that goes next)
                 guard pending == press else { return true }
                 if case .coolingDown(let time) = said.result, time > 0 { waitUntil = .now.addingTimeInterval(time) }
-                finish(word(for: said), said.page)
+                finish(word(for: said), said.page, of: press)
             }
             await read()
             return true
         } catch {
             guard pending == press else { return true }
             switch error {
-            case .notAllowed where !press.isCancel: finish(.notSent(.notAllowed), nil)
-            case .notServed: finish(press.isCancel ? nil : .notSent(.unavailable), nil)
+            case .notAllowed where !press.isCancel: finish(.notSent(.notAllowed), nil, of: press)
+            case .notServed: finish(press.isCancel ? .notCanceled : .notSent(.unavailable), nil, of: press)
             default: return false
             }
             await read()
@@ -228,8 +260,8 @@ public final class IncomingButton {
             case .noCall, .callIsIn: .noCall
             }
         case .alreadyRaised: return said.page.map { $0.myKey == nil ? .alreadySent($0) : .sent($0) } ?? .notSent(.unavailable)
-        // (with no time to wait: this very press was canceled before it got there)
-        case .coolingDown(let time): return time > 0 ? .notSent(.justCanceled) : .canceled
+        // (also with no time left to wait: nothing went out)
+        case .coolingDown: return .notSent(.justCanceled)
         case .tooLate: return .notSent(.tooLate)
         case .refused: return .notSent(.unavailable)
         }
@@ -249,11 +281,18 @@ public final class IncomingButton {
         }
     }
 
-    private func finish(_ word: Word?, _ page: PreAlert?) {
+    private func finish(_ word: Word, _ page: PreAlert?, of press: PendingPress) {
         keep(nil)
         isLate = false
         endings += 1
-        ended = word.map { ($0, page?.id) }
+        ended = Ended(word: word, pageID: page?.id)
+        let isUnsent = switch word {
+        case .notSent: true
+        case .sent(let page): page.phones == .notSent
+        default: false
+        }
+        if isUnsent, !press.isCancel { phone.tellUnsent() } else { phone.takeBack() }
+        phone.rest()
     }
 
     // MARK: reading
@@ -278,11 +317,19 @@ public final class IncomingButton {
             guard !Task.isCancelled else { return }
             list = read
             // Open ones are always listed, so one that is gone ended long ago: nothing is claimed of it any more.
-            if before == endings, let ended, let id = ended.pageID, !read.items.contains(where: { $0.id == id }) {
+            if let id = ended?.pageID, read.items.contains(where: { $0.id == id }) {
+                ended?.isListed = true
+            } else if before == endings, let ended, ended.pageID != nil, ended.isListed || Date.now.timeIntervalSince(ended.at) > 60 {
                 switch ended.word {
                 case .sent, .alreadySent, .withdrawn: self.ended = nil
                 default: break
                 }
+            }
+            // Listed under the key of a press that has had no answer: it did get there.
+            if let press = pending, !press.isCancel, let page = read.items.first(where: { $0.myKey == press.key }) {
+                finish(word(for: PressAnswer(result: .raised, page: page)), page, of: press)
+                ended?.isListed = true
+                tapped.ring()
             }
             waitUntil = read.wait > 0 ? .now.addingTimeInterval(read.wait) : nil
         } catch {

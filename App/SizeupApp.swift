@@ -16,7 +16,7 @@ struct SizeupApp: App {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
         _line = State(initialValue: AlertLine(hub: hub.client))
-        let incoming = IncomingButton(hub: hub.client, store: hub.press)
+        let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .incoming)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
     }
@@ -147,8 +147,6 @@ private struct Tabs: View {
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
-        // (the phone goes back into the pocket right after the press)
-        .onChange(of: phase) { _, phase in if phase == .background, incoming.isUnanswered { stayAwake() } }
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
@@ -161,15 +159,6 @@ private struct Tabs: View {
         #if DEBUG
         .task { await alerts.playDebugAlert() }
         #endif
-    }
-
-    /// Asks iOS to let the app go on until the press has its answer.
-    private func stayAwake() {
-        let task = UIApplication.shared.beginBackgroundTask(withName: "incoming call")
-        Task {
-            for _ in 0..<25 where incoming.isUnanswered { try? await Task.sleep(for: .seconds(1)) }
-            UIApplication.shared.endBackgroundTask(task)
-        }
     }
 
     /// What the hub must know of this phone, once all of it is known.

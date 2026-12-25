@@ -98,7 +98,7 @@ struct IncomingScreen: View {
         TimelineView(.periodic(from: .now, by: 1)) { tick in
             let wait = incoming.waitUntil.map { Int($0.timeIntervalSince(tick.date).rounded(.up)) } ?? 0
             HoldButton(title: wait > 0 ? "Wait \(wait) s" : isFurther ? "Hold to send another" : "Hold to send",
-                       spoken: isFurther ? "Send another incoming call" : "Send incoming call") {
+                       spoken: wait > 0 ? "Wait \(wait) s" : isFurther ? "Send another incoming call" : "Send incoming call") {
                 incoming.press(isAnotherCall: isFurther)
                 isAnother = false
             }
@@ -175,12 +175,13 @@ private extension IncomingButton.Word {
         case .dismissed: "Dismissed by dispatch"
         case .noCall: "No call came"
         case .notSent: "Not sent"
+        case .notCanceled: "Not canceled"
         }
     }
 
     var detail: String? {
         switch self {
-        case .noAnswer: "Use the radio or the phone."
+        case .noAnswer, .notCanceled: "Use the radio or the phone."
         case .canceling: "Not confirmed yet."
         case .sent(let page): page.phones == .notSent ? "Use the radio or the phone." : page.pressedAt.map { "You sent it at \($0.clock)." }
         case .alreadySent(let page): page.pressedAt.map { "\(page.sender) sent one at \($0.clock)." }
@@ -194,7 +195,7 @@ private extension IncomingButton.Word {
 
     var isBad: Bool {
         switch self {
-        case .noAnswer, .notSent: true
+        case .noAnswer, .notSent, .notCanceled: true
         case .sent(let page): page.phones == .notSent
         default: false
         }
@@ -203,7 +204,7 @@ private extension IncomingButton.Word {
     /// Nothing more will come of it.
     var isOver: Bool {
         switch self {
-        case .canceled, .withdrawn, .dismissed, .noCall, .notSent, .callIsIn, .alreadySent: true
+        case .canceled, .withdrawn, .dismissed, .noCall, .notSent, .notCanceled, .callIsIn, .alreadySent: true
         case .sending, .noAnswer, .canceling, .sent: false
         }
     }
