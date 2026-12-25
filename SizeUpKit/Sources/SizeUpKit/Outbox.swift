@@ -5,8 +5,8 @@ public enum Statement: Codable, Hashable, Sendable {
     public enum Answer: String, Codable, Sendable { case toStation, toScene, arrived, notComing }
 
     case answer(Answer, call: String)
-    /// `until` by the hub's clock.
-    case duty(isOn: Bool, until: Date?)
+    /// `until` by the hub's clock. `place`: a firehouse's id, "" for none of them, nil when the hub doesn't ask.
+    case duty(isOn: Bool, until: Date?, place: String? = nil)
 
     /// What it is about: only the newest on each counts.
     public enum Subject: Codable, Hashable, Sendable { case call(String), duty }

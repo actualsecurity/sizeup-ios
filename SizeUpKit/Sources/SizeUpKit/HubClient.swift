@@ -28,7 +28,8 @@ public enum HubFailure: Error, Hashable, Sendable {
     case unexpected
 }
 
-/// Everything the app reads from the hub. All it can change there is what the person says of themselves (`send`).
+/// Everything the app reads from the hub. All it can change there is what the person says of themselves (`send`) and
+/// which alerts this phone gets.
 public struct HubClient: Sendable {
     public struct Board: Sendable {
         public let calls: [SizeUp]
@@ -146,8 +147,8 @@ public struct HubClient: Sendable {
             case .tooManyRequests, .serviceUnavailable: throw .busy
             case .default(let status, _): throw HubFailure(status: status)
             }
-        case .duty(let isOn, let until):
-            let body = Components.Schemas.DutyWrite(on: isOn, until: isOn ? until?.timeIntervalSince1970 : nil, seq: change.count, ageS: age)
+        case .duty(let isOn, let until, let place):
+            let body = Components.Schemas.DutyWrite(on: isOn, until: isOn ? until?.timeIntervalSince1970 : nil, place: isOn ? place : nil, seq: change.count, ageS: age)
             switch try await reaching({ try await api.putMyDuty(body: .json(body)) }) {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }
@@ -162,10 +163,75 @@ public struct HubClient: Sendable {
         }
     }
 
+    // MARK: alerts
+
+    public func register(_ phone: AlertPhone) async throws(HubFailure) -> AlertStanding {
+        let body = Components.Schemas.PushRegistration(token: phone.token.map { String(format: "%02x", $0) }.joined(), environment: phone.isSandbox ? .sandbox : .production,
+                                                       notifications: .init(rawValue: phone.permission.rawValue)!, critical: .init(rawValue: phone.critical.rawValue)!)
+        switch try await reaching({ try await api.putMyPush(body: .json(body)) }) {
+        case .ok(let ok): return AlertStanding(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable, .badGateway: throw .busy
+        case .badRequest, .conflict, .contentTooLarge: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    public func alertStanding() async throws(HubFailure) -> AlertStanding {
+        switch try await reaching({ try await api.getMyPush() }) {
+        case .ok(let ok): return AlertStanding(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    public func choose(_ choices: AlertChoices) async throws(HubFailure) -> AlertStanding {
+        switch try await reaching({ try await api.putMyPushChoices(body: .json(choices.toSend)) }) {
+        case .ok(let ok): return AlertStanding(try reading { try ok.body.json })
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    public func testAlert(_ level: AlertChoices.Level, key: String) async throws(HubFailure) -> AlertTest {
+        switch try await reaching({ try await api.putMyPushTest(path: .init(key: key), body: .json(.init(level: level == .critical ? .critical : .ordinary))) }) {
+        case .ok(let ok):
+            return switch try reading({ try ok.body.json.state }) {
+            case "queued": .onItsWay
+            case "accepted": .handedOver
+            default: .failed
+            }
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest, .conflict: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    public func isAdmin() async throws(HubFailure) -> Bool {
+        switch try await reaching({ try await api.getMe() }) {
+        case .ok(let ok): return ["app_admin", "platform_admin"].contains(try reading { try ok.body.json.role })
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
     private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
             if let failure = error.underlyingError as? HubFailure { throw failure }
-            throw error.underlyingError is URLError ? .unreachable : .unexpected
+            if error.underlyingError is URLError { throw .unreachable }
+            // (a page of what stands before the hub, while the hub itself is starting)
+            throw (error.response?.status.code ?? 0) >= 500 ? .busy : .unexpected
         } catch { throw .unexpected }
     }
 

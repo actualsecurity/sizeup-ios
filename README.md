@@ -24,6 +24,7 @@ Gives a responder the critical information about a call before they get on scene
 | `ScreenTests` | The screens against made-up answers, each through Apple's accessibility audit |
 | `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes); `--large-text` for the largest text sizes, before a build goes to real phones |
 | `Tools/test.sh` | Runs the tests, with or without Xcode |
+| `Tools/testflight.sh` | Sends what is on main to TestFlight, for our own testers; `--check` only builds it for a phone |
 
 ## Rules the code keeps
 
@@ -65,9 +66,11 @@ Tools/test.sh
 
 A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the hub's host, the bundle ID and the signing team (`Config/App.xcconfig` shows the names).
 
+**TestFlight, once:** register the bundle ID at developer.apple.com, create the app in App Store Connect, and make a team key there (Users and Access, Integrations). Its file goes in `~/.appstoreconnect/private_keys`, never in this repo; its two IDs go in `Config/Local.xcconfig`. **Each time after:** `Tools/testflight.sh`. It refuses anything that isn't committed and on main, so that what testers have can always be found again. The hub must have the app's sign-in on (sizeup's `docs/mobile-api.md`, "Device sign-in"), with this team and bundle ID.
+
 ## Alerts
 
-The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet**, and the phone isn't registered with it: that comes with sign-in. To see one in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
+The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet** (sizeup#1243). The app is ready for it: at each start, and when anything changed, it tells the hub the phone's address and what iOS lets it do (`AlertLine`, `App/AlertAddress.swift`). `SIZEUP_ALERT_ADDRESS` in the scheme stands in for Apple's address. To see an alert in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
 
 ```json
 {"id": "dispatch:1", "kind": "dispatch", "phase": "new", "incident": "1", "at": 1767225600, "expires_at": 1767226200}

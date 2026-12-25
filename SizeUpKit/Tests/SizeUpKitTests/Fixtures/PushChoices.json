@@ -1,0 +1,7 @@
+{
+ "dispatch": "critical",
+ "prealert": "ordinary",
+ "emergency": "critical",
+ "aircraft": "ordinary",
+ "radio": "off"
+}
