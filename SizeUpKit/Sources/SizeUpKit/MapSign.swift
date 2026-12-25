@@ -30,7 +30,7 @@ public struct HydrantSign: Hashable, Sendable {
     public let isOut: Bool
     /// The one to drive to: drawn larger, its words reversed.
     public let isLeast: Bool
-    /// "210 ft A", "⚠ 330 ft C?", "OUT", "DRY".
+    /// "210 ft A", "⚠ 330 ft C?", "OOS", "DRY".
     public let words: String
 
     public init(_ hydrant: Hydrant, isLeast: Bool) {
@@ -45,7 +45,7 @@ public struct HydrantSign: Hashable, Sendable {
         self.rating = isOut ? nil : rating
         self.isAssumed = !isOut && isAssumed
         words = if isOut {
-            hydrant.status == .dry ? "DRY" : "OUT"
+            hydrant.status == .dry ? "DRY" : "OOS"
         } else {
             [hydrant.status.isDoubtful ? "⚠\u{FE0E}" : nil, hydrant.lay.map { "\($0.feet) ft" } ?? "no route",
              rating.map { isAssumed ? "\($0)?" : $0 }].compactMap(\.self).joined(separator: " ")

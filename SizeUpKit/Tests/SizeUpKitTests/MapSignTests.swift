@@ -13,7 +13,7 @@ private func hydrant(_ status: Hydrant.Status = .inService, _ grade: Hydrant.Gra
 
 @Test(arguments: [Hydrant.Status.outOfService, .dry]) func oneThatGivesNoWaterSaysSoInWords(status: Hydrant.Status) {
     let sign = HydrantSign(hydrant(status, .assumed("C"), feet: nil), isLeast: true)
-    #expect(sign.isOut && sign.words == (status == .dry ? "DRY" : "OUT"))
+    #expect(sign.isOut && sign.words == (status == .dry ? "DRY" : "OOS"))
     #expect(sign.rating == nil && !sign.isAssumed && !sign.isLeast && !sign.isRestricted)
 }
 
