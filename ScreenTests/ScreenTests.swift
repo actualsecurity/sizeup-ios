@@ -456,7 +456,12 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("You're off duty").exists)
         try audit()
         app.buttons["Go on duty"].tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch.tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        // (the menu slides open: a tap on the way hits its neighbour)
+        var frame = CGRect.null
+        while frame != hours.frame { frame = hours.frame; usleep(300_000) }
+        hours.tap()
         let start = Date.now
         while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)

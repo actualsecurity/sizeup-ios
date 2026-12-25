@@ -26,7 +26,6 @@ Gives a responder the critical information about a call before they get on scene
 ## Rules the code keeps
 
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
-- **The app only reads.** `HubClient` has no call that changes anything on the hub.
 - **Nothing about a call is written to disk.** (The map keeps its tiles.)
 - **A mayday is over every screen until the all clear.** Acknowledging it only says someone has seen it.
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
