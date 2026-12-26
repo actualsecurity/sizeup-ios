@@ -27,7 +27,11 @@ PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incide
            "/api/v1/me/push-choices": "me-push-choices", "/api/v1/me/push-tests/{key}": "me-push-test",
            "/api/v1/rigs": "rig-places",
            "/api/v1/me/rig/position": "me-rig-position", "/api/v1/me/rig/phone": "me-rig-phone",
-           "/api/v1/clips/{id}/audio": "clip-audio"}
+           "/api/v1/clips/{id}/audio": "clip-audio",
+           # (the listen itself is a stream of lines, read by hand: ListenLine)
+           "/api/v1/listen/{listen_id}/keep": "listen-keep", "/api/v1/listen/{listen_id}/end": "listen-end"}
+# Agreed but not in sizeup's main yet (sizeup#1350): goes once it is, with the commit moved on.
+COMING = {"Incident": {"notice": {"type": "boolean"}}}
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("PushState", "environment"), ("PushTest", "state"),
@@ -86,6 +90,9 @@ def main() -> None:
             at = at.get("items", at)["properties"][step]
         at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
+    for schema, fields in COMING.items():
+        for name, shape in fields.items():
+            schemas[schema]["properties"].setdefault(name, shape)
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))
