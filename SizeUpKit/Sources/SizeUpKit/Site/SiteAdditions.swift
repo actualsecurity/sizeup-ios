@@ -133,9 +133,9 @@ public final class SiteAdditions {
     @ObservationIgnored private var owner: String?
     @ObservationIgnored private let added = Bell()
     /// How often each didn't get through in this run: those go after the others.
-    @ObservationIgnored private var misses: [String: Int] = [:]
+    @ObservationIgnored private(set) var misses: [String: Int] = [:]
     /// When those held may go again.
-    @ObservationIgnored private var holds: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private(set) var holds: [String: ContinuousClock.Instant] = [:]
 
     public init(hub: (any SiteHub)?, shelf: SiteShelf) { (self.hub, self.shelf) = (hub, shelf) }
 
@@ -201,7 +201,15 @@ public final class SiteAdditions {
     /// The person's own word, never the app's.
     public func discard(_ id: String) {
         shelf.remove(id)
+        settle(id)
         read()
+    }
+
+    /// Nothing more is remembered of one that is gone or stopped: a hold left behind would wake `deliver` for ever.
+    private func settle(_ id: String) {
+        holds[id] = nil
+        misses[id] = nil
+        held.remove(id)
     }
 
     /// Signed out: all of it goes. Asked first where the person can be asked.
@@ -267,11 +275,13 @@ public final class SiteAdditions {
                 switch answer {
                 case .taken:
                     shelf.remove(item.id)
+                    settle(item.id)
                     sent += 1
                 case .refused(let why):
                     var refused = item
                     refused.refusal = why
                     try? shelf.update(refused)
+                    settle(item.id)
                 case .later(let seconds):
                     holds[item.id] = .now + .seconds(seconds)
                     held.insert(item.id)

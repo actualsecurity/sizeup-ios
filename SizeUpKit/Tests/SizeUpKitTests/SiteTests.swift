@@ -217,6 +217,31 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         #expect(hub.got.values.map(\.item.floor) == ["two"] && additions.waiting.map(\.floor) == ["one"])
     }
 
+    @Test func nothingIsRememberedOfOneThatIsGoneOrStopped() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        hub.answer = .later(seconds: 3600)
+        let discarded = point("discarded", at: 1)
+        try additions.add(discarded)
+        await additions.sendAll()
+        #expect(additions.holds.count == 1)
+        additions.discard(discarded.id)
+        #expect(additions.holds.isEmpty && additions.held.isEmpty)
+
+        // Cut off once, then taken, or refused.
+        for answer in [SiteAnswer.taken, .refused(.full)] {
+            hub.failure = .busy
+            try additions.add(point("again", at: 2))
+            await additions.sendAll()
+            #expect(additions.misses.count == 1)
+            hub.failure = nil
+            hub.answer = answer
+            await additions.sendAll()
+            #expect(additions.misses.isEmpty && additions.holds.isEmpty)
+        }
+    }
+
     @Test func nobodyElsesSignInSendsIt() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
