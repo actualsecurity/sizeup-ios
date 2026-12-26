@@ -160,6 +160,69 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
+    /// The app's icon pressed and held, and one of what it offers picked.
+    private func pickFromTheIcon(_ name: String, line: UInt = #line) {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        let icon = phone.icons["Sizeup"].firstMatch
+        XCTAssert(icon.waitForExistence(timeout: 5), line: line)
+        // (it may be on a later page of the home screen)
+        for _ in 0..<3 where !icon.isHittable { phone.swipeLeft() }
+        icon.press(forDuration: 1.5)
+        let item = phone.buttons[name].firstMatch
+        XCTAssert(item.waitForExistence(timeout: 5), "not offered: \(name)", line: line)
+        // (of the screen: the app may not be running)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (shot.name, shot.lifetime) = ("icon-menu, \(name)", .keepAlways)
+        add(shot)
+        item.tap()
+        XCTAssert(app.wait(for: .runningForeground, timeout: 10), line: line)
+    }
+
+    func testTheIconsMenuOpensTheNewestCallAndSetsDuty() throws {
+        let now = Date.now.timeIntervalSince1970
+        var off = try StubHub.example("DutyRoster"), result = try StubHub.example("DutyResult")
+        off["server_time"] = now
+        off["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": NSNull()]
+        var on = off
+        on["mine"] = ["on": true, "since": now, "until": now + 86400, "updated_at": now]
+        (result["current"], result["server_time"]) = (on["mine"], now)
+        hub.answer("/duty", off)
+        hub.answer("/me/duty", result)
+        hub.answer("/duty", on, after: "/me/duty")
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        pickFromTheIcon("On duty")
+        XCTAssert(app.alerts["You're on duty"].waitForExistence(timeout: 10))
+        attach("menu-on-duty")
+        XCTAssertEqual(hub.sent("/me/duty").count, 1)
+        XCTAssertEqual(hub.sent("/me/duty").first?["on"] as? Bool, true)
+        XCTAssertNil(hub.sent("/me/duty").first?["until"])
+        app.alerts.buttons["OK"].tap()
+        // Now it offers the other one. With the hub gone, it says that nothing was sent.
+        hub.goDown()
+        pickFromTheIcon("Off duty")
+        XCTAssert(app.alerts["Not sent yet"].waitForExistence(timeout: 30))
+        attach("menu-not-sent")
+        app.alerts.buttons["OK"].tap()
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.alerts["Can't get the calls"].waitForExistence(timeout: 30))
+    }
+
+    func testTheIconsMenuSaysWhenThereIsNoCall() throws {
+        try board([])
+        open()
+        XCTAssert(text("No open calls").waitForExistence(timeout: 10))
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.alerts["No open calls"].waitForExistence(timeout: 10))
+        // Picked with the app gone, it starts the app and is still acted on (that start gets no stub hub).
+        app.terminate()
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.alerts.firstMatch.waitForExistence(timeout: 30) || app.buttons["Directions"].exists)
+    }
+
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = (name, .keepAlways)
@@ -996,6 +1059,51 @@ final class ScreenTests: XCTestCase {
         start = Date.now
         while hub.sent("/me/area/sharing").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssertEqual(hub.sent("/me/area/sharing").last?["sharing"] as? String, "off")
+    }
+
+    func testOffIsSaidWhileOffAndOnMakesAutomaticDutyTheirs() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        var mine = area["mine"] as! StubHub.JSON
+        mine["sharing"] = "off"
+        area["mine"] = mine
+        hub.answer("/area", area)
+        var automatic: StubHub.JSON = ["on": true, "since": now, "until": now + 7200, "updated_at": now, "auto": true]
+        var result = try StubHub.example("DutyResult")
+        result["current"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now]
+        result["server_time"] = now
+        hub.answer("/me/duty", result)
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "0,0"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        // Off, as far as anyone knows: "off" is still to be had, and is sent.
+        XCTAssert(app.buttons["Go off duty"].waitForExistence(timeout: 5))
+        automatic["place"] = NSNull()
+        roster["mine"] = automatic
+        hub.answer("/duty", roster, after: "/me/duty")
+        app.buttons["Go off duty"].tap()
+        var start = Date.now
+        while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").first?["on"] as? Bool, false)
+        // The hub put them on by itself: it can be made theirs.
+        app.terminate()
+        hub.answer("/duty", roster)
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Set by automatic duty").waitForExistence(timeout: 5))
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        settled(hours).tap()
+        start = Date.now
+        while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").last?["on"] as? Bool, true)
     }
 
     func testDutySaysAtWhichFirehouse() throws {

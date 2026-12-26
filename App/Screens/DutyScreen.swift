@@ -68,6 +68,7 @@ private struct AutoDutyRow: View {
 private struct MyDutyRow: View {
     let now: Date
     @Environment(Crew.self) private var crew
+    @Environment(AutoDuty.self) private var auto
     @Environment(\.scenePhase) private var phase
     @State private var whereabouts = Whereabouts()
     /// Picked here while off duty: a firehouse's id, "" for none.
@@ -79,6 +80,12 @@ private struct MyDutyRow: View {
     private var firehouses: [Firehouse] { crew.roster?.firehouses ?? [] }
 
     private var isOnNext: Bool { crew.isOnDuty(at: now) }
+
+    /// Duty the hub set by itself: "Go on duty" makes it theirs, so that it doesn't end on leaving.
+    private var isAutomatic: Bool { isOn && crew.knownDuty?.isAutomatic == true && crew.unsent(.duty) == nil }
+
+    /// Also while off where the hub may yet put them on: "off" said then keeps it from doing so.
+    private var mayGoOff: Bool { isOn || crew.unsent(.duty) != nil || auto.session.isOffered || auto.session.isOn }
 
     /// What was said last, else what the hub has, else where the phone is. Nil when the hub doesn't ask.
     private var place: String? {
@@ -123,7 +130,7 @@ private struct MyDutyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(isOn ? crew.knownDuty?.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty" : "You're off duty").font(.title3.bold())
-            if isOn, crew.knownDuty?.isAuto == true { Text("Set by automatic duty").font(.subheadline).foregroundStyle(.quiet) }
+            if isOn, crew.knownDuty?.isAutomatic == true { Text("Set by automatic duty").font(.subheadline).foregroundStyle(.quiet) }
             if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
             }
@@ -134,9 +141,9 @@ private struct MyDutyRow: View {
                         let end = now.addingTimeInterval(TimeInterval(hours) * 3600)
                         Button("\(hours) hours, until \(end.day(from: now))") { if isOnNext { crew.stayOnDuty(until: end) } else { crew.say(.duty(isOn: true, until: end, place: place)) } }
                     }
-                } label: { Text(isOn ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
+                } label: { Text(isOn && !isAutomatic ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
-                if isOn || crew.unsent(.duty) != nil { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
+                if mayGoOff { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
             }
             .font(.headline)
         }
@@ -144,7 +151,7 @@ private struct MyDutyRow: View {
     }
 }
 
-private extension Date {
+extension Date {
     /// "18:00", and with the day when that isn't today.
     func day(from now: Date) -> String {
         Calendar.current.isDate(self, inSameDayAs: now) ? clock : "\(formatted(.dateTime.weekday(.abbreviated))) \(clock)"
