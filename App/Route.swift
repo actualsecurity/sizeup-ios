@@ -6,7 +6,7 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies, incoming
+        case alertSettings, emergencies, incoming, site
         case alert(PushAlert)
         /// Which rig the person is getting for a call.
         case rigs(SizeUp.ID)
@@ -19,6 +19,8 @@ final class Route {
     var sheet: Sheet?
     /// A call tapped on the lock screen, until the screens are there to show it.
     var linked: SizeUp.ID?
+    /// Goes up when an alert or a link brings the person to a call, so that its screen starts over even when already there.
+    private(set) var arrivals = 0
 
     init() {
         #if DEBUG
@@ -33,6 +35,7 @@ final class Route {
         sheet = nil
         place = .calls
         calls = [id]
+        arrivals += 1
     }
 
     /// To the alert's call, or to the alert itself while it has none.

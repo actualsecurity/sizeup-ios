@@ -1,21 +1,17 @@
 import SizeUpKit
 import SwiftUI
 
-/// What is happening around the address: hazards first, above the answer buttons. Nothing at all when there is nothing.
+/// What is happening around the address: hazards first. Nothing at all when there is nothing.
 struct OutsideSection: View {
     /// nil: not answered yet.
     let outside: Known<Outside>?
     @Environment(LiveHub.self) private var live
-    /// The tallest it has been: what is under it never comes up under a finger.
-    @State private var tallest: CGFloat = 0
     @State private var opened: OutsideLine?
 
     var body: some View {
-        // (nothing to say takes no room, nor a gap: known at once, so that nothing under it moves a moment later)
-        if tallest > 0 || hasSomething {
-            VStack(spacing: 0) { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallest = max(tallest, $0) } }
-                .frame(maxWidth: .infinity, minHeight: tallest, alignment: .bottom)
-                .sheet(item: $opened) { More(line: $0) }
+        // (nothing to say takes no room, nor a gap)
+        if hasSomething {
+            content.frame(maxWidth: .infinity, alignment: .leading).sheet(item: $opened) { More(line: $0) }
         }
     }
 
