@@ -291,7 +291,7 @@ final class ScreenTests: XCTestCase {
         // No signal: nothing is guessed, and what wasn't sent is said to be so, both times.
         hub.goDown()
         shortcut("open?", says: "Stopped: Can't get the calls")
-        shortcut("off", says: "Stopped: Not sent yet. Open Sizeup when you have signal.")
+        shortcut("off", says: "Stopped: Not sent yet. It goes when you have signal.")
         shortcut("off", says: "Stopped: Not sent yet")
         XCTAssertEqual(hub.sent("/me/duty").count, 1)
     }
@@ -1481,6 +1481,31 @@ final class ScreenTests: XCTestCase {
         start = Date.now
         while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssertEqual(hub.sent("/me/duty").last?["on"] as? Bool, true)
+    }
+
+    /// With no connection iOS is asked to wake the app when there is one: by a request at the hub's door that carries
+    /// neither a key nor the sign-in.
+    func testWhatCantBeSentAsksToBeWokenWithNoSignIn() throws {
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = Date.now.timeIntervalSince1970
+        hub.answer("/duty", roster)
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "0,0"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(app.buttons["Go on duty"].waitForExistence(timeout: 5))
+        hub.goDown()
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        settled(hours).tap()
+        // (the app's own requests all carry its sign-in)
+        var bare: [String] { hub.asked("/meta").filter { !$0.contains("Authorization") } }
+        let start = Date.now
+        while bare.isEmpty, Date.now.timeIntervalSince(start) < 60 { usleep(200_000) }
+        let head = try XCTUnwrap(bare.first, "nothing asked for /meta without a sign-in")
+        XCTAssertFalse(head.contains("Cookie") || head.contains("CF-Access"))
     }
 
     func testDutySaysAtWhichFirehouse() throws {

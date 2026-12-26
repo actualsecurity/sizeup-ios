@@ -37,6 +37,8 @@ public final class Crew {
         var tellWaiting: @MainActor () -> Void
         var tellClosed: @MainActor () -> Void
         var takeBack: @MainActor () -> Void
+        /// True: something couldn't be sent, so the app is to be woken when there is a signal again. False: nothing waits.
+        var wake: @MainActor (Bool) -> Void
         /// The notification that says so. Signing out leaves it.
         public nonisolated static let notice = "unsent"
 
@@ -45,9 +47,11 @@ public final class Crew {
 
         public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
                     tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void,
-                    tellWaiting: (@MainActor () -> Void)? = nil, tellClosed: (@MainActor () -> Void)? = nil) {
+                    tellWaiting: (@MainActor () -> Void)? = nil, tellClosed: (@MainActor () -> Void)? = nil,
+                    wake: (@MainActor (Bool) -> Void)? = nil) {
             (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
             (self.tellWaiting, self.tellClosed) = (tellWaiting ?? tellUnsent, tellClosed ?? tellUnsent)
+            self.wake = wake ?? { _ in }
         }
 
         static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: {})
@@ -87,6 +91,8 @@ public final class Crew {
     /// The longest to wait to hear what is said already, before an answer from an alert goes.
     @ObservationIgnored var patience = Duration.seconds(4)
     @ObservationIgnored private var saved: Outbox?
+    /// What the phone was last told of `wake`; nil when nothing yet.
+    @ObservationIgnored private var isAwaiting: Bool?
     /// On their way to the hub now.
     @ObservationIgnored private var sending: [Outbox.Change: Task<HubFailure?, Never>] = [:]
     @ObservationIgnored private let tapped = Bell()
@@ -188,9 +194,44 @@ public final class Crew {
     private func stayAwake() {
         phone.stayAwake { [weak self] in
             guard let self else { return }
-            if !outbox.changes.isEmpty { phone.tellWaiting() }
+            if !outbox.changes.isEmpty {
+                phone.tellWaiting()
+                awaitSignal()
+            }
             phone.rest()
         }
+    }
+
+    private func awaitSignal() {
+        guard outbox.watch() else { return }
+        save()
+        isAwaiting = true
+        phone.wake(true)
+    }
+
+    /// Something waits to be sent, or that can't be told yet.
+    public var mayBeWaiting: Bool {
+        load()
+        return (!isLoaded && store != nil) || !outbox.changes.isEmpty
+    }
+
+    /// iOS woke the app, maybe with no screen: sends what waits, saying nothing unless it can't ever be sent. While
+    /// something may still wait, how long from now to try again: as long as it has waited already, 5 minutes to an hour,
+    /// so that a hub that is down isn't stormed. Nil: nothing waits.
+    @discardableResult
+    public func sendWaiting() async -> Duration? {
+        load()
+        if !outbox.dropOld().isEmpty {
+            save()
+            tellLost()
+        }
+        for subject in outbox.changes.map(\.statement.subject) { _ = await send(subject) }
+        save()
+        // (not while what was kept can't be read: the word that it hasn't gone stands)
+        if !mayBeWaiting, lost.isEmpty { phone.takeBack() }
+        guard mayBeWaiting else { return nil }
+        let waited = outbox.changes.map { $0.tap.age(at: .now) }.max() ?? 0
+        return .seconds(min(max(waited, 300), 3600))
     }
 
     private func tellLost() {
@@ -243,6 +284,9 @@ public final class Crew {
         let hadSomething = !outbox.isEmpty
         outbox.forget()
         save()
+        // (also when the kept outbox couldn't be read)
+        phone.wake(false)
+        isAwaiting = false
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
         isStuck = false
@@ -344,7 +388,11 @@ public final class Crew {
         }
         sending[change] = going
         let failure = await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
-        if let failure { throw failure }
+        if let failure {
+            // (not with the sign-in ended: nothing would go)
+            if failure != .signInNeeded, failure != .accountInactive, outbox.changes.contains(change) { awaitSignal() }
+            throw failure
+        }
     }
 
     private func put(_ change: Outbox.Change) async throws(HubFailure) {
@@ -466,6 +514,11 @@ public final class Crew {
     }
 
     private func save() {
+        // (only when the kept outbox is known: before the phone's first unlock something may well wait in it)
+        if isLoaded || store == nil, outbox.changes.isEmpty, isAwaiting != false {
+            isAwaiting = false
+            phone.wake(false)
+        }
         guard isLoaded, outbox != saved, let store else { return }
         if (try? store.write(outbox)) != nil { saved = outbox }
     }
