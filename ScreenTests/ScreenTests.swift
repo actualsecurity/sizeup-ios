@@ -1786,6 +1786,18 @@ final class ScreenTests: XCTestCase {
         press("Save")
     }
 
+    func testASpotInNoBuildingAsksWhichOneBeforeAnythingIsAdded() throws {
+        openSite("near")
+        openSiteFromTheMenu()
+        press("Use where I am")
+        press("Choose this spot")
+        XCTAssert(text("Which building?").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Add point"].exists)
+        attach("site-which-building")
+        press("Closest: ")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 5))
+    }
+
     func testSigningOutAsksAboutWhatWasNeverSent() throws {
         app.launchEnvironment["SIZEUP_SITE"] = "nosignal"
         app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
