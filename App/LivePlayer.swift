@@ -1,18 +1,75 @@
 import AVFoundation
 import MediaPlayer
+import Network
 import SizeUpKit
+import UIKit
+import UserNotifications
 
 /// Plays the live radio, with the ringer switched off and the screen locked too: the person asked for it.
 ///
 /// The engine runs from Listen to Stop, also while nothing is said: that is what keeps the app going in the background.
 @MainActor
 final class LivePlayer: LiveSpeaker {
-    var onInterrupted, onResumable, onOutputLost, onStopAsked: (@MainActor () -> Void)?
-    private let engine = AVAudioEngine(), node = AVAudioPlayerNode()
+    var onInterrupted, onResumable, onOutputLost, onStopAsked, onFailed: (@MainActor () -> Void)?
+    var onPath: (@MainActor (Bool) -> Void)?
+    /// Made at the first Listen, not at every start of the app.
+    private var engine: AVAudioEngine?
+    private var node = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
-    private var isOn = false, isWired = false
+    private var isOn = false, isWatched = false
+    /// Counts the beginnings: an end still sounding its tones leaves a newer one alone.
+    private var turn = 0
+    private var path: NWPathMonitor?
+    private var network: String?
+    private static let notice = "listen"
 
-    init() {
+    func begin() throws {
+        watchTheSystem()
+        try PhoneSound.take(.live)
+        turn += 1
+        do { try start() } catch {
+            PhoneSound.giveBack(.live)
+            throw error
+        }
+        isOn = true
+        follow()
+    }
+
+    private func start() throws {
+        if engine == nil {
+            let new = AVAudioEngine()
+            node = AVAudioPlayerNode()
+            new.attach(node)
+            new.connect(node, to: new.mainMixerNode, format: format)
+            engine = new
+        }
+        if engine?.isRunning == false { try engine?.start() }
+        node.play()
+    }
+
+    func end(isToned: Bool) {
+        isOn = false
+        path?.cancel()
+        (path, network) = (nil, nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let ending = turn
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self, turn == ending, !isOn else { return }
+            node.stop()
+            engine?.stop()
+            PhoneSound.giveBack(.live)
+        }
+        guard isToned, engine?.isRunning == true else { return finish() }
+        node.stop()
+        node.volume = 1
+        node.play()
+        schedule(Self.tones) { finish() }
+    }
+
+    /// Once, the first time.
+    private func watchTheSystem() {
+        guard !isWatched else { return }
+        isWatched = true
         let center = NotificationCenter.default
         _ = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue
@@ -26,8 +83,14 @@ final class LivePlayer: LiveSpeaker {
             MainActor.assumeIsolated { if lost, self?.isOn == true { self?.onOutputLost?() } }
         }
         // (another output, another rate: the engine stops by itself)
-        _ = center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+        _ = center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.run() }
+        }
+        // (the system's sound was started over: nothing made before works any more)
+        _ = center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.startOver()
+            }
         }
         let remote = MPRemoteCommandCenter.shared()
         for command in [remote.pauseCommand, remote.stopCommand, remote.togglePlayPauseCommand] {
@@ -38,56 +101,67 @@ final class LivePlayer: LiveSpeaker {
         }
     }
 
-    func begin() throws {
-        try PhoneSound.take(.live)
-        if !isWired {
-            engine.attach(node)
-            engine.connect(node, to: engine.mainMixerNode, format: format)
-            isWired = true
-        }
-        do { try engine.start() } catch {
-            PhoneSound.giveBack(.live)
-            throw error
-        }
-        node.play()
-        isOn = true
+    private func startOver() {
+        engine = nil
+        guard isOn else { return }
+        do {
+            try PhoneSound.take(.live)
+            try start()
+        } catch { onFailed?() }
     }
 
-    func end() {
-        isOn = false
-        node.stop()
-        engine.stop()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        PhoneSound.giveBack(.live)
+    /// A new network is told at once: the connection over the old one says nothing for a while yet.
+    private func follow() {
+        path?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let now = path.status == .satisfied ? path.availableInterfaces.first?.name ?? "up" : ""
+            Task { @MainActor in
+                guard let self, self.isOn, self.network != now else { return }
+                let isFirst = self.network == nil
+                self.network = now
+                // (the first word is what there already was)
+                if !isFirst || now.isEmpty { self.onPath?(!now.isEmpty) }
+            }
+        }
+        monitor.start(queue: .global(qos: .utility))
+        path = monitor
     }
 
     private func run() {
-        guard isOn, !engine.isRunning, (try? engine.start()) != nil else { return }
-        node.play()
+        guard isOn, engine?.isRunning != true else { return }
+        do { try start() } catch { onFailed?() }
     }
 
-    func play(_ sound: ListenLine.Sound) { schedule(sound.samples) }
+    func play(_ sound: ListenLine.Sound, done: @escaping @MainActor () -> Void) {
+        run()
+        schedule(sound.samples, done: done)
+    }
 
     func hush() {
         node.stop()
-        if isOn, engine.isRunning { node.play() }
+        if isOn, engine?.isRunning == true { node.play() }
     }
 
     func setLow(_ isLow: Bool) { node.volume = isLow ? 0.25 : 1 }
 
-    /// Two short falling tones.
     func warn() {
-        let tone = { (pitch: Float) in (0..<1200).map { sin(2 * .pi * pitch * Float($0) / 8000) * 0.3 } }
-        schedule(tone(660) + [Float](repeating: 0, count: 400) + tone(440))
+        run()
+        schedule(Self.tones) {}
     }
 
-    private func schedule(_ samples: [Float]) {
-        run()
-        guard isOn, engine.isRunning, !samples.isEmpty,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+    /// Two short falling tones.
+    private static let tones: [Float] = {
+        let tone = { (pitch: Float) in (0..<1200).map { sin(2 * .pi * pitch * Float($0) / 8000) * 0.3 } }
+        return tone(660) + [Float](repeating: 0, count: 400) + tone(440)
+    }()
+
+    private func schedule(_ samples: [Float], done: @escaping @MainActor () -> Void) {
+        guard engine?.isRunning == true, !samples.isEmpty,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return done() }
         buffer.frameLength = buffer.frameCapacity
         samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-        node.scheduleBuffer(buffer, completionHandler: nil)
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in Task { @MainActor in done() } }
     }
 
     /// The channel and that it is live. Nothing that was said, and no address: it is on the lock screen.
@@ -97,20 +171,39 @@ final class LivePlayer: LiveSpeaker {
             MPNowPlayingInfoPropertyIsLiveStream: true, MPNowPlayingInfoPropertyPlaybackRate: 1.0,
         ]
     }
+
+    /// On screen the app says it itself.
+    func tell(_ title: String, _ body: String, after seconds: TimeInterval) {
+        if seconds == 0, UIApplication.shared.applicationState == .active { return }
+        let content = UNMutableNotificationContent()
+        (content.title, content.body) = (title, body)
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        let trigger = seconds > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false) : nil
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.notice, content: content, trigger: trigger))
+    }
+
+    func untell() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.notice])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notice])
+    }
 }
 
 #if DEBUG
 /// For the screen tests: the Simulator plays through this Mac, and a test makes no sound.
 @MainActor
 private final class NoPlayer: LiveSpeaker {
-    var onInterrupted, onResumable, onOutputLost, onStopAsked: (@MainActor () -> Void)?
+    var onInterrupted, onResumable, onOutputLost, onStopAsked, onFailed: (@MainActor () -> Void)?
+    var onPath: (@MainActor (Bool) -> Void)?
     func begin() {}
-    func end() {}
-    func play(_: ListenLine.Sound) {}
+    func end(isToned _: Bool) {}
+    func play(_: ListenLine.Sound, done: @escaping @MainActor () -> Void) { Task { done() } }
     func hush() {}
     func setLow(_: Bool) {}
     func warn() {}
     func show(_: String, _: String) {}
+    func tell(_: String, _: String, after _: TimeInterval) {}
+    func untell() {}
 }
 #endif
 
@@ -133,6 +226,6 @@ private struct NoRadio: LiveRadio {
     func listen(to _: [String], first _: [String], have _: [String]) -> AsyncThrowingStream<ListenLine, any Error> {
         AsyncThrowingStream { $0.finish() }
     }
-    func keep(_: String) async throws(HubFailure) -> Bool { false }
+    func keep(_: String) async throws(HubFailure) -> [String]? { nil }
     func end(_: String) async {}
 }

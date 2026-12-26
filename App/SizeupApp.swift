@@ -27,12 +27,16 @@ struct SizeupApp: App {
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
-        let lock = LockScreen(client: hub.client)
+        let lock = LockScreen(client: hub.client), listener = Listener(hub: hub.client)
         _lock = State(initialValue: lock)
-        AlertAddress.woken = { await lock.readAgain() }
+        // (an alert that wakes the app turns the live radio down too)
+        AlertAddress.woken = {
+            listener.makeWay()
+            await lock.readAgain()
+        }
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
-        _listener = State(initialValue: Listener(hub: hub.client))
+        _listener = State(initialValue: listener)
         actions = QuickActions(hub: hub.client, crew: crew) {
             await account.read()
             return account.state == .unknown ? nil : account.state == .signedIn
@@ -148,7 +152,8 @@ private struct Root: View {
         sharer.forget()
         live.forget()
         radio.forget()
-        listener.forget()
+        // (a sign-out nobody asked for is said out loud)
+        listener.forget(isForced: account.failure != nil)
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)
         route.reset()

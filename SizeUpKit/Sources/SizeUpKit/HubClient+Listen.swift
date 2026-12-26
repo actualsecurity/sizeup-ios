@@ -56,7 +56,10 @@ extension HubClient: LiveRadio {
             case 200: break
             case 401, 403:
                 // (an ordinary read renews the token, or says why it can't)
-                _ = try await liveChannels()
+                do { _ = try await liveChannels() } catch HubFailure.busy {
+                    // (an update under way: not the same as too many listening)
+                    throw HubFailure.unreachable
+                }
                 throw HubFailure.unreachable
             case 404: throw HubFailure.notServed
             case 429: throw HubFailure.busy
@@ -66,10 +69,10 @@ extension HubClient: LiveRadio {
         } catch let failure as HubFailure { throw failure } catch { throw .unreachable }
     }
 
-    public func keep(_ listen: String) async throws(HubFailure) -> Bool {
+    public func keep(_ listen: String) async throws(HubFailure) -> [String]? {
         switch try await reaching({ try await api.keepListen(path: .init(listenId: listen)) }) {
-        case .ok: return true
-        case .notFound: return false
+        case .ok(let ok): return try reading { try ok.body.json }.channels
+        case .notFound: return nil
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .tooManyRequests, .serviceUnavailable: throw .busy
