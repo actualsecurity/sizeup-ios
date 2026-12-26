@@ -91,6 +91,9 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
             // (scrolled away under the title bar's blur)
             if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            // (scrolled away under a button held at the bottom)
+            let held = self.app.buttons["Turn on"]
+            if issue.auditType == .contrast, held.exists, element.frame.maxY > held.frame.minY - 20 { return true }
             // (a button that the bottom of the screen cuts off, further down a page that scrolls)
             if issue.auditType == .contrast, element.frame.maxY > self.app.frame.maxY { return true }
             // (black on white, measured with the edge of the bar button's glass)
@@ -1682,6 +1685,109 @@ final class ScreenTests: XCTestCase {
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)
         XCTAssertEqual(sent["on"] as? Bool, true)
         XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
+    }
+
+    func testAutomaticDutyIsTurnedOnAfterReadingAndSendsNoPlace() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
+        var mine = area["mine"] as! StubHub.JSON
+        mine["sharing"] = "off"
+        area["mine"] = mine
+        hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssert(text("Never where you are").waitForExistence(timeout: 5))
+        XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
+        try audit()
+        let on = app.buttons["Turn on"]
+        XCTAssert(on.waitForExistence(timeout: 5))
+        on.tap()
+        XCTAssert(app.buttons["Turn off"].waitForExistence(timeout: 5))
+        var start = Date.now
+        while hub.sent("/me/area").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/area/sharing").first?["sharing"] as? String, "on")
+        let sent = try XCTUnwrap(hub.sent("/me/area").first)
+        XCTAssertEqual(sent["at"] as? String, "example-engine-1")
+        XCTAssertEqual(Set(sent.keys), ["inside", "at", "for_s", "seq", "age_s"])
+        app.buttons["Turn off"].tap()
+        XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
+        start = Date.now
+        while hub.sent("/me/area/sharing").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/area/sharing").last?["sharing"] as? String, "off")
+    }
+
+    func testOffIsSaidWhileOffAndOnMakesAutomaticDutyTheirs() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        var mine = area["mine"] as! StubHub.JSON
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
+        mine["sharing"] = "off"
+        area["mine"] = mine
+        hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
+        var automatic: StubHub.JSON = ["on": true, "since": now, "until": now + 7200, "updated_at": now, "auto": true]
+        var result = try StubHub.example("DutyResult")
+        result["current"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now]
+        result["server_time"] = now
+        hub.answer("/me/duty", result)
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "0,0"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        // Automatic duty on, and off as far as anyone knows: "off" is still to be had, and is sent.
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Go off duty"].exists)
+        row.tap()
+        XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
+        app.buttons["Turn on"].tap()
+        XCTAssert(app.buttons["Turn off"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Go off duty"].waitForExistence(timeout: 5))
+        automatic["place"] = NSNull()
+        roster["mine"] = automatic
+        hub.answer("/duty", roster, after: "/me/duty")
+        app.buttons["Go off duty"].tap()
+        var start = Date.now
+        while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").first?["on"] as? Bool, false)
+        // The hub put them on by itself: it can be made theirs.
+        app.terminate()
+        hub.answer("/duty", roster)
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Set by automatic duty").waitForExistence(timeout: 5))
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        settled(hours).tap()
+        start = Date.now
+        while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").last?["on"] as? Bool, true)
     }
 
     /// With no connection iOS is asked to wake the app when there is one: by a request at the hub's door that carries

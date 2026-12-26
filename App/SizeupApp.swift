@@ -16,6 +16,7 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    @State private var auto: AutoDuty
     @State private var additions: SiteAdditions
     @State private var site = SiteSession()
     @State private var layers: HubLayers
@@ -25,8 +26,19 @@ struct SizeupApp: App {
     init() {
         let hub = Hub.configured, signal = SignalWatch(hub: hub.url)
         let crew = Crew(hub: hub.client, store: hub.outbox, phone: .this(waking: signal))
-        signal.send = { await crew.sendWaiting() }
+        let auto = AutoDuty(client: hub.client)
+        _auto = State(initialValue: auto)
+        // (an unsent "off" or leaving goes by the same wake as an unsent answer)
+        auto.wake = { signal.wait(true) }
+        signal.alsoWaiting = { auto.session.mayBeWaiting }
+        signal.send = {
+            let pause = await crew.sendWaiting()
+            await auto.resume()
+            return pause ?? (auto.session.mayBeWaiting ? .seconds(300) : nil)
+        }
         AlertAddress.signal = signal
+        // (at once: iOS may have started the app for a circle, and what it saw waits for the watching)
+        Task { await auto.resume() }
         _crew = State(initialValue: crew)
         let account = Account(hub: hub)
         _account = State(initialValue: account)
@@ -35,13 +47,8 @@ struct SizeupApp: App {
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
-        lock.isRefreshWanted = { crew.mayBeWaiting }
+        lock.isRefreshWanted = { crew.mayBeWaiting || auto.session.mayBeWaiting }
         _lock = State(initialValue: lock)
-        // (an alert that wakes the app turns the live radio down too)
-        AlertAddress.woken = {
-            listener.makeWay()
-            await lock.readAgain()
-        }
         _additions = State(initialValue: SiteAdditions(hub: hub.site, shelf: .onThisPhone))
         // (made here: a tap that starts the app is told to it right away, with no screen at all)
         let alerts = Alerts()
@@ -55,6 +62,12 @@ struct SizeupApp: App {
         alerts.onAcknowledge = { call in await crew.acknowledgeFromAlert(call) }
         _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
+        // (an alert wakes the app: also a chance to send what didn't go)
+        AlertAddress.woken = {
+            listener.makeWay()           // (an alert that wakes the app turns the live radio down too)
+            await lock.readAgain()
+            await auto.resume()
+        }
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
         _own = State(initialValue: OwnProfile(hub: hub.client))
@@ -90,14 +103,16 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(auto)
                 .environment(additions)
                 .environment(site)
                 .environment(layers)
                 .tint(.accentColor)
         }
-        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock, auto] in
             await AlertAddress.signal?.refresh()
             await lock.readAgain()
+            await auto.resume()
         }
     }
 }
@@ -115,6 +130,7 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(AutoDuty.self) private var auto
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
     @Environment(HubLayers.self) private var layers
@@ -147,6 +163,7 @@ private struct Root: View {
 
     var body: some View {
         screens
+        .task(id: phase == .active && account.state == .signedIn) { if phase == .active, account.state == .signedIn { await auto.refresh() } }
         // (no recording carries on out of sight; the live radio does: it was asked to)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (the system doesn't always say that a phone call is over)
@@ -161,6 +178,7 @@ private struct Root: View {
                 radio.stop()
                 listener.makeWay()
                 incoming.hearNews()
+                Task { await auto.resume() }
             }
             listener.onEmergency = { radio.stop() }
         }
@@ -174,6 +192,7 @@ private struct Root: View {
         .onAppear { account.makeWay = {
             crew.forget()
             incoming.forget()
+            Task { await auto.forget() }
             // (their additions stay: it may be the same person, on a sign-in the hub named anew)
             additions.signedOut()
             own.forget()
@@ -193,6 +212,7 @@ private struct Root: View {
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            Task { await auto.forget(isForced: account.failure != nil) }
             layers.forget()
             route.linked = nil
             alerts.warn(before: nil)
@@ -243,6 +263,7 @@ private struct Root: View {
 private struct Tabs: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
+    @Environment(AutoDuty.self) private var auto
     @Environment(AlertLine.self) private var line
     @Environment(AlertAddress.self) private var address
     @Environment(Alerts.self) private var alerts
@@ -262,7 +283,7 @@ private struct Tabs: View {
         TabView(selection: $route.place) {
             Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.calls.count)
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
-            if crew.roster != nil { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
+            if hasDuty { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }
         .sheet(item: $route.sheet) { sheet in
             switch sheet {
@@ -320,7 +341,7 @@ private struct Tabs: View {
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
-        .onChange(of: crew.roster == nil) { _, isGone in if isGone, route.place == .duty { route.place = .calls } }
+        .onChange(of: hasDuty) { _, has in if !has, route.place == .duty { route.place = .calls } }
         .onChange(of: alerts.tapped, initial: true) { _, tapped in
             guard let tapped else { return }
             alerts.tapped = nil
@@ -336,6 +357,9 @@ private struct Tabs: View {
         .task { await alerts.playDebugAlert() }
         #endif
     }
+
+    /// Also where the hub keeps no duty, while automatic duty is still on or to be said off here.
+    private var hasDuty: Bool { crew.roster != nil || auto.session.isOn || auto.session.isUnsent }
 
     /// Nil while it isn't known.
     private var onDuty: Bool? { crew.roster == nil ? nil : crew.isOnDuty(at: live.now()) }

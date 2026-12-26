@@ -58,7 +58,9 @@ public final class Crew {
         public nonisolated static let notice = "unsent"
 
         /// Of the notifications on the phone, those that go when it is signed out.
-        public nonisolated static func goingAtSignOut(_ delivered: [String]) -> [String] { delivered.filter { $0 != notice } }
+        public nonisolated static func goingAtSignOut(_ delivered: [String]) -> [String] {
+            delivered.filter { $0 != notice && $0 != AreaSession.notice }
+        }
 
         public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
                     tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void,
