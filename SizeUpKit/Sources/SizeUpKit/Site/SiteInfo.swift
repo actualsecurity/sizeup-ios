@@ -5,50 +5,33 @@ import Foundation
 // The app's own types: the hub's API for this isn't merged yet, so nothing here is a claim about what it serves.
 // `SiteHub` is what the app needs of it.
 
-/// What kind of point. A code the hub knows; one this version has no name for is still shown.
+/// What kind of point: the hub's code, and its name for it. A code this version has no name for is still shown.
 public struct SitePointKind: Hashable, Sendable, Codable, Identifiable {
     public let code: String
+    /// The hub's name; nil where it gave only the code.
+    public let label: String?
     public var id: String { code }
-    public init(_ code: String) { self.code = code }
+    public init(_ code: String, label: String? = nil) { (self.code, self.label) = (code, label) }
 
-    public init(from decoder: any Decoder) throws { code = try decoder.singleValueContainer().decode(String.self) }
-    public func encode(to encoder: any Encoder) throws {
-        var value = encoder.singleValueContainer()
-        try value.encode(code)
-    }
+    /// The hub's names (sizeup's pre-plan kinds), for where it sends only the code.
+    private static let names = [
+        "knox_box": "Knox box", "fdc": "FDC", "standpipe_riser": "Standpipe riser", "sprinkler_valve": "Sprinkler valve",
+        "alarm_panel": "Alarm panel", "gas_shutoff": "Gas shutoff", "electric_shutoff": "Electric shutoff",
+        "water_shutoff": "Water shutoff", "elevator": "Elevator", "roof_access": "Roof access", "gate_access": "Gate access",
+        "hazmat_storage": "Hazmat storage", "solar_disconnect": "Solar disconnect", "stairs": "Stairs",
+        "entrance": "Entrance", "electrical_room": "Electrical room", "utility_room": "Utility room",
+        "standpipe_connection": "Standpipe connection", "hazard": "Hazard", "other": "Other"]
 
-    /// In the order they are offered: what a crew looks for first, first.
-    public static let known = ["elevator", "electrical_room", "gas_shutoff", "water_shutoff", "electric_shutoff", "knox_box",
-                               "fdc", "standpipe_riser", "alarm_panel", "stairs", "roof_access", "hazard", "hazmat_storage",
-                               "sprinkler_valve", "solar_disconnect", "gate_access", "other"].map(SitePointKind.init)
+    public var name: String { label ?? Self.names[code] ?? code.replacingOccurrences(of: "_", with: " ").capitalized }
+}
 
-    public var name: String {
-        switch code {
-        case "elevator": "Elevator"
-        case "electrical_room": "Electrical room"
-        case "gas_shutoff": "Gas shutoff"
-        case "water_shutoff": "Water shutoff"
-        case "electric_shutoff": "Electric shutoff"
-        case "knox_box": "Knox box"
-        case "fdc": "FDC"
-        case "standpipe_riser": "Standpipe"
-        case "alarm_panel": "Alarm panel"
-        case "stairs": "Stairs"
-        case "roof_access": "Roof access"
-        case "hazard": "Hazard"
-        case "hazmat_storage": "Hazmat storage"
-        case "sprinkler_valve": "Sprinkler valve"
-        case "solar_disconnect": "Solar disconnect"
-        case "gate_access": "Gate access"
-        case "other": "Other"
-        default: code.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
+/// What kind of document: a photo, a floor plan and so on.
+public struct SiteDocumentKind: Hashable, Sendable, Codable, Identifiable {
+    public let code, name: String
+    public var id: String { code }
+    public init(_ code: String, name: String) { (self.code, self.name) = (code, name) }
 
-    /// Those offered, as this app orders them, then any it doesn't know.
-    public static func offered(_ codes: [String]) -> [SitePointKind] {
-        known.filter { codes.contains($0.code) } + codes.map(SitePointKind.init).filter { !known.contains($0) }
-    }
+    public static let photo = SiteDocumentKind("photo", name: "Photo")
 }
 
 /// The place a person set: the only position that is ever sent.
@@ -66,15 +49,17 @@ public struct SitePlace: Hashable, Sendable, Codable {
     public var point: Point { Point(latitude: latitude, longitude: longitude) }
     public var title: String { address.isEmpty ? "Place on the map" : address }
 
-    /// The same building's page, at another spot.
-    public func moved(to point: Point) -> SitePlace { SitePlace(point, address: address, call: call) }
 }
 
 /// What the hub offers this person. Nil from the hub: nothing is added from this phone.
 public struct SiteOffer: Hashable, Sendable, Codable {
-    /// The point kinds it takes.
-    public var kinds: [String]
-    public init(kinds: [String]) { self.kinds = kinds }
+    /// What it takes, in the order to offer it.
+    public var points: [SitePointKind]
+    public var documents: [SiteDocumentKind]
+    public init(points: [SitePointKind], documents: [SiteDocumentKind]) { (self.points, self.documents) = (points, documents) }
+
+    /// What can be picked for a plan: every document that isn't a photo.
+    public var plans: [SiteDocumentKind] { documents.filter { $0.code != SiteDocumentKind.photo.code } }
 }
 
 /// What is already recorded at a place.
@@ -82,31 +67,39 @@ public struct SiteRecord: Sendable, Equatable {
     public struct SitePoint: Sendable, Equatable, Identifiable {
         public let id: String
         public let kind: SitePointKind
-        public let floor, note: String
+        public let label, floor, note: String
         public let point: Point?
-        public init(id: String, kind: SitePointKind, floor: String = "", note: String = "", point: Point?) {
-            (self.id, self.kind, self.floor, self.note, self.point) = (id, kind, floor, note, point)
+        /// Matched by place, not by the building: it may be the neighbour's.
+        public let isNearby: Bool
+        public let isReviewDue: Bool
+        public init(id: String, kind: SitePointKind, label: String = "", floor: String = "", note: String = "", point: Point?, isNearby: Bool = false, isReviewDue: Bool = false) {
+            (self.id, self.kind, self.label, self.floor, self.note, self.point) = (id, kind, label, floor, note, point)
+            (self.isNearby, self.isReviewDue) = (isNearby, isReviewDue)
         }
     }
 
     public struct Photo: Sendable, Equatable, Identifiable {
         public let id, title, floor, note: String
         public let point: Point?
-        /// Degrees from north that the camera faced; nil when nobody said.
+        /// Degrees from true north that the camera faced; nil when nobody said.
         public let heading: Double?
-        public init(id: String, title: String = "", floor: String = "", note: String = "", point: Point?, heading: Double? = nil) {
-            (self.id, self.title, self.floor, self.note, self.point, self.heading) = (id, title, floor, note, point, heading)
+        public let isNearby: Bool
+        public init(id: String, title: String = "", floor: String = "", note: String = "", point: Point?, heading: Double? = nil, isNearby: Bool = false) {
+            (self.id, self.title, self.floor, self.note, self.point, self.heading, self.isNearby) = (id, title, floor, note, point, heading, isNearby)
         }
 
         /// "Rear door · Floor 1 · Faces NE".
         public var facts: String {
-            [title, floor.isEmpty ? "" : "Floor \(floor)", heading.map { "Faces \(Heading.name($0))" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            [title, floor.isEmpty ? "" : "Floor \(floor)", heading.map { "Faces \(Heading.name($0))" } ?? "", isNearby ? "May be next door" : ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 
+    /// Any document that isn't a photo.
     public struct Plan: Sendable, Equatable, Identifiable {
         public let id, title, floor: String
-        public init(id: String, title: String, floor: String = "") { (self.id, self.title, self.floor) = (id, title, floor) }
+        public let isNearby: Bool
+        public init(id: String, title: String, floor: String = "", isNearby: Bool = false) { (self.id, self.title, self.floor, self.isNearby) = (id, title, floor, isNearby) }
     }
 
     /// The building's address as the hub has it; empty when it didn't say.
@@ -114,12 +107,14 @@ public struct SiteRecord: Sendable, Equatable {
     public var points: [SitePoint]
     public var photos: [Photo]
     public var plans: [Plan]
+    /// Some of it couldn't be read: what is missing here may well be recorded.
+    public var isPartial: Bool
 
-    public init(address: String = "", points: [SitePoint] = [], photos: [Photo] = [], plans: [Plan] = []) {
-        (self.address, self.points, self.photos, self.plans) = (address, points, photos, plans)
+    public init(address: String = "", points: [SitePoint] = [], photos: [Photo] = [], plans: [Plan] = [], isPartial: Bool = false) {
+        (self.address, self.points, self.photos, self.plans, self.isPartial) = (address, points, photos, plans, isPartial)
     }
 
-    public var isEmpty: Bool { points.isEmpty && photos.isEmpty && plans.isEmpty }
+    public var isEmpty: Bool { !isPartial && points.isEmpty && photos.isEmpty && plans.isEmpty }
 }
 
 /// The longest the hub keeps of each, as its pre-plan points and site documents do now.
@@ -134,27 +129,34 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
     public enum What: Sendable, Equatable, Codable {
         case point(SitePointKind)
         case photo(title: String, heading: Double?)
-        case plan(title: String)
+        case plan(SiteDocumentKind, title: String)
     }
 
     /// Made up once, when it is added: the hub knows a repeat by it, so that nothing is added twice.
     public let id: String
     public var what: What
+    /// The building whose page it was added on.
     public var place: SitePlace
+    /// Where on the map the person put it; nil for a plan.
+    public var spot: Point?
     public var floor, note: String
     public let added: Date
-    /// The hub will not take it. Kept until the person says.
-    public var isRefused = false
+    /// Why the hub will not take it, as it stands. Kept until the person says.
+    public var refusal: SiteRefusal?
+    public var isRefused: Bool { refusal != nil }
     /// Who was signed in: nobody else's sign-in sends it.
     public internal(set) var owner = ""
 
-    public init(_ what: What, at place: SitePlace, floor: String = "", note: String = "", id: String = UUID().uuidString.lowercased(), added: Date = .now) {
+    public init(_ what: What, at place: SitePlace, spot: Point? = nil, floor: String = "", note: String = "", id: String = UUID().uuidString.lowercased(), added: Date = .now) {
         (self.what, self.place, self.id, self.added) = (what, place, id, added)
+        self.spot = spot
         (self.floor, self.note) = (Self.clip(floor, SiteLimit.floor), Self.clip(note, SiteLimit.note))
         switch what {
-        case .photo(let title, let heading): self.what = .photo(title: Self.clip(title, SiteLimit.title), heading: heading.map(Heading.normal))
-        case .plan(let title): self.what = .plan(title: Self.clip(title, SiteLimit.title))
-        case .point: break
+        case .photo(let title, let heading):
+            self.what = .photo(title: Self.clip(title, SiteLimit.title), heading: heading.map(Heading.normal))
+            self.spot = spot ?? place.point
+        case .plan(let kind, let title): self.what = .plan(kind, title: Self.clip(title, SiteLimit.title))
+        case .point: self.spot = spot ?? place.point
         }
     }
 
@@ -165,7 +167,16 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
         switch what {
         case .point(let kind): kind.name
         case .photo(let title, _): title.isEmpty ? "Photo" : "Photo: \(title)"
-        case .plan(let title): title.isEmpty ? "Plan" : "Plan: \(title)"
+        case .plan(let kind, let title): title.isEmpty ? kind.name : "\(kind.name): \(title)"
+        }
+    }
+
+    /// The hub wants a title on every document: the kind's name where the person gave none.
+    public var sentTitle: String {
+        switch what {
+        case .point: ""
+        case .photo(let title, _): title.isEmpty ? SiteDocumentKind.photo.name : title
+        case .plan(let kind, let title): title.isEmpty ? kind.name : title
         }
     }
 }
@@ -187,6 +198,27 @@ public protocol SiteHub: Sendable {
 
 public enum SiteAnswer: Sendable {
     case taken
-    /// It won't ever take this one.
-    case refused
+    /// It won't take this one as it stands.
+    case refused(SiteRefusal)
+    /// Too many for now, as the day's limit of uploads: not before this long, and not lost.
+    case later(seconds: Double)
+}
+
+public enum SiteRefusal: String, Codable, Sendable {
+    /// The building has as many as the hub keeps.
+    case full
+    /// Not a picture or PDF it can read, or too big.
+    case badFile
+    /// This person may not add it.
+    case notAllowed
+    case other
+
+    public var words: String {
+        switch self {
+        case .full: "This building can't hold any more. An admin can remove some."
+        case .badFile: "The file couldn't be used."
+        case .notAllowed: "You may not add this. Ask a Sizeup admin."
+        case .other: "Not accepted."
+        }
+    }
 }

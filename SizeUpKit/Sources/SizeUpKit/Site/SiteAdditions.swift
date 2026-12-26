@@ -118,6 +118,8 @@ public final class SiteAdditions {
     public private(set) var unreadable: [String] = []
     /// Those waiting whose picture or PDF is gone: they can't be sent any more.
     public private(set) var fileGone: Set<String> = []
+    /// Those the hub has asked to have later: too many for now.
+    public private(set) var held: Set<String> = []
     /// What may be added; nil when nothing may, and until that is known.
     public private(set) var offer: SiteOffer?
     /// Counts those the hub has taken: what is recorded at a place is worth reading again.
@@ -132,6 +134,8 @@ public final class SiteAdditions {
     @ObservationIgnored private let added = Bell()
     /// How often each didn't get through in this run: those go after the others.
     @ObservationIgnored private var misses: [String: Int] = [:]
+    /// When those held may go again.
+    @ObservationIgnored private var holds: [String: ContinuousClock.Instant] = [:]
 
     public init(hub: (any SiteHub)?, shelf: SiteShelf) { (self.hub, self.shelf) = (hub, shelf) }
 
@@ -188,7 +192,7 @@ public final class SiteAdditions {
     /// The person wants a refused one tried once more.
     public func retry(_ id: String) {
         guard var item = waiting.first(where: { $0.id == id }) else { return }
-        item.isRefused = false
+        item.refusal = nil
         try? shelf.update(item)
         read()
         added.ring()
@@ -208,7 +212,8 @@ public final class SiteAdditions {
 
     /// Nobody is signed in: nothing is shown or sent, and what waits stays for the same person's return.
     public func signedOut() {
-        (waiting, unreadable, fileGone, misses, offer, owner, isStuck) = ([], [], [], [:], nil, nil, false)
+        (waiting, unreadable, fileGone, offer, owner, isStuck) = ([], [], [], nil, nil, false)
+        (misses, holds, held) = ([:], [:], [])
     }
 
     /// Sends what waits until the hub has it. Runs while the app does.
@@ -221,7 +226,9 @@ public final class SiteAdditions {
             failures = failed ? failures + 1 : 0
             isStuck = failed
             // (after a deploy every phone tries again: not all in the same second)
-            _ = await added.wait(since: heard, upTo: failed ? .seconds(Double(min(3 * failures, 30)) + .random(in: 0...1)) : .seconds(3600))
+            var wait = failed ? Duration.seconds(Double(min(3 * failures, 30)) + .random(in: 0...1)) : .seconds(3600)
+            if let next = holds.values.min() { wait = min(wait, max(.seconds(1), next - .now)) }
+            _ = await added.wait(since: heard, upTo: wait)
         }
     }
 
@@ -238,6 +245,11 @@ public final class SiteAdditions {
         for item in inTurn {
             // (discarded, or signed out, while the one before was on its way)
             guard self.owner == owner, waiting.contains(where: { $0.id == item.id }) else { continue }
+            if let until = holds[item.id] {
+                if .now < until { continue }
+                holds[item.id] = nil
+                held.remove(item.id)
+            }
             var file: Data?
             if !item.isPoint {
                 // (never sent without its picture)
@@ -256,10 +268,13 @@ public final class SiteAdditions {
                 case .taken:
                     shelf.remove(item.id)
                     sent += 1
-                case .refused:
+                case .refused(let why):
                     var refused = item
-                    refused.isRefused = true
+                    refused.refusal = why
                     try? shelf.update(refused)
+                case .later(let seconds):
+                    holds[item.id] = .now + .seconds(seconds)
+                    held.insert(item.id)
                 }
                 read()
             } catch {
