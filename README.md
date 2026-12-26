@@ -37,6 +37,7 @@ Gives a responder the critical information about a call before they get on scene
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
 - **The hub's map layers** (pole numbers, mileposts) are read after sign-in and kept on the phone until sign-out (`HubLayers`); none of them is in this repo.
 - **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
+- **Live radio is heard from Listen until Stop, locked phone included** (`Listener`, `App/LivePlayer.swift`), and offered only when the hub says so (`listen`). Silence never passes for a quiet radio: a lost connection, a full hub, a station that is away or a channel that isn't streaming is said on screen and on the lock screen, with two tones. A stop nobody asked for is said too, with a notification, and nothing out loud where the headphones have gone; after 20 minutes unheard, or 4 hours, it ends. Whatever falls more than 10 s behind is skipped. An alert turns it down for a few seconds; an emergency transmission is never turned down and stops a recording; a recording and the live radio never sound together. Nothing of it is kept.
 - **A notice is not a call** (an event of a type nobody responds to, by the hub's `notice`; never an emergency). It stands apart in a quiet line under the calls, outside the number on Calls, the newest call of the icon's menu and the lock screen card.
 - **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
 - **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
@@ -111,6 +112,10 @@ A driver or an officer who taps To station is then asked which station and which
 - Only when the hub's list has a `rig_choice`: it decides who is asked. Everyone else keeps the one tap.
 - To station is sent at the first tap, and again with each thing picked. Closing the question leaves the answer.
 - A rig someone has can still be picked: a driver and an officer ride together. Their names are on it.
+
+## Site information
+
+Adding points, photos and plans to a building, call or no call ("…" on Calls, or on a call). The hub doesn't serve it yet (sizeup#1345), so no release build shows it: the client is generated once that spec is merged, behind `SiteHub`. To try the screens with invented things, set `SIZEUP_SITE` in the scheme to `on`, `nosignal` or `read` (someone who may not add).
 
 ## Alerts
 

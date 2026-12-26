@@ -9,7 +9,9 @@
 	<key>SizeupDoorSecret</key>
 	<string>$(SIZEUP_DOOR_SECRET)</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Suggests the firehouse you're at when you go on duty. If you set this phone to your rig, sends where the phone is only while the rig is on a call or returning.</string>
+	<string>Suggests the firehouse you're at when you go on duty. If you set this phone to your rig, sends where the phone is only while the rig is on a call or returning. When you add to a building, puts the pin where you are: only the spot you set is sent.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Takes photos and scans plans of a building, to add to what's known about it.</string>
 	<!-- Only what iOS itself brings (https, a hash): no export papers. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
@@ -21,6 +23,8 @@
 	     (LockScreen.refresh), and an alert that wakes the app (AlertAddress.woken). -->
 	<key>UIBackgroundModes</key>
 	<array>
+		<!-- Live radio goes on with the screen locked, from Listen until Stop (LivePlayer). -->
+		<string>audio</string>
 		<string>fetch</string>
 		<!-- A rig's phone goes on sending while the screen is locked, only while its rig is on a call or returning
 		     (RigSharer). "While Using" is enough: it starts with the app on screen. -->
