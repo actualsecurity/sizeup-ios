@@ -35,7 +35,8 @@ extension Rig {
         name = unit.name
         title = unit.title
         kind = unit.kind
-        status = unit.status.isEmpty ? "Status not known" : names.status(unit.status)
+        // (a status the admins added has its name from the hub; the code only where nobody has a name for it)
+        status = unit.status.isEmpty ? "Status not known" : names.statuses[unit.status]?.name ?? unit.statusName ?? unit.status
         since = unit.statusAt.map(Date.init(timeIntervalSince1970:))
         reason = unit.outOfService
         isSpare = unit.spare

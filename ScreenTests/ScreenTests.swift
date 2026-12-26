@@ -514,7 +514,7 @@ final class ScreenTests: XCTestCase {
         try unitsBoard()
         try board([StubHub.example("Incident")], units: [
             try StubHub.example("Unit").merging(["id": "1", "name": "E60", "title": "Engine 60", "board": "main", "status": "RS", "out_of_service": ""]) { $1 },
-            try StubHub.example("Unit").merging(["id": "2", "name": "E61", "title": "Engine 61", "board": "main", "status": "DISP", "out_of_service": "", "assumed": true]) { $1 },
+            try StubHub.example("Unit").merging(["id": "2", "name": "E61", "title": "Engine 61", "board": "main", "status": "DP", "out_of_service": "", "assumed": true]) { $1 },
         ])
         var call = try StubHub.example("IncidentDetail")
         var units = try XCTUnwrap(call["units"] as? [StubHub.JSON])

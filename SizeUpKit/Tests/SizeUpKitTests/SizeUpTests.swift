@@ -112,7 +112,7 @@ func unit(_ name: String, _ status: String, _ times: [String: Double] = [:]) -> 
 }
 
 @Test func aRigTheHubOnlyAssumesIsMarked() throws {
-    var assumed = unit("E61", "DISP")
+    var assumed = unit("E61", "DP")
     assumed["assumed"] = true
     let units = try call(["units": [unit("E60", "OS"), assumed]]).units
     #expect(units.filter(\.isAssumed).map(\.name) == ["E61"])
