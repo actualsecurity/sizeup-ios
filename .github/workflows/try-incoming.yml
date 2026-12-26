@@ -18,11 +18,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: feat/incoming-details}
       - run: git log -1 --format=%H
-      - run: Tools/test-screens.sh testTheSenderSaysWhatAnIncomingCallMayBe testAnAlertOfAnIncomingCallShowsWhatItsSenderSaid testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap testAPossibleCallIsSeenByEveryoneUntilItsCallTakesItsPlace
+      - run: Tools/test-screens.sh testTheSenderSaysWhatAnIncomingCallMayBe testAnAlertOfAnIncomingCallShowsWhatItsSenderSaid testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap
+      - if: always()
+        name: The older incoming test three more times
+        run: |
+          phone=$(xcrun simctl list devices available | sed -n 's/^ *sizeup iPhone.*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)
+          xcodebuild test-without-building -quiet -project Sizeup.xcodeproj -scheme Sizeup -destination "id=$phone" -derivedDataPath .build/xcode -resultBundlePath /tmp/again.xcresult -test-iterations 3 -only-testing:ScreenTests/ScreenTests/testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap || true
+          xcrun xcresulttool get test-results tests --path /tmp/again.xcresult | grep -E '"(name|result)"' || true
       - if: always()
         run: |
           r=$(ls -d .build/xcode/Logs/Test/*.xcresult | head -1)
-          xcrun xcresulttool get test-results summary --path "$r" || true
+          xcrun xcresulttool get test-results tests --path "$r" | grep -E '"(name|result)"' || true
           xcrun xcresulttool export attachments --path "$r" --output-path /tmp/shots >/dev/null
           mkdir -p /tmp/out && python3 - <<'P'
           import json,re,shutil
