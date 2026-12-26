@@ -35,6 +35,7 @@ Gives a responder the critical information about a call before they get on scene
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **What a person adds about a place is kept on the phone until the hub has it** (`SiteAdditions`), in files that stay out of backups. Each has one key, so it is never added twice; only the place the person set is sent, and a picture goes with nothing of the camera's own. Signing out removes what wasn't sent, after asking.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
+- **The hub's map layers** (pole numbers, mileposts) are read after sign-in and kept on the phone until sign-out (`HubLayers`); none of them is in this repo.
 - **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
 - **A notice is not a call** (an event of a type nobody responds to, by the hub's `notice`; never an emergency). It stands apart in a quiet line under the calls, outside the number on Calls, the newest call of the icon's menu and the lock screen card.
 - **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
@@ -110,6 +111,10 @@ A driver or an officer who taps To station is then asked which station and which
 - Only when the hub's list has a `rig_choice`: it decides who is asked. Everyone else keeps the one tap.
 - To station is sent at the first tap, and again with each thing picked. Closing the question leaves the answer.
 - A rig someone has can still be picked: a driver and an officer ride together. Their names are on it.
+
+## Site information
+
+Adding points, photos and plans to a building, call or no call ("…" on Calls, or on a call). The hub doesn't serve it yet (sizeup#1345), so no release build shows it: the client is generated once that spec is merged, behind `SiteHub`. To try the screens with invented things, set `SIZEUP_SITE` in the scheme to `on`, `nosignal` or `read` (someone who may not add).
 
 ## Alerts
 

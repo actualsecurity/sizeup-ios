@@ -87,6 +87,8 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
             // (scrolled away under the title bar's blur)
             if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            // (a button that the bottom of the screen cuts off, further down a page that scrolls)
+            if issue.auditType == .contrast, element.frame.maxY > self.app.frame.maxY { return true }
             // (black on white, measured with the edge of the bar button's glass)
             if issue.auditType == .contrast, element.label == "Done" { return true }
             // (a list's last heading, said not to grow with the text: testTheUnitsBoardInVeryLargeText measures that it does)
@@ -674,6 +676,12 @@ final class ScreenTests: XCTestCase {
 
     func testTheRailroadShowsByItselfBesideItAndTheHighwayWhenAsked() throws {
         app.launchEnvironment["SIZEUP_LAYERS"] = try layers()
+        // The hub's own: a pole just by the call.
+        let version = "0123456789abcdef"
+        hub.answer("/layers", ["layers": [["key": "rail-poles", "version": version, "source": "Example Rail GIS", "date": "2026-01-02",
+                                           "credit": "Data: Example Rail", "count": 2]]])
+        hub.answer("/layers/rail-poles", ["key": "rail-poles", "version": version, "points": [
+            ["lat": 41.4997, "lon": -73.4995, "kind": "pole", "label": "CB-249"], ["lat": 41.4994, "lon": -73.4991, "kind": "pole", "label": "CB-250"]]])
         // (a hydrant farther off, so that the first view reaches the highway)
         var around = try StubHub.example("SizeUp")
         around["server_time"] = Date.now.timeIntervalSince1970
@@ -687,6 +695,8 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         XCTAssert(text("Railroad milepost 25").waitForExistence(timeout: 10))
+        XCTAssert(text("Pole CB-249").waitForExistence(timeout: 10))
+        XCTAssertLessThan(text("Pole CB-249").frame.minY, text("Railroad milepost 25").frame.minY)
         XCTAssertFalse(text("track not known").exists)
         XCTAssertFalse(text("Exit 21 (I-999)").exists)
         let button = app.buttons["Layers"]
@@ -697,7 +707,7 @@ final class ScreenTests: XCTestCase {
         button.tap()
         let highway = app.buttons["Highway exits and mileposts"]
         XCTAssert(highway.waitForExistence(timeout: 5))
-        XCTAssert(app.buttons["Railroad mileposts and tracks"].exists)
+        XCTAssert(app.buttons["Railroad poles, mileposts and tracks"].exists)
         attach("layers-menu")
         highway.tap()
         sleep(3)
@@ -1496,6 +1506,182 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Alerts are off"].waitForExistence(timeout: 10))
         app.buttons["Alerts are off"].tap()
         XCTAssert(text("This phone won't get call alerts").waitForExistence(timeout: 5))
+    }
+
+    // MARK: site information (a debug build's stand-in: no hub serves it yet)
+
+    private func openSite(_ mode: String, call: String? = nil, isFresh: Bool = true) {
+        app.launchEnvironment["SIZEUP_SITE"] = mode
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = isFresh ? "1" : nil
+        app.launchEnvironment["SIZEUP_HERE"] = "41.5,-73.5"
+        open(call)
+    }
+
+    private func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        _ = button.waitForExistence(timeout: 10)
+        for _ in 0..<8 where !(button.exists && button.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssert(button.exists, "no button \(label)", file: file, line: line)
+        button.tap()
+    }
+
+    private func openSiteFromTheMenu() {
+        press("More")
+        press("Site information")
+    }
+
+    private func goWhereIAm() {
+        press("Use where I am")
+        press("Choose this spot")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+    }
+
+    func testSiteInformationTakesAPointAPhotoAndAPlan() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        XCTAssert(app.buttons["Use where I am"].waitForExistence(timeout: 5))
+        try audit()
+        attach("site-pick")
+        goWhereIAm()
+        XCTAssert(text("Knox box").waitForExistence(timeout: 10))
+        try audit()
+        attach("site-place")
+        press("Add point")
+        try audit()
+        attach("site-kinds")
+        press("Gas shutoff")
+        press("B1")
+        attach("site-point")
+        press("Save")
+        XCTAssert(text("Gas shutoff · Floor B1").waitForExistence(timeout: 10))
+        press("Add photo")
+        press("Take photo")
+        XCTAssert(text("Faces northeast").waitForExistence(timeout: 10))
+        attach("site-photo")
+        press("Turn right")
+        press("Turn right")    // (from 45 degrees, in steps of 15)
+        XCTAssert(reach("Faces east"))
+        attach("site-photo-facing")
+        press("Save")
+        XCTAssert(app.buttons["Add plan"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Faces E"))
+        attach("site-recorded")
+        press("Rear door")
+        XCTAssert(app.images["The photo"].waitForExistence(timeout: 10))
+        attach("site-viewer")
+        press("Done")
+        for _ in 0..<6 { app.swipeDown() }
+        press("Add plan")
+        press("Invented plan")
+        XCTAssert(app.buttons["Save"].waitForExistence(timeout: 10))
+        attach("site-plan")
+        press("Save")
+        XCTAssert(app.buttons["Add plan"].waitForExistence(timeout: 10))
+        XCTAssertFalse(text("Not sent yet").exists)
+    }
+
+    func testWhatIsAddedWithNoSignalOutlivesTheAppAndGoesOnce() throws {
+        openSite("nosignal", call: "1042")
+        show("Building")
+        press("Site information")
+        press("Add point")
+        press("Elevator")
+        press("Save")
+        XCTAssert(reach("Not sent yet"))
+        XCTAssert(reach("Waiting for signal"))
+        attach("site-waiting")
+        app.terminate()
+        openSite("nosignal", isFresh: false)
+        XCTAssert(reach("1 site addition not sent yet"))
+        attach("site-calls-row")
+        app.terminate()
+        openSite("on", call: "1042", isFresh: false)
+        show("Building")
+        press("Site information")
+        XCTAssert(reach("Points"))
+        XCTAssert(reach("Elevator"))
+        XCTAssertFalse(text("Not sent yet").exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Elevator'")).count, 1)
+    }
+
+    func testANewCallIsAtHandWhileAddingAndTheWorkIsKept() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        press("Add point")
+        press("FDC")
+        let note = app.textFields["Note"].firstMatch
+        for _ in 0..<6 where !note.isHittable { app.swipeUp(velocity: .slow) }
+        note.tap()
+        note.typeText("By the side gate")
+        var other = try StubHub.example("Incident")
+        (other["id"], other["address"]) = ("1043", "300 Example Ave")
+        try board([StubHub.example("Incident"), other])
+        let bar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New call'")).firstMatch
+        XCTAssert(bar.waitForExistence(timeout: 20))
+        attach("site-new-call")
+        var detail = try StubHub.example("IncidentDetail")
+        (detail["id"], detail["address"]) = ("1043", "300 Example Ave")
+        hub.answer("/incidents/1043", detail)
+        bar.tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("300 Example Ave").exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        openSiteFromTheMenu()
+        press("Finish: FDC")
+        // (a text view by now, not a text field, so it is looked for by what is in it)
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "value == 'By the side gate'")).firstMatch.waitForExistence(timeout: 5))
+        press("Save")
+    }
+
+    func testSigningOutAsksAboutWhatWasNeverSent() throws {
+        app.launchEnvironment["SIZEUP_SITE"] = "nosignal"
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
+        app.launchEnvironment["SIZEUP_HERE"] = "41.5,-73.5"
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        openSiteFromTheMenu()
+        goWhereIAm()
+        press("Add point")
+        press("Stairs")
+        press("Save")
+        press("Close")
+        press("Alerts")
+        XCTAssert(reach("Sign out"))
+        app.buttons["Sign out"].firstMatch.tap()
+        XCTAssert(text("1 thing you added isn't sent yet").waitForExistence(timeout: 5))
+        attach("site-sign-out")
+        press("Sign out and delete")
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        XCTAssertFalse(text("not sent yet").waitForExistence(timeout: 3))
+    }
+
+    func testSomeoneWhoMayNotAddSeesThePhotosOnTheCallAndNoWayToAdd() throws {
+        openSite("read", call: "1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Map of the call'")).firstMatch
+        XCTAssert(map.waitForExistence(timeout: 10))
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Photo Rear door'")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Site information"].exists)
+        attach("site-may-not-add")
+        show("Building")
+        XCTAssert(reach("Rear door"))
+        XCTAssertFalse(app.buttons["Site information"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
+    }
+
+    func testWithoutSiteInformationOnTheHubThereIsNoWayIn() throws {
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Site information"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
     func testNoOpenCalls() throws {

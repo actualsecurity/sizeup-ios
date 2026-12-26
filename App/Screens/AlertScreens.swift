@@ -3,6 +3,8 @@ import SwiftUI
 
 /// Whether alerts will wake this phone, and how to make them.
 struct AlertSettingsScreen: View {
+    @Environment(SiteAdditions.self) private var additions
+    private var unsent: Int { additions.waiting.count + additions.unreadable.count }
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
     @Environment(\.openURL) private var openURL
@@ -52,8 +54,14 @@ struct AlertSettingsScreen: View {
                 }
             }
             .confirmationDialog("Sign out of Sizeup?", isPresented: $isSigningOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { Task { await account.signOut() } }
-            } message: { Text("This phone gets no calls or alerts until you sign in again.") }
+                Button(unsent == 0 ? "Sign out" : "Sign out and delete", role: .destructive) {
+                    additions.forget()
+                    Task { await account.signOut() }
+                }
+            } message: {
+                Text((unsent == 0 ? "" : "\(unsent == 1 ? "1 thing you added isn't" : "\(unsent) things you added aren't") sent yet. Signing out deletes \(unsent == 1 ? "it" : "them"). ")
+                     + "This phone gets no calls or alerts until you sign in again.")
+            }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .task { await line.readRole() }
             .task { if let read = try? await Hub.configured.client?.profile() { profile = read } }
