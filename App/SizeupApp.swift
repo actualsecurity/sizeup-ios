@@ -28,8 +28,8 @@ struct SizeupApp: App {
         _lock = State(initialValue: lock)
         let widget = HomeWidget(client: hub.client, crew: crew)
         self.widget = widget
+        AlertAddress.arrived = { isOnScreen in widget.markOld(isDrawn: isOnScreen) }
         AlertAddress.woken = {
-            widget.markOld()
             async let card: Void = lock.readAgain()
             async let home: Void = widget.readAgain()
             _ = await (card, home)
@@ -93,7 +93,10 @@ private struct Root: View {
         // (no sound carries on out of sight)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
-        .onAppear { alerts.onArrival = { radio.stop() } }
+        .onAppear { alerts.onArrival = {
+            radio.stop()
+            widget?.markOld(isDrawn: true)
+        } }
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }

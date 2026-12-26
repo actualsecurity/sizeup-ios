@@ -27,15 +27,25 @@ private func glance(asOf: Double = now, calls: [Glance.Call] = [], duty: [Glance
     #expect(glance(asOf: now + 1).replaces(glance(), isLeaving: true))
 }
 
-@Test func anAlertMakesTheCopyOldUntilSomethingNewerIsRead() {
+@Test func anAlertMakesTheCopyOldUntilSomethingAskedForAfterItIsRead() {
     var marked = glance()
-    marked.isOutOfDate = true
-    #expect(marked.age(at: now + 1) == .old)
+    marked.alertAt = now + 5
+    #expect(marked.age(at: now + 6) == .old)
     #expect(marked.age(at: now + 7200) == .gone)
-    // (the same reading again, as the app goes off screen, doesn't make it current)
-    #expect(!glance().replaces(marked))
-    #expect(!glance(duty: []).replaces(marked, isLeaving: true))
-    #expect(glance(asOf: now + 1).replaces(marked))
+    // (asked for before the alert, answered after it)
+    #expect(!glance(asOf: now + 3, duty: []).replaces(marked))
+    #expect(glance(asOf: now + 6).replaces(marked))
+    // (and when there was no copy yet to mark)
+    #expect(!glance(asOf: now + 3).replaces(nil, alertAt: now + 5))
+    #expect(glance(asOf: now + 6).replaces(nil, alertAt: now + 5))
+}
+
+@Test func anAlertInTheOpenAppIsNotUndoneAsItLeavesTheScreen() {
+    // (the reads since the alert have failed: what the app has is from before it)
+    var marked = glance()
+    marked.alertAt = now + 5
+    #expect(!glance().replaces(marked, isLeaving: true))
+    #expect(!glance(duty: []).replaces(marked, isLeaving: true, alertAt: now + 5))
 }
 
 @Test func aDutyChangeOnItsWayIsNeverShownAsSettled() {

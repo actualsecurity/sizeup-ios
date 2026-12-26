@@ -51,8 +51,9 @@ public struct Glance: Codable, Equatable, Sendable {
     /// Who is on duty; nil when that isn't known.
     public var duty: [Member]?
     public var mine: Mine?
-    /// An alert has come since it was read, and nothing newer: old whatever its time.
-    public var isOutOfDate = false
+    /// When the last alert came. A copy read before it is old whatever its time, and nothing read before it is written.
+    public var alertAt: Double?
+    public var isBehindAnAlert: Bool { alertAt.map { asOf <= $0 } ?? false }
 
     public init(asOf: Double, calls: [Call], more: Int = 0, alarm: LockedCall.Alarm? = nil, duty: [Member]? = nil, mine: Mine? = nil) {
         (self.asOf, self.calls, self.more, self.alarm, self.duty, self.mine) = (asOf, calls, more, alarm, duty, mine)
@@ -70,7 +71,7 @@ public struct Glance: Codable, Equatable, Sendable {
     static let old = 10 * 60.0, gone = 2 * 3600.0
 
     public func age(at time: Double) -> Age {
-        time - asOf >= Self.gone ? .gone : isOutOfDate || time - asOf >= Self.old ? .old : .fresh
+        time - asOf >= Self.gone ? .gone : isBehindAnAlert || time - asOf >= Self.old ? .old : .fresh
     }
 
     /// When the widget must be drawn again with nothing new from the app: as this gets old, and as duty runs out.
@@ -81,14 +82,14 @@ public struct Glance: Codable, Equatable, Sendable {
     }
 
     /// Whether it is worth writing over `last`: something in it changed, or it is a minute newer. Never with an older
-    /// reading, and over one marked out of date only with a newer one. `isLeaving`: any change, as the app goes off screen.
-    public func replaces(_ last: Glance?, isLeaving: Bool = false) -> Bool {
+    /// reading, nor with one begun before the last alert. `isLeaving`: any change, as the app goes off screen.
+    public func replaces(_ last: Glance?, isLeaving: Bool = false, alertAt alert: Double? = nil) -> Bool {
+        if let alert = [alert, last?.alertAt].compactMap(\.self).max(), asOf <= alert { return false }
         guard var same = last else { return true }
-        guard same.isOutOfDate ? asOf > same.asOf : asOf >= same.asOf else { return false }
-        if isLeaving { return self != same }
-        let written = same.asOf
-        same.asOf = asOf
-        return same != self || asOf - written >= 60
+        guard asOf >= same.asOf else { return false }
+        let (written, wasBehind) = (same.asOf, same.isBehindAnAlert)
+        (same.asOf, same.alertAt) = (asOf, alertAt)
+        return same != self || (isLeaving ? asOf != written : wasBehind || asOf - written >= 60)
     }
 }
 

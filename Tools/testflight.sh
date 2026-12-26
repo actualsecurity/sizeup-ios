@@ -63,6 +63,21 @@ has_rights() {  # signed bundle, the rights it was given; adds what it lacks to 
             lacking+=$right
     done
 }
+# Why Apple's export failed, for a log anyone can read: its error lines, with every word that isn't one of these left
+# out, so that no id or name gets through.
+say_errors() {
+    grep -iE 'error|app(lication)?[- ]?groups?' "$work/export.log" | head -8 | perl -CSD -ne '
+        BEGIN { %ok = map { $_ => 1 } qw(a account an and app application authentication automatic available be bundle
+            can capability certificate cloud code com.apple.security.application-groups could create different does
+            doesn\x27t entitlement entitlements enter error expired export exportarchive failed find for found group groups
+            has have identifier in include includes invalid is its missing must no not of or permission please profile
+            profiles provisioning register registered requires signed signing string support supports team the this to
+            unable was with your matching distribution distributing request upload) }
+        s/\x{2019}/\x27/g;
+        my @words = map { (my $word = lc) =~ s/^[^a-z]+|[^a-z]+$//g; $ok{$word} ? $word : "..." } split;
+        (my $line = "@words") =~ s/\.\.\.( \.\.\.)+/.../g;
+        print "  Apple: $line\n"'
+}
 # 0: signed with every right. 2: only the widget's shared folder was refused. 1: anything else. Says which in $why.
 sign_and_look() {
     codesign --force --sign - --entitlements "$work/widget-rights" "$widget" && codesign --force --sign - --entitlements "$work/rights" "$app" ||
@@ -71,7 +86,10 @@ sign_and_look() {
     # (what Apple answers can name the team: it is kept off this log, which anyone can read)
     if ! export_to look > "$work/export.log" 2>&1; then
         why="Apple's export failed"
-        grep -qiE "(error|doesn.{1,3}t|does not|requires).*(app groups?|application-groups)" "$work/export.log" &&
+        say_errors || true
+        # (Apple words it several ways: "App Groups capability", "Application Group with Identifier ... is not available".
+        # Whatever it says, the second try must still carry every other right.)
+        grep -qiE 'app(lication)?[- ]?groups?' "$work/export.log" &&
             { why="Apple's export refused the app group"; return 2 }
         return 1
     fi

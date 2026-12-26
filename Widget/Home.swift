@@ -49,7 +49,8 @@ private struct HomeCard: View {
                 if let call = glance.calls.first { CallPart(call: call, glance: glance, isOld: glance.age(at: now) == .old, isSmall: isSmall) }
                 else { DutyPart(glance: glance, now: now, isSmall: isSmall) }
                 Spacer(minLength: 0)
-                Age(asOf: glance.asOf, isOld: glance.age(at: now) == .old, now: now)
+                // (with no call, the time is said beside that)
+                if !glance.calls.isEmpty || glance.age(at: now) != .fresh { Age(asOf: glance.asOf, isOld: glance.age(at: now) == .old, now: now) }
             } else {
                 Text("Open to update").font(.headline)
                 Spacer(minLength: 0)
@@ -112,7 +113,8 @@ private struct DutyPart: View {
 
     var body: some View {
         // (old: it is not said that there is none)
-        Text(glance.age(at: now) == .fresh ? "No open calls" : "Open to update").font(.headline)
+        Text(glance.age(at: now) == .fresh ? "No open calls at \(clock(glance.asOf))" : "Open to update")
+            .font(.headline).lineLimit(isSmall ? 2 : 1).minimumScaleFactor(0.8)
         if let mine = glance.mine {
             Text(mine.isUnsent ? "Your duty change isn't sent" : !mine.isOn(at: now) ? "You: off duty"
                  : mine.until.map { "You: on duty to \(clock($0))" } ?? "You: on duty")
