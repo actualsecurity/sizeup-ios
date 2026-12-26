@@ -674,6 +674,12 @@ final class ScreenTests: XCTestCase {
 
     func testTheRailroadShowsByItselfBesideItAndTheHighwayWhenAsked() throws {
         app.launchEnvironment["SIZEUP_LAYERS"] = try layers()
+        // The hub's own: a pole just by the call.
+        let version = "0123456789abcdef"
+        hub.answer("/layers", ["layers": [["key": "rail-poles", "version": version, "source": "Example Rail GIS", "date": "2026-01-02",
+                                           "credit": "Data: Example Rail", "count": 2]]])
+        hub.answer("/layers/rail-poles", ["key": "rail-poles", "version": version, "points": [
+            ["lat": 41.4997, "lon": -73.4995, "kind": "pole", "label": "CB-249"], ["lat": 41.4994, "lon": -73.4991, "kind": "pole", "label": "CB-250"]]])
         // (a hydrant farther off, so that the first view reaches the highway)
         var around = try StubHub.example("SizeUp")
         around["server_time"] = Date.now.timeIntervalSince1970
@@ -687,6 +693,8 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         XCTAssert(text("Railroad milepost 25").waitForExistence(timeout: 10))
+        XCTAssert(text("Pole CB-249").waitForExistence(timeout: 10))
+        XCTAssertLessThan(text("Pole CB-249").frame.minY, text("Railroad milepost 25").frame.minY)
         XCTAssertFalse(text("track not known").exists)
         XCTAssertFalse(text("Exit 21 (I-999)").exists)
         let button = app.buttons["Layers"]
@@ -697,7 +705,7 @@ final class ScreenTests: XCTestCase {
         button.tap()
         let highway = app.buttons["Highway exits and mileposts"]
         XCTAssert(highway.waitForExistence(timeout: 5))
-        XCTAssert(app.buttons["Railroad mileposts and tracks"].exists)
+        XCTAssert(app.buttons["Railroad poles, mileposts and tracks"].exists)
         attach("layers-menu")
         highway.tap()
         sleep(3)
