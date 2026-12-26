@@ -8,6 +8,8 @@ struct LayeredMap: View {
     let water: Known<Water>?
     let rigs: [RigMark]
     let firehouses: [Firehouse]
+    /// Of the map with what is written over it.
+    let height: CGFloat
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
     @AppStorage("map.railroad") private var railroad: Choice = .whenItMatters
@@ -26,7 +28,7 @@ struct LayeredMap: View {
             }
             CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty)
-                .frame(height: 300).clipShape(.rect(cornerRadius: 12))
+                .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }
         }
         .task(id: call.point) { await look() }
