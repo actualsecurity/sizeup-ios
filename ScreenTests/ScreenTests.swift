@@ -617,6 +617,23 @@ final class ScreenTests: XCTestCase {
 
     private func openAlert(_ changes: StubHub.JSON) throws { try alertOnScreen(changes).tap() }
 
+    /// With the app off screen: the answer goes from the alert itself, and the app doesn't come up for it.
+    func testAnOpenCallsAlertCanBeAnsweredWithoutOpeningTheApp() throws {
+        hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
+        let notification = try alertOnScreen(["incident": "1042", "category": "call", "after": 6.0]) { XCUIDevice.shared.press(.home) }
+        notification.press(forDuration: 1.5)
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for name in ["To station", "To scene", "Not coming"] { XCTAssert(phone.buttons[name].waitForExistence(timeout: 5), name) }
+        phone.buttons["To scene"].tap()
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 15 { usleep(200_000) }
+        let said = hub.sent("/me/incidents/1042/response")
+        XCTAssertEqual(said.count, 1)
+        XCTAssertEqual(said.first?["status"] as? String, "responding")
+        XCTAssertEqual(said.first?["to"] as? String, "scene")
+        XCTAssertNotEqual(app.state, .runningForeground)
+    }
+
     /// A second call, with a remark that only its own full answer has.
     private func secondCall() throws {
         var call = try StubHub.example("IncidentDetail")
