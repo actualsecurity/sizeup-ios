@@ -52,11 +52,11 @@ struct LayeredMap: View {
 
     private func choice(_ group: MapLayers.Group) -> Binding<Choice> { group == .railroad ? $railroad : $highway }
 
-    /// Never a guess about which track or which direction.
+    /// Never a guess about which track, nor which direction.
     private func line(_ near: MapLayers.Nearest) -> String {
         let far = Measurement(value: near.metres, unit: UnitLength.meters).formatted(.measurement(width: .abbreviated, usage: .road))
         return near.mark.kind.group == .railroad
-            ? String(localized: "\(near.mark.title) · \(far) away · track not known")
+            ? String(localized: "\(near.mark.title) · \(far) away")
             : String(localized: "\(near.mark.title) · \(far) away · direction not known")
     }
 
