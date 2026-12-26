@@ -15,6 +15,7 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    @State private var auto: AutoDuty
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
@@ -27,6 +28,10 @@ struct SizeupApp: App {
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
         _sharer = State(initialValue: RigSharer(client: hub.client))
+        let auto = AutoDuty(client: hub.client)
+        _auto = State(initialValue: auto)
+        // (at once: iOS may have started the app for a circle, and what it saw waits for the watching)
+        Task { await auto.resume() }
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
 
@@ -44,6 +49,7 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(auto)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -62,6 +68,7 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(AutoDuty.self) private var auto
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -80,6 +87,7 @@ private struct Root: View {
         .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, asOf: asOf) } }
         // (the person may have been in Settings)
         .onChange(of: phase) { if phase == .active { sharer.look() } }
+        .task(id: phase == .active && account.state == .signedIn) { if phase == .active, account.state == .signedIn { await auto.refresh() } }
         // (no sound carries on out of sight)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
@@ -90,6 +98,7 @@ private struct Root: View {
         .onAppear { account.makeWay = {
             crew.forget()
             incoming.forget()
+            Task { await auto.forget() }
             forget(keepingTapped: false)
         } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
@@ -103,6 +112,7 @@ private struct Root: View {
             incoming.forget()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            Task { await auto.forget() }
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()

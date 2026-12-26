@@ -13,6 +13,7 @@ struct DutyScreen: View {
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
                     MyDutyRow(now: now).listRowSeparator(.hidden)
+                    AutoDutyRow()
                     SwiftUI.Section {
                         if crew.rosterFailure != nil, let asOf = crew.roster?.asOf { Text("As of \(asOf.clock)").font(.subheadline.bold()) }
                         if onDuty.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
@@ -34,6 +35,32 @@ struct DutyScreen: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .navigationTitle("Duty")
+        }
+    }
+}
+
+/// The way to duty by itself. Nothing where the hub doesn't do it.
+private struct AutoDutyRow: View {
+    @Environment(AutoDuty.self) private var auto
+    @State private var isShown = false
+
+    var body: some View {
+        if auto.session.isOffered || auto.session.isOn || auto.session.isOffUnsent {
+            Button { isShown = true } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatic duty").font(.headline)
+                        if auto.need != nil { Text("Not working: check location").font(.subheadline.bold()).foregroundStyle(Color.critical) }
+                        if auto.session.isOffUnsent { Text("Off not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
+                    }
+                    Spacer()
+                    Text(auto.session.isOn ? "On" : "Off").foregroundStyle(.quiet)
+                    Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $isShown) { AutoDutyScreen() }
         }
     }
 }
@@ -96,6 +123,7 @@ private struct MyDutyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(isOn ? crew.knownDuty?.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty" : "You're off duty").font(.title3.bold())
+            if isOn, crew.knownDuty?.isAuto == true { Text("Set by automatic duty").font(.subheadline).foregroundStyle(.quiet) }
             if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
             }

@@ -120,9 +120,12 @@ public struct MyDuty: Hashable, Sendable {
     public let until: Date?
     /// The firehouse they are at; nil for none.
     public let place: Place?
+    /// The hub set it, from where the person's phone is.
+    public let isAuto: Bool
     let changed: Date?
 
     init(_ duty: Components.Schemas.Duty) {
+        isAuto = duty.auto ?? false
         isOn = duty.on
         until = duty.until.map(Date.init(timeIntervalSince1970:))
         place = duty.place.map(Place.init)

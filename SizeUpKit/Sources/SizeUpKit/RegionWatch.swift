@@ -2,23 +2,23 @@
 import CoreLocation
 import Foundation
 
-/// The CoreLocation side of `Presence`: asks iOS to watch the hub's circles and hands on what is to be sent. No
-/// logic of its own. Nothing in the app creates one yet, and nothing is sent: the hub's side of the contract is not merged.
+/// The CoreLocation side of `Presence`: asks iOS to watch the hub's circles and says when there is something to send.
+/// No logic of its own.
 ///
 /// Call `start` or `resume` as soon as the app launches, also when iOS launched it for a region: the events wait for a
 /// monitor of the same name. It needs "Always" and precise location, and both usage strings in Info.plist.
 @MainActor
-public final class RegionWatch {
+public final class RegionWatch: RegionWatching {
     private let file: URL
-    private let send: @Sendable (Presence.Report) async -> Void
+    /// There is something new to say (`report`). It has seconds: iOS gives about ten when it wakes the app.
+    public var news: @MainActor () async -> Void = {}
     private var presence: Presence
     private var monitor: CLMonitor?
     private var session: CLServiceSession?
     private var events: Task<Void, Never>?
 
-    /// `send` has seconds: iOS gives about ten when it wakes the app.
-    public init(file: URL, send: @escaping @Sendable (Presence.Report) async -> Void) {
-        (self.file, self.send) = (file, send)
+    public init(file: URL) {
+        self.file = file
         presence = (try? JSONDecoder().decode(Presence.self, from: Data(contentsOf: file))) ?? Presence()
     }
 
@@ -65,7 +65,8 @@ public final class RegionWatch {
     public func check() async {
         guard !presence.regions.isEmpty, let fix = await Self.fix() else { return }
         presence.saw(fix)
-        await tell()
+        // (the one who asked for the look sends it)
+        save()
     }
 
     /// Turned off, paused or signed out.
@@ -108,8 +109,10 @@ public final class RegionWatch {
 
     private func tell() async {
         save()
-        if let report = presence.report() { await send(report) }
+        await news()
     }
+
+    public func report() -> Presence.Report? { presence.report() }
 
     private func save() {
         // (readable while the phone is locked, after the first unlock: that is when iOS wakes the app)

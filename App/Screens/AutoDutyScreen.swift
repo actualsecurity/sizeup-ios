@@ -3,22 +3,19 @@ import SwiftUI
 
 /// What "duty by itself" does, what is sent of the person, and how to turn it off: read before iOS asks.
 struct AutoDutyScreen: View {
-    let isOn: Bool
-    let need: LocationNeed?
-    let turnOn: () async -> Void
-    let turnOff: () async -> Void
+    @Environment(AutoDuty.self) private var auto
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @State private var isBusy = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let need { missing(need) }
+                    if let need = auto.need { missing(need) }
+                    if let trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
                     part("What it does", [
                         "5 minutes at a firehouse puts you on duty there.",
-                        "30 minutes after you leave, you're off duty. A call keeps you on.",
+                        "30 minutes after you leave, you're off duty. A call of ours keeps you on, up to 4 hours.",
                         "In the department's area, you show as in the area.",
                         "Duty it starts ends after 24 hours at the latest.",
                         "What you set yourself on Duty comes first.",
@@ -31,7 +28,7 @@ struct AutoDutyScreen: View {
                         "In the area keeps no history, and drops you after 12 hours without word.",
                     ])
                     part("Turning it off", [
-                        isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
+                        auto.session.isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
                         "That ends duty it started, at once.",
                         "Go off duty on Duty holds until you leave the firehouse and come back.",
                     ])
@@ -50,12 +47,21 @@ struct AutoDutyScreen: View {
     }
 
     @ViewBuilder private var button: some View {
-        if isOn {
-            Button { run(turnOff) } label: { Text("Turn off").frame(maxWidth: .infinity, minHeight: 44) }
-                .buttonStyle(.bordered).font(.headline).disabled(isBusy)
+        if auto.session.isOn {
+            Button { Task { await auto.turnOff() } } label: { Text("Turn off").frame(maxWidth: .infinity, minHeight: 44) }
+                .buttonStyle(.bordered).font(.headline)
         } else {
-            Button { run(turnOn) } label: { Text("Turn on").frame(maxWidth: .infinity, minHeight: 44) }
-                .buttonStyle(.borderedProminent).font(.headline).disabled(isBusy)
+            Button { Task { await auto.turnOn() } } label: { Text("Turn on").frame(maxWidth: .infinity, minHeight: 44) }
+                .buttonStyle(.borderedProminent).font(.headline).disabled(auto.session.isBusy || !auto.session.isOffered)
+        }
+    }
+
+    private var trouble: LocalizedStringKey? {
+        if auto.session.isOffUnsent { return "Off on this iPhone. Not sent yet: others may still see you until it is." }
+        return switch auto.session.trouble {
+        case .notTurnedOn: "Not turned on. Check the connection and try again."
+        case .stoppedElsewhere: "Turned off: another of your phones does this now, or it was turned off."
+        case nil: nil
         }
     }
 
@@ -85,14 +91,4 @@ struct AutoDutyScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    private func run(_ action: @escaping () async -> Void) {
-        Task {
-            isBusy = true
-            await action()
-            isBusy = false
-        }
-    }
 }
-
-#Preview { AutoDutyScreen(isOn: false, need: nil, turnOn: {}, turnOff: {}) }
