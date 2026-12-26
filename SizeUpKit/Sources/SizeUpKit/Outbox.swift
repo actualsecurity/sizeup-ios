@@ -99,7 +99,8 @@ public struct Outbox: Codable, Equatable, Sendable {
 
     public mutating func say(_ statement: Statement, at tap: Tap = .now, isUncompared: Bool = false, isAuto: Bool = false) {
         count += 1
-        lost.remove(statement.subject)
+        // (an automation saying something doesn't take away the word of an answer by hand that was lost)
+        if !isAuto { lost.remove(statement.subject) }
         waiting.removeAll { $0.statement.subject == statement.subject }
         taken.removeAll { $0.change.statement.subject == statement.subject }
         waiting.append(Change(statement: statement, count: count, tap: tap, isUncompared: isUncompared ? true : nil, isAuto: isAuto ? true : nil))

@@ -149,16 +149,36 @@ final class LockScreen {
         try? BGTaskScheduler.shared.submit(request)
     }
 
+    /// Puts what this phone has and hasn't sent on the card as it is: with no signal, nothing else changes it.
+    func reflect() {
+        guard running() != nil, var card = previous else { return }
+        crew.readKept()
+        var isChanged = false
+        for call in card.calls {
+            let unsent = crew.unsentAnswer(call.id), isWithdrawn = crew.isWithdrawing(call.id)
+            guard unsent != nil || isWithdrawn,
+                  let answer = CardAnswer.known(unsent: unsent, isWithdrawn: isWithdrawn, isStuck: crew.isStuck, mine: nil,
+                                                coming: call.coming, isRead: false, title: { $0.title }),
+                  let new = card.saying(call.id, answer) else { continue }
+            (card, isChanged) = (new, true)
+        }
+        if isChanged { show(card) }
+    }
+
     /// Woken in the background: new calls join, closed ones leave.
     func readAgain() async {
         guard let client, running() != nil else { return }
+        reflect()
         askToBeWoken()
         do throws(HubFailure) {
             let board = try await client.board()
             // (noted before the reads too: one delivered meanwhile is in neither what was read nor what still waits)
             crew.readKept()
-            var waiting: [SizeUp.ID: Statement.Answer] = [:]
-            for call in board.calls { waiting[call.id] = crew.unsentAnswer(call.id) }
+            var waiting: [SizeUp.ID: Statement.Answer] = [:], withdrawing: Set<SizeUp.ID> = []
+            for call in board.calls {
+                waiting[call.id] = crew.unsentAnswer(call.id)
+                if crew.isWithdrawing(call.id) { withdrawing.insert(call.id) }
+            }
             var read: [SizeUp.ID: Coming] = [:]
             for call in board.calls.filter(\.isOpen).sorted(by: { $0.created > $1.created }).prefix(Self.answersRead) {
                 read[call.id] = try? await client.coming(to: call.id)
@@ -168,7 +188,8 @@ final class LockScreen {
             var answers: [SizeUp.ID: CardAnswer] = [:]
             for call in board.calls {
                 let coming = read[call.id]
-                answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id) ?? waiting[call.id], isStuck: crew.isStuck,
+                let isWithdrawn = crew.isWithdrawing(call.id) || (withdrawing.contains(call.id) && crew.unsentAnswer(call.id) == nil)
+                answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id) ?? waiting[call.id], isWithdrawn: isWithdrawn, isStuck: crew.isStuck,
                                                     mine: coming?.mine?.said, coming: coming?.onTheWay, isRead: coming != nil) { $0.title }
             }
             guard running() != nil,
@@ -196,7 +217,7 @@ struct LockScreenUpkeep: ViewModifier {
         var answers: [SizeUp.ID: CardAnswer] = [:]
         for call in open {
             let mine = crew.mine(call.id)
-            answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id), isStuck: crew.isStuck, mine: mine,
+            answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id), isWithdrawn: crew.isWithdrawing(call.id), isStuck: crew.isStuck, mine: mine,
                                                 coming: crew.comingFailure[call.id] == nil ? crew.coming[call.id]?.onTheWay : nil,
                                                 isRead: mine != nil || crew.coming[call.id] != nil) { $0.title }
         }

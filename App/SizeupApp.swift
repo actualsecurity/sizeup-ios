@@ -25,7 +25,6 @@ struct SizeupApp: App {
     init() {
         let hub = Hub.configured, signal = SignalWatch(hub: hub.url)
         let crew = Crew(hub: hub.client, store: hub.outbox, phone: .this(waking: signal))
-        signal.send = { await crew.sendWaiting() }
         AlertAddress.signal = signal
         _crew = State(initialValue: crew)
         let account = Account(hub: hub)
@@ -36,6 +35,14 @@ struct SizeupApp: App {
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
         lock.isRefreshWanted = { crew.mayBeWaiting }
+        crew.saidNotByHand = { lock.reflect() }
+        // (what goes late reaches the card too)
+        signal.send = {
+            let had = crew.mayBeWaiting
+            let next = await crew.sendWaiting()
+            if had { await lock.readAgain() }
+            return next
+        }
         _lock = State(initialValue: lock)
         // (an alert that wakes the app turns the live radio down too)
         AlertAddress.woken = {
@@ -51,7 +58,10 @@ struct SizeupApp: App {
             await crew.answerFromAlert(answer, call: call)
             await lock.readAgain()
         }
-        alerts.onUndo = { await crew.undo($0) }
+        alerts.onUndo = {
+            await crew.undo($0)
+            await lock.readAgain()
+        }
         _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
@@ -67,6 +77,7 @@ struct SizeupApp: App {
         let route = Route()
         _route = State(initialValue: route)
         (InApp.actions, InApp.route) = (actions, route)
+        InApp.card = { await lock.readAgain() }
         alerts.onCall = { route.linked = $0 }
     }
 

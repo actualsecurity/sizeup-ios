@@ -214,7 +214,10 @@ enum AutoNotice {
         case .sent(let answer, let id, let line): post(id, "Sent: \(answer.title)", line, undo: true)
         case .waiting(let answer, let id, let line): post(id, "Not sent yet: \(answer.title)", "\(line)\nIt goes when you have signal.", undo: true)
         case .dropped(let why, let id, let line): post(id, "Not sent", [why.words, line].filter { !$0.isEmpty }.joined(separator: "\n"), undo: false)
-        case .undone(let id): UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["auto-\(id)"])
+        case .undone(let id), .byHand(let id):
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["auto-\(id)"])
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["auto-\(id)"])
+        case .undoWaiting(let id): post(id, "Undo not sent yet", "It goes when you have signal.", undo: false)
         case .notUndone(let why, let id): post(id, "Not undone", why.words, undo: false)
         }
     }

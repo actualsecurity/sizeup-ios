@@ -9,6 +9,8 @@ import SizeUpKit
 @MainActor enum InApp {
     static var actions: QuickActions!
     static var route: Route!
+    /// Brings the lock screen card up to date with what was just sent.
+    static var card: @MainActor () async -> Void = {}
 }
 
 struct NewestCallIntent: AppIntent {
@@ -92,6 +94,7 @@ struct ComingIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let done = await InApp.actions.answer(to == .station ? .toStation : .toScene, chosen: call)
+        if case .answered(.sent, _, _) = done { await InApp.card() }
         if case .which(let calls) = done, call == nil { throw $call.needsDisambiguationError(among: calls, dialog: "Which call?") }
         return try .result(dialog: done.answerDialog())
     }
@@ -107,6 +110,7 @@ struct ArrivedIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let done = await InApp.actions.answer(.arrived, chosen: call)
+        if case .answered(.sent, _, _) = done { await InApp.card() }
         if case .which(let calls) = done, call == nil { throw $call.needsDisambiguationError(among: calls, dialog: "Which call?") }
         return try .result(dialog: done.answerDialog())
     }

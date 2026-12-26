@@ -104,6 +104,8 @@ public final class Crew {
     @ObservationIgnored private var saved: Outbox?
     /// What the phone was last told of `wake`; nil when nothing yet.
     @ObservationIgnored private var isAwaiting: Bool?
+    /// Told when an automation's answer, or Undo, is said here and before it goes anywhere.
+    @ObservationIgnored public var saidNotByHand: @MainActor () -> Void = {}
     /// Why the last automation's answer for a call was dropped, and the call in words as last read.
     @ObservationIgnored private var refused: [String: AutoAnswer.Refusal] = [:]
     @ObservationIgnored private var lines: [String: String] = [:]
@@ -141,6 +143,11 @@ public final class Crew {
         return answers[call]?.said
     }
 
+    /// Undo said on this phone and not sent yet.
+    public func isWithdrawing(_ call: String) -> Bool {
+        if case .withdraw = unsent(.call(call)) { true } else { false }
+    }
+
     /// Whether what stands of the person's own for this call was sent by an automation.
     public func isAutomatic(_ call: String) -> Bool {
         if let change = outbox.changes.first(where: { $0.statement.subject == .call(call) }) { return change.isAuto == true }
@@ -153,6 +160,7 @@ public final class Crew {
     public func answerAutomatically(_ answer: Statement.Answer, call: SizeUp) async -> AutoAnswer.Sent {
         let subject = Statement.Subject.call(call.id)
         load()
+        guard !isWithdrawing(call.id) else { return .refused(.undone) }
         guard !outbox.isByHand(subject) else { return .refused(.byHand) }
         (refused[call.id], lines[call.id]) = (nil, call.line)
         say(.answer(answer, call: call.id), isUncompared: false, isAuto: true)
@@ -170,6 +178,7 @@ public final class Crew {
         // (after the app was ended, nothing here may know that the one at the hub was an automation's: the hub does)
         guard !outbox.isByHand(.call(call)) else { return }
         _ = await tell(.withdraw(call: call))
+        if isWithdrawing(call) { phone.auto(.undoWaiting(call: call)) }
     }
 
     /// The firehouse and the rig the person last said they are going for, whether the hub has it or not.
@@ -237,6 +246,11 @@ public final class Crew {
     private func say(_ statement: Statement, isUncompared: Bool, isAuto: Bool = false) {
         load()
         outbox.say(statement, isUncompared: isUncompared, isAuto: isAuto)
+        switch statement {
+        case .answer(_, let call, _) where !isAuto: phone.auto(.byHand(call: call))
+        case .answer, .withdraw: saidNotByHand()
+        case .duty: break
+        }
         isToldLost = false
         save()
         stayAwake()
@@ -510,14 +524,16 @@ public final class Crew {
 
     private func report(_ change: Outbox.Change, _ reply: HubClient.Reply, _ end: Outbox.End) {
         guard end != .again else { return }
-        // (over an automation's newer one from another phone, nothing was said by hand)
-        let isOverAutomatic = if case .answer(let there?) = reply.standing { there.isAutomatic } else { false }
+        // (what stands: nothing when it was taken back, an automation's newer one from another phone, or by hand)
+        let over: AutoAnswer.Refusal = if case .answer(let there) = reply.standing {
+            there.map { $0.isAutomatic ? .notTaken : .byHand } ?? .undone
+        } else { .byHand }
         let why: AutoAnswer.Refusal? = switch reply.outcome {
         case .taken: nil
         case .closed: .closed
         case .notTaken, .countUsed: .notTaken
         case .refused: .off
-        case .other: isOverAutomatic ? .notTaken : .byHand
+        case .other: over
         }
         switch change.statement {
         case .answer(let answer, let call, _):

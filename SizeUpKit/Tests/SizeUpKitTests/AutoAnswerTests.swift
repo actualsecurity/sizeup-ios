@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import SizeUpKit
+import SizeUpLock
 
 private let now = 100_000.0
 
@@ -329,5 +330,55 @@ private func outcome(_ done: QuickActions.Done) -> AutoAnswer.Sent? {
         #expect(said["auto"] == nil)
         let closed = try FakeHub(409, JSONSerialization.data(withJSONObject: ["error": ["code": "call_closed", "message": "x"]]))
         #expect(try await closed.client().send(outbox.changes[0]).outcome == .closed)
+    }
+
+    @Test func aWaitingUndoIsNoAnswerOnTheCard() {
+        let taken: CardAnswer? = CardAnswer.known(unsent: nil, isWithdrawn: true, isStuck: false, mine: .toStation, coming: 2, isRead: true) { "\($0)" }
+        #expect(taken == CardAnswer(mine: nil, words: nil, coming: 2))
+        // With nothing read too, over the card that is up.
+        var call = LockedCall(id: "7", type: "Alarm", address: "", isEmergency: false, opened: now)
+        (call.answer, call.isGoing) = ("To station", true)
+        let card = LockedCard(calls: [call], more: 0, asOf: now, alarm: nil, declined: [:])
+        let new = card.saying("7", taken!)
+        #expect(new?.calls[0].answer == "" && new?.calls[0].isGoing == false)
+        #expect(card.saying("8", taken!) == nil && new?.saying("7", taken!) == nil)
+    }
+
+    @Test func undoAndAShortcutsAnswerAreSaidForTheCardBeforeTheyGo() async {
+        let phone = Phone()
+        var heard: [Int] = []
+        phone.crew.saidNotByHand = { heard.append(phone.hub.sent.count) }
+        _ = await phone.actions.answer(.toStation)
+        await phone.crew.undo("7")
+        #expect(heard == [0, 1])
+    }
+
+    @Test func undoWithNoSignalIsSaid() async {
+        let phone = Phone()
+        _ = await phone.actions.answer(.toStation)
+        phone.hub.set { $0.isSendDown = true }
+        await phone.crew.undo("7")
+        #expect(phone.told.last == .undoWaiting(call: "7") && phone.crew.isWithdrawing("7"))
+        // The next automation isn't told it was answered by hand.
+        phone.hub.set { $0.isSendDown = false }
+        #expect(outcome(await phone.actions.answer(.toStation)) == .refused(.undone))
+        _ = await phone.crew.sendWaiting()
+        #expect(phone.told.last == .undone(call: "7") && phone.hub.sent.last == .withdraw(call: "7"))
+    }
+
+    @Test func anAutomaticAnswerKeepsTheWordOfALostOneByHand() {
+        var outbox = Outbox()
+        outbox.say(station)
+        outbox.heard(.refused, of: outbox.changes[0], last: nil)
+        outbox.say(station, isAuto: true)
+        #expect(outbox.lost == [.call("7")])
+        outbox.say(station)
+        #expect(outbox.lost.isEmpty)
+    }
+
+    @Test func anAnswerByHandTakesTheNoticeAway() {
+        let phone = Phone()
+        phone.crew.say(.answer(.notComing, call: "7"))
+        #expect(phone.told == [.byHand(call: "7")])
     }
 }

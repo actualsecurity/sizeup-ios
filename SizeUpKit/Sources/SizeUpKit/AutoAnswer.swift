@@ -10,6 +10,8 @@ public enum AutoAnswer {
         case off
         /// The person answered by hand, or took an answer back.
         case byHand
+        /// The person took an automation's answer back: no other is taken for this call.
+        case undone
         case closed, notice, notOurs, tooOld
         /// The hub said no, without saying more.
         case notTaken
@@ -30,6 +32,10 @@ public enum AutoAnswer {
         case dropped(Refusal, call: String, line: String)
         case undone(call: String)
         case notUndone(Refusal, call: String)
+        /// Undo is said and waits for signal.
+        case undoWaiting(call: String)
+        /// Answered by hand: the word of the automation's, and its Undo, are out of date.
+        case byHand(call: String)
     }
 
     /// Why `answer` may not be sent for this call now; nil when it may. `mine`: what the hub has of the person's own.

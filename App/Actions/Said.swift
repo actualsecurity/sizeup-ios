@@ -47,6 +47,7 @@ extension AutoAnswer.Refusal {
         switch self {
         case .off: String(localized: "Answering by shortcut isn't available")
         case .byHand: String(localized: "You answered this call yourself")
+        case .undone: String(localized: "You undid the answer for this call")
         case .closed: String(localized: "That call is closed")
         case .notice, .notOurs: String(localized: "Not a call to answer")
         case .tooOld: String(localized: "That call is over 30 minutes old")
