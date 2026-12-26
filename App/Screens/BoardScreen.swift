@@ -18,6 +18,10 @@ struct BoardScreen: View {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+                // (with no calls, it still says so, above what else there is)
+                if isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                // (under every call, never above one)
+                ForEach(live.calls.newNotices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -26,8 +30,6 @@ struct BoardScreen: View {
                 SignInAgainRow()
                 let notices = live.calls.notices
                 if !notices.isEmpty {
-                    // (with no calls, it still says so, above the line)
-                    if isEmpty { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                     NavigationLink(value: NoticesScreen.path) {
                         HStack {
                             Text("Notices")
@@ -40,7 +42,7 @@ struct BoardScreen: View {
                 }
             }
             .listStyle(.plain)
-            .overlay { if isEmpty, live.calls.notices.isEmpty { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
