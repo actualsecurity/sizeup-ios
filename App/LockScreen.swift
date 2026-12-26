@@ -45,6 +45,7 @@ final class LockScreen {
     }
 
     /// The person opened a call. One they are on their way to stays, unless they are on their way to this one too.
+    /// Not to be called for a notice: none gets a card.
     func open(_ id: SizeUp.ID, crew: Crew) {
         guard crew.mine(id) != .notComing else { return }
         if let call, call != id, crew.mine(call).isComing, !crew.mine(id).isComing { return }
@@ -56,8 +57,8 @@ final class LockScreen {
         asks += 1
     }
 
-    func answered(_ answer: Statement.Answer, to id: SizeUp.ID) {
-        if answer != .notComing { ask(for: id) }
+    func answered(_ answer: Statement.Answer, to id: SizeUp.ID, isNotice: Bool) {
+        if answer != .notComing, !isNotice { ask(for: id) }
         else if next == id { choice.forgetNext() }
         else if call == id { over() }
     }
@@ -144,7 +145,7 @@ final class LockScreen {
                 do throws(HubFailure) { listed = try await client.sizeUp(id) } catch { if error != .noSuchCall { throw error } }
             }
             guard call == id else { return }
-            guard let listed, listed.isOpen else { return over() }
+            guard let listed, listed.isOpen, !listed.isNotice else { return over() }
             let coming = try? await client.coming(to: id)
             var new = LockedCall(listed, answer: activity.content.state.answer, coming: coming?.onTheWay, alarms: board.alarms, asOf: board.asOf)
             // (an answer given on this phone and not sent yet isn't in the hub's)
@@ -195,19 +196,25 @@ struct LockScreenUpkeep: ViewModifier {
         return id
     }
 
+    private func isNotice(_ id: SizeUp.ID?) -> Bool { id.flatMap { live.listed($0) }?.isNotice == true }
+
     private func isAnswerKnown(_ id: SizeUp.ID) -> Bool { crew.coming[id] != nil || crew.mine(id) != nil }
 
     private struct News: Equatable {
         let shown: Shown?
         let asks: Int
+        let isNotice, isNextNotice: Bool
         /// (it can only be started with the app on screen: asked again as it gets there)
         let isOnScreen: Bool
     }
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: News(shown: now, asks: lock.asks, isOnScreen: phase == .active), initial: true) { _, news in
-                if let new = news.shown { lock.show(new.call, of: new.id, isAnswerKnown: isAnswerKnown(new.id)) }
+            .onChange(of: News(shown: now, asks: lock.asks, isNotice: isNotice(lock.call), isNextNotice: isNotice(lock.next), isOnScreen: phase == .active), initial: true) { _, news in
+                // (a read says it is a notice now: none has a card)
+                if news.isNextNotice { lock.forgetNext() }
+                else if news.isNotice { lock.over() }
+                else if let new = news.shown { lock.show(new.call, of: new.id, isAnswerKnown: isAnswerKnown(new.id)) }
             }
             .onChange(of: live.boardAsOf) { _, asOf in
                 guard let asOf else { return }

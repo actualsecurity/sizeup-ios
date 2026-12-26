@@ -220,6 +220,50 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.alerts.firstMatch.waitForExistence(timeout: 30) || app.buttons["Directions"].exists)
     }
 
+    /// Runs a shortcut's `perform()` in the app (`ShortcutCheck`) and waits for what it said.
+    private func shortcut(_ name: String, says words: String, line: UInt = #line) {
+        app.buttons["run \(name)"].tap()
+        let said = app.staticTexts.matching(identifier: "shortcut-said").matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        XCTAssert(said.waitForExistence(timeout: 30), "\(name) said “\(app.staticTexts["shortcut-said"].label)”, not “\(words)”", line: line)
+    }
+
+    func testTheShortcutsSayWhatTheyDid() throws {
+        let now = Date.now.timeIntervalSince1970
+        var off = try StubHub.example("DutyRoster"), result = try StubHub.example("DutyResult")
+        off["server_time"] = now
+        off["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": NSNull()]
+        var on = off
+        on["mine"] = ["on": true, "since": now, "until": now + 86400, "updated_at": now]
+        (result["current"], result["server_time"]) = (on["mine"], now)
+        hub.answer("/duty", off)
+        hub.answer("/me/duty", result)
+        hub.answer("/duty", on, after: "/me/duty")
+        app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        shortcut("open?", says: "[true] Yes")
+        // (it answers on a locked phone, so it says neither the kind nor the address)
+        XCTAssertFalse(app.staticTexts["shortcut-said"].label.contains("100 Example Ave"))
+        shortcut("on", says: "You're on duty. Until")
+        shortcut("on", says: "You're already on duty")
+        XCTAssertEqual(hub.sent("/me/duty").count, 1)
+        shortcut("newest", says: "100 Example Ave")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        // No signal: nothing is guessed, and what wasn't sent is said to be so, both times.
+        hub.goDown()
+        shortcut("open?", says: "Stopped: Can't get the calls")
+        shortcut("off", says: "Stopped: Not sent yet. Open Sizeup when you have signal.")
+        shortcut("off", says: "Stopped: Not sent yet")
+        XCTAssertEqual(hub.sent("/me/duty").count, 1)
+    }
+
+    func testTheShortcutsSaySignInFirst() {
+        app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
+        openSignedOut()
+        for name in ["newest", "open?", "on", "off"] { shortcut(name, says: "Stopped: Sign in first") }
+        XCTAssert(hub.sent("/me/duty").isEmpty)
+    }
+
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = (name, .keepAlways)
@@ -290,6 +334,62 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         XCTAssert(reach("Water on the fire"))
         XCTAssertFalse(play.exists)
+    }
+
+    /// An invented event of a type nobody responds to.
+    private func notice(_ id: String, _ address: String, emergency: Bool = false) throws -> StubHub.JSON {
+        var event = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        event.merge(["id": id, "number": "26-000\(id)", "type": "NOTIF", "subtype": "", "address": address, "cross_street": "", "units": [Any](),
+                     "notice": true, "emergency": emergency, "created_at": now - 900, "server_time": now]) { $1 }
+        hub.answer("/incidents/\(id)", event)
+        return event
+    }
+
+    private var line: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Notices")).firstMatch }
+
+    func testNoticesStandUnderTheCallsAndOutOfTheirNumber() throws {
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        try board([try notice("2001", "200 Test Rd"), fire, try notice("2002", "400 Sample Ct")])
+        open()
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(line.frame.height, 44)
+        XCTAssert(text("100 Example Ave").exists)
+        XCTAssertFalse(text("200 Test Rd").exists)
+        XCTAssertEqual(app.tabBars.buttons["Calls"].value as? String, "1 item")
+        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
+        try audit()
+        keep("notices-and-a-call")
+        line.tap()
+        XCTAssert(text("200 Test Rd").waitForExistence(timeout: 5))
+        XCTAssert(text("400 Sample Ct").exists)
+        XCTAssertFalse(text("100 Example Ave").exists)
+        try audit()
+        text("200 Test Rd").tap()
+        XCTAssert(app.navigationBars["26-0002001"].waitForExistence(timeout: 10), "not on the event")
+    }
+
+    func testWithOnlyNoticesThereAreNoOpenCallsAndAnEmergencyIsNeverOne() throws {
+        try board([try notice("2001", "200 Test Rd"), try notice("2002", "400 Sample Ct")])
+        open()
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssert(text("No open calls").exists)
+        XCTAssertGreaterThanOrEqual(line.frame.minY, text("No open calls").frame.maxY)
+        XCTAssertNotEqual(app.tabBars.buttons["Calls"].value as? String, "2 items")
+        try audit()
+        keep("only-notices")
+        // (one of them becomes an emergency: it moves to the calls, whatever the field says)
+        try board([try notice("2001", "200 Test Rd", emergency: true), try notice("2002", "400 Sample Ct")])
+        XCTAssert(text("200 Test Rd").waitForExistence(timeout: 15))
+        XCTAssertFalse(text("No open calls").exists)
+        XCTAssert(line.exists)
+    }
+
+    private func keep(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
     }
 
     func testVeryLargeTextIsNotCutOff() throws {

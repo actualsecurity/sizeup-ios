@@ -36,6 +36,7 @@ Gives a responder the critical information about a call before they get on scene
 - **What a person adds about a place is kept on the phone until the hub has it** (`SiteAdditions`), in files that stay out of backups. Each has one key, so it is never added twice; only the place the person set is sent, and a picture goes with nothing of the camera's own. Signing out removes what wasn't sent, after asking.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
 - **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
+- **A notice is not a call** (an event of a type nobody responds to, by the hub's `notice`; never an emergency). It stands apart in a quiet line under the calls, outside the number on Calls, the newest call of the icon's menu and the lock screen card.
 - **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
 - **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
@@ -89,6 +90,18 @@ Press and hold the app's icon: **Newest call**, and **On duty** or **Off duty**,
 - Each reads the hub at that moment and says what it did, or that it couldn't.
 - On duty from here has no firehouse, and ends by itself as the hub ends a duty with no end (24 hours). A duty that is on already keeps its end.
 - Without a connection the duty waits on the phone, as one set on the Duty tab does.
+
+## Shortcuts and Siri
+
+**Newest call**, **Is there an open call?**, **Go on duty** and **Go off duty** (`App/Actions/Shortcuts.swift`), with the same rules as the menu. **Go off duty** is always sent, so that duty set by itself on arriving somewhere doesn't undo it; **Go on duty** leaves alone an end you set, and makes automatic duty yours. What can't be done or told stops the shortcut with a plain sentence.
+
+![Sizeup's actions found by the iPhone's search](Docs/shortcuts.png)
+
+Only Newest call opens the app, and only once the phone is unlocked. **Is there an open call?** says yes or no and nothing about the call, as it answers on a locked phone. The others work from Siri, the Shortcuts app, the Action button or a Home Screen shortcut with the app closed, and on a locked phone once it has been unlocked since its restart.
+
+With no signal a duty is kept on the phone and said to be not sent. **Nothing sends it with the app closed yet:** it goes when Sizeup is opened with signal, and is dropped after 24 hours.
+
+Answering a call comes once the hub can tell an automation's answer from one given by hand, and take it back (actualsecurity/sizeup#1335). There is none for the incoming call, on purpose.
 
 ## Which rig
 

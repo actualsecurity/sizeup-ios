@@ -137,6 +137,18 @@ public final class Crew {
         return words.isEmpty ? nil : words.joined(separator: " · ")
     }
 
+    /// Why the last `send` didn't get it there.
+    public private(set) var sendFailure: HubFailure?
+
+    /// What an earlier run kept, without what is too old to go: for whoever looks before `deliver` has run.
+    public func readKept() {
+        load()
+        if !outbox.dropOld().isEmpty {
+            save()
+            phone.tellUnsent()
+        }
+    }
+
     /// What the hub has of the person's own duty: what the others see.
     public var knownDuty: MyDuty? { duty }
 
@@ -229,11 +241,20 @@ public final class Crew {
     /// Sends what still waits on `subject` now.
     public func send(_ subject: Statement.Subject) async -> Told {
         load()
+        sendFailure = nil
         // (twice: once more when this phone's count was behind the hub's)
         for _ in 0..<2 {
             guard let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
-            do throws(HubFailure) { try await deliver(change) } catch { break }
+            do throws(HubFailure) { try await deliver(change) } catch {
+                sendFailure = error
+                break
+            }
             save()
+        }
+        // (all gone: no need to stay awake for it, or to say any more that something didn't go)
+        if outbox.changes.isEmpty, lost.isEmpty {
+            phone.takeBack()
+            phone.rest()
         }
         if lost.contains(subject) { return .refused }
         return unsent(subject) == nil ? .sent : .notSent
@@ -250,6 +271,7 @@ public final class Crew {
     public func forget() {
         load()
         leftUnsent = !outbox.changes.isEmpty
+        let hadSomething = !outbox.isEmpty
         outbox.forget()
         save()
         // (also when the kept outbox couldn't be read)
@@ -259,7 +281,8 @@ public final class Crew {
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
         isStuck = false
         // (signed out with something still waiting: it is gone, and the person is left with that word)
-        if !leftUnsent { phone.takeBack() } else if !isToldLost { tellLost() }
+        // (nothing to forget, as at a later start still signed out: a word left before stays)
+        if leftUnsent { if !isToldLost { tellLost() } } else if hadSomething { phone.takeBack() }
         phone.rest()
     }
 
@@ -271,8 +294,10 @@ public final class Crew {
         let subject = Statement.Subject.call(call)
         load()
         // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
-        if answer == .toStation, case .answer(.toStation, _, _) = unsent(subject) {
-            stayAwake()
+        if answer == .toStation, let waiting = outbox.changes.first(where: { $0.statement.subject == subject }),
+           case .answer(.toStation, _, _) = waiting.statement {
+            // (tapped now: with the old time, something newer from another device would win over it and nothing be said)
+            say(waiting.statement, isUncompared: waiting.isUncompared == true)
         } else {
             // (the tap is kept, and time asked for, before anything is waited for)
             say(.answer(answer, call: call), isUncompared: answer == .toStation && unsent(subject) == nil)

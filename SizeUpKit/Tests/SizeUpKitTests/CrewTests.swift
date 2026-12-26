@@ -381,6 +381,17 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         #expect(hub.sent == [picked])
     }
 
+    @Test func aFreshTapOnToStationStillWaitingIsANewTap() async throws {
+        let hub = TinyHub(), store = Shelf(), crew = crew(hub, store), picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        hub.set { $0.isDown = true }
+        crew.say(picked)
+        let old = try #require(store.state.withLock { $0.kept?.changes.first })
+        try await Task.sleep(for: .milliseconds(5))
+        await crew.answerFromAlert(.toStation, call: "1")
+        let new = try #require(store.state.withLock { $0.kept?.changes.first })
+        #expect(new.statement == picked && new.count > old.count && new.tap.clock > old.tap.clock)
+    }
+
     @Test func toStationIsKeptAndTimeAskedForBeforeTheHubIsAsked() async {
         let hub = TinyHub(), store = Shelf(), told = Told()
         hub.set { $0.isHung = true }
@@ -443,6 +454,16 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         crew.forget()
         #expect(told.said == ["lost"])
         #expect(Crew.Phone.goingAtSignOut(["dispatch:1", Crew.Phone.notice]) == ["dispatch:1"])
+    }
+
+    @Test func aLaterStartStillSignedOutLeavesTheWord() async {
+        let hub = TinyHub(), store = Shelf(), told = Told()
+        hub.set { $0.isSignedOut = true }
+        let first = crew(hub, store, phone: told.phone)
+        await first.answerFromAlert(.toScene, call: "1")
+        first.forget()
+        crew(hub, store, phone: told.phone).forget()
+        #expect(told.said == ["lost"])
     }
 
     @Test func signedOutWithAnAnswerStillWaitingSaysItIsNotRecorded() async {
