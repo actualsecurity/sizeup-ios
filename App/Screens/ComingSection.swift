@@ -48,6 +48,11 @@ struct MyAnswer: View {
         }
         .disabled(isSettling)
         .onDisappear { touch(false) }
+        // (made anew under a finger, a button never says it was lifted; and they have moved, whatever else has)
+        .onChange(of: isShort) {
+            touch(false)
+            settle()
+        }
         // (the buttons come back where the one line was: its answer was not taken, or "Change" was tapped)
         .onChange(of: crew.mine(call) == nil) { _, isGone in if isGone { settle() } }
         .onChange(of: isChanging) { _, isChanging in if isChanging { settle() } }
