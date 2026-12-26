@@ -271,8 +271,8 @@ struct CallMap: UIViewRepresentable {
                 }
             }
             // (exits before mileposts before track numbers, the nearest of each first)
-            for (_, mark, view, area) in built.sorted(by: { ($0.1.kind.rank, $0.0) < ($1.1.kind.rank, $1.0) }) {
-                view.isHidden = map.zoomLevel < mark.kind.fromZoom || taken.contains { $0.intersects(area.insetBy(dx: -2, dy: -2)) }
+            for (_, mark, view, area) in built.sorted(by: { ($0.1.rank, $0.0) < ($1.1.rank, $1.0) }) {
+                view.isHidden = map.zoomLevel < mark.fromZoom || taken.contains { $0.intersects(area.insetBy(dx: -2, dy: -2)) }
                 if !view.isHidden { taken.append(area) }
             }
         }

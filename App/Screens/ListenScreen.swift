@@ -7,7 +7,7 @@ struct ListenScreen: View {
 
     var body: some View {
         NavigationStack {
-            LiveRadioView()
+            ScrollView { LiveRadioView().padding() }
                 .navigationTitle("Live radio").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() }.tint(.primary) }
         }
@@ -16,35 +16,49 @@ struct ListenScreen: View {
 
 /// The channels to hear live, and whether they are being heard. One view, to stand wherever the radio is shown.
 struct LiveRadioView: View {
+    /// On a call's Radio tab: the button and how it stands, and the channels a tap away.
+    var isBrief = false
     @Environment(Listener.self) private var listener
+    @Environment(Route.self) private var route
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        List {
-            SwiftUI.Section {
-                Button { if listener.isOn { listener.stop() } else { listener.start() } } label: {
-                    Label(listener.isOn ? "Stop listening" : "Listen", systemImage: listener.isOn ? "stop.fill" : "play.fill")
-                        .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                if listener.isOn { listener.stop() } else if listener.listened.isEmpty { route.sheet = .listen } else { listener.start() }
+            } label: {
+                Label(listener.isOn ? "Stop listening" : "Listen", systemImage: listener.isOn ? "stop.fill" : "play.fill")
+                    .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!isBrief && !listener.isOn && listener.listened.isEmpty)
+            .accessibilityAddTraits(.startsMediaSession)
+            if listener.isOn {
+                ListenState().font(.headline)
+            } else if let stopped = listener.stopped {
+                Label("Stopped. \(stopped.words)", systemImage: "exclamationmark.triangle.fill").font(.headline)
+            } else if listener.listened.isEmpty, !listener.channels.isEmpty {
+                Text("Pick the channels to hear.").foregroundStyle(.quiet)
+            }
+            if isBrief {
+                Button { route.sheet = .listen } label: {
+                    HStack {
+                        Text("Channels")
+                        Spacer()
+                        Text("\(listener.listened.count)").monospacedDigit()
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                    }
+                    .font(.headline).frame(minHeight: 44).contentShape(.rect)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!listener.isOn && listener.listened.isEmpty)
-                .accessibilityAddTraits(.startsMediaSession)
-                if listener.isOn {
-                    ListenState().font(.headline)
-                } else if let stopped = listener.stopped {
-                    Label("Stopped. \(stopped.words)", systemImage: "exclamationmark.triangle.fill").font(.headline)
-                } else if listener.listened.isEmpty, !listener.channels.isEmpty {
-                    Text("Pick the channels to hear.").foregroundStyle(.quiet)
-                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+            } else {
                 if listener.listened.count >= Listener.most {
                     Text("Up to \(Listener.most) channels at once.").foregroundStyle(.quiet)
                 }
-            }
-            ForEach(groups, id: \.name) { group in
-                SwiftUI.Section {
-                    ForEach(group.channels) { row($0) }
-                } header: {
-                    ListHeading(title: LocalizedStringKey(group.name))
+                ForEach(groups, id: \.name) { group in
+                    Text(group.name).font(.subheadline.bold()).foregroundStyle(.quiet).padding(.top, 8).accessibilityAddTraits(.isHeader)
+                    ForEach(group.channels) { row($0); Divider() }
                 }
             }
         }
@@ -160,7 +174,8 @@ private struct ListenState: View {
             ("Not heard: \(listener.unheard.map(\.name).joined(separator: ", "))", "exclamationmark.triangle.fill")
         case .on:
             if let speaking = listener.speaking {
-                (speaking.isEmergency ? "Emergency · \(speaking.name)" : speaking.name, speaking.isEmergency ? "exclamationmark.triangle.fill" : "waveform")
+                (speaking.isEmergency ? "Emergency · \(speaking.name)" : listener.behind.map { "\(speaking.name) · \($0) s behind" } ?? speaking.name,
+                 speaking.isEmergency ? "exclamationmark.triangle.fill" : "waveform")
             } else {
                 ("Listening · \(listener.listened.map(\.name).joined(separator: ", "))", "dot.radiowaves.left.and.right")
             }

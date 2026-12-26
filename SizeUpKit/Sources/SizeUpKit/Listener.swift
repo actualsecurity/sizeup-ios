@@ -135,6 +135,8 @@ public final class Listener {
     public private(set) var refused: Set<String> = []
     /// Some of what was said has just been skipped to stay live.
     public private(set) var hasSkipped = false
+    /// How many seconds behind the air what is heard now is, when it is enough to say: it waited behind another.
+    public private(set) var behind: Int?
     /// False: nothing can be live just now (the station is away).
     public private(set) var isLive = true
     /// The one being heard.
@@ -336,6 +338,7 @@ public final class Listener {
     private func forgetSound() {
         hush()
         (lines, current, speaking, spoken) = ([:], nil, nil, nil)
+        behind = nil
     }
 
     private func disconnect(ending: Bool) {
@@ -530,6 +533,9 @@ public final class Listener {
 
     /// Whose sound is coming out now, not the last to arrive.
     private func label() {
+        // (ours and an emergency are heard as they come: only what gave way to them runs late)
+        let late = queue.first.map { rank($0.transmission) > 1 } == true ? queue.reduce(0) { $0 + $1.sound.seconds } : 0
+        behind = late > Self.backlog ? Int(late / 5) * 5 : nil
         if let next = queue.first {
             spoken = next.transmission.sid
             speaking = Heard(next.transmission)
@@ -618,7 +624,7 @@ public final class Listener {
         case .on where !isLive: speaker.show("Live radio unavailable", names)
         case .on where !isHeard: speaker.show("Not hearing the radio", "Not live: \(missing)")
         case .on:
-            let detail = hasSkipped ? "Skipped ahead" : !missing.isEmpty ? "Not heard: \(missing)" : speaking == nil ? names : "Live"
+            let detail = hasSkipped ? "Skipped ahead" : behind.map { "\($0) s behind" } ?? (!missing.isEmpty ? "Not heard: \(missing)" : speaking == nil ? names : "Live")
             speaker.show(speaking?.name ?? "Listening", detail)
         case .lost: speaker.show("No connection", "Trying again")
         case .full: speaker.show("Too many listening", "Trying again")

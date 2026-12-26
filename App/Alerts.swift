@@ -14,6 +14,8 @@ final class Alerts: NSObject {
     var tapped: PushAlert?
     /// Told as an alert comes in with the app open, before it sounds.
     @ObservationIgnored var onArrival: @MainActor () -> Void = {}
+    /// An answer tapped on the alert itself. Returns once it is at the hub, or the person knows that it isn't.
+    @ObservationIgnored var onAnswer: @MainActor (Statement.Answer, SizeUp.ID) async -> Void = { _, _ in }
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -44,6 +46,16 @@ final class Alerts: NSObject {
     override init() {
         super.init()
         center.delegate = self
+        center.setNotificationCategories([Self.answers])
+    }
+
+    /// The answers the hub's alert of an open call offers (`aps.category`). They work on a locked phone and an Apple Watch:
+    /// a responder in a hurry doesn't unlock first, and can change the answer in the app.
+    private static var answers: UNNotificationCategory {
+        let actions = [Statement.Answer.toStation, .toScene, .notComing].map {
+            UNNotificationAction(identifier: $0.rawValue, title: $0.title, options: [], icon: UNNotificationActionIcon(systemImageName: $0.symbol))
+        }
+        return UNNotificationCategory(identifier: "call", actions: actions, intentIdentifiers: [])
     }
 
     func readPermission() async {
@@ -76,12 +88,15 @@ final class Alerts: NSObject {
     func forget(keepingTapped: Bool) {
         tapped = keepingTapped ? opened.flatMap { $0.expires > .now ? $0 : nil } : nil
         (opened, about) = (nil, [:])
-        // (the live radio's own word that it stopped stays: it is said as the sign-in ends)
-        let center = UNUserNotificationCenter.current()
-        let kept = LivePlayer.notice
-        center.getDeliveredNotifications { delivered in
-            UNUserNotificationCenter.current().removeDeliveredNotifications(
-                withIdentifiers: delivered.map(\.request.identifier).filter { $0 != kept })
+        // (the live radio's own word that it stopped stays too: it is said as the sign-in ends)
+        Self.removeForSignOut()
+    }
+
+    /// All but the word that something the person said didn't get there.
+    private nonisolated static func removeForSignOut() {
+        Task {
+            let delivered = await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.identifier)
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Crew.Phone.goingAtSignOut(delivered).filter { $0 != LivePlayer.notice })
         }
     }
 
@@ -119,6 +134,7 @@ final class Alerts: NSObject {
         content.title = title
         content.body = body
         content.userInfo = ["sizeup": facts]
+        content.categoryIdentifier = facts["category"] as? String ?? ""
         content.sound = Self.mayBeCritical ? .defaultCriticalSound(withAudioVolume: 1) : .default
         content.interruptionLevel = Self.mayBeCritical ? .critical : .timeSensitive
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
@@ -163,9 +179,13 @@ extension Crew.Phone {
     static let this: Crew.Phone = {
         let awake = Awake()
         return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
-            tell("unsent", title: "Not sent", body: "Your last answer or duty change didn't go out. Tell them another way.")
+            tell(Crew.Phone.notice, title: "Not recorded", body: "Your last answer or duty change wasn't recorded. Tell them another way.")
         }, takeBack: {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["unsent"])
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Crew.Phone.notice])
+        }, tellWaiting: {
+            tell(Crew.Phone.notice, title: "Not sent yet", body: "Your last answer or duty change is waiting. Open Sizeup to send it, or tell them another way.")
+        }, tellClosed: {
+            tell(Crew.Phone.notice, title: "Call is closed", body: "Your answer wasn't recorded.")
         })
     }()
 }
@@ -206,8 +226,20 @@ extension Alerts: UNUserNotificationCenterDelegate {
                                             withCompletionHandler done: @escaping () -> Void) {
         let content = response.notification.request.content
         let alert = PushAlert(title: content.title, body: content.body, userInfo: content.userInfo)
+        let answer = Statement.Answer(rawValue: response.actionIdentifier)
+        // (the app may be ended once this is called: not before the answer is at the hub)
+        nonisolated(unsafe) let done = done
         // (UserNotifications calls this on the main thread)
-        MainActor.assumeIsolated { if let alert { open(alert) } }
-        done()
+        MainActor.assumeIsolated {
+            guard let answer else {
+                if let alert { open(alert) }
+                return done()
+            }
+            guard let call = alert?.callID else { return done() }
+            Task {
+                await onAnswer(answer, call)
+                done()
+            }
+        }
     }
 }

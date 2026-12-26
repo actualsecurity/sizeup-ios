@@ -175,6 +175,20 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(!speaker.did.contains("hush"))
 }
 
+@Test @MainActor func whatGaveWayAndRunsLateSaysHowFarBehindItIs() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.say(talk("fire", "a"), sound("fire", 0, 800), talk("police", "b", at: 101))
+    for n in 0..<22 { line.say(sound("police", n, 8000)) }
+    line.say(.end(sid: "fire"), .end(sid: "police"))
+    await until { speaker.played.filter { $0 == 8000 }.count == 22 }
+    #expect(listener.behind == nil, "ours is on: it is not late")
+    speaker.finishOne()
+    #expect(listener.behind == 20)
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(listener.behind == nil)
+}
+
 @Test @MainActor func anEmergencysSoundIsNeverSkippedNorCutByAnother() async {
     let (listener, line, speaker) = await listening()
     speaker.isPrompt = false

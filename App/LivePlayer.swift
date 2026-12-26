@@ -20,9 +20,11 @@ final class LivePlayer: LiveSpeaker {
     /// Counts the beginnings: an end still sounding its tones leaves a newer one alone.
     private var turn = 0
     private var retrying: Task<Void, Never>?
+    /// Sound that came while the engine was down, played once it is up again.
+    private var waiting: [(samples: [Float], done: @MainActor () -> Void)] = []
     private var path: NWPathMonitor?
     private var network: String?
-    static let notice = "listen"
+    nonisolated static let notice = "listen"
 
     func begin() throws {
         watchTheSystem()
@@ -52,6 +54,7 @@ final class LivePlayer: LiveSpeaker {
 
     func end(isToned: Bool) {
         isOn = false
+        waiting = []
         retrying?.cancel()
         retrying = nil
         path?.cancel()
@@ -147,6 +150,7 @@ final class LivePlayer: LiveSpeaker {
                 guard let self, isOn, !Task.isCancelled else { break }
                 if (try? PhoneSound.take(.live)) != nil, (try? start()) != nil {
                     retrying = nil
+                    flush()
                     return
                 }
             }
@@ -162,6 +166,7 @@ final class LivePlayer: LiveSpeaker {
     }
 
     func hush() {
+        waiting = []
         node.stop()
         if isOn, engine?.isRunning == true { node.play() }
     }
@@ -179,7 +184,16 @@ final class LivePlayer: LiveSpeaker {
         return tone(660) + [Float](repeating: 0, count: 400) + tone(440)
     }()
 
+    private func flush() {
+        let held = waiting
+        waiting = []
+        for one in held { schedule(one.samples, done: one.done) }
+    }
+
     private func schedule(_ samples: [Float], done: @escaping @MainActor () -> Void) {
+        // (held while it is being started again, not counted as heard)
+        if engine?.isRunning != true, retrying != nil { return waiting.append((samples, done)) }
+        if engine?.isRunning == true, !waiting.isEmpty { flush() }
         guard engine?.isRunning == true, !samples.isEmpty,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return done() }
         buffer.frameLength = buffer.frameCapacity
