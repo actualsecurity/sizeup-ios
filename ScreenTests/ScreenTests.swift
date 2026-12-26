@@ -2214,6 +2214,61 @@ final class ScreenTests: XCTestCase {
         item.tap()
     }
 
+    /// Drags the map so that what is under its cross moves east.
+    private func moveEast(_ times: Int) {
+        let map = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Map of the place'")).firstMatch
+        XCTAssert(map.waitForExistence(timeout: 10))
+        for _ in 0..<times {
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)), withVelocity: 300, thenHoldForDuration: 0.3)
+        }
+    }
+
+    func testAnotherPlaceIsChosenOnTheMapWithoutLosingWhatWasTyped() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        press("Add point")
+        press("Gas shutoff")
+        press("B1")
+        XCTAssert(reach("100 Example Ave"))
+        for _ in 0..<3 { app.swipeDown() }
+        press("Change building")
+        XCTAssert(app.buttons["Choose on the map"].waitForExistence(timeout: 5))
+        attach("site-place-after")
+        press("Choose on the map")
+        XCTAssert(app.buttons["Choose this spot"].waitForExistence(timeout: 10))
+        moveEast(1)
+        XCTAssert(text("200 Example Ave").waitForExistence(timeout: 10))
+        attach("site-place-map")
+        press("Choose this spot")
+        XCTAssert(text("200 Example Ave").waitForExistence(timeout: 10))
+        attach("site-place-chosen")
+        press("Save")
+        // (on the page of the building it went to)
+        XCTAssert(reach("Gas shutoff · Floor B1"))
+        XCTAssert(reach("200 Example Ave"))
+    }
+
+    func testAPinDraggedIntoTheNextBuildingAsksWhichOne() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        press("Add photo")
+        press("Take photo")
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        moveEast(4)
+        XCTAssert(text("The pin is on another building").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Save"].exists)
+        attach("site-place-other")
+        press("200 Example Ave")
+        XCTAssert(app.buttons["Save"].waitForExistence(timeout: 10))
+        XCTAssertFalse(text("The pin is on another building").exists)
+        XCTAssert(text("200 Example Ave").exists)
+        press("Save")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+    }
+
     func testSomethingRecordedIsChangedAndRemoved() throws {
         openSite("on")
         openSiteFromTheMenu()
