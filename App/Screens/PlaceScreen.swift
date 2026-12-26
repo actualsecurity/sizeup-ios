@@ -18,13 +18,14 @@ struct PlaceScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 heading
-                if let limit {
+                // (what was read stays, whatever a later read says)
+                if let known {
+                    sections(known)
+                } else if let limit {
                     Label("Look-up limit reached. Try again \(when(limit)).", systemImage: "hourglass").font(.title3.weight(.semibold))
                     Text("Calls are not affected.").foregroundStyle(.quiet)
                 } else if isGone {
                     Text("This result is out of date. Go back and search again.").font(.title3.weight(.semibold))
-                } else if let known {
-                    sections(known)
                 } else if let failure {
                     Text("\(failure.title). \(failure.advice)").font(.headline)
                 } else {
@@ -65,7 +66,7 @@ struct PlaceScreen: View {
             Label("Couldn't read all notes and pre-plan. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline)
         }
         LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place")
-        WaterSection(water: around.water, oldSince: nil)
+        WaterSection(water: around.water, oldSince: failure != nil ? around.waterAsOf : nil)
         BuildingSection(building: around.building)
         FactSections(call: call)
         if !known.isNotesUnread, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
@@ -80,9 +81,10 @@ struct PlaceScreen: View {
     /// Reads until there is a whole answer, or one that asking again won't change.
     private func follow() async {
         while !Task.isCancelled {
-            if let limit, limit > .now {
-                try? await Task.sleep(for: .seconds(limit.timeIntervalSinceNow))
-                continue
+            if let until = limit {
+                try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
+                guard !Task.isCancelled, until <= .now else { continue }
+                limit = nil
             }
             await read()
             if isGone || known?.isWhole == true && failure == nil { return }
