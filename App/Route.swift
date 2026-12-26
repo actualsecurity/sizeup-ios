@@ -6,7 +6,7 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies, incoming, listen, site
+        case alertSettings, emergencies, incoming, lookUp, listen, site
         case alert(PushAlert)
         /// Which rig the person is getting for a call.
         case rigs(SizeUp.ID)
@@ -53,6 +53,11 @@ final class Route {
         let go = next
         next = nil
         go?()
+    }
+
+    /// To the list of calls.
+    func goToCalls() {
+        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
     }
 
     func go(toCall id: SizeUp.ID) {
