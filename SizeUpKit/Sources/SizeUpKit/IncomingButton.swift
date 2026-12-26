@@ -344,6 +344,19 @@ public final class IncomingButton {
     /// Something changed at the hub.
     public func lookAgain() { changed.ring() }
 
+    /// News that reaches every phone at the same moment (the stream's, an alert): all but the sender's wait a moment of their
+    /// own before asking, so that they don't all ask in the same instant.
+    var spread: Duration { mine != nil || isUnanswered ? .zero : .milliseconds(.random(in: 0...500)) }
+
+    public func hearNews() {
+        let wait = spread
+        if wait == .zero { return lookAgain() }
+        Task {
+            try? await Task.sleep(for: wait)
+            lookAgain()
+        }
+    }
+
     /// Reads until cancelled: often for someone who may send or while a warning is open, else now and then.
     public func follow() async {
         while !Task.isCancelled {

@@ -84,7 +84,7 @@ private struct Root: View {
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
         // (an alert may be of a possible call: that is read at once, not in its turn)
-        .onAppear { alerts.onArrival = { radio.stop(); incoming.lookAgain() } }
+        .onAppear { alerts.onArrival = { radio.stop(); incoming.hearNews() } }
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }

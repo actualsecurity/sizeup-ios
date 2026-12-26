@@ -69,6 +69,22 @@ private func rows(_ list: IncomingList, after: Int = 0, calls: Set<SizeUp.ID> = 
     }
 }
 
+@Test @MainActor func newsIsSpreadForEveryoneButTheSender() async throws {
+    for (key, isSender) in [(nil as String?, false), ("0f8fad5b-d9cb-469f-a165-70867728950e", true)] {
+        var page = try #require(try fixture("IncomingPageResult")["page"] as? [String: Any])
+        page.merge(["status": "open", "my_key": key ?? NSNull() as Any,
+                    "sources": [["kind": "button", "at": 995, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]]) { $1 }
+        let json: [String: Any] = ["items": [page], "can_raise": true, "cooldown_until": NSNull(), "server_time": 1000, "rev": "0a1b2c3d4e5f6a7b"]
+        let answer = try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().incoming()
+        let button = IncomingButton(hub: Listing(answer: answer), store: nil, patience: 1, tooOld: 2, retry: 1)
+        await button.read()
+        for _ in 0..<50 {
+            let wait = button.spread
+            #expect(isSender ? wait == .zero : (.zero ... .milliseconds(500)).contains(wait))
+        }
+    }
+}
+
 private struct Listing: IncomingHub {
     let answer: IncomingList
     func incoming() async throws(HubFailure) -> IncomingList { answer }

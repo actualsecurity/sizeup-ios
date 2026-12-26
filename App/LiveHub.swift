@@ -147,12 +147,7 @@ final class LiveHub {
             ringAll()
             crew.lookAgain()
             incoming.lookAgain()
-        // (every phone hears it at the same moment: they don't all ask in the same instant)
-        case .changed("incoming_page", _):
-            Task {
-                try? await Task.sleep(for: .milliseconds(.random(in: 0...800)))
-                incoming.lookAgain()
-            }
+        case .changed("incoming_page", _): incoming.hearNews()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)
