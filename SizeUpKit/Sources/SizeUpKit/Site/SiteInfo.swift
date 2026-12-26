@@ -48,6 +48,15 @@ public struct SitePlace: Hashable, Sendable, Codable {
     public var point: Point { Point(latitude: latitude, longitude: longitude) }
     public var title: String { address.isEmpty ? "Place on the map" : address }
 
+    /// The one chosen on the map in place of this one. Still the same address a few steps away, and the same call's
+    /// close by.
+    public func moved(to point: Point, address: String = "") -> SitePlace {
+        let away = self.point.metres(to: point)
+        var new = SitePlace(point, address: address.isEmpty && away < 40 ? self.address : address)
+        if away < 200 { new.call = call }
+        return new
+    }
+
 }
 
 /// One place where something added can be filed, as the hub offers it for one spot.
@@ -78,6 +87,20 @@ public struct SiteBuilding: Hashable, Sendable {
     public var choices: [SiteChoice]
     public init(label: String = "", match: Match, outline: [[Point]] = [], choices: [SiteChoice]) {
         (self.label, self.match, self.outline, self.choices) = (label, match, outline, choices)
+    }
+
+    /// Metres from a spot to it, 0 inside; nil with no outline.
+    public func metres(to spot: Point) -> Double? {
+        let flat = Flat(spot)
+        return outline.filter { $0.count > 2 }.map { ring in
+            // (a line east from the spot crosses the edge of what it is in an odd number of times)
+            let edges = zip(ring, ring.dropFirst() + [ring[0]])
+            let crossings = edges.count { a, b in
+                (a.latitude > spot.latitude) != (b.latitude > spot.latitude)
+                    && spot.longitude < a.longitude + (spot.latitude - a.latitude) / (b.latitude - a.latitude) * (b.longitude - a.longitude)
+            }
+            return crossings % 2 == 1 ? 0 : flat.closest(on: ring + [ring[0]]).metres
+        }.min()
     }
 
     /// What is taken without asking. Nil when only the person can say.
@@ -286,7 +309,8 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
     /// from the library) goes to this draft or nowhere.
     public let id: String
     public let sort: Sort
-    public let place: SitePlace
+    /// What the building is read for, here and when it is sent.
+    public internal(set) var place: SitePlace
     public var spot: Point
     public var kind: SitePointKind?
     public var document: SiteDocumentKind?
@@ -309,6 +333,23 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
 
     /// Something of the person's is in it: one that is only opened is not worth keeping.
     public var isBegun: Bool { sort == .point ? kind != nil : hasFile || hadFile == true }
+
+    /// The hub takes no pin over a kilometre from the place it was read for: the building is then read for the pin.
+    public var isBeyondReach: Bool { sort != .plan && place.point.metres(to: spot) > 900 }
+
+    /// The pin was moved well off what this is filed under: what is under the pin is worth reading.
+    public func isOff(_ building: SiteBuilding) -> Bool {
+        let moved = place.point.metres(to: spot)
+        guard sort != .plan, let choice, moved > 5 else { return false }
+        return (choice.spot ? nil : building.metres(to: spot)) ?? moved > 30
+    }
+
+    /// From a reading at the pin: a building it is inside that isn't the one taken. One merely nearest isn't offered: a
+    /// photo is often taken from the street.
+    public func otherBuilding(at pin: SiteBuilding) -> SiteChoice? {
+        guard pin.match == .inside, let one = pin.obvious, one.id != choice?.id else { return nil }
+        return one
+    }
 }
 
 /// What the app needs of the hub for this.

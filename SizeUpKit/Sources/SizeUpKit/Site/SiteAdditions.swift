@@ -234,18 +234,19 @@ public final class SiteAdditions {
     }
 
     /// Asks who this is and what they may add. Without an answer, what was said last stands: a basement has no signal.
-    public func look() async {
-        guard let hub, let device else { return }
+    @discardableResult
+    public func look() async -> Bool {
+        guard let hub, let device else { return true }
         do throws(HubFailure) {
             let me = try await hub.me()
-            guard self.device == device else { return }
+            guard self.device == device else { return true }
             adopt(me)
             if me.offer != nil, stopped != .signIn {
                 if stopped == .off { added.ring() }
                 stopped = nil
             }
         } catch {
-            guard self.device == device, [.notServed, .notAllowed].contains(error) else { return }
+            guard self.device == device, [.notServed, .notAllowed].contains(error) else { return false }
             // (not offered at all, which takes nothing from anyone: what waits stays)
             offer = nil
             if error == .notServed { stopped = .off }
@@ -254,6 +255,7 @@ public final class SiteAdditions {
                 shelf.keep(who)
             }
         }
+        return true
     }
 
     private func adopt(_ me: SiteMe) {
@@ -400,6 +402,16 @@ public final class SiteAdditions {
                          note: sort == .plan ? "" : draft.note, id: draft.id, choice: draft.choice,
                          buildingName: draft.buildingName ?? ""), file: file)
         drop(sort)
+    }
+
+    /// The person chose another place on the map for one begun. What was typed and its file stay; the building is
+    /// dropped, to be read again there (or before it is sent, where it can't be now).
+    @discardableResult
+    public func relocate(_ sort: SiteDraft.Sort, to point: Point, address: String = "") -> SitePlace? {
+        guard let old = drafts[sort]?.place else { return nil }
+        let new = old.moved(to: point, address: address)
+        edit(sort) { ($0.place, $0.spot, $0.choice) = (new, point, nil) }
+        return new
     }
 
     /// A new pick of the building at a place replaces the one of everything begun there.

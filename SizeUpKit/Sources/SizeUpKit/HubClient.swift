@@ -39,6 +39,8 @@ public struct HubClient: Sendable {
         public let asOf: Date
         /// Nil for a person tied to no rig, and from a hub without rigs.
         public var myRig: MyRig? = nil
+        /// Nil from a hub that doesn't say who is dispatching.
+        public var dispatching: Dispatching? = nil
     }
 
     let api: Client
@@ -96,7 +98,8 @@ public struct HubClient: Sendable {
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
-                         myRig: mine)
+                         myRig: mine,
+                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected

@@ -17,7 +17,7 @@ struct SiteSheet: View {
                     .navigationDestination(for: SiteSession.Step.self) { step in
                         Group {
                             switch step {
-                            case .place(let place): SitePlaceScreen(place: place)
+                            case .place(let place): SitePlaceScreen(place: place).id(place)
                             case .point: AddPointScreen()
                             case .photo: AddPhotoScreen()
                             case .plan: AddPlanScreen()
@@ -220,6 +220,9 @@ struct DeleteButton: View {
 // MARK: picking a place
 
 private struct PickPlaceScreen: View {
+    /// With `choose`: a place is picked for something in hand, starting here, and handed back.
+    var from: Point?
+    var choose: ((SitePlace) -> Void)?
     @Environment(SiteSession.self) private var site
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
@@ -256,8 +259,10 @@ private struct PickPlaceScreen: View {
             .padding(.horizontal)
             SiteMap(look: look ?? first, outline: lit.flatMap { [.address, .inside].contains($0.match) ? $0.outline : nil } ?? []) { (spot, zoom) = ($0, $1) }
                 .overlay { Crosshair() }
-            Unfinished()
-            Unsaved()
+            if choose == nil {
+                Unfinished()
+                Unsaved()
+            }
             Group {
                 if let lit, [.address, .inside].contains(lit.match), !lit.label.isEmpty {
                     Label(lit.label, systemImage: "building.2.fill").font(.title3.bold())
@@ -265,12 +270,13 @@ private struct PickPlaceScreen: View {
                 if zoom < 15 {
                     Text("Move and zoom the map to the building").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 } else {
-                    BigButton(title: "Choose this spot", symbol: "mappin") { choose() }
+                    BigButton(title: "Choose this spot", symbol: "mappin") { take() }
                 }
             }
             .padding(.horizontal).padding(.bottom, 8)
         }
-        .navigationTitle("Site information").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(choose == nil ? "Site information" : "Choose on the map").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if let from, look == nil { show(nil, at: from) } }
         .task(id: zoom >= 17 ? spot : nil) {
             // (not for every place the map passes over)
             guard zoom >= 17, let point = spot, (try? await Task.sleep(for: .milliseconds(700))) != nil,
@@ -293,11 +299,35 @@ private struct PickPlaceScreen: View {
         show(nil, at: here.point)
     }
 
-    private func choose() {
+    private func take() {
         guard let point = spot else { return }
         // (still the named place while the pin is on it)
         let address = named.flatMap { abs($0.point.latitude - point.latitude) < 0.0004 && abs($0.point.longitude - point.longitude) < 0.0005 ? $0.address : nil }
-        site.path.append(.place(SitePlace(point, address: address ?? "")))
+        let place = SitePlace(point, address: address ?? "")
+        if let choose { choose(place) } else { site.path.append(.place(place)) }
+    }
+}
+
+/// The same map, over a page that already has a place, to choose another. A call still comes first.
+struct ChooseOnMap: View {
+    let from: Point
+    let choose: (SitePlace) -> Void
+    @Environment(Route.self) private var route
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        // (a cover and not a sheet: a drag down on the map must move the map)
+        VStack(spacing: 0) {
+            NewCallBar()
+            NavigationStack {
+                PickPlaceScreen(from: from) {
+                    dismiss()
+                    choose($0)
+                }
+                .toolbar { Button("Cancel") { dismiss() }.tint(.primary) }
+            }
+        }
+        .onChange(of: route.arrivals) { dismiss() }
     }
 }
 
@@ -353,6 +383,7 @@ private struct SitePlaceScreen: View {
     @State private var failure: HubFailure?
     @State private var photo: SiteRecord.Photo?
     @State private var plan: SiteRecord.Plan?
+    @State private var isOnMap = false
     /// Waiting for the person's yes to lose the unsaved one that is in the way.
     @State private var asking: (step: SiteSession.Step, at: SitePlace)?
 
@@ -384,7 +415,7 @@ private struct SitePlaceScreen: View {
                 }
                 .frame(height: 220).clipShape(.rect(cornerRadius: 12))
                 if additions.mayAdd, let building = record?.building {
-                    BuildingPick(building: building, choice: site.picks[place]) { one in
+                    BuildingPick(building: building, choice: site.picks[place], onMap: { isOnMap = true }) { one in
                         site.picks[place] = one
                         additions.choose(one, at: place)
                     }
@@ -407,6 +438,9 @@ private struct SitePlaceScreen: View {
         .navigationTitle("Site").navigationBarTitleDisplayMode(.inline)
         .task(id: [additions.sent, site.changes.done]) { await read() }
         .refreshable { await read() }
+        .fullScreenCover(isPresented: $isOnMap) {
+            ChooseOnMap(from: place.point) { new in site.moved(from: place, to: place.moved(to: new.point, address: new.address)) }
+        }
         .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
         .sheet(item: $plan) { SitePlanScreen(plan: $0) }
         .confirmationDialog("Delete what you haven't saved at \(asking?.at.title ?? "")?", isPresented: .init { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible) {
