@@ -301,8 +301,7 @@ extension MapLayers.Kind {
         switch self {
         case .exit: 13
         case .highwayMilepost, .railMilepost: 14
-        case .track: 15.5
-        case .pole: 16
+        case .track, .pole: 15.5
         }
     }
 

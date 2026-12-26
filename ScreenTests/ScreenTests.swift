@@ -422,7 +422,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/layers", ["layers": [["key": "rail-poles", "version": version, "source": "Example Rail GIS", "date": "2026-01-02",
                                            "credit": "Data: Example Rail", "count": 2]]])
         hub.answer("/layers/rail-poles", ["key": "rail-poles", "version": version, "points": [
-            ["lat": 41.50032, "lon": -73.5, "kind": "pole", "label": "CB-249"], ["lat": 41.50042, "lon": -73.4996, "kind": "pole", "label": "CB-250"]]])
+            ["lat": 41.4997, "lon": -73.4995, "kind": "pole", "label": "CB-249"], ["lat": 41.4994, "lon": -73.4991, "kind": "pole", "label": "CB-250"]]])
         // (a hydrant farther off, so that the first view reaches the highway)
         var around = try StubHub.example("SizeUp")
         around["server_time"] = Date.now.timeIntervalSince1970
