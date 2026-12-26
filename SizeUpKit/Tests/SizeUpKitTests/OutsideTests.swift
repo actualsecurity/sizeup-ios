@@ -116,7 +116,7 @@ private func windy(_ mph: Int?, _ gust: Int?) throws -> Outside {
     var far = quiet()
     let until = { (days: Double) in ["checked_at": 1_767_225_600, "items": [["event": "Flood Watch", "level": "watch",
                                      "until": 1_767_225_600 + days * 86400, "starts": NSNull()] as [String: Any]]] as [String: Any] }
-    for (days, said) in [(5.0, "Flood Watch until Tue 19:00"), (6.0, "Flood Watch until Jan 6 19:00"), (21.0, "Flood Watch until Jan 21 19:00")] {
+    for (days, said) in [(5.0, "Flood Watch until Mon 19:00"), (6.0, "Flood Watch until Jan 6 19:00"), (21.0, "Flood Watch until Jan 21 19:00")] {
         far["alerts"] = until(days)
         #expect(lines(try around(far)).map(\.text) == [said])
     }
