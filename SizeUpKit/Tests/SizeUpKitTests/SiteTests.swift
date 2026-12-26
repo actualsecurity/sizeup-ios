@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 private final class FakeSiteHub: SiteHub, @unchecked Sendable {
     private let lock = NSLock()
-    private var _offered: Result<SiteOffer?, HubFailure> = .success(SiteOffer(kinds: ["elevator"]))
+    private var _offered: Result<SiteOffer?, HubFailure> = .success(SiteOffer(points: [SitePointKind("elevator", label: "Elevator")], documents: [.photo, floorPlan]))
     private var _failure: HubFailure?
     private var _answer = SiteAnswer.taken
     private var _isAnswerLost = false
@@ -35,13 +35,14 @@ private final class FakeSiteHub: SiteHub, @unchecked Sendable {
         if let failure = failure ?? failing[item.floor] { throw failure }
         lock.withLock {
             _tries.append(item.id)
-            if _answer == .taken { _got[item.id] = (item, file) }
+            if case .taken = _answer { _got[item.id] = (item, file) }
         }
         if isAnswerLost { throw .unreachable }
         return answer
     }
 }
 
+private let floorPlan = SiteDocumentKind("floor_plan", name: "Floor plan")
 private let place = SitePlace(Point(latitude: 41.5, longitude: -73.5), address: "100 Example Ave")
 
 private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.temporaryDirectory.appending(path: "site-\(UUID().uuidString)")) }
@@ -90,12 +91,12 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
     @Test func aRefusedOneIsKeptUntilThePersonSays() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
-        hub.answer = .refused
+        hub.answer = .refused(.full)
         let additions = additions(hub, shelf)
         try additions.add(SiteItem(.point(SitePointKind("fdc")), at: place))
         await additions.sendAll()
         await additions.sendAll()
-        #expect(additions.waiting.map(\.isRefused) == [true] && hub.tries.count == 1)
+        #expect(additions.waiting.map(\.refusal) == [.full] && hub.tries.count == 1)
         hub.answer = .taken
         additions.retry(additions.waiting[0].id)
         await additions.sendAll()
@@ -196,10 +197,24 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
         let additions = additions(hub, shelf)
-        let items = [photo("photo", at: 1), SiteItem(.plan(title: "Plan"), at: place, added: Date(timeIntervalSince1970: 2)), point("point", at: 3)]
+        let items = [photo("photo", at: 1), SiteItem(.plan(floorPlan, title: "Plan"), at: place, added: Date(timeIntervalSince1970: 2)), point("point", at: 3)]
         for item in items { try additions.add(item, file: item.floor == "point" ? nil : Data([1])) }
         await additions.sendAll()
         #expect(hub.tries == [items[2].id, items[0].id, items[1].id])
+    }
+
+    @Test func oneToldToComeLaterWaitsAndTheRestGo() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        hub.answer = .later(seconds: 3600)
+        try additions.add(point("one", at: 1))
+        #expect(!(await additions.sendAll()))
+        #expect(additions.held.count == 1 && additions.waiting.map(\.refusal) == [nil])
+        hub.answer = .taken
+        try additions.add(point("two", at: 2))
+        await additions.sendAll()
+        #expect(hub.got.values.map(\.item.floor) == ["two"] && additions.waiting.map(\.floor) == ["one"])
     }
 
     @Test func nobodyElsesSignInSendsIt() async throws {
@@ -224,7 +239,7 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         let shelf = shelf()
         defer { shelf.empty() }
         let additions = additions(FakeSiteHub(), shelf)
-        try additions.add(SiteItem(.plan(title: "Ground floor"), at: place), file: Data([1]))
+        try additions.add(SiteItem(.plan(floorPlan, title: "Ground floor"), at: place), file: Data([1]))
         additions.forget()
         #expect(additions.waiting.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: shelf.folder.path))
@@ -245,7 +260,7 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         let first = additions(hub, shelf)
         #expect(!first.mayAdd)
         await first.look()
-        #expect(first.offer?.kinds == ["elevator"])
+        #expect(first.offer?.points.map(\.code) == ["elevator"] && first.offer?.plans == [floorPlan])
         hub.offered = .failure(.unreachable)
         let second = additions(hub, shelf)
         #expect(second.mayAdd)
@@ -283,8 +298,19 @@ struct SiteRuleTests {
         #expect(item.what == .photo(title: String(repeating: "t", count: 80), heading: 315))
     }
 
-    @Test func kindsAreOfferedInTheAppsOrderAndAnUnknownOneIsStillThere() {
-        #expect(SitePointKind.offered(["fdc", "drone_pad", "elevator"]).map(\.name) == ["Elevator", "FDC", "Drone Pad"])
+    @Test func kindsGoByTheHubsNamesAndAnUnknownOneIsStillNamed() {
+        #expect([SitePointKind("standpipe_connection"), SitePointKind("fdc"), SitePointKind("drone_pad"), SitePointKind("fdc", label: "Siamese")]
+            .map(\.name) == ["Standpipe connection", "FDC", "Drone Pad", "Siamese"])
+    }
+
+    @Test func everyDocumentHasATitleAndItsSpotIsApartFromItsBuilding() {
+        let door = Point(latitude: 41.6, longitude: -73.6)
+        let photo = SiteItem(.photo(title: " ", heading: nil), at: place, spot: door)
+        let plan = SiteItem(.plan(floorPlan, title: ""), at: place)
+        #expect(photo.sentTitle == "Photo" && plan.sentTitle == "Floor plan" && plan.name == "Floor plan")
+        #expect(photo.spot == door && photo.place.point == place.point && plan.spot == nil)
+        // The hub takes only a lower-case UUID as a key.
+        #expect(photo.id.wholeMatch(of: /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/) != nil)
     }
 
     /// A picture as a camera writes it: turned on its side, with where and when it was taken.
