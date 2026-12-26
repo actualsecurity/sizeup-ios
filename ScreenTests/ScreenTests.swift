@@ -831,6 +831,34 @@ final class ScreenTests: XCTestCase {
         add(shot)
     }
 
+    func testWhoIsDispatchingIsSaidAndOursHasABarOnEveryTab() throws {
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        func dispatching(_ mode: String, _ label: String) {
+            let now = Date.now.timeIntervalSince1970
+            hub.answer("/snapshot", ["incidents": [fire], "units": [StubHub.JSON](), "alarms": [StubHub.JSON](), "server_time": now,
+                                     "dispatching": ["mode": mode, "label": label, "since": now - 3600], "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
+        }
+        dispatching("60control", "60 Control is dispatching")
+        hub.startTelling()
+        open()
+        let line = text("60 Control is dispatching"), bar = text("PCFD is dispatching")
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
+        XCTAssertFalse(bar.exists)
+        try audit()
+        keep("dispatching-60control")
+        dispatching("pcfd", "PCFD is dispatching")
+        hub.tell("dispatching")
+        XCTAssert(bar.waitForExistence(timeout: 10))
+        XCTAssertFalse(line.exists)
+        XCTAssertLessThanOrEqual(bar.frame.maxY, text("100 Example Ave").frame.minY)
+        try audit()
+        keep("dispatching-pcfd")
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(bar.waitForExistence(timeout: 5))
+    }
+
     func testVeryLargeTextIsNotCutOff() throws {
         open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))

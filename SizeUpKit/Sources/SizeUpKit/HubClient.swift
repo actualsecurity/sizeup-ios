@@ -98,7 +98,8 @@ public struct HubClient: Sendable {
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
-                         myRig: mine)
+                         myRig: mine,
+                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected
