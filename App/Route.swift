@@ -56,7 +56,9 @@ final class Route {
     }
 
     /// To the list of calls.
-    func goToCalls() { (sheet, place, calls) = (nil, .calls, []) }
+    func goToCalls() {
+        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
+    }
 
     func go(toCall id: SizeUp.ID) {
         out { [self] in
@@ -67,9 +69,12 @@ final class Route {
         }
     }
 
-    /// To the list of calls, from whatever is over it.
-    func goToCalls() {
-        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
+    /// Brought to the front: whatever is over it, a camera or a picker, gets out of the way.
+    func show(_ sheet: Sheet) {
+        out { [self] in
+            self.sheet = sheet
+            arrivals += 1
+        }
     }
 
     /// To the alert's call, or to the alert itself while it has none.
@@ -77,7 +82,7 @@ final class Route {
         if let call = alert.callID {
             go(toCall: call)
         } else {
-            out { [self] in sheet = .alert(alert) }
+            show(.alert(alert))
         }
     }
 }

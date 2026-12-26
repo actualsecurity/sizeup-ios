@@ -172,7 +172,8 @@ private struct Root: View {
         .onAppear { account.makeWay = {
             crew.forget()
             incoming.forget()
-            additions.forget()
+            // (their additions stay: it may be the same person, on a sign-in the hub named anew)
+            additions.signedOut()
             own.forget()
             site.reset()
             forget(keepingTapped: false)
@@ -194,8 +195,8 @@ private struct Root: View {
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
-            // (what waits to be sent stays for the same person, when the sign-in only ran out)
-            if account.failure == .accountInactive { additions.forget() } else { additions.signedOut() }
+            // (what was added stays for the same person: only signing out, or their own word, removes it)
+            additions.signedOut()
             site.reset()
             guard old == .signedIn else { return }
             forget(keepingTapped: account.failure == .signInNeeded)
@@ -250,6 +251,10 @@ private struct Tabs: View {
     @Environment(SiteAdditions.self) private var additions
     @Environment(HubLayers.self) private var layers
 
+    @State private var isDeletingOthers = false
+    /// Nothing is over the tabs, and no mayday or emergency is going: a question about old additions can wait.
+    private var isQuiet: Bool { route.sheet == nil && !live.alarms.contains(where: \.isUrgent) }
+
     var body: some View {
         @Bindable var route = route
         TabView(selection: $route.place) {
@@ -292,6 +297,20 @@ private struct Tabs: View {
             await additions.look()
         }
         .task { await additions.deliver() }
+        // (never removed without a word: the phone may have changed hands, or not)
+        .alert(additions.others == 1 ? "1 site addition by someone else wasn't sent" : "\(additions.others) site additions by someone else weren't sent",
+               isPresented: .init { additions.asksAboutOthers && !isDeletingOthers && isQuiet } set: { _ in }) {
+            Button("Keep", role: .cancel) { additions.keepOthers() }
+            Button("Delete", role: .destructive) { isDeletingOthers = true }
+        } message: {
+            Text("Kept on this phone, they are sent when that person signs in.")
+        }
+        .alert("Delete them for good?", isPresented: .init { isDeletingOthers && isQuiet } set: { if !$0 { isDeletingOthers = false } }) {
+            Button("Keep", role: .cancel) {}
+            Button("Delete", role: .destructive) { additions.discardOthers() }
+        } message: {
+            Text("They were never sent.")
+        }
         .modifier(LockScreenUpkeep())
         // (the menu on the icon offers the one that would change something; also as the app goes, for a duty that ran out)
         .onChange(of: onDuty, initial: true) { offerInMenu() }
