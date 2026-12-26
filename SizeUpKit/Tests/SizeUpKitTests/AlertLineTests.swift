@@ -52,7 +52,7 @@ private let phone = AlertPhone(token: Data(repeating: 0x0a, count: 32), isSandbo
 }
 
 private final class AlertDesk: AlertHub {
-    struct State { var phones: [AlertPhone] = []; var chosen: AlertChoices?; var failure: HubFailure?; var isSlow = false; var tests: [String] = [] }
+    struct State { var phones: [AlertPhone] = []; var chosen: AlertChoices?; var failure: HubFailure?; var isSlow = false; var tests: [String] = []; var allowed = Int.max }
     private let state = Mutex(State())
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
     var phones: [AlertPhone] { state.withLock { $0.phones } }
@@ -64,7 +64,9 @@ private final class AlertDesk: AlertHub {
     }
 
     func register(_ phone: AlertPhone) async throws(HubFailure) -> AlertStanding {
-        let (failure, isSlow) = state.withLock { $0.phones.append(phone); return ($0.failure, $0.isSlow) }
+        let (failure, isSlow, place) = state.withLock { $0.phones.append(phone); return ($0.failure, $0.isSlow, $0.phones.count) }
+        // (held until the test lets more through: how many have failed doesn't then depend on how fast the machine is)
+        while state.withLock({ place > $0.allowed }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
         if let failure { throw failure }
         let answer = try now()
         if isSlow { try? await Task.sleep(for: .milliseconds(150)) }
@@ -117,12 +119,15 @@ private final class AlertDesk: AlertHub {
         #expect(line.failure == .unreachable && !line.isBroken)
         desk.set { $0.failure = nil }
         #expect(await until { line.standing != nil && line.failure == nil })
-        desk.set { $0.failure = .unexpected }
+        let before = desk.phones.count
+        desk.set { $0.failure = .unexpected; $0.allowed = before + 2 }
         var other = phone
         other.critical = .authorized
         line.set(other)
-        #expect(await until { line.failure == .unexpected })
-        #expect(!line.isBroken)
+        // (the third is held: two have failed)
+        #expect(await until { desk.phones.count == before + 3 })
+        #expect(line.failure == .unexpected && !line.isBroken)
+        desk.set { $0.allowed = .max }
         #expect(await until { line.isBroken })
         keeping.cancel()
     }
@@ -157,10 +162,12 @@ private final class AlertDesk: AlertHub {
     /// Every start says "busy", as when Apple's side refuses the address: not a fault that mends itself unseen.
     @Test func aPhoneTheHubKeepsNotTakingIsStuck() async {
         let desk = AlertDesk(), line = AlertLine(hub: desk, patience: .milliseconds(1)), keeping = Task { await line.keep() }
-        desk.set { $0.failure = .busy }
+        desk.set { $0.failure = .busy; $0.allowed = 5 }
         line.set(phone)
-        #expect(await until { line.failure == .busy })
-        #expect(!line.isStuck && !line.isRegistered)
+        // (the sixth is held: five have failed)
+        #expect(await until { desk.phones.count == 6 })
+        #expect(line.failure == .busy && !line.isStuck && !line.isRegistered)
+        desk.set { $0.allowed = .max }
         #expect(await until { line.isStuck })
         desk.set { $0.failure = nil }
         #expect(await until { line.isRegistered })

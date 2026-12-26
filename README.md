@@ -91,6 +91,14 @@ The key needs the Admin role in App Store Connect: GitHub's Mac has no signing c
 - The hub limits how many places one person opens; past it the screen says when to try again. Calls are not affected.
 - A call that comes in meanwhile is one tap away, and a mayday is over these screens as over every other.
 
+## The menu on the icon
+
+Press and hold the app's icon: **Newest call**, and **On duty** or **Off duty**, whichever would change something (`QuickActions` in SizeUpKit, `App/Actions/`).
+
+- Each reads the hub at that moment and says what it did, or that it couldn't.
+- On duty from here has no firehouse, and ends by itself as the hub ends a duty with no end (24 hours). A duty that is on already keeps its end.
+- Without a connection the duty waits on the phone, as one set on the Duty tab does.
+
 ## Which rig
 
 A driver or an officer who taps To station is then asked which station and which rig (`RigChoiceScreen`), and everyone sees who has what under Members.
