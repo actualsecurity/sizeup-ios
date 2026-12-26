@@ -1950,6 +1950,16 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
+    func testACallsBuildingTabHasTheSiteButtonAndItsPhotos() throws {
+        openSite("on", call: "1042")
+        show("Building")
+        XCTAssert(reach("Rear door"))
+        attach("site-building-tab")
+        for _ in 0..<6 where !app.buttons["Site information"].isHittable { app.swipeDown(velocity: .slow) }
+        press("Site information")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+    }
+
     func testWithoutSiteInformationOnTheHubThereIsNoWayIn() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
