@@ -975,6 +975,164 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("This phone won't get call alerts").waitForExistence(timeout: 5))
     }
 
+    // MARK: site information (a debug build's stand-in: no hub serves it yet)
+
+    private func openSite(_ mode: String, call: String? = nil, isFresh: Bool = true) {
+        app.launchEnvironment["SIZEUP_SITE"] = mode
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = isFresh ? "1" : nil
+        open(call)
+    }
+
+    private func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        _ = button.waitForExistence(timeout: 10)
+        for _ in 0..<8 where !(button.exists && button.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssert(button.exists, "no button \(label)", file: file, line: line)
+        button.tap()
+    }
+
+    private func openSiteFromTheMenu() {
+        press("More")
+        press("Site information")
+    }
+
+    private func searchForThePlace() {
+        let field = app.textFields["Address or place"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("example\n")
+        press("100 Example Ave")
+        press("Choose this spot")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+    }
+
+    func testSiteInformationTakesAPointAPhotoAndAPlan() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        XCTAssert(app.buttons["Use where I am"].waitForExistence(timeout: 5))
+        try audit()
+        attach("site-pick")
+        searchForThePlace()
+        XCTAssert(text("Knox box").waitForExistence(timeout: 10))
+        try audit()
+        attach("site-place")
+        press("Add point")
+        try audit()
+        attach("site-kinds")
+        press("Gas shutoff")
+        press("B1")
+        attach("site-point")
+        press("Save")
+        XCTAssert(text("Gas shutoff · Floor B1").waitForExistence(timeout: 10))
+        press("Add photo")
+        press("Take photo")
+        XCTAssert(text("Faces northeast").waitForExistence(timeout: 10))
+        attach("site-photo")
+        press("Turn right")
+        XCTAssert(reach("Faces east"))
+        attach("site-photo-facing")
+        press("Save")
+        XCTAssert(app.buttons["Add plan"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Faces E"))
+        attach("site-recorded")
+        press("Rear door")
+        XCTAssert(app.images["The photo"].waitForExistence(timeout: 10))
+        attach("site-viewer")
+        press("Done")
+        for _ in 0..<6 { app.swipeDown() }
+        press("Add plan")
+        press("Invented plan")
+        XCTAssert(app.buttons["Save"].waitForExistence(timeout: 10))
+        attach("site-plan")
+        press("Save")
+        XCTAssert(app.buttons["Add plan"].waitForExistence(timeout: 10))
+        XCTAssertFalse(text("Not sent yet").exists)
+    }
+
+    func testWhatIsAddedWithNoSignalOutlivesTheAppAndGoesOnce() throws {
+        openSite("nosignal", call: "1042")
+        press("Site information")
+        press("Add point")
+        press("Elevator")
+        press("Save")
+        XCTAssert(reach("Not sent yet"))
+        XCTAssert(reach("Waiting for signal"))
+        attach("site-waiting")
+        app.terminate()
+        openSite("nosignal", isFresh: false)
+        XCTAssert(reach("1 site addition not sent yet"))
+        attach("site-calls-row")
+        app.terminate()
+        openSite("on", call: "1042", isFresh: false)
+        press("Site information")
+        XCTAssert(reach("Points"))
+        XCTAssert(reach("Elevator"))
+        XCTAssertFalse(text("Not sent yet").exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Elevator'")).count, 1)
+    }
+
+    func testANewCallIsAtHandWhileAddingAndTheWorkIsKept() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        searchForThePlace()
+        press("Add point")
+        press("FDC")
+        let note = app.textFields["Note"].firstMatch
+        for _ in 0..<6 where !note.isHittable { app.swipeUp(velocity: .slow) }
+        note.tap()
+        note.typeText("By the side gate")
+        var other = try StubHub.example("Incident")
+        (other["id"], other["address"]) = ("1043", "300 Example Ave")
+        try board([StubHub.example("Incident"), other])
+        let bar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New call'")).firstMatch
+        XCTAssert(bar.waitForExistence(timeout: 20))
+        attach("site-new-call")
+        var detail = try StubHub.example("IncidentDetail")
+        (detail["id"], detail["address"]) = ("1043", "300 Example Ave")
+        hub.answer("/incidents/1043", detail)
+        bar.tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("300 Example Ave").exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        openSiteFromTheMenu()
+        press("Finish: FDC")
+        XCTAssert(reach("By the side gate"))
+        press("Save")
+    }
+
+    func testSigningOutAsksAboutWhatWasNeverSent() throws {
+        app.launchEnvironment["SIZEUP_SITE"] = "nosignal"
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        openSiteFromTheMenu()
+        searchForThePlace()
+        press("Add point")
+        press("Stairs")
+        press("Save")
+        press("Close")
+        press("Alerts")
+        XCTAssert(reach("Sign out"))
+        app.buttons["Sign out"].firstMatch.tap()
+        XCTAssert(text("1 thing you added isn't sent yet").waitForExistence(timeout: 5))
+        attach("site-sign-out")
+        press("Sign out and delete")
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5))
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        XCTAssertFalse(text("not sent yet").waitForExistence(timeout: 3))
+    }
+
+    func testWithoutSiteInformationOnTheHubThereIsNoWayIn() throws {
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Site information"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
+    }
+
     func testNoOpenCalls() throws {
         try board([])
         open()

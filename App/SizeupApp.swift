@@ -15,6 +15,8 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    @State private var additions: SiteAdditions
+    @State private var site = SiteSession()
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
@@ -26,6 +28,7 @@ struct SizeupApp: App {
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
+        _additions = State(initialValue: SiteAdditions(hub: hub.site, shelf: .onThisPhone))
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
@@ -44,6 +47,8 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(additions)
+                .environment(site)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -62,6 +67,8 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -75,6 +82,11 @@ private struct Root: View {
         }
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
+        .task(id: account.state == .signedIn ? account.person : -1) {
+            guard account.state == .signedIn, let device = await account.device() else { return }
+            additions.signedIn(as: device)
+            await additions.look()
+        }
         .task { await account.followEnds() }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
         .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, asOf: asOf) } }
@@ -90,6 +102,8 @@ private struct Root: View {
         .onAppear { account.makeWay = {
             crew.forget()
             incoming.forget()
+            additions.forget()
+            site.reset()
             forget(keepingTapped: false)
         } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
@@ -106,6 +120,9 @@ private struct Root: View {
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
+            // (what waits to be sent stays for the same person, when the sign-in only ran out)
+            if account.failure == .accountInactive { additions.forget() } else { additions.signedOut() }
+            site.reset()
             guard old == .signedIn else { return }
             forget(keepingTapped: account.failure == .signInNeeded)
         }
@@ -152,6 +169,7 @@ private struct Tabs: View {
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
+    @Environment(SiteAdditions.self) private var additions
 
     var body: some View {
         @Bindable var route = route
@@ -166,6 +184,7 @@ private struct Tabs: View {
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
             case .incoming: IncomingScreen()
+            case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
             }
         }
@@ -181,6 +200,12 @@ private struct Tabs: View {
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
+            additions.wake()
+            await additions.look()
+        }
+        .task { await additions.deliver() }
         .modifier(LockScreenUpkeep())
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }

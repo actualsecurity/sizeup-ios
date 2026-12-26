@@ -272,9 +272,9 @@ struct SiteRuleTests {
     @Test func theDirectionIsKeptWithinACircleAndNamed() {
         #expect(Heading.normal(-90) == 270 && Heading.normal(360) == 0 && Heading.normal(725) == 5)
         #expect([0, 22, 23, 90, 180, 270, 337, 338].map { Heading.name($0) } == ["N", "N", "NE", "E", "S", "W", "NW", "N"])
-        #expect(Heading.compass(true: 10, magnetic: 22, accuracy: 5) == 10)
-        #expect(Heading.compass(true: -1, magnetic: 22, accuracy: 5) == 22)
-        #expect(Heading.compass(true: 10, magnetic: 22, accuracy: -1) == nil)
+        // Held upright, facing north, east, south and west; then lying flat.
+        #expect([(-1.0, 0.0), (0, 1), (1, 0), (0, -1)].map { Heading.camera(m31: $0.0, m32: $0.1) } == [0, 90, 180, 270])
+        #expect(Heading.camera(m31: 0.1, m32: 0.1) == nil)
     }
 
     @Test func whatIsTypedIsCutToWhatTheHubKeeps() {

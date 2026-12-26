@@ -182,6 +182,9 @@ public final class SiteAdditions {
         }
     }
 
+    /// The app is on screen again, or the signal may be back: try now.
+    public func wake() { added.ring() }
+
     /// The person wants a refused one tried once more.
     public func retry(_ id: String) {
         guard var item = waiting.first(where: { $0.id == id }) else { return }

@@ -10,6 +10,12 @@ struct SizeUpScreen: View {
     @Environment(RadioPlayer.self) private var radio
     @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
+    @Environment(Route.self) private var route
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
+    /// Photos of the place, on its map.
+    @State private var photos: [SiteRecord.Photo] = []
+    @State private var photo: SiteRecord.Photo?
 
     private var call: SizeUp? { live.call(id) }
     /// What is around the call where it is now: never what was around a place it was moved from.
@@ -31,9 +37,10 @@ struct SizeUpScreen: View {
                         // (by the clock too: a place grows old while nothing comes in)
                         TimelineView(.periodic(from: .now, by: 10)) { time in
                             CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
-                                    firehouses: crew.roster?.firehouses ?? [])
+                                    firehouses: crew.roster?.firehouses ?? [], photos: photos) { id in photo = photos.first { $0.id == id } }
                         }
                         .frame(height: 300).clipShape(.rect(cornerRadius: 12))
+                        if additions.mayAdd { SiteButton(waiting: additions.waiting(at: place(of: call)).count) { openSite(call) } }
                     }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
@@ -65,6 +72,12 @@ struct SizeUpScreen: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         // (its pause button leaves with the screen)
         .onDisappear { radio.stop() }
+        .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
+        // (again when something was sent: it may be a photo of this place)
+        .task(id: SiteRead(place: call?.whereabouts, sent: additions.sent, isActive: phase == .active)) {
+            guard phase == .active, let call, call.point != nil, let hub = additions.hub else { return }
+            if let record = try? await hub.record(at: place(of: call)) { photos = record.photos }
+        }
         .refreshable {
             await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)
@@ -85,6 +98,23 @@ struct SizeUpScreen: View {
 extension View {
     /// Opens a call's link. Each call is a screen of its own (`id`): one put in another's place would keep reading the other.
     func callDestination() -> some View { navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0).id($0) } }
+}
+
+private extension SizeUpScreen {
+    func place(of call: SizeUp) -> SitePlace {
+        SitePlace(call.point ?? Point(latitude: 0, longitude: 0), address: call.street, call: call.id)
+    }
+
+    func openSite(_ call: SizeUp) {
+        site.path = [.place(place(of: call))]
+        route.sheet = .site
+    }
+}
+
+private struct SiteRead: Equatable {
+    let place: CallPlace?
+    let sent: Int
+    let isActive: Bool
 }
 
 /// What is around a call is read anew when either changes.
