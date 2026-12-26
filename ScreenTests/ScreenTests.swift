@@ -140,6 +140,28 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    func testWhatIsAroundIsSaidAboveTheAnswerButtons() throws {
+        var sizeUp = try StubHub.example("SizeUp")
+        let now = Date.now.timeIntervalSince1970
+        sizeUp["server_time"] = now
+        var around = try XCTUnwrap(sizeUp["around"] as? StubHub.JSON)
+        for (part, time) in [("weather", "observed_at"), ("alerts", "checked_at"), ("roads", "checked_at")] {
+            var one = try XCTUnwrap(around[part] as? StubHub.JSON)
+            one[time] = now
+            around[part] = one
+        }
+        sizeUp["around"] = around
+        hub.answer("/incidents/1042/size-up", sizeUp)
+        try openAnswering()
+        XCTAssert(text("Freezing 29°F").waitForExistence(timeout: 10))
+        for words in ["Winter Storm Warning", "Road closed: Example Ave", "Railroad 180 ft", "Freezing 29°F"] {
+            XCTAssert(text(words).exists, words)
+            XCTAssertLessThan(text(words).frame.minY, app.buttons["To station"].frame.minY, words)
+        }
+        attach("around")
+        try audit()
+    }
+
     /// Two transmissions of the call with their recordings; `served`: the hub hands those out.
     private func radio(served: Bool) throws {
         var call = try StubHub.example("IncidentDetail")

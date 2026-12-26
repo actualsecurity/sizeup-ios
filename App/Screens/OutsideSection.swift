@@ -1,0 +1,64 @@
+import SizeUpKit
+import SwiftUI
+
+/// What is happening around the address: hazards first, above the answer buttons. Nothing at all when there is nothing.
+struct OutsideSection: View {
+    /// nil: not answered yet.
+    let outside: Known<Outside>?
+    @Environment(LiveHub.self) private var live
+
+    var body: some View {
+        switch outside {
+        case .unread: Text("Couldn't check roads and weather. Trying again.").foregroundStyle(.quiet)
+        case .known(let outside):
+            // (by the clock too: an answer grows old while nothing comes in)
+            TimelineView(.periodic(from: .now, by: 30)) { time in
+                let lines = outside.lines(now: live.now(time.date))
+                if !lines.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) { ForEach(lines) { Row(line: $0) } }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(lines.contains(where: \.isWarning) ? Color.stale : Color.quiet, lineWidth: 2) }
+                }
+            }
+        case .notKnown, nil: EmptyView()
+        }
+    }
+
+    private struct Row: View {
+        let line: OutsideLine
+
+        var body: some View {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbol).font(.headline).frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(line.text).font(line.isWarning ? .headline : .body)
+                    if !line.detail.isEmpty { Text(line.detail).font(.subheadline).foregroundStyle(.quiet) }
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+
+        private var symbol: String {
+            switch line.kind {
+            case .alert: "exclamationmark.triangle.fill"
+            case .road: "xmark.octagon.fill"
+            case .rail: "tram.fill"
+            case .highway: "road.lanes"
+            case .weather: "wind"
+            }
+        }
+    }
+}
+
+/// Under the map: who reported no closure. Never that the roads are clear.
+struct RoadsNote: View {
+    let outside: Known<Outside>?
+    @Environment(LiveHub.self) private var live
+
+    var body: some View {
+        if case .known(let outside) = outside, let note = outside.roadsNote(now: live.now()) {
+            Text(note).font(.subheadline).foregroundStyle(.quiet)
+        }
+    }
+}

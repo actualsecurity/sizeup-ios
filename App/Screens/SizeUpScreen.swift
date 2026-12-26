@@ -26,6 +26,7 @@ struct SizeUpScreen: View {
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
+                    if call.isOpen { OutsideSection(outside: around?.outside) }
                     if call.isOpen, crew.mayAnswer(call.id) { MyAnswer(call: id) }
                     if call.point != nil {
                         // (by the clock too: a place grows old while nothing comes in)
@@ -35,6 +36,7 @@ struct SizeUpScreen: View {
                         }
                         .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                     }
+                    if call.isOpen { RoadsNote(outside: around?.outside) }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     if let around { BuildingSection(building: around.building) }

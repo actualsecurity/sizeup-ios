@@ -29,20 +29,23 @@ public struct Surroundings: Hashable, Sendable {
     public let water: Known<Water>
     public let building: Known<Building>
     public let history: Known<History>
+    /// Weather, road closures, rail and highways. `notKnown` from a hub that doesn't send them.
+    public let outside: Known<Outside>
     /// The hub's clock when it answered for the hydrants; nil until it has. One may have been put out of service since.
     public let waterAsOf: Date?
 
     /// Nothing could be read.
-    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, waterAsOf: nil)
+    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, outside: .unread, waterAsOf: nil)
 
     /// Whether every part was answered.
-    public var isWhole: Bool { water != .unread && building != .unread && history != .unread }
+    public var isWhole: Bool { water != .unread && building != .unread && history != .unread && outside != .unread }
 
     /// This answer, with the last good one in place of what couldn't be read this time.
     public func keeping(_ last: Surroundings?) -> Surroundings {
         guard let last else { return self }
         return Surroundings(
             water: water.keeping(last.water), building: building.keeping(last.building), history: history.keeping(last.history),
+            outside: outside.keeping(last.outside),
             waterAsOf: waterAsOf ?? last.waterAsOf)
     }
 }
@@ -101,6 +104,7 @@ extension Surroundings {
     init(_ answer: Components.Schemas.SizeUp, names: Names = .bundled) {
         water = Known(answer)
         waterAsOf = water == .unread ? nil : Date(timeIntervalSince1970: answer.serverTime)
+        outside = Known(answer.around, "around", failed: answer.failed) { Outside($0) }
         building = Known(answer.building, "building", failed: answer.failed) { building in
             Building(
                 isAtCall: building.atPoint, heightFeet: building.heightFt.map { Int($0.rounded()) }, heightAsOf: building.heightAsOf,
