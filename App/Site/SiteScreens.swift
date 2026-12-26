@@ -155,6 +155,7 @@ struct NotSentRow: View {
     @Environment(Route.self) private var route
 
     var body: some View {
+        RemovedNote()
         if additions.unsent > 0 {
             Button {
                 site.path = [.waiting]
@@ -171,6 +172,37 @@ struct NotSentRow: View {
         let count = additions.waiting.count + additions.unreadable.count
         if count == 0 { return additions.unsent == 1 ? "1 site addition not finished" : "\(additions.unsent) site additions not finished" }
         return count == 1 ? "1 site addition not sent yet" : "\(count) site additions not sent yet"
+    }
+}
+
+/// What was deleted by itself is said, until the person has seen it.
+private struct RemovedNote: View {
+    @Environment(SiteAdditions.self) private var additions
+
+    var body: some View {
+        if additions.removed > 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(additions.removed == 1 ? "1 site addition was deleted from this phone: you couldn't add site information for a week."
+                     : "\(additions.removed) site additions were deleted from this phone: you couldn't add site information for a week.")
+                    .font(.headline)
+                Button("OK") { additions.acknowledgeRemoved() }.buttonStyle(.bordered).frame(minHeight: 44)
+            }
+        }
+    }
+}
+
+/// Asks first, at its own row.
+private struct DeleteButton: View {
+    let question: LocalizedStringKey
+    let action: () -> Void
+    @State private var isAsking = false
+
+    var body: some View {
+        Button("Delete", role: .destructive) { isAsking = true }
+            .buttonStyle(.bordered).frame(minWidth: 60, minHeight: 44)
+            .confirmationDialog(question, isPresented: $isAsking, titleVisibility: .visible) {
+                Button("Delete", role: .destructive, action: action)
+            }
     }
 }
 
@@ -261,7 +293,6 @@ private var noLonger: LocalizedStringKey { "Not sent: you can no longer add site
 private struct Unfinished: View {
     @Environment(SiteSession.self) private var site
     @Environment(SiteAdditions.self) private var additions
-    @State private var deleting: SiteDraft.Sort?
 
     var body: some View {
         ForEach(SiteDraft.Sort.allCases.compactMap { additions.drafts[$0] }.filter(\.isBegun)) { draft in
@@ -277,14 +308,11 @@ private struct Unfinished: View {
                             Label("Finish: \(draft.name), \(draft.place.title)", systemImage: "pencil").font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
                     }
-                    Button("Delete", role: .destructive) { deleting = draft.sort }.frame(minWidth: 60, minHeight: 44)
+                    DeleteButton(question: "Delete it? It was never saved.") { additions.drop(draft.sort) }
                 }
                 .buttonStyle(.bordered)
             }
             .padding(.horizontal)
-        }
-        .confirmationDialog("Delete it? It was never saved.", isPresented: .init { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { if let deleting { additions.drop(deleting) } }
         }
     }
 }
@@ -397,7 +425,6 @@ private struct SitePlaceScreen: View {
 private struct Waiting: View {
     let items: [SiteItem]
     @Environment(SiteAdditions.self) private var additions
-    @State private var deleting: String?
 
     private func state(of id: String) -> LocalizedStringKey {
         switch additions.stopped {
@@ -454,14 +481,11 @@ private struct Waiting: View {
                 }
                 Text("Kept on this phone. Sends while the app is open.").font(.subheadline).foregroundStyle(.quiet)
             }
-            .confirmationDialog("Delete it? It was never sent.", isPresented: .init { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { if let deleting { additions.discard(deleting) } }
-            }
         }
     }
 
     private func delete(_ id: String) -> some View {
-        Button("Delete", role: .destructive) { deleting = id }.buttonStyle(.bordered).frame(minHeight: 44)
+        DeleteButton(question: "Delete it? It was never sent.") { additions.discard(id) }
     }
 }
 
@@ -471,6 +495,7 @@ private struct WaitingScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                RemovedNote()
                 Unfinished().padding(.horizontal, -16)
                 Waiting(items: additions.waiting)
                 if additions.unsent == 0 { Label("All sent", systemImage: "checkmark.circle.fill").font(.title3.bold()) }

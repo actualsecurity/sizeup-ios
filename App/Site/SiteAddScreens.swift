@@ -162,13 +162,17 @@ struct AddPhotoScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .fullScreenCover(isPresented: $isTaking, onDismiss: { compass.stop() }) {
-            Camera { picture in
-                let heading = compass.heading
-                isTaking = false
-                if let picture, let id = takenFor { Task { await use(picture, heading: heading, for: id) } }
+            // (beside the camera and not over it, where it would cover one of its buttons)
+            VStack(spacing: 0) {
+                NewCallBar()
+                Camera { picture in
+                    let heading = compass.heading
+                    isTaking = false
+                    if let picture, let id = takenFor { Task { await use(picture, heading: heading, for: id) } }
+                }
+                .ignoresSafeArea(edges: .bottom)
             }
-            .ignoresSafeArea()
-            .overlay(alignment: .top) { NewCallBar() }
+            .background(.black)
         }
         .photosPicker(isPresented: $isPicking, selection: $picked, matching: .images)
         .onChange(of: picked) { _, item in
@@ -179,7 +183,8 @@ struct AddPhotoScreen: View {
                 await use(data, heading: nil, for: id)
             }
         }
-        .closedForNews { (isTaking, isPicking) = (false, false) }
+        // (the camera stays: it has the bar, and may hold a picture not yet taken up)
+        .closedForNews { isPicking = false }
         .modifier(SaveBar(isReady: additions.drafts[.photo]?.hasFile == true && additions.mayAdd) {
             try additions.save(.photo)
             site.done(.photo)
@@ -358,14 +363,17 @@ struct AddPlanScreen: View {
             else { use(try? Data(contentsOf: url), for: id) }
         }
         .fullScreenCover(isPresented: $isScanning) {
-            Scanner { pages in
-                isScanning = false
-                guard !pages.isEmpty, let id = chosenFor else { return }
-                Task { use(await Task.detached { SitePicture.pdf(pages) }.value, for: id) }
-            }
-            .ignoresSafeArea()
             // (not closed for news: the pages scanned so far would go with it)
-            .overlay(alignment: .top) { NewCallBar() }
+            VStack(spacing: 0) {
+                NewCallBar()
+                Scanner { pages in
+                    isScanning = false
+                    guard !pages.isEmpty, let id = chosenFor else { return }
+                    Task { use(await Task.detached { SitePicture.pdf(pages) }.value, for: id) }
+                }
+                .ignoresSafeArea(edges: .bottom)
+            }
+            .background(.black)
         }
         .closedForNews { isChoosing = false }
         .modifier(SaveBar(isReady: additions.drafts[.plan]?.hasFile == true && additions.mayAdd) {
