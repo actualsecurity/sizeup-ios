@@ -147,7 +147,13 @@ final class Alerts: NSObject {
         guard let text = ProcessInfo.processInfo.environment["SIZEUP_ALERT"],
               let facts = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
         await ask()
-        await send(title: "Structure fire", body: "12 Example St", facts: facts, after: facts["after"] as? Double ?? 1)
+        // `SIZEUP_ALERT_WHEN`: not before this file is there. A test makes it once what the alert has to get past is up.
+        let cue = ProcessInfo.processInfo.environment["SIZEUP_ALERT_WHEN"]
+        // (a task of its own: the wait outlasts whatever covers the screen that asked)
+        Task {
+            while let cue, !FileManager.default.fileExists(atPath: cue) { try? await Task.sleep(for: .milliseconds(200)) }
+            await send(title: "Structure fire", body: "12 Example St", facts: facts, after: facts["after"] as? Double ?? 1)
+        }
     }
     #endif
 

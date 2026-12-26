@@ -24,15 +24,19 @@ public struct Rig: Hashable, Sendable, Identifiable {
     public let reason: String
     public let isSpare: Bool
     public let callIDs: [SizeUp.ID]
+    /// On its call only by the full department rule, and nothing says it went: shown lighter.
+    public let isAssumed: Bool
 }
 
 extension Rig {
     init(_ unit: Components.Schemas.Unit, names: Names) {
+        isAssumed = unit.assumed ?? false
         id = unit.id
         name = unit.name
         title = unit.title
         kind = unit.kind
-        status = unit.status.isEmpty ? "Status not known" : names.status(unit.status)
+        // (a status the admins added has its name from the hub; the code only where nobody has a name for it)
+        status = unit.status.isEmpty ? "Status not known" : names.statuses[unit.status]?.name ?? unit.statusName ?? unit.status
         since = unit.statusAt.map(Date.init(timeIntervalSince1970:))
         reason = unit.outOfService
         isSpare = unit.spare
