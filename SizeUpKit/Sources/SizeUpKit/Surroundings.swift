@@ -29,21 +29,23 @@ public struct Surroundings: Hashable, Sendable {
     public let water: Known<Water>
     public let building: Known<Building>
     public let history: Known<History>
+    /// The building's site documents. `notKnown` also when the hub hands none out: nothing is said of them then.
+    public var documents: Known<[SiteDocument]> = .notKnown
     /// The hub's clock when it answered for the hydrants; nil until it has. One may have been put out of service since.
     public let waterAsOf: Date?
 
     /// Nothing could be read.
-    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, waterAsOf: nil)
+    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, documents: .unread, waterAsOf: nil)
 
     /// Whether every part was answered.
-    public var isWhole: Bool { water != .unread && building != .unread && history != .unread }
+    public var isWhole: Bool { water != .unread && building != .unread && history != .unread && documents != .unread }
 
     /// This answer, with the last good one in place of what couldn't be read this time.
     public func keeping(_ last: Surroundings?) -> Surroundings {
         guard let last else { return self }
         return Surroundings(
             water: water.keeping(last.water), building: building.keeping(last.building), history: history.keeping(last.history),
-            waterAsOf: waterAsOf ?? last.waterAsOf)
+            documents: documents.keeping(last.documents), waterAsOf: waterAsOf ?? last.waterAsOf)
     }
 }
 
@@ -101,6 +103,7 @@ extension Surroundings {
     init(_ answer: Components.Schemas.SizeUp, names: Names = .bundled) {
         self.init(hydrants: answer.hydrants, building: answer.building, history: answer.history, failed: answer.failed,
                   serverTime: answer.serverTime, names: names)
+        documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
     }
 
     /// The parts a call's size-up and a looked-up place's share.

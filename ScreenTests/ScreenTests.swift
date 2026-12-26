@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The screens as a person meets them, against made-up answers. Each also goes through Apple's accessibility audit:
@@ -107,6 +108,84 @@ final class ScreenTests: XCTestCase {
         try audit()
         text("100 Example Ave").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    /// The example's plan, to be had as pictures.
+    private func plan() {
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 800)).jpegData(withCompressionQuality: 0.8) { drawn in
+            UIColor.white.setFill()
+            drawn.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
+            ("Example sheet" as NSString).draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 48)])
+        }
+        for page in 1...3 { hub.picture("/documents/12/pages/\(page)", sheet) }
+    }
+
+    /// On the call's screen, to its plan.
+    private func openPlan() {
+        show("Building")
+        XCTAssert(reach("Example first floor"))
+        text("Example first floor").tap()
+        XCTAssert(planOnScreen.waitForExistence(timeout: 10))
+    }
+
+    private var planOnScreen: XCUIElement { app.images["Example first floor, page 2 of 3"] }
+
+    func testACallsDocumentOpensFullScreenAndTurnsItsPages() throws {
+        plan()
+        open("1042")
+        show("Building")
+        XCTAssert(reach("Example first floor"))
+        try audit()
+        text("Example first floor").tap()
+        // The plan's page first.
+        XCTAssert(app.images["Example first floor, page 2 of 3"].waitForExistence(timeout: 10))
+        app.buttons["Next page"].tap()
+        XCTAssert(app.images["Example first floor, page 3 of 3"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Next page"].isEnabled)
+        app.buttons["Done"].tap()
+        XCTAssert(text("Example first floor").waitForExistence(timeout: 5))
+    }
+
+    func testAMaydayShowsOverAPlanAndLeadsToItsCall() throws {
+        plan()
+        open("1042")
+        openPlan()
+        try board([try StubHub.example("Incident")], alarms: [alarm("1")])
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 40))
+        XCTAssert(planOnScreen.exists)
+        try audit()
+        text("Mayday · E60 P1").tap()
+        XCTAssert(planOnScreen.waitForNonExistence(timeout: 10))
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    func testAnAlertPutsAPlanAway() throws {
+        plan()
+        try secondCall()
+        try alertOnScreen(["incident": "1043"], call: "1042", first: openPlan).tap()
+        XCTAssert(text("300 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(planOnScreen.exists)
+    }
+
+    func testAnAlertWithNoCallYetPutsAPlanAway() throws {
+        plan()
+        try alertOnScreen(["id": "prealert:1", "kind": "prealert"], call: "1042", first: openPlan).tap()
+        XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
+        XCTAssertFalse(planOnScreen.exists)
+    }
+
+    func testAPlanStaysOpenWhenItsCallIsMoved() throws {
+        plan()
+        open("1042")
+        openPlan()
+        var moved = try StubHub.example("IncidentDetail")
+        (moved["address"], moved["lat"], moved["server_time"]) = ("200 Example Ave", 41.6, Date.now.timeIntervalSince1970)
+        hub.answer("/incidents/1042", moved)
+        hub.forget("/incidents/1042/size-up")
+        XCTAssertFalse(planOnScreen.waitForNonExistence(timeout: 40))
+        app.buttons["Done"].tap()
+        // (the move did come in while the plan was open)
+        XCTAssert(app.staticTexts["200 Example Ave"].waitForExistence(timeout: 5))
     }
 
     func testAPossibleCallIsSeenByEveryoneUntilItsCallTakesItsPlace() throws {
@@ -858,16 +937,21 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The notification that `SIZEUP_ALERT` makes the app get, as iOS shows it. `meanwhile` happens before it comes.
-    private func alertOnScreen(_ changes: StubHub.JSON, call: String? = nil, meanwhile: () -> Void = {}) throws -> XCUIElement {
+    private func alertOnScreen(_ changes: StubHub.JSON, call: String? = nil, meanwhile: () -> Void = {}, first: (() -> Void)? = nil) throws -> XCUIElement {
         let now = Date.now.timeIntervalSince1970
         let facts = ["id": "dispatch:1042", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 600].merging(changes) { $1 }
         app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: facts), as: UTF8.self)
+        // (the app holds the alert until `first` is done, however long that takes; `meanwhile` races its delay)
+        let cue = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        if first != nil { app.launchEnvironment["SIZEUP_ALERT_WHEN"] = cue.path }
         open(call)
         let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
         meanwhile()
+        first?()
+        if first != nil { try Data().write(to: cue) }
         let notification = phone.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '12 Example St'")).firstMatch
-        XCTAssert(notification.waitForExistence(timeout: 15))
+        XCTAssert(notification.waitForExistence(timeout: 15 + (changes["after"] as? Double ?? 0)))
         return notification
     }
 

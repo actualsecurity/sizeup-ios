@@ -121,7 +121,10 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 
 @Test func muLawAndPCMAreRead() {
     // (G.711's zero, its loudest each way)
-    #expect(ListenLine.Sound(muLaw: Data([0xFF, 0x80, 0x00])).samples == [0, 32124.0 / 32768, -32124.0 / 32768])
+    // (typed, and worked out before: inside the macro the compiler gave up on it on a slower Mac)
+    let loudest: Float = 32124.0 / 32768
+    let expected: [Float] = [0, loudest, -loudest]
+    #expect(ListenLine.Sound(muLaw: Data([0xFF, 0x80, 0x00])).samples == expected)
     #expect(ListenLine.Sound(pcm16: Data([0x00, 0x40, 0x00, 0xC0, 0x07])).samples == [0.5, -0.5])
 }
 
