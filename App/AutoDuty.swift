@@ -92,12 +92,12 @@ final class AutoDuty {
             content.body = "This iPhone was signed out. Open Sizeup to sign in."
         case .unserved:
             content.title = "Automatic duty is off"
-            content.body = "The hub no longer does it. Set your duty yourself."
+            content.body = "Automatic duty is switched off. Set your duty yourself."
         case .stopped:
             content.title = "Automatic duty is off"
             content.body = "It was turned off, or another of your phones does it now. Open Sizeup."
         }
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "autoduty", content: content, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: AreaSession.notice, content: content, trigger: nil))
     }
 
     /// Asks iOS not to stop the app in the middle: the phone may be in a pocket.

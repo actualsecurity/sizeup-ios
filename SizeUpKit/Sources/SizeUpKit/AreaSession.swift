@@ -52,6 +52,9 @@ public final class AreaSession {
         let at: String?
     }
 
+    /// The notification that says it. Signing out leaves it: it may be saying that the sign-out turned this off.
+    public nonisolated static let notice = "autoduty"
+
     /// What the person is told of, once each time it happens, whether or not the app is on screen.
     public enum Notice: Equatable, Sendable {
         case location, stopped

@@ -378,3 +378,7 @@ private final class Waits: Sendable {
     await session.send()
     #expect(session.isUnsent && waits.slept.count == AreaSession.retries)
 }
+
+@Test func signingOutLeavesTheWordThatItTurnedThisOff() {
+    #expect(Crew.Phone.goingAtSignOut(["alert", AreaSession.notice, Crew.Phone.notice]) == ["alert"])
+}
