@@ -5,6 +5,7 @@ import Observation
 public protocol CrewHub: Sendable {
     func coming(to call: String) async throws(HubFailure) -> Coming
     func roster() async throws(HubFailure) -> Roster
+    func person() async throws(HubFailure) -> String?
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply
 }
 
@@ -37,17 +38,39 @@ public final class Crew {
         var tellWaiting: @MainActor () -> Void
         var tellClosed: @MainActor () -> Void
         var takeBack: @MainActor () -> Void
+        /// A notice was acknowledged after it had become a call: it wasn't recorded, and wants an answer.
+        var tellCallNow: @MainActor () -> Void
+        /// The rest of what a notification says of an acknowledgement, and takes back.
+        var tellAcknowledgement: @MainActor (Acknowledging) -> Void
+
+        public enum Acknowledging: Equatable, Sendable {
+            /// The notice was closed first: not recorded.
+            case closed
+            /// Tapped on an alert, and not sent yet: and why.
+            case waiting(HubFailure?)
+            /// Nothing waits any more: the word that it does goes.
+            case sent
+        }
+
+        /// True: something couldn't be sent, so the app is to be woken when there is a signal again. False: nothing waits.
+        var wake: @MainActor (Bool) -> Void
         /// The notification that says so. Signing out leaves it.
         public nonisolated static let notice = "unsent"
 
         /// Of the notifications on the phone, those that go when it is signed out.
-        public nonisolated static func goingAtSignOut(_ delivered: [String]) -> [String] { delivered.filter { $0 != notice } }
+        public nonisolated static func goingAtSignOut(_ delivered: [String]) -> [String] {
+            delivered.filter { $0 != notice && $0 != AreaSession.notice }
+        }
 
         public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
                     tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void,
-                    tellWaiting: (@MainActor () -> Void)? = nil, tellClosed: (@MainActor () -> Void)? = nil) {
+                    tellWaiting: (@MainActor () -> Void)? = nil, tellClosed: (@MainActor () -> Void)? = nil,
+                    wake: (@MainActor (Bool) -> Void)? = nil, tellCallNow: @escaping @MainActor () -> Void = {},
+                    tellAcknowledgement: @escaping @MainActor (Acknowledging) -> Void = { _ in }) {
+            self.tellAcknowledgement = tellAcknowledgement
             (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
-            (self.tellWaiting, self.tellClosed) = (tellWaiting ?? tellUnsent, tellClosed ?? tellUnsent)
+            (self.tellWaiting, self.tellClosed, self.tellCallNow) = (tellWaiting ?? tellUnsent, tellClosed ?? tellUnsent, tellCallNow)
+            self.wake = wake ?? { _ in }
         }
 
         static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: {})
@@ -55,6 +78,8 @@ public final class Crew {
 
     public private(set) var coming: [String: Coming] = [:]
     public private(set) var roster: Roster?
+    /// The person's id as others see them; nil until the hub has said, or when it keeps no acknowledgements.
+    public var person: String? { outbox.person }
     /// Why it couldn't be read last time.
     public private(set) var comingFailure: [String: HubFailure] = [:]
     public private(set) var rosterFailure: HubFailure?
@@ -84,9 +109,15 @@ public final class Crew {
     @ObservationIgnored private var isLoaded = false
     /// The person has been told that it is gone.
     @ObservationIgnored private var isToldLost = false
+    /// Counts the sign-outs: what was asked for before one isn't taken after it.
+    @ObservationIgnored private var forgets = 0
+    /// Signed out while what was kept couldn't be read: who it was is dropped when it can be.
+    @ObservationIgnored private var isStranger = false
     /// The longest to wait to hear what is said already, before an answer from an alert goes.
     @ObservationIgnored var patience = Duration.seconds(4)
     @ObservationIgnored private var saved: Outbox?
+    /// What the phone was last told of `wake`; nil when nothing yet.
+    @ObservationIgnored private var isAwaiting: Bool?
     /// On their way to the hub now.
     @ObservationIgnored private var sending: [Outbox.Change: Task<HubFailure?, Never>] = [:]
     @ObservationIgnored private let tapped = Bell()
@@ -106,6 +137,12 @@ public final class Crew {
     /// Said here, and not at the hub yet.
     public func unsent(_ subject: Statement.Subject) -> Statement? { outbox.unsent(subject) }
     public var allUnsent: [Statement.Subject] { outbox.changes.map(\.statement.subject) }
+
+    /// What the person said for a call that the hub doesn't have yet.
+    public func unsentAnswer(_ call: String) -> Statement.Answer? {
+        if case .answer(let answer, _, _) = unsent(.call(call)) { return answer }
+        return nil
+    }
 
     /// What the person last said for a call, whether the hub has it or not.
     public func mine(_ call: String) -> Statement.Answer? {
@@ -137,10 +174,7 @@ public final class Crew {
     /// What an earlier run kept, without what is too old to go: for whoever looks before `deliver` has run.
     public func readKept() {
         load()
-        if !outbox.dropOld().isEmpty {
-            save()
-            phone.tellUnsent()
-        }
+        if dropOld() { phone.tellUnsent() }
     }
 
     /// What the hub has of the person's own duty: what the others see.
@@ -173,10 +207,17 @@ public final class Crew {
         return failure != .notServed && isServed != false
     }
 
+    /// A notice this person has still to acknowledge. One on its way stays so until it has arrived.
+    public func isNew(_ call: SizeUp) -> Bool {
+        guard call.isNotice, call.isOpen, let person, !call.acknowledged.contains(where: { $0.person == person }) else { return false }
+        return unsent(.notice(call.id)) != nil || !outbox.isSaid(.notice(call.id))
+    }
+
     public func say(_ statement: Statement) { say(statement, isUncompared: false) }
 
     private func say(_ statement: Statement, isUncompared: Bool) {
         load()
+        if case .acknowledge = statement, outbox.isSaid(statement.subject) { return }
         outbox.say(statement, isUncompared: isUncompared)
         isToldLost = false
         save()
@@ -188,9 +229,74 @@ public final class Crew {
     private func stayAwake() {
         phone.stayAwake { [weak self] in
             guard let self else { return }
-            if !outbox.changes.isEmpty { phone.tellWaiting() }
+            // (an acknowledgement still on its way is said on its row, and is no cause for alarm; it is still to be sent)
+            if !outbox.changes.isEmpty {
+                if outbox.changes.contains(where: { !$0.statement.subject.isNotice }) { phone.tellWaiting() }
+                awaitSignal()
+            }
             phone.rest()
         }
+    }
+
+    private func awaitSignal() {
+        guard outbox.watch() else { return }
+        save()
+        isAwaiting = true
+        phone.wake(true)
+    }
+
+    /// Something waits to be sent, or that can't be told yet.
+    public var mayBeWaiting: Bool {
+        load()
+        return (!isLoaded && store != nil) || !outbox.changes.isEmpty
+    }
+
+    /// iOS woke the app, maybe with no screen: sends what waits, saying nothing unless it can't ever be sent. While
+    /// something may still wait, how long from now to try again: as long as it has waited already, 5 minutes to an hour,
+    /// so that a hub that is down isn't stormed. Nil: nothing waits.
+    @discardableResult
+    public func sendWaiting() async -> Duration? {
+        load()
+        if dropOld() { tellLost() }
+        for subject in outbox.changes.map(\.statement.subject) { _ = await send(subject) }
+        save()
+        // (not while what was kept can't be read: the word that it hasn't gone stands)
+        if isLoaded || store == nil, isAllTold { phone.takeBack() }
+        guard mayBeWaiting else { return nil }
+        let waited = outbox.changes.map { $0.tap.age(at: .now) }.max() ?? 0
+        return .seconds(min(max(waited, 300), 3600))
+    }
+
+    /// Nothing for the word "your last answer or duty change" to be about.
+    private var isAllTold: Bool { outbox.lost.allSatisfy(\.isNotice) && outbox.changes.allSatisfy(\.statement.subject.isNotice) }
+
+    /// Acknowledged on an alert, maybe with no screen up. Not sent: it is kept, and the person is told so.
+    public func acknowledgeFromAlert(_ call: String) async {
+        say(.acknowledge(call: call))
+        if await send(.notice(call)) == .notSent { phone.tellAcknowledgement(.waiting(sendFailure)) }
+    }
+
+    /// What is asked of the person on a call's page.
+    public enum Ask: Equatable, Sendable { case answers, acknowledge, nothing }
+
+    /// `read`: the call, once it is read. `alertSaysNotice`: the alert it was opened from is a notice's, which is enough
+    /// before the hub has said who the person is, or anything else.
+    public func asks(_ call: String, read: SizeUp?, alertSaysNotice: Bool) -> Ask {
+        guard read.map({ $0.isNotice && (person != nil || alertSaysNotice) }) ?? alertSaysNotice else { return .answers }
+        if let read, !read.isOpen || read.acknowledged.contains(where: { $0.person == person }) { return .nothing }
+        return unsent(.notice(call)) == nil && outbox.isSaid(.notice(call)) ? .nothing : .acknowledge
+    }
+
+    public func wasClosed(_ subject: Statement.Subject) -> Bool { outbox.isClosed(subject) }
+
+    /// Drops what is too old to go. True: an answer or duty change among it, which is worth a word.
+    private func dropOld() -> Bool {
+        let old = outbox.dropOld()
+        guard !old.isEmpty else { return false }
+        save()
+        // (an acknowledgement goes without one, and takes the word that it waits with it)
+        if old.contains(where: \.subject.isNotice), !outbox.changes.contains(where: \.statement.subject.isNotice) { phone.tellAcknowledgement(.sent) }
+        return old.contains { !$0.subject.isNotice }
     }
 
     private func tellLost() {
@@ -221,10 +327,8 @@ public final class Crew {
             save()
         }
         // (all gone: no need to stay awake for it, or to say any more that something didn't go)
-        if outbox.changes.isEmpty, lost.isEmpty {
-            phone.takeBack()
-            phone.rest()
-        }
+        if isAllTold { phone.takeBack() }
+        if outbox.changes.isEmpty, lost.isEmpty { phone.rest() }
         if lost.contains(subject) { return .refused }
         return unsent(subject) == nil ? .sent : .notSent
     }
@@ -233,16 +337,22 @@ public final class Crew {
     public func seen(_ subject: Statement.Subject) {
         outbox.seen(subject)
         save()
-        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+        if isAllTold { phone.takeBack() }
     }
 
     /// Signed out: nothing goes on to whoever signs in next.
     public func forget() {
         load()
-        leftUnsent = !outbox.changes.isEmpty
+        forgets += 1
+        if !isLoaded, store != nil { isStranger = true }
+        phone.tellAcknowledgement(.sent)
+        leftUnsent = outbox.changes.contains { !$0.statement.subject.isNotice }
         let hadSomething = !outbox.isEmpty
         outbox.forget()
         save()
+        // (also when the kept outbox couldn't be read)
+        phone.wake(false)
+        isAwaiting = false
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
         isStuck = false
@@ -284,7 +394,7 @@ public final class Crew {
             }
             save()
         }
-        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+        if isAllTold { phone.takeBack() }
         phone.rest()
     }
 
@@ -309,10 +419,7 @@ public final class Crew {
         while !Task.isCancelled {
             let heard = tapped.rings
             load()
-            if !outbox.dropOld().isEmpty {
-                save()
-                tellLost()
-            }
+            if dropOld() { tellLost() }
             var failure: HubFailure?
             for change in outbox.changes {
                 // (changed while the one before it was on its way)
@@ -326,8 +433,11 @@ public final class Crew {
             isStuck = failure == .unreachable || failures > 1
             if failure == nil {
                 if !outbox.changes.isEmpty { continue }          // under a new count, at once
-                if lost.isEmpty { phone.takeBack() }
+                if isAllTold { phone.takeBack() }
                 phone.rest()
+            } else if isAllTold, !outbox.changes.isEmpty {
+                // (only an acknowledgement still waits, which says so itself)
+                phone.takeBack()
             }
             // (after a deploy every phone tries again: not all in the same second)
             let wait = failure == nil ? Duration.seconds(3600) : .seconds(Double(min(2 * failures, 10)) + .random(in: 0...1))
@@ -344,7 +454,11 @@ public final class Crew {
         }
         sending[change] = going
         let failure = await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
-        if let failure { throw failure }
+        if let failure {
+            // (not with the sign-in ended: nothing would go)
+            if failure != .signInNeeded, failure != .accountInactive, outbox.changes.contains(change) { awaitSignal() }
+            throw failure
+        }
     }
 
     private func put(_ change: Outbox.Change) async throws(HubFailure) {
@@ -367,7 +481,12 @@ public final class Crew {
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
-        if end == .lost { if reply.outcome == .closed { phone.tellClosed() } else { tellLost() } }
+        if end == .lost {
+            if subject.isNotice {
+                if reply.outcome == .closed { phone.tellAcknowledgement(.closed) } else { phone.tellCallNow() }
+            } else if reply.outcome == .closed { phone.tellClosed() } else { tellLost() }
+        }
+        if subject.isNotice, !outbox.changes.contains(where: \.statement.subject.isNotice) { phone.tellAcknowledgement(.sent) }
         switch (reply.standing, subject) {
         case (.answer(let answer), .call(let call)): answers[call] = answer
         case (.duty(let new), .duty): duty = new
@@ -391,6 +510,7 @@ public final class Crew {
         switch subject {
         case .call(let call): comingBells[call]?.ring()
         case .duty: rosterBell.ring()
+        case .notice: break                                        // (the list of calls says it, as it says all of a notice)
         }
     }
 
@@ -414,7 +534,9 @@ public final class Crew {
 
     /// Reads who is on duty until cancelled.
     public func followRoster() async {
+        var isPersonKnown = await readPerson()
         await read(.duty, on: rosterBell, every: .seconds(15)) { hub throws(HubFailure) in
+            if !isPersonKnown { isPersonKnown = await readPerson() }
             let asked = ContinuousClock.now, new = try await hub.roster()
             guard !Task.isCancelled else { return true }
             (roster, isServed) = (new, true)
@@ -426,6 +548,21 @@ public final class Crew {
             rosterFailure = failure
             if failure == .notServed { (roster, isServed) = (nil, false) }
         }
+    }
+
+    /// Whether the hub has said.
+    @discardableResult
+    private func readPerson() async -> Bool {
+        guard let hub else { return false }
+        load()
+        let before = forgets
+        do throws(HubFailure) {
+            let id = try await hub.person()
+            guard !Task.isCancelled, before == forgets else { return false }
+            outbox.person = id
+            save()
+            return true
+        } catch { return false }
     }
 
     /// `one` returns whether the answer can be relied on for the person's own.
@@ -461,11 +598,19 @@ public final class Crew {
         do {
             let kept = try store.read()
             isLoaded = true
-            if let kept { outbox = outbox == Outbox() ? kept : kept.adding(outbox) }
+            if var kept, isStranger {
+                kept.person = nil
+                outbox = outbox == Outbox() ? kept : kept.adding(outbox)
+            } else if let kept { outbox = outbox == Outbox() ? kept : kept.adding(outbox) }
         } catch {}                                               // (not unlocked yet: later)
     }
 
     private func save() {
+        // (only when the kept outbox is known: before the phone's first unlock something may well wait in it)
+        if isLoaded || store == nil, outbox.changes.isEmpty, isAwaiting != false {
+            isAwaiting = false
+            phone.wake(false)
+        }
         guard isLoaded, outbox != saved, let store else { return }
         if (try? store.write(outbox)) != nil { saved = outbox }
     }

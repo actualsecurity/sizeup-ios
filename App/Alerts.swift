@@ -16,6 +16,7 @@ final class Alerts: NSObject {
     @ObservationIgnored var onArrival: @MainActor () -> Void = {}
     /// An answer tapped on the alert itself. Returns once it is at the hub, or the person knows that it isn't.
     @ObservationIgnored var onAnswer: @MainActor (Statement.Answer, SizeUp.ID) async -> Void = { _, _ in }
+    @ObservationIgnored var onAcknowledge: @MainActor (SizeUp.ID) async -> Void = { _ in }
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -46,7 +47,7 @@ final class Alerts: NSObject {
     override init() {
         super.init()
         center.delegate = self
-        center.setNotificationCategories([Self.answers])
+        center.setNotificationCategories([Self.answers, Self.acknowledging])
     }
 
     /// The answers the hub's alert of an open call offers (`aps.category`). They work on a locked phone and an Apple Watch:
@@ -57,6 +58,14 @@ final class Alerts: NSObject {
         }
         return UNNotificationCategory(identifier: "call", actions: actions, intentIdentifiers: [])
     }
+
+    /// What the alert of a notice offers instead: one button, and it is no answer.
+    private static var acknowledging: UNNotificationCategory {
+        let action = UNNotificationAction(identifier: acknowledge, title: "Acknowledge", options: [], icon: UNNotificationActionIcon(systemImageName: "checkmark"))
+        return UNNotificationCategory(identifier: "notice", actions: [action], intentIdentifiers: [])
+    }
+
+    private nonisolated static let acknowledge = "acknowledge"
 
     func readPermission() async {
         isRefreshOff = UIApplication.shared.backgroundRefreshStatus != .available
@@ -182,7 +191,7 @@ final class Alerts: NSObject {
 
 extension Crew.Phone {
     /// This phone's own: a moment more after the app leaves the screen, and a word when that wasn't enough.
-    static let this: Crew.Phone = {
+    static func this(waking signal: SignalWatch) -> Crew.Phone {
         let awake = Awake()
         return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
             tell(Crew.Phone.notice, title: "Not recorded", body: "Your last answer or duty change wasn't recorded. Tell them another way.")
@@ -192,8 +201,22 @@ extension Crew.Phone {
             tell(Crew.Phone.notice, title: "Not sent yet", body: "Your last answer or duty change is waiting. Open Sizeup to send it, or tell them another way.")
         }, tellClosed: {
             tell(Crew.Phone.notice, title: "Call is closed", body: "Your answer wasn't recorded.")
+        }, wake: { signal.wait($0) }, tellCallNow: {
+            tell("call-now", title: "Not acknowledged", body: "It is a call now. Open Sizeup to answer.")
+        }, tellAcknowledgement: { word in
+            switch word {
+            case .closed: tell("ack-closed", title: "Not acknowledged", body: "The notice is closed.")
+            case .waiting(let why):
+                let body = switch why {
+                case nil, .unreachable?: "It goes when you have signal."
+                case .signInNeeded?, .accountInactive?: why.map { "\($0.title). \($0.advice)" } ?? ""
+                case let why?: "\(why.title). It goes by itself."
+                }
+                tell("ack-waiting", title: "Not sent yet", body: body)
+            case .sent: UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["ack-waiting"])
+            }
         })
-    }()
+    }
 }
 
 extension IncomingButton.Phone {
@@ -232,11 +255,20 @@ extension Alerts: UNUserNotificationCenterDelegate {
                                             withCompletionHandler done: @escaping () -> Void) {
         let content = response.notification.request.content
         let alert = PushAlert(title: content.title, body: content.body, userInfo: content.userInfo)
-        let answer = Statement.Answer(rawValue: response.actionIdentifier)
+        let action = response.actionIdentifier
+        let answer = Statement.Answer(rawValue: action)
         // (the app may be ended once this is called: not before the answer is at the hub)
         nonisolated(unsafe) let done = done
         // (UserNotifications calls this on the main thread)
         MainActor.assumeIsolated {
+            if action == Self.acknowledge {
+                guard let call = alert?.callID else { return done() }
+                Task {
+                    await onAcknowledge(call)
+                    done()
+                }
+                return
+            }
             guard let answer else {
                 if let alert { open(alert) }
                 return done()
