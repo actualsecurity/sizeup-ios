@@ -232,7 +232,9 @@ struct SizeUpScreen: View {
                 if isLoading { loading }
                 if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
                 map(call)
+                if call.isOpen { OutsideSection(outside: around == .unread ? nil : around?.outside) }
                 if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
+                if call.isOpen { QuietLine(outside: around?.outside) }
                 if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                 if case .known(let building)? = around?.building { BuildingBrief(building: building) { self.tab = .building } }
             case .building:
@@ -290,10 +292,7 @@ struct SizeUpScreen: View {
     private var mapHeight: CGFloat { isLarge || room == 0 ? 300 : min(340, max(100, room - 135)) }
 
     @ViewBuilder private func facts(_ call: SizeUp) -> some View {
-        ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
-            let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
-            if !facts.isEmpty { Section(title: LocalizedStringKey(topic.title)) { ForEach(facts) { FactRow(fact: $0, under: topic.title) } } }
-        }
+        FactSections(call: call)
         if !isLoading, call.facts.isEmpty { nothing("No notes or pre-plan for this address") }
     }
 
@@ -376,6 +375,18 @@ private struct SiteRead: Equatable {
 private struct Shown: Equatable {
     let isActive: Bool
     let place: CallPlace?
+}
+
+/// What is known there that isn't urgent, by topic.
+struct FactSections: View {
+    let call: SizeUp
+
+    var body: some View {
+        ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
+            let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
+            if !facts.isEmpty { Section(title: LocalizedStringKey(topic.title)) { ForEach(facts) { FactRow(fact: $0, under: topic.title) } } }
+        }
+    }
 }
 
 private struct Units: View {

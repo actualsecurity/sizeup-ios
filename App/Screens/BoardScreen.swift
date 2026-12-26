@@ -85,9 +85,10 @@ struct BoardScreen: View {
             }
             .toolbar {
                 // (no menu with nothing in it)
-                if incoming.canSend || additions.mayAdd {
+                if incoming.canSend || live.canLookUp || additions.mayAdd {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("More", systemImage: "ellipsis.circle") {
+                            if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
                             if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
                             if additions.mayAdd {
                                 Button("Site information", systemImage: "building.2") {

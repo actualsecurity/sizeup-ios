@@ -43,11 +43,11 @@ public final class Crew {
         /// The rest of what a notification says of an acknowledgement, and takes back.
         var tellAcknowledgement: @MainActor (Acknowledging) -> Void
 
-        public enum Acknowledging: Sendable {
+        public enum Acknowledging: Equatable, Sendable {
             /// The notice was closed first: not recorded.
             case closed
-            /// Tapped on an alert, and not sent yet.
-            case waiting
+            /// Tapped on an alert, and not sent yet: and why.
+            case waiting(HubFailure?)
             /// Nothing waits any more: the word that it does goes.
             case sent
         }
@@ -279,7 +279,7 @@ public final class Crew {
     /// Acknowledged on an alert, maybe with no screen up. Not sent: it is kept, and the person is told so.
     public func acknowledgeFromAlert(_ call: String) async {
         say(.acknowledge(call: call))
-        if await send(.notice(call)) == .notSent { phone.tellAcknowledgement(.waiting) }
+        if await send(.notice(call)) == .notSent { phone.tellAcknowledgement(.waiting(sendFailure)) }
     }
 
     /// What is asked of the person on a call's page.

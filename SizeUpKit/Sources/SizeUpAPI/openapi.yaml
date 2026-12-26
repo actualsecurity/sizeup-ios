@@ -1,4 +1,4 @@
-# sizeup c37e6334dd610de8c8ebf697f600c0ef0c47b811 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup b6ef3321eb6485a26d2db9c1399ef3333f580fa4 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2114,6 +2114,146 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/profile:
+    get:
+      operationId: getMyProfile
+      summary: My profile and the companies
+      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
+        for every active account. Feature `profiles`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The profile.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: putMyProfile
+      summary: Set my company
+      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
+        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
+        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileWrite'
+      responses:
+        '200':
+          description: The profile as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/incoming-page:
     get:
       operationId: getIncomingPages
@@ -2496,7 +2636,9 @@ paths:
       description: 'Sets the signed-in person''s own answer, replacing the one before. Nothing on the incident,
         its units or its chronology changes. Safe to send again: see `seq`. One phone''s changes are ordered by
         `seq`; two phones of one person by when each was tapped (`age_s`). A retry is recognised before anything
-        else, so it answers 200 even if the call has closed since.
+        else, so it answers 200 even if the call has closed since. With the `auto_answers` feature (#1334) an automation
+        may answer (`auto`) and the person may withdraw that answer (`withdrawn`): an answer by hand always wins
+        (docs/mobile-api.md 10.3).
 
         '
       parameters:
@@ -2521,7 +2663,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ResponseResult'
         '400':
-          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          description: 'A body that is not the schema''s, or breaks a rule in it (bad_request): also `auto: true`
+            or `withdrawn` without the `auto_answers` feature.'
           content:
             application/json:
               schema:
@@ -3640,146 +3783,6 @@ paths:
         '503':
           description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
             again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/v1/me/profile:
-    get:
-      operationId: getMyProfile
-      summary: My profile and the companies
-      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
-        for every active account. Feature `profiles`.
-
-        '
-      parameters:
-      - name: If-None-Match
-        in: header
-        required: false
-        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
-          no body.
-        schema:
-          type: string
-      responses:
-        '200':
-          description: The profile.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MyProfile'
-        '304':
-          description: Not modified. No body.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    put:
-      operationId: putMyProfile
-      summary: Set my company
-      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
-        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
-        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileWrite'
-      responses:
-        '200':
-          description: The profile as it now is.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MyProfile'
-        '400':
-          description: A body that is not the schema's (bad_request).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
           content:
             application/json:
               schema:
@@ -5938,8 +5941,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen, around, lookup, documents, site_info), all false while the hub's mobile switch
-            is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles), all false while
+            the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -6534,6 +6537,13 @@ components:
         updated_at:
           type: number
           description: 'When the person tapped, hub clock: show how old the answer is.'
+        auto:
+          type: boolean
+          description: 'True when this answer was sent by an automation. Only on the signed-in person''s own `mine`
+            and `current`, never on `items`: to others an answer is an answer. Left out otherwise, and without the
+            `auto_answers` feature.
+
+            '
     ResponseList:
       type: object
       description: 'Who has answered for one call. A member who is not listed has not been heard from: that is not
@@ -6619,7 +6629,8 @@ components:
           type: string
           description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
             a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
-            Read an unknown value as superseded.
+            An automatic answer over one given by hand, or after a withdrawal, is superseded too, and so is a withdrawal
+            of an answer given by hand. Read an unknown value as superseded.
 
             '
         current:
@@ -6648,6 +6659,18 @@ components:
           - responding
           - arrived
           - not_coming
+          - withdrawn
+          description: 'withdrawn takes back an automatic answer (Undo): by hand only, with no `auto`, `to`, `eta_s`,
+            `place` or `rig`. It is not "not coming": the person is then not listed or counted. It and `auto` come
+            with the `auto_answers` feature (#1334) and are refused (400) without it.
+
+            '
+        auto:
+          type: boolean
+          description: 'True: an automation sent this, not the person''s hand. Left out or false: by hand. It is
+            part of what a `seq` stood for. An automatic answer never replaces one given by hand.
+
+            '
         to:
           type: string
           enum:

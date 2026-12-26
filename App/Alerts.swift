@@ -206,7 +206,13 @@ extension Crew.Phone {
         }, tellAcknowledgement: { word in
             switch word {
             case .closed: tell("ack-closed", title: "Not acknowledged", body: "The notice is closed.")
-            case .waiting: tell("ack-waiting", title: "Not sent yet", body: "Your acknowledgement is waiting. Open Sizeup to send it.")
+            case .waiting(let why):
+                let body = switch why {
+                case nil, .unreachable?: "It goes when you have signal."
+                case .signInNeeded?, .accountInactive?: why.map { "\($0.title). \($0.advice)" } ?? ""
+                case let why?: "\(why.title). It goes by itself."
+                }
+                tell("ack-waiting", title: "Not sent yet", body: body)
             case .sent: UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["ack-waiting"])
             }
         })

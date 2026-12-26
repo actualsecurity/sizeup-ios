@@ -122,10 +122,10 @@ private let seen = Statement.acknowledge(call: "7")
         let hub = NoticeHub(), said = Said(), crew = crew(hub, said)
         hub.set { $0.isDown = true }
         await crew.acknowledgeFromAlert("7")
-        #expect(said.words == [.waiting] && said.unsent == 0)
+        #expect(said.words == [.waiting(.unreachable)] && said.unsent == 0)
         hub.set { ($0.isDown, $0.outcome) = (false, .closed) }
         _ = await crew.send(.notice("7"))
-        #expect(said.words == [.waiting, .closed, .sent] && crew.lost == [.notice("7")] && crew.wasClosed(.notice("7")))
+        #expect(said.words == [.waiting(.unreachable), .closed, .sent] && crew.lost == [.notice("7")] && crew.wasClosed(.notice("7")))
     }
 
     @Test func aWaitingAcknowledgementKeepsNoWordAboutAnswersUp() async {
