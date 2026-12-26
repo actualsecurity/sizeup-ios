@@ -53,10 +53,11 @@ struct BoardScreen: View {
             }
             .toolbar {
                 // (no menu with nothing in it)
-                if incoming.canSend {
+                if incoming.canSend || live.canLookUp {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("More", systemImage: "ellipsis.circle") {
-                            Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming }
+                            if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
+                            if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
                         }
                         .tint(.primary)
                     }

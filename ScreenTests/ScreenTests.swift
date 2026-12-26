@@ -44,7 +44,7 @@ final class ScreenTests: XCTestCase {
 
     /// Everything but the map, whose street names and attribution button are not ours to draw.
     private func audit(textSizes: Bool = false, line: UInt = #line) throws {
-        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        let map = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["Map of the call", "Map of the place"])).firstMatch
         let onMap = map.exists ? map.frame : .null
         // (text sizes only in the large-text tests: Tools/test-screens.sh --large-text)
         try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting([.dynamicType, .textClipped])) { issue in
@@ -1061,6 +1061,68 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Alerts are off"].waitForExistence(timeout: 10))
         app.buttons["Alerts are off"].tap()
         XCTAssert(text("This phone won't get call alerts").waitForExistence(timeout: 5))
+    }
+
+    /// The hub lets places be looked up, and answers with the spec's examples.
+    private func openLookUp() throws {
+        let now = Date.now.timeIntervalSince1970
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["lookup": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/places", try StubHub.example("PlaceList"))
+        var there = try StubHub.example("PlaceSizeUp")
+        there["server_time"] = now
+        hub.answer("/places/size-up", there)
+        open()
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        app.buttons["More"].tap()
+        app.buttons["Look up an address"].tap()
+        let field = app.textFields["Address or place"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("100 Exam")
+        XCTAssert(text("Example School").waitForExistence(timeout: 10))
+    }
+
+    private func keepShot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
+    func testAnAddressIsLookedUpWithNoCallAndANewCallIsOneTapAway() throws {
+        try openLookUp()
+        try audit()
+        keepShot("lookup-search")
+        text("100 Example Ave").tap()
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        XCTAssert(text("Invented hazard for the example.").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["To station"].exists)
+        try audit()
+        keepShot("lookup-place")
+        XCTAssert(reach("Hydrant EX-1"))
+        XCTAssert(reach("2 in all"))
+        var call = try StubHub.example("Incident")
+        let now = Date.now.timeIntervalSince1970
+        call.merge(["id": "1050", "address": "7 Sample Rd", "created_at": now, "status": "active"]) { $1 }
+        try board([call])
+        XCTAssert(text("7 Sample Rd").waitForExistence(timeout: 20))
+        keepShot("lookup-new-call")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New call")).firstMatch.tap()
+        XCTAssert(app.textFields["Address or place"].waitForNonExistence(timeout: 5))
+    }
+
+    func testTheLookUpLimitSaysUntilWhen() throws {
+        hub.limit("/places/size-up", seconds: 540)
+        try openLookUp()
+        text("100 Example Ave").tap()
+        XCTAssert(text("Look-up limit reached. Try again at").waitForExistence(timeout: 10))
+        try audit()
+        keepShot("lookup-limit")
+    }
+
+    func testNothingOfLookUpShowsWhereTheHubHasNone() throws {
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["More"].exists)
     }
 
     func testNoOpenCalls() throws {

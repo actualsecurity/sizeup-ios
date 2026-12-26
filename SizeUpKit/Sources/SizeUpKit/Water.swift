@@ -57,8 +57,8 @@ public struct Water: Hashable, Sendable {
 }
 
 extension Known where Value == Water {
-    init(_ answer: Components.Schemas.SizeUp) {
-        self.init(answer.hydrants, "hydrants", failed: answer.failed) { hydrants in
+    init(hydrants: Components.Schemas.AroundHydrants?, failed: [String]) {
+        self.init(hydrants, "hydrants", failed: failed) { hydrants in
             let near = hydrants.near.map(Hydrant.init), out = hydrants.outOfService.map(Hydrant.init)
             // The hub names one out of service in both lists. Told apart here by status, not by which list it came in.
             let all = near + out.filter { other in !near.contains { $0.id == other.id } }

@@ -167,6 +167,7 @@ private struct Tabs: View {
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
             case .incoming: IncomingScreen()
+            case .lookUp: LookUpScreen()
             case .rigs(let call): RigChoiceScreen(call: call)
             }
         }
@@ -178,6 +179,7 @@ private struct Tabs: View {
             await live.followBoard()
         }
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
+        .task(id: phase == .active) { if phase == .active { await live.followLookUp() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }

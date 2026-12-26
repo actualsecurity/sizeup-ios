@@ -39,10 +39,7 @@ struct SizeUpScreen: View {
                     if let around { BuildingSection(building: around.building) }
                     if !call.units.isEmpty { Units(units: call.units) }
                     if let list = crew.coming[id], !list.answers.isEmpty { ComingSection(list: list, isOld: crew.comingFailure[id] != nil) }
-                    ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
-                        let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
-                        if !facts.isEmpty { Section(title: topic.title) { ForEach(facts) { FactRow(fact: $0) } } }
-                    }
+                    FactSections(call: call)
                     if !isLoading, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
                     if !call.radio.isEmpty { RadioSection(lines: call.radio) }
                     if let around { HistorySection(history: around.history) }
@@ -116,7 +113,7 @@ private struct Heading: View {
     }
 }
 
-private struct Critical: View {
+struct Critical: View {
     let facts: [Fact]
 
     var body: some View {
@@ -128,6 +125,18 @@ private struct Critical: View {
         }
         .foregroundStyle(.white)
         .background(Color.critical, in: .rect(cornerRadius: 12))
+    }
+}
+
+/// What is known there that isn't urgent, by topic.
+struct FactSections: View {
+    let call: SizeUp
+
+    var body: some View {
+        ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
+            let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
+            if !facts.isEmpty { Section(title: topic.title) { ForEach(facts) { FactRow(fact: $0) } } }
+        }
     }
 }
 

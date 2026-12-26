@@ -82,6 +82,15 @@ gh secret set SIZEUP_KEY < ~/.appstoreconnect/private_keys/AuthKey_$(sed -nE 's/
 
 The key needs the Admin role in App Store Connect: GitHub's Mac has no signing certificate, and Apple signs for it only with such a key.
 
+## Looking up an address
+
+"Look up an address" in the "…" menu on Calls, shown only when the hub's `meta` says `lookup` (`App/Screens/LookUpScreen.swift`).
+
+- Search as you type: asked after a pause, from 3 characters, and only the answer to what is typed now is shown (`PlaceFinder`). `PlaceSearch` is the search alone, for any screen that needs a place picked.
+- What is known there is shown with the parts of a call's screen (`PlaceScreen`), and marked as no call: nothing to answer, no time running.
+- The hub limits how many places one person opens; past it the screen says when to try again. Calls are not affected.
+- A call that comes in meanwhile is one tap away, and a mayday is over these screens as over every other.
+
 ## Which rig
 
 A driver or an officer who taps To station is then asked which station and which rig (`RigChoiceScreen`), and everyone sees who has what under Members.

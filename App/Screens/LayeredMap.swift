@@ -8,6 +8,7 @@ struct LayeredMap: View {
     let water: Known<Water>?
     let rigs: [RigMark]
     let firehouses: [Firehouse]
+    var name: LocalizedStringResource = "Map of the call"
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
     @AppStorage("map.railroad") private var railroad: Choice = .whenItMatters
@@ -25,7 +26,7 @@ struct LayeredMap: View {
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
             CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses,
-                    layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty)
+                    layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty, name: name)
                 .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }
         }

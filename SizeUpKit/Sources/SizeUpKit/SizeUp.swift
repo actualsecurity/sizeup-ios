@@ -115,20 +115,18 @@ extension SizeUp {
         self.radio = radio
     }
 
-    public init(_ answer: Components.Schemas.IncidentDetail, names: Names = .bundled) {
-        let more = answer.value2
-        let address = answer.value1.address
+    private static func facts(notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint], address: String) -> [Topic: [Fact]] {
         func isThisAddress(_ label: String) -> Bool { label.caseInsensitiveCompare(address) == .orderedSame }
 
         // Notes come first in each topic: the hub already ranks them for this type of call.
         var facts: [Topic: [Fact]] = [:]
-        for note in more.premise {
+        for note in notes {
             facts[Topic(note: note.category), default: []].append(Fact(
                 id: "note-\(note.id)", kind: note.category, title: Fact.title(note: note.category), text: note.text,
                 isHighPriority: note.priority == 1, nearby: note.nearby && !isThisAddress(note.label) ? note.label : nil, isReviewDue: note.reviewDue,
                 floor: nil, point: nil))
         }
-        for item in more.preplan {
+        for item in points {
             let name = Fact.title(point: item.kind)
             facts[Topic(point: item.kind), default: []].append(Fact(
                 id: "point-\(item.id)", kind: item.kind, title: name,
@@ -136,6 +134,22 @@ extension SizeUp {
                 isHighPriority: item.priority == 1, nearby: item.nearby ? "" : nil, isReviewDue: item.reviewDue,
                 floor: item.level, point: Point(item.lat, item.lon)))
         }
+        return facts
+    }
+
+    /// A looked-up place, for the parts of a call's screen that show what is known there. No call: no type, units or time.
+    init(at place: FoundPlace, notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint], asOf: Double) {
+        let address = place.detail.isEmpty ? place.label : place.detail
+        (id, number, isEmergency, isOpen, kind, detail) = ("place", nil, false, false, "", "")
+        (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
+        (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
+        facts = Self.facts(notes: notes, points: points, address: address)
+    }
+
+    public init(_ answer: Components.Schemas.IncidentDetail, names: Names = .bundled) {
+        let more = answer.value2
+        let address = answer.value1.address
+        let facts = Self.facts(notes: more.premise, points: more.preplan, address: address)
         // (a transmission not transcribed yet, or with no words in it, says nothing to a reader)
         let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map {
             RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency, hasAudio: $0.hasAudio)

@@ -13,6 +13,8 @@ struct CallMap: UIViewRepresentable {
     var layers: [MapLayers.Mark] = []
     /// The Layers button lies over the top left corner.
     var hasButton = false
+    /// What VoiceOver calls it.
+    var name: LocalizedStringResource = "Map of the call"
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,7 +29,7 @@ struct CallMap: UIViewRepresentable {
         map.allowsTilting = false
         map.logoView.isHidden = true                      // (the attribution button stays: OpenStreetMap requires it)
         map.isAccessibilityElement = true
-        map.accessibilityLabel = String(localized: "Map of the call")
+        map.accessibilityLabel = String(localized: name)
         return map
     }
 
