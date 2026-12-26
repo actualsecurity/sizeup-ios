@@ -53,13 +53,6 @@ extension LockedCard {
                           // (whichever call it is on: a mayday is over every screen)
                           alarm: alarms.first(where: \.isUrgent).map(LockedCard.Alarm.init), declined: declined)
     }
-
-    /// A card from before cards named their calls, given the name it was started with.
-    public func naming(_ call: String) -> LockedCard {
-        var card = self
-        if card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
-        return card
-    }
 }
 
 extension LockedCall {

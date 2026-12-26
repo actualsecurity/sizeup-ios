@@ -67,6 +67,13 @@ public struct LockedCard: Codable, Hashable, Sendable {
 
     public var open: Int { calls.count + more }
 
+    /// A card from before cards named their calls, given the name it was started with.
+    public func naming(_ call: String) -> LockedCard {
+        var card = self
+        if card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
+        return card
+    }
+
     private enum CodingKeys: String, CodingKey { case calls, more, asOf, alarm, declined }
     /// A card left by the version before this one: one call, with no id.
     private enum Old: String, CodingKey { case type, address, isEmergency, opened, answer, coming }
