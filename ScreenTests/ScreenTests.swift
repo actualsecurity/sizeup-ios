@@ -332,7 +332,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         XCTAssert(text("Railroad milepost 25").waitForExistence(timeout: 10))
         XCTAssertFalse(text("track not known").exists)
-        XCTAssertFalse(text("exit 21").exists)
+        XCTAssertFalse(text("Exit 21 (I-999)").exists)
         let button = app.buttons["Layers"]
         for _ in 0..<6 where !button.isHittable || button.frame.minY > app.frame.height / 2 { app.swipeUp(velocity: .slow) }
         XCTAssertGreaterThanOrEqual(button.frame.width, 44)
