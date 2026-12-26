@@ -257,7 +257,7 @@ enum AutoNotice {
     }
 }
 
-/// "You're shown as <rig>": this phone has started to give its place by the hub's own finding (#1380). The button works on
+/// "You're in <rig>": the hub has found this phone in the rig by itself (#1380). The button works on
 /// a locked phone.
 enum ShownNotice {
     static let notInRig = "notInRig"
@@ -273,7 +273,8 @@ enum ShownNotice {
         let center = UNUserNotificationCenter.current()
         guard let rig else { return center.removeDeliveredNotifications(withIdentifiers: [id]) }
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "You're shown as \(rig)")
+        content.title = String(localized: "You're in \(rig)")
+        content.body = String(localized: "This phone gives its location during the call")
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = "shown"

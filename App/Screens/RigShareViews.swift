@@ -58,7 +58,7 @@ struct RigBanner: View {
         case .onWay: "You're shown on your way"
         case .atFirehouse: "You're at the firehouse"
         case .left: "\(rig.unit) isn't shown yet"
-        case .inRig: rig.reason == "standby" ? "Another phone is showing \(rig.unit)" : "You're shown as \(rig.unit)"
+        case .inRig: rig.reason == "standby" ? "Another phone is showing \(rig.unit)" : "You're in \(rig.unit)"
         case nil: "Getting \(rig.unit)"
         }
     }
@@ -68,7 +68,7 @@ struct RigBanner: View {
         return switch rig.phase {
         case .onWay: rig.place.map { "To \($0)" }
         case .atFirehouse, .left: "Your location isn't on the map."
-        case .inRig: rig.asks ? nil : rig.reason == "standby" ? "Yours stands by." : "Stay with the rig"
+        case .inRig: rig.asks ? nil : rig.reason == "standby" ? "Yours stands by." : "This phone gives its location during the call"
         case nil: nil
         }
     }

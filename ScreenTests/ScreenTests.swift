@@ -1661,14 +1661,15 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
         attach("rig-question")
         app.buttons["Share"].tap()
-        XCTAssert(text("You're shown as L99").waitForExistence(timeout: 5))
+        XCTAssert(text("You're in L99").waitForExistence(timeout: 5))
+        XCTAssert(text("This phone gives its location during the call").exists)
         XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
         XCTAssertFalse(app.buttons["Share"].exists)
         attach("rig-shown")
         hub.answer("/me/rig/phone", ["my_rig": out, "server_time": now + 2])
         hub.answer("/snapshot", snapshot("on", out), after: "/me/rig/phone")
         app.buttons["Not in the rig"].tap()
-        XCTAssert(text("You're shown as L99").waitForNonExistence(timeout: 5))
+        XCTAssert(text("You're in L99").waitForNonExistence(timeout: 5))
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
