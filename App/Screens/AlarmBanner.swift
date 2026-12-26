@@ -47,13 +47,14 @@ private struct UnsentBanner: View {
 
     var body: some View {
         if crew.isStuck {
-            ForEach(crew.allUnsent, id: \.self) { subject in
+            // (an acknowledgement says it on its own row)
+            ForEach(crew.allUnsent.filter { if case .notice = $0 { false } else { true } }, id: \.self) { subject in
                 line("\(name(subject)) not sent yet. Tell them another way.").accessibilityElement(children: .combine)
             }
         }
         ForEach(crew.lost.sorted { name($0) < name($1) }, id: \.self) { subject in
             Button { crew.seen(subject) } label: {
-                HStack { line("\(name(subject)) wasn't recorded. Tell them another way."); Image(systemName: "xmark").accessibilityHidden(true).padding(.trailing) }
+                HStack { line(words(subject)); Image(systemName: "xmark").accessibilityHidden(true).padding(.trailing) }
                     .background(Color.stale, ignoresSafeAreaEdges: []).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -68,9 +69,16 @@ private struct UnsentBanner: View {
             .background(Color.stale, ignoresSafeAreaEdges: [])
     }
 
+    private func words(_ subject: Statement.Subject) -> String {
+        guard case .notice(let id) = subject else { return "\(name(subject)) wasn't recorded. Tell them another way." }
+        let which = id == call ? "this" : live.listed(id)?.address ?? "it"
+        return "Not acknowledged: \(which) is a call now. Answer it."
+    }
+
     private func name(_ subject: Statement.Subject) -> String {
         switch subject {
         case .duty: "Your duty change"
+        case .notice: "Your acknowledgement"
         case .call(let id): id == call ? "Your answer" : live.listed(id).map { "Your answer for \($0.address)" } ?? "Your answer for a call"
         }
     }

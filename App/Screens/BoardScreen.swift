@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The open calls.
 struct BoardScreen: View {
+    @Environment(Crew.self) private var crew
     @Environment(LiveHub.self) private var live
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
@@ -24,7 +25,10 @@ struct BoardScreen: View {
                 // (with no calls, it still says so, above what else there is)
                 if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 // (under every call, never above one)
-                ForEach(live.calls.newNotices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+                ForEach(live.calls.notices.filter(crew.isNew)) { call in
+                    NavigationLink(value: call.id) { CallRow(call: call) }.listRowSeparator(.hidden, edges: .bottom)
+                    AcknowledgeButton(call: call.id).padding(.bottom, 8)
+                }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -32,7 +36,7 @@ struct BoardScreen: View {
                 // (below the calls: it can wait for them)
                 NotSentRow()
                 SignInAgainRow()
-                let notices = live.calls.notices
+                let notices = live.calls.notices.filter { !crew.isNew($0) }
                 if !notices.isEmpty {
                     NavigationLink(value: NoticesScreen.path) {
                         HStack {
@@ -169,13 +173,15 @@ struct NoticesScreen: View {
     /// Its place on a path of calls: no call has such an id.
     static let path = ":notices"
     @Environment(LiveHub.self) private var live
+    @Environment(Crew.self) private var crew
 
     var body: some View {
+        let notices = live.calls.notices.filter { !crew.isNew($0) }
         List {
-            ForEach(live.calls.notices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+            ForEach(notices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
         }
         .listStyle(.plain)
-        .overlay { if live.calls.notices.isEmpty { ContentUnavailableView("No notices", systemImage: "checkmark.circle") } }
+        .overlay { if notices.isEmpty { ContentUnavailableView("No notices", systemImage: "checkmark.circle") } }
         .safeAreaInset(edge: .top, spacing: 0) { Banners() }
         .navigationTitle("Notices")
         .navigationBarTitleDisplayMode(.inline)

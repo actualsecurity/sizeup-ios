@@ -179,11 +179,16 @@ struct SizeUpScreen: View {
                 if !facts.isEmpty { Hazards(facts: facts, limit: isLarge ? nil : urgentAlarms && squeeze == 0 ? 1 : 2, isOneLine: squeeze > 0, isAll: $isReadingHazards) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shifted(from: $0, to: $1) }
-            if mayAnswer {
+            // (a notice is acknowledged, not answered, where the server keeps who has; the alert says so before it is read)
+            if isToAcknowledge {
+                if call.map(crew.isNew) ?? true { AcknowledgeButton(call: id) }
+            } else if mayAnswer {
                 MyAnswer(call: id, isChanging: $isChanging, isShort: squeeze > 1, isSettling: isSettling, settle: settle, touch: touch)
             }
         }
     }
+
+    private var isToAcknowledge: Bool { crew.person != nil && (call?.isNotice ?? (alerts.about[id]?.isNotice == true)) }
 
     /// Before the call is read, by what the alert says: the buttons are there at once, where they stay.
     private var mayAnswer: Bool {
@@ -214,6 +219,7 @@ struct SizeUpScreen: View {
             switch tab {
             case .sizeUp:
                 if isLoading { loading }
+                if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
                 map(call)
                 if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                 if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }

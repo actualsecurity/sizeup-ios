@@ -569,6 +569,53 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.navigationBars["26-0002001"].waitForExistence(timeout: 10), "not on the event")
     }
 
+    /// Who has this phone, as the hub names them: with it, a notice wants acknowledging.
+    private func signInAsMember() {
+        hub.answer("/me", ["email": "alex@example.org", "name": "Alex Sample", "role": "member", "tier": "app", "device_id": "d", "person_id": "me"])
+    }
+
+    func testANewNoticeStandsUnderTheCallsUntilItIsAcknowledged() throws {
+        signInAsMember()
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        let event = try notice("2001", "200 Test Rd"), now = Date.now.timeIntervalSince1970
+        try board([event, fire])
+        var seen = event
+        seen["acknowledged"] = [["person": ["id": "me", "name": "Alex Sample", "callsign": ""], "at": now]]
+        hub.answer("/me/incidents/2001/acknowledgement", ["incident_id": "2001", "result": "applied", "at": now, "server_time": now, "last_seq": 1])
+        hub.answer("/incidents/2001", seen, after: "/me/incidents/2001/acknowledgement")
+        open()
+        let button = app.buttons["Acknowledge"]
+        XCTAssert(button.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+        XCTAssertGreaterThan(button.frame.minY, text("100 Example Ave").frame.maxY)
+        XCTAssertEqual(app.tabBars.buttons["Calls"].value as? String, "1 item")
+        try audit()
+        keep("new-notice-under-a-call")
+        button.tap()
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssertFalse(button.exists)
+        XCTAssertEqual(hub.sent("/me/incidents/2001/acknowledgement").count, 1)
+        keep("acknowledged")
+        line.tap()
+        text("200 Test Rd").tap()
+        XCTAssert(text("Acknowledged").waitForExistence(timeout: 10))
+        XCTAssert(text("You").exists)
+        XCTAssertFalse(app.buttons["To station"].exists)
+        XCTAssertFalse(button.exists)
+    }
+
+    func testOnlyANewNoticeIsARowUnderNoOpenCalls() throws {
+        signInAsMember()
+        try board([try notice("2001", "200 Test Rd")])
+        open()
+        XCTAssert(app.buttons["Acknowledge"].waitForExistence(timeout: 10))
+        XCTAssert(text("No open calls").exists)
+        XCTAssertFalse(line.exists)
+        try audit()
+        keep("only-a-new-notice")
+    }
+
     func testWithOnlyNoticesThereAreNoOpenCallsAndAnEmergencyIsNeverOne() throws {
         try board([try notice("2001", "200 Test Rd"), try notice("2002", "400 Sample Ct")])
         open()
