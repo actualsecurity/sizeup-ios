@@ -5,7 +5,11 @@ import SwiftUI
 struct MyAnswer: View {
     let call: SizeUp.ID
     @Environment(Crew.self) private var crew
+    @Environment(LockScreen.self) private var lock
+    @Environment(Route.self) private var route
 
+    /// A driver or an officer going to the station says which rig too.
+    private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
     var body: some View {
@@ -14,15 +18,42 @@ struct MyAnswer: View {
                 GridRow { choice(.toStation); choice(.toScene) }
                 GridRow { choice(.arrived); choice(.notComing) }
             }
+            if isAskedForRig, crew.mine(call) == .toStation { rigButton }
             // (the banner says what to do about it)
             if isUnsent { Text(crew.isStuck ? "Not sent yet" : "Sending").font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             if let list = crew.coming[call] { Counts(list: list, hasFailed: crew.comingFailure[call] != nil) }
         }
     }
 
+    private var rigButton: some View {
+        let name = crew.gettingName(call)
+        return Button { route.sheet = .rigs(call) } label: {
+            HStack {
+                Label(name ?? "Choose a rig", systemImage: "truck.box.fill").multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .font(.headline)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name.map { "Your rig: \($0)" } ?? "Choose a rig")
+    }
+
     private func choice(_ answer: Statement.Answer) -> some View {
         let isMine = crew.mine(call) == answer
-        return Button { crew.say(.answer(answer, call: call)) } label: {
+        return Button {
+            let asksRig = answer == .toStation && isAskedForRig
+            // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
+            if !(asksRig && isMine) {
+                crew.say(.answer(answer, call: call))
+                lock.answered(answer, to: call)
+            }
+            if asksRig { route.sheet = .rigs(call) }
+        } label: {
             // (filled only once the hub has it)
             Label(answer.title, systemImage: isMine ? (isUnsent ? "arrow.up.circle" : "checkmark.circle.fill") : answer.symbol)
                 .font(.headline)
@@ -77,6 +108,8 @@ struct ComingSection: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(answer.member.name).font(.title3.bold())
                         if !answer.member.callsign.isEmpty { Text(answer.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
+                        if let rig = answer.rig { Label(rig.name, systemImage: "truck.box.fill").font(.headline) }
+                        if let place = answer.firehouse { Label(place.name, systemImage: "house.fill").font(.subheadline) }
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {

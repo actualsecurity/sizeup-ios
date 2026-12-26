@@ -4,7 +4,13 @@ import Foundation
 public enum Statement: Codable, Hashable, Sendable {
     public enum Answer: String, Codable, Sendable { case toStation, toScene, arrived, notComing }
 
-    case answer(Answer, call: String)
+    /// The firehouse and the rig a driver or an officer is going for: ids, nil for not said.
+    public struct Getting: Codable, Hashable, Sendable {
+        public let place, rig: String?
+        public init(place: String?, rig: String? = nil) { (self.place, self.rig) = (place, rig) }
+    }
+
+    case answer(Answer, call: String, getting: Getting? = nil)
     /// `until` by the hub's clock. `place`: a firehouse's id, "" for none of them, nil when the hub doesn't ask.
     case duty(isOn: Bool, until: Date?, place: String? = nil)
 
@@ -13,7 +19,7 @@ public enum Statement: Codable, Hashable, Sendable {
 
     public var subject: Subject {
         switch self {
-        case .answer(_, let call): .call(call)
+        case .answer(_, let call, _): .call(call)
         case .duty: .duty
         }
     }

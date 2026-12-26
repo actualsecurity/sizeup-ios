@@ -7,6 +7,114 @@
 	objects = {
 		A00000000000000000000001 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000011 /* MapLibre */; };
 		A00000000000000000000002 /* SizeUpKit in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000012 /* SizeUpKit */; };
+		C00000000000000000000001 /* SizeUpLock in Frameworks */ = {isa = PBXBuildFile; productRef = C00000000000000000000011 /* SizeUpLock */; };
+		C00000000000000000000002 /* SizeUpLock in Frameworks */ = {isa = PBXBuildFile; productRef = C00000000000000000000012 /* SizeUpLock */; };
+		C00000000000000000000003 /* SizeupWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000004 /* SizeupWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C00000000000000000000004 /* SizeupWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SizeupWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C00000000000000000000005 /* Widget */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Widget; sourceTree = "<group>"; };
+		C00000000000000000000006 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C00000000000000000000003 /* SizeupWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C00000000000000000000007 /* SizeupWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000000000000000000008 /* widget configurations */;
+			buildPhases = (
+				C00000000000000000000009 /* Sources */,
+				C0000000000000000000000A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C00000000000000000000005 /* Widget */,
+			);
+			name = SizeupWidget;
+			packageProductDependencies = (
+				C00000000000000000000012 /* SizeUpLock */,
+			);
+			productName = SizeupWidget;
+			productReference = C00000000000000000000004 /* SizeupWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		C00000000000000000000008 /* widget configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C00000000000000000000031 /* Debug */,
+				C00000000000000000000032 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C00000000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0000000000000000000000A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00000000000000000000002 /* SizeUpLock in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0000000000000000000000B /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = C00000000000000000000007 /* SizeupWidget */; targetProxy = C0000000000000000000000C /* PBXContainerItemProxy */; };
+		C0000000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A0000000000000000000000C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C00000000000000000000007;
+			remoteInfo = SizeupWidget;
+		};
+		C00000000000000000000011 /* SizeUpLock */ = {isa = XCSwiftPackageProductDependency; productName = SizeUpLock; };
+		C00000000000000000000012 /* SizeUpLock */ = {isa = XCSwiftPackageProductDependency; productName = SizeUpLock; };
+		C00000000000000000000031 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Sizeup;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SIZEUP_BUNDLE_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C00000000000000000000032 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Sizeup;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SIZEUP_BUNDLE_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		A00000000000000000000003 /* Sizeup.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sizeup.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
 		A00000000000000000000041 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
@@ -86,6 +194,7 @@
 			files = (
 				A00000000000000000000001 /* MapLibre in Frameworks */,
 				A00000000000000000000002 /* SizeUpKit in Frameworks */,
+				C00000000000000000000001 /* SizeUpLock in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -94,6 +203,7 @@
 			children = (
 				A00000000000000000000005 /* App */,
 				B00000000000000000000002 /* ScreenTests */,
+				C00000000000000000000005 /* Widget */,
 				A00000000000000000000004 /* Info.plist */,
 				A00000000000000000000041 /* App.xcconfig */,
 				A00000000000000000000008 /* Products */,
@@ -105,6 +215,7 @@
 			children = (
 				A00000000000000000000003 /* Sizeup.app */,
 				B00000000000000000000001 /* ScreenTests.xctest */,
+				C00000000000000000000004 /* SizeupWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -116,10 +227,12 @@
 				A0000000000000000000000A /* Sources */,
 				A00000000000000000000006 /* Frameworks */,
 				A0000000000000000000000B /* Resources */,
+				C00000000000000000000006 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C0000000000000000000000B /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A00000000000000000000005 /* App */,
@@ -128,6 +241,7 @@
 			packageProductDependencies = (
 				A00000000000000000000011 /* MapLibre */,
 				A00000000000000000000012 /* SizeUpKit */,
+				C00000000000000000000011 /* SizeUpLock */,
 			);
 			productName = Sizeup;
 			productReference = A00000000000000000000003 /* Sizeup.app */;
@@ -174,6 +288,7 @@
 			targets = (
 				A00000000000000000000009 /* Sizeup */,
 				B00000000000000000000003 /* ScreenTests */,
+				C00000000000000000000007 /* SizeupWidget */,
 			);
 		};
 		A00000000000000000000011 /* MapLibre */ = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000013 /* maplibre-gl-native-distribution */; productName = MapLibre; };

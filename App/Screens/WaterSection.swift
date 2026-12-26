@@ -66,17 +66,10 @@ extension Hydrant {
 
     var isTested: Bool { if case .tested = grade { true } else { false } }
 
-    /// On the map: "210 ft A", "330 ft C?", "⚠ 400 ft B", "✕".
-    var mark: String {
-        if status.hasNoWater { return "✕" }
-        let rated: String? = switch grade { case .tested(let name): name; case .assumed(let name): "\(name)?"; case .notKnown: nil }
-        return [status.isDoubtful ? "⚠\u{FE0E}" : nil, lay.map { "\($0.feet) ft" } ?? "no route", rated].compactMap(\.self).joined(separator: " ")
-    }
-
-    /// What is wrong with it, if anything: "OUT OF SERVICE", "Restricted".
+    /// What is wrong with it, if anything: "OOS", "Restricted".
     var warning: String? {
         switch status {
-        case .outOfService: "OUT OF SERVICE"
+        case .outOfService: "OOS"
         case .dry: "DRY"
         case .restricted: "Restricted"
         case .other(let code): code.replacingOccurrences(of: "_", with: " ").capitalized
@@ -99,7 +92,8 @@ extension Hydrant {
 
     var spoken: String {
         let far = lay.map { "\($0.feet) feet of hose" } ?? "\(straightFeet) feet in a straight line, hose length not known"
-        return "Hydrant \(number). " + [warning, facts, far].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ". ")
+        let wrong = status == .outOfService ? "OUT OF SERVICE" : warning      // ("OOS" is for the eye)
+        return "Hydrant \(number). " + [wrong, facts, far].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ". ")
     }
 
     /// Its caps by class (NFPA 291); grey when the class is not known.

@@ -53,6 +53,8 @@ public struct RadioLine: Hashable, Sendable, Identifiable {
     public let who: String
     public let words: String
     public let isEmergency: Bool
+    /// There is a recording of it.
+    public let hasAudio: Bool
 }
 
 /// What a responder needs before getting on scene, in the order it is needed.
@@ -68,6 +70,8 @@ public struct SizeUp: Sendable, Identifiable {
     public let isEmergency, isOpen: Bool
     public let kind, detail: String
     public let address, crossStreets, place: String
+    /// The address alone: no apartment, and nothing typed beside it.
+    public let street: String
     public let point: Point?
     public let remarks: String
     public let created: Date
@@ -98,6 +102,7 @@ extension SizeUp {
         kind = names.type(call._type)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
         address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")
+        street = call.address
         crossStreets = call.crossStreet
         place = call.place
         point = Point(call.lat, call.lon)
@@ -133,7 +138,7 @@ extension SizeUp {
         }
         // (a transmission not transcribed yet, or with no words in it, says nothing to a reader)
         let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map {
-            RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency)
+            RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency, hasAudio: $0.hasAudio)
         }
         self.init(answer.value1, asOf: more.serverTime, facts: facts, radio: radio.sorted { $0.at > $1.at }, names: names)
     }

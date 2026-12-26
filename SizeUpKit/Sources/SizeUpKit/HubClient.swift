@@ -37,9 +37,11 @@ public struct HubClient: Sendable {
         public let alarms: [Alarm]
         public let units: [Rig]
         public let asOf: Date
+        /// Nil for a person tied to no rig, and from a hub without rigs.
+        public var myRig: MyRig? = nil
     }
 
-    private let api: Client
+    let api: Client
     let hub: URL, credential: any Credential, session: URLSession
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
@@ -83,13 +85,64 @@ public struct HubClient: Sendable {
         switch answer {
         case .ok(let ok):
             let snapshot = try reading { try ok.body.json }
+            var mine = snapshot.myRig.map(MyRig.init)
+            mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
-                         asOf: Date(timeIntervalSince1970: snapshot.serverTime))
+                         asOf: Date(timeIntervalSince1970: snapshot.serverTime),
+                         myRig: mine)
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// Sends my rig's place. The answer says whether to go on.
+    public func send(_ fix: RigFix, age: TimeInterval) async throws(HubFailure) -> (share: Bool, reason: String) {
+        let one = Components.Schemas.RigFix(lat: fix.latitude, lon: fix.longitude, ageS: age, heading: fix.heading < 0 ? nil : fix.heading,
+                                            speed: fix.speed < 0 ? nil : min(fix.speed, 100), accuracy: fix.accuracy)
+        let answer = try await reaching { try await api.putMyRigPosition(body: .json(.init(fixes: [one]))) }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.share, said.reason ?? "")
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// The person's tap: this phone stands in for their rig, or isn't in it.
+    public func rigPhone(inRig: Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        let answer = try await reaching { try await api.putMyRigPhone(body: .json(.init(inRig: inRig))) }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.myRig.map(MyRig.init), Date(timeIntervalSince1970: said.serverTime))
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// Where each unit is now. Nil when nothing has moved since the answer marked `since`.
+    public func rigs(since: String?) async throws(HubFailure) -> (places: [RigPlace], mark: String?)? {
+        let answer = try await reaching { try await api.getRigPlaces(headers: .init(ifNoneMatch: since)) }
+        switch answer {
+        case .ok(let ok): return (try reading { try ok.body.json }.items.map(RigPlace.init), ok.headers.eTag)
+        case .notModified: return nil
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
         case .default(let status, _): throw HubFailure(status: status)
         }
     }
@@ -134,8 +187,8 @@ public struct HubClient: Sendable {
     public func send(_ change: Outbox.Change) async throws(HubFailure) -> Reply {
         let age = min(change.tap.age(at: .now), Outbox.limit)
         switch change.statement {
-        case .answer(let answer, let call):
-            let body = Components.Schemas.ResponseWrite(answer, seq: change.count, age: age)
+        case .answer(let answer, let call, let getting):
+            let body = Components.Schemas.ResponseWrite(answer, getting: getting, seq: change.count, age: age)
             switch try await reaching({ try await api.putMyResponse(path: .init(id: call), body: .json(body)) }) {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }
@@ -219,6 +272,35 @@ public struct HubClient: Sendable {
         }
     }
 
+    // MARK: radio recordings
+
+    /// Whether the hub hands them out.
+    public func servesRecordings() async throws(HubFailure) -> Bool {
+        switch try await reaching({ try await api.getMeta() }) {
+        case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["media"] == true
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// A recording's sound, as a WAV file of half the usual size. It is kept in memory only. `notServed`: the hub has
+    /// none (any more).
+    public func recording(_ id: String) async throws(HubFailure) -> Data {
+        let answer = try await reaching { try await api.getClipAudio(path: .init(id: id), query: .init(format: .mulaw)) }
+        let body: HTTPBody
+        switch answer {
+        case .ok(let ok): body = try reading { try ok.body.audioWav }
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        // (a whole file is asked for, and none is held: neither part nor "unchanged" can come)
+        case .partialContent, .notModified, .rangeNotSatisfiable: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+        // (a transmission is seconds long: 16 MB is half an hour)
+        do { return try await Data(collecting: body, upTo: 16 << 20) } catch { throw .unreachable }
+    }
+
     public func isAdmin() async throws(HubFailure) -> Bool {
         switch try await reaching({ try await api.getMe() }) {
         case .ok(let ok): return ["app_admin", "platform_admin"].contains(try reading { try ok.body.json.role })
@@ -226,7 +308,7 @@ public struct HubClient: Sendable {
         }
     }
 
-    private func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
+    func reaching<T>(_ call: () async throws -> T) async throws(HubFailure) -> T {
         do { return try await call() } catch let error as ClientError {
             if let failure = error.underlyingError as? HubFailure { throw failure }
             if error.underlyingError is URLError { throw .unreachable }
@@ -235,7 +317,7 @@ public struct HubClient: Sendable {
         } catch { throw .unexpected }
     }
 
-    private func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
+    func reading<T>(_ body: () throws -> T) throws(HubFailure) -> T {
         do { return try body() } catch { throw .unexpected }
     }
 }
@@ -270,6 +352,9 @@ extension URLSession {
         configuration.timeoutIntervalForRequest = 10
         configuration.waitsForConnectivity = false
         configuration.httpCookieStorage = nil
+        // (an ephemeral session still keeps answers in memory, and the hub lets a recording be kept for a day: it could
+        // then be had again after a sign-out, without the hub being asked)
+        configuration.urlCache = nil
         configuration.httpAdditionalHeaders = pass?.headers
         return URLSession(configuration: configuration, delegate: StaysHere(), delegateQueue: nil)
     }
@@ -319,6 +404,7 @@ struct BearerToken: ClientMiddleware {
         let token = try await credential.token(insteadOf: nil)
         request.headerFields[.authorization] = "Bearer \(token)"
         let answer = try await next(request, body, baseURL)
+        if [429, 503].contains(answer.0.status.code) { RetryNote.current?.seconds = answer.0.headerFields[.retryAfter].flatMap(TimeInterval.init) }
         guard let code = try await refusal(answer) else { return answer }
         // Ended early, by this phone's clock or the hub's: once more with a new one.
         let new = try await credential.token(insteadOf: RefusedToken(token: token, isRevoked: code == "device_revoked" || code == "user_inactive"))
@@ -342,5 +428,11 @@ struct BearerToken: ClientMiddleware {
         case nil: HubFailure.unexpected
         default: HubFailure.notAllowed
         }
+    }
+}
+
+extension MyRig {
+    init(_ rig: Components.Schemas.MyRig) {
+        self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
     }
 }

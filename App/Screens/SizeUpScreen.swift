@@ -7,6 +7,8 @@ struct SizeUpScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
+    @Environment(RadioPlayer.self) private var radio
+    @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
     private var call: SizeUp? { live.call(id) }
@@ -25,7 +27,14 @@ struct SizeUpScreen: View {
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
                     if call.isOpen, crew.mayAnswer(call.id) { MyAnswer(call: id) }
-                    if call.point != nil { CallMap(call: call, water: around?.water).frame(height: 300).clipShape(.rect(cornerRadius: 12)) }
+                    if call.point != nil {
+                        // (by the clock too: a place grows old while nothing comes in)
+                        TimelineView(.periodic(from: .now, by: 10)) { time in
+                            CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
+                                    firehouses: crew.roster?.firehouses ?? [])
+                        }
+                        .frame(height: 300).clipShape(.rect(cornerRadius: 12))
+                    }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     if let around { BuildingSection(building: around.building) }
@@ -54,12 +63,19 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // (the whole screen for the call: the tabs would lie over its last lines)
         .toolbarVisibility(.hidden, for: .tabBar)
+        // (its pause button leaves with the screen)
+        .onDisappear { radio.stop() }
         .refreshable {
             await live.readCall(id)
             await live.readSurroundings(id, at: call?.whereabouts)
         }
+        // (on the lock screen too, from the moment the call is known to be open)
+        .onChange(of: call?.isOpen == true, initial: true) { _, isOpen in if isOpen { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
+        .task(id: phase == .active && call?.isOpen == true && call?.point != nil) {
+            if phase == .active, call?.isOpen == true, call?.point != nil { await live.followRigs() }
+        }
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
@@ -123,7 +139,8 @@ private struct FactRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                if fact.point != nil { Image(systemName: fact.symbol).foregroundStyle(isCritical ? .white : .blue).accessibilityHidden(true) }
+                // (the same drawing as on the map)
+                if fact.point != nil { Image(uiImage: MapArt.preplan(PreplanKind(code: fact.kind), side: 24)).accessibilityHidden(true) }
                 Text(fact.title).font(isCritical ? .subheadline.bold() : .headline)
                 if let floor = fact.floor { Text("Level \(floor)").font(.subheadline) }
                 if fact.isReviewDue { Text("Needs review").font(.subheadline.italic()) }

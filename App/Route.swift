@@ -6,8 +6,10 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies
+        case alertSettings, emergencies, incoming
         case alert(PushAlert)
+        /// Which rig the person is getting for a call.
+        case rigs(SizeUp.ID)
         var id: Self { self }
     }
 
@@ -15,6 +17,8 @@ final class Route {
     /// The calls opened on the Calls tab.
     var calls: [SizeUp.ID] = []
     var sheet: Sheet?
+    /// A call tapped on the lock screen, until the screens are there to show it.
+    var linked: SizeUp.ID?
 
     init() {
         #if DEBUG
@@ -23,14 +27,18 @@ final class Route {
         #endif
     }
 
-    func reset() { (place, calls, sheet) = (.calls, [], nil) }
+    func reset() { (place, calls, sheet, linked) = (.calls, [], nil, nil) }
+
+    func go(toCall id: SizeUp.ID) {
+        sheet = nil
+        place = .calls
+        calls = [id]
+    }
 
     /// To the alert's call, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
-            sheet = nil
-            place = .calls
-            calls = [call]
+            go(toCall: call)
         } else {
             sheet = .alert(alert)
         }

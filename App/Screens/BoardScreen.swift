@@ -7,11 +7,13 @@ struct BoardScreen: View {
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
     @Environment(Route.self) private var route
+    @Environment(IncomingButton.self) private var incoming
 
     var body: some View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
             List {
+                RigRow()
                 ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
@@ -23,6 +25,7 @@ struct BoardScreen: View {
             .listStyle(.plain)
             .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
             .callDestination()
             .refreshable { await live.readBoard() }
@@ -32,16 +35,25 @@ struct BoardScreen: View {
                 let isOn = canCome && [AlertChoices.Kind.dispatch, .prealert, .emergency].allSatisfy { line.standing?.choices[$0] != .off }
                 Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
             }
+            .toolbar {
+                // (no menu with nothing in it)
+                if incoming.canSend {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu("More", systemImage: "ellipsis.circle") {
+                            Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming }
+                        }
+                        .tint(.primary)
+                    }
+                }
+            }
         }
     }
 
     @ViewBuilder private var nothing: some View {
-        if live.boardAsOf != nil, live.boardFailure == nil {
-            ContentUnavailableView("No open calls", systemImage: "checkmark.circle")
-        } else if let failure = live.boardFailure {
-            ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
-        } else {
-            ProgressView()
+        switch EmptyBoard(asOf: live.boardAsOf, failure: live.boardFailure) {
+        case .noCalls: ContentUnavailableView("No open calls", systemImage: "checkmark.circle")
+        case .failed(let failure): ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
+        case .reading: ProgressView()
         }
     }
 }

@@ -9,14 +9,30 @@
 	<key>SizeupDoorSecret</key>
 	<string>$(SIZEUP_DOOR_SECRET)</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Finds which firehouse you're at, and whether you're in the department's area. Only that answer is ever sent, never where you are.</string>
+	<string>Suggests the firehouse you're at when you go on duty. If you set this phone to your rig, sends where the phone is only while the rig is on a call or returning. If you turn on automatic duty, sends only which firehouse you're at and whether you're in the department's area.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Puts you on duty when you're at a firehouse, and shows you as in the area, also with the app closed. Only that answer is sent, never where you are.</string>
+	<string>Only if you turn on automatic duty: puts you on duty at a firehouse and shows you as in the area, also with the app closed. For that, only the answer is sent, never where you are.</string>
 	<!-- Only what iOS itself brings (https, a hash): no export papers. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>SizeupCriticalAlerts</key>
 	<false/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<!-- To keep the call on the lock screen up to date when the app isn't on screen: a refresh when iOS grants one
+	     (LockScreen.refresh), and an alert that wakes the app (AlertAddress.woken). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<!-- A rig's phone goes on sending while the screen is locked, only while its rig is on a call or returning
+		     (RigSharer). "While Using" is enough: it starts with the app on screen. -->
+		<string>location</string>
+		<string>remote-notification</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).lockscreen</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -9,6 +9,7 @@ final class StubHub: @unchecked Sendable {
     private let queue = DispatchQueue(label: "stub hub")
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
+    private var recordings: [String: Data] = [:]
     private var isDown = false
     private var tells = false
     private var listeners: [NWConnection] = []
@@ -34,6 +35,16 @@ final class StubHub: @unchecked Sendable {
     var address: String { "http://127.0.0.1:\(listener.port!.rawValue)" }
 
     func answer(_ path: String, _ json: JSON) { queue.sync { answers["/api/v1" + path] = json } }
+
+    /// A recording of nothing but silence: the Simulator plays through this Mac.
+    func recording(_ id: String, seconds: Int) {
+        func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        let samples = Data(repeating: 0xFF, count: 8000 * seconds)                     // (G.711 mu-law's zero)
+        var wav = Data("RIFF".utf8) + bytes(UInt32(36 + samples.count)) + Data("WAVEfmt ".utf8) + bytes(UInt32(16))
+        wav += bytes(UInt16(7)) + bytes(UInt16(1)) + bytes(UInt32(8000)) + bytes(UInt32(8000)) + bytes(UInt16(1)) + bytes(UInt16(8))
+        wav += Data("data".utf8) + bytes(UInt32(samples.count)) + samples
+        queue.sync { recordings["/api/v1/clips/\(id)/audio?format=mulaw"] = wav }
+    }
 
     /// From now on it wants a sign-in. Its page sends the app straight back.
     func askForSignIn() { queue.sync { hasDesk = true } }
@@ -110,13 +121,20 @@ final class StubHub: @unchecked Sendable {
                 let start = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 3000\n\nevent: hello\ndata: {}\n\n"
                 return connection.send(content: Data(start.utf8), completion: .idempotent)
             }
-            if isPut, let body = try? JSONSerialization.jsonObject(with: Data(parts[1].utf8)) as? JSON {
+            // (some paths have a key the app made up in them)
+            let shape = path.replacing(/[0-9a-f]{8}-[0-9a-f-]{27}/, with: "*")
+            if isPut {
+                let body = (try? JSONSerialization.jsonObject(with: Data(parts[1].utf8)) as? JSON) ?? [:]
                 bodies[path, default: []].append(body)
-                if let change = changes[path] { answers[change.path] = change.json }
+                if shape != path { bodies[shape, default: []].append(body) }
+                if let change = changes[path] ?? changes[shape] { answers[change.path] = change.json }
             }
             if isPut, refusals.contains(path) { return send(("409 Conflict", ["error": ["code": "call_closed", "message": "x"]], nil), on: connection) }
-            // (the last part of some paths is a key the app made up)
-            let json = answers[path] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
+            if let sound = recordings[path] {
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: \(sound.count)\r\nConnection: close\r\n\r\n"
+                return connection.send(content: Data(head.utf8) + sound, completion: .contentProcessed { _ in connection.cancel() })
+            }
+            let json = answers[path] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)
         }

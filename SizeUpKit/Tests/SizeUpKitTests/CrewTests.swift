@@ -52,7 +52,7 @@ private final class TinyHub: CrewHub {
         if isSlow { try? await Task.sleep(for: .milliseconds(150)) }
         if isDown { throw .busy }
         if isClosed { return .init(outcome: .refused, last: nil, standing: nil) }
-        guard case .answer(let answer, _) = change.statement else {
+        guard case .answer(let answer, _, let getting) = change.statement else {
             do {
                 var json = try fixture("DutyResult")
                 json["last_seq"] = change.count
@@ -63,10 +63,12 @@ private final class TinyHub: CrewHub {
         }
         do {
             var json = try fixture("ResponseResult")
-            let write = Components.Schemas.ResponseWrite(answer, seq: 1, age: 0)
+            let write = Components.Schemas.ResponseWrite(answer, getting: getting, seq: 1, age: 0)
             var mine = json["current"] as! [String: Any]
             mine["status"] = write.status.rawValue
             mine["to"] = write.to?.rawValue ?? NSNull()
+            mine["place"] = write.place.map { ["id": $0, "name": "Example Engine Co. 1"] }
+            mine["rig"] = write.rig.map { ["id": $0, "name": "E99"] }
             json["current"] = mine
             json["last_seq"] = change.count
             let kept = try JSONSerialization.data(withJSONObject: mine)
@@ -310,9 +312,12 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
     @Test func aStormOfAnswersIsReadAtAnEvenPace() async {
         let hub = TinyHub()
         let crew = Crew(hub: hub, store: nil, phone: .none, settling: .zero, spacing: .milliseconds(200))
+        let start = ContinuousClock.now
         let reading = Task { await crew.follow("1") }
         for _ in 0..<50 { crew.hear(call: "1"); try? await Task.sleep(for: .milliseconds(10)) }
-        #expect((2...5).contains(hub.reads))
+        // One at once, then one for each 200 ms that really went by: a busy machine takes longer over the storm.
+        let reads = hub.reads, most = 1 + Int((ContinuousClock.now - start) / .milliseconds(200))
+        #expect(reads >= 2 && reads <= most)
         reading.cancel()
     }
 }

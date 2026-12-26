@@ -22,6 +22,9 @@ public struct Answer: Hashable, Sendable, Identifiable {
     /// Where they are going, or arrived.
     public let place: Place?
     public let eta: Date?
+    /// The firehouse and the rig they are getting; nil when they didn't say.
+    public let firehouse: SizeUpKit.Place?
+    public let rig: NamedRig?
     public let at: Date
     public var id: String { member.id }
 
@@ -29,6 +32,8 @@ public struct Answer: Hashable, Sendable, Identifiable {
         member = Member(response.person)
         place = response.to.flatMap(Place.init)
         eta = response.etaAt.map(Date.init(timeIntervalSince1970:))
+        firehouse = response.place.map(SizeUpKit.Place.init)
+        rig = response.rig.map(NamedRig.init)
         at = Date(timeIntervalSince1970: response.updatedAt)
         said = switch (response.status, place) {
         case ("responding", .station): .toStation
@@ -40,6 +45,36 @@ public struct Answer: Hashable, Sendable, Identifiable {
     }
 }
 
+/// A rig someone is getting.
+public struct NamedRig: Hashable, Sendable {
+    public let id, name: String
+    init(_ rig: Components.Schemas.RigRef) { (id, name) = (rig.id, rig.name) }
+}
+
+/// What a driver or an officer going to the station is asked: which firehouse, then which rig.
+public struct RigChoice: Hashable, Sendable {
+    public struct Rig: Hashable, Sendable, Identifiable {
+        public let id, name, title: String
+        public let isSpare: Bool
+        /// Dispatched to this call, and not out yet.
+        public let isDue: Bool
+        /// Its home firehouse's id. Nil: the hub has none for it, so it may be at any.
+        public let place: String?
+    }
+
+    public let firehouses: [Place]
+    /// Those still there to be taken, in the hub's order: the due ones first.
+    public let rigs: [Rig]
+
+    init(_ choice: Components.Schemas.RigChoice) {
+        firehouses = choice.places.map(Place.init)
+        rigs = choice.rigs.map { Rig(id: $0.id, name: $0.name, title: $0.title, isSpare: $0.spare, isDue: $0.due, place: $0.placeId) }
+    }
+
+    /// Nil: those with no firehouse set.
+    public func rigs(at place: String?) -> [Rig] { rigs.filter { $0.place == place } }
+}
+
 /// Who has answered for a call. Whoever isn't here hasn't been heard from, which is not the same as not coming.
 public struct Coming: Hashable, Sendable {
     /// Closed: who had answered by then.
@@ -47,6 +82,8 @@ public struct Coming: Hashable, Sendable {
     /// Those there first, then those on the way, then the rest; the earliest answer first.
     public let answers: [Answer]
     public var mine: Answer?
+    /// Nil: this person isn't asked.
+    public let rigChoice: RigChoice?
     public let asOf: Date
     /// The highest count the hub has from this phone.
     public let last: Int?
@@ -56,12 +93,18 @@ public struct Coming: Hashable, Sendable {
         let order: [Statement.Answer?] = [.arrived, .toScene, .toStation, nil, .notComing]
         answers = list.items.map(Answer.init).sorted { (order.firstIndex(of: $0.said)!, $0.at) < (order.firstIndex(of: $1.said)!, $1.at) }
         mine = list.mine.map(Answer.init)
+        rigChoice = list.rigChoice.map(RigChoice.init)
         asOf = Date(timeIntervalSince1970: list.serverTime)
         last = list.lastSeq
     }
 
     public func count(_ said: Statement.Answer, at place: Answer.Place?? = nil) -> Int {
         answers.count { $0.said == said && (place == nil || $0.place == place!) }
+    }
+
+    /// Who else has said they are getting a rig. Not whoever went to the scene or stood down since.
+    public func getting(_ rig: String) -> [Member] {
+        answers.filter { $0.rig?.id == rig && ($0.said == .toStation || $0.said == .arrived) && $0.id != mine?.id }.map(\.member)
     }
 }
 
@@ -129,13 +172,15 @@ extension Outbox {
 }
 
 extension Components.Schemas.ResponseWrite {
-    init(_ answer: Statement.Answer, seq: Int, age: TimeInterval) {
+    init(_ answer: Statement.Answer, getting: Statement.Getting? = nil, seq: Int, age: TimeInterval) {
         let (status, to): (StatusPayload, ToPayload?) = switch answer {
         case .toStation: (.responding, .station)
         case .toScene: (.responding, .scene)
         case .arrived: (.arrived, nil)
         case .notComing: (.notComing, nil)
         }
-        self.init(status: status, to: to, seq: seq, ageS: age)
+        // (the hub refuses them with any other answer)
+        let getting = answer == .toStation ? getting : nil
+        self.init(status: status, to: to, place: getting?.place, rig: getting?.rig, seq: seq, ageS: age)
     }
 }

@@ -68,25 +68,6 @@ extension Date {
     }
 }
 
-extension Fact {
-    /// Its pin on the map, and beside its line below.
-    var symbol: String {
-        switch kind {
-        case "knox_box", "gate_access": "key.fill"
-        case "fdc", "standpipe_riser", "sprinkler_valve": "drop.fill"
-        case "alarm_panel": "bell.fill"
-        case "gas_shutoff": "flame.fill"
-        case "electric_shutoff": "bolt.fill"
-        case "water_shutoff": "spigot.fill"
-        case "solar_disconnect": "sun.max.fill"
-        case "elevator": "arrow.up.arrow.down"
-        case "roof_access": "arrow.up.to.line"
-        case "hazmat_storage": "exclamationmark.triangle.fill"
-        default: "mappin"
-        }
-    }
-}
-
 extension HubFailure {
     var title: String {
         switch self {
@@ -107,8 +88,8 @@ extension HubFailure {
     var advice: String {
         switch self {
         case .signInNeeded: "Sign in again."
-        case .accountInactive, .notAllowed: "Ask a sizeup admin."
-        case .tooManyPhones: "Ask a sizeup admin to remove one you no longer use."
+        case .accountInactive, .notAllowed: "Ask a Sizeup admin."
+        case .tooManyPhones: "Ask a Sizeup admin to remove one you no longer use."
         case .updateNeeded: "This version no longer works."
         case .phoneLocked: "Unlock it once."
         case .noSuchCall: "It may have been merged into another call."

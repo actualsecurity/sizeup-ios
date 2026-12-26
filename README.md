@@ -15,7 +15,9 @@ Gives a responder the critical information about a call before they get on scene
 | Path | What |
 |---|---|
 | `App` | The app: the open calls, one call's size-up, and the units |
+| `Widget` | The call on the lock screen and in the Dynamic Island |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
+| `SizeUpKit/Sources/SizeUpLock` | What the app and the widget share |
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |
 | `Tools/run.sh` | Builds the app and opens it in a simulated iPhone |
@@ -32,7 +34,9 @@ Gives a responder the critical information about a call before they get on scene
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
-- **What the person says of themselves is all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
+- **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
+- **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
+- **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
 ## Run it
 
@@ -68,6 +72,23 @@ A build for a real phone needs `Config/Local.xcconfig`, which git ignores: the h
 
 **TestFlight, once:** register the bundle ID at developer.apple.com, create the app in App Store Connect, and make a team key there (Users and Access, Integrations). Its file goes in `~/.appstoreconnect/private_keys`, never in this repo; its two IDs go in `Config/Local.xcconfig`. **Each time after:** `Tools/testflight.sh`. It refuses anything that isn't committed and on main, so that what testers have can always be found again. The hub must have the app's sign-in on (sizeup's `docs/mobile-api.md`, "Device sign-in"), with this team and bundle ID.
 
+**TestFlight, by itself:** a merge to main that changes the app runs the data tests and then `Tools/testflight.sh` on GitHub's Mac (`.github/workflows/testflight.yml`; "Run workflow" on the Actions page sends main at any time). App Store Connect numbers the builds, so sending one from a Mac too does no harm. It needs two repository secrets, set once from a Mac that can already send a build, and again when either file changes:
+
+```sh
+gh secret set SIZEUP_LOCAL_XCCONFIG < Config/Local.xcconfig
+gh secret set SIZEUP_KEY < ~/.appstoreconnect/private_keys/AuthKey_$(sed -nE 's/^SIZEUP_KEY_ID *= *([^ ]+) *$/\1/p' Config/Local.xcconfig).p8
+```
+
+The key needs the Admin role in App Store Connect: GitHub's Mac has no signing certificate, and Apple signs for it only with such a key.
+
+## Which rig
+
+A driver or an officer who taps To station is then asked which station and which rig (`RigChoiceScreen`), and everyone sees who has what under Members.
+
+- Only when the hub's list has a `rig_choice`: it decides who is asked. Everyone else keeps the one tap.
+- To station is sent at the first tap, and again with each thing picked. Closing the question leaves the answer.
+- A rig someone has can still be picked: a driver and an officer ride together. Their names are on it.
+
 ## Alerts
 
 The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet** (sizeup#1243). The app is ready for it: at each start, and when anything changed, it tells the hub the phone's address and what iOS lets it do (`AlertLine`, `App/AlertAddress.swift`). `SIZEUP_ALERT_ADDRESS` in the scheme stands in for Apple's address. To see an alert in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
@@ -77,6 +98,25 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 ```
 
 **Critical alerts** (sound on a muted phone) need Apple's approval for this app. Once it's given: add `com.apple.developer.usernotifications.critical-alerts` to `Config/Sizeup.entitlements`, set `SizeupCriticalAlerts` to true in `Config/Info.plist`, and ship a new version. Until then alerts are time-sensitive: through a Focus, silent on a muted phone.
+
+## The lock screen
+
+A call that a person opens or answers is on the lock screen and in the Dynamic Island as a Live Activity (`App/LockScreen.swift`, drawn by `Widget/`, iOS keeps it at most 8 hours): the type and address, as an alert shows them, the running time, the person's answer, how many are coming, and a mayday above it all. No names, notes or radio words: anyone can read a lock screen.
+
+It follows the call while the app is on screen, and says how old it is. Off screen, the app reads the call again when:
+
+- **an alert wakes it.** The hub has to send alerts (actualsecurity/sizeup#1243) with `"content-available": 1` in `aps`, beside the `alert`. This is how a mayday, a new address or the close gets there.
+- **iOS grants a background refresh**, asked for after 5 minutes. It may be minutes, hours or never.
+
+Neither works after a force-quit, or with Background App Refresh off (Alerts says so). Between them the card says its age: nothing is pushed to the card itself yet (actualsecurity/sizeup#1270). Signing out takes it off at once.
+
+## The incoming-page button
+
+For people with "can send incoming page", under the list of calls; nobody else sees anything, and nothing shows where the feature is off (`IncomingButton`, `App/Screens/IncomingScreen.swift`).
+
+- Sent only when held for a second. One press has one key however often it is sent, kept in the keychain until the answer.
+- No answer in 30 s: it says it may not have been sent. It asks again only once the press is over 60 s old, when nothing new can be raised.
+- Nothing is called sent until the hub says so, and nothing ever says a phone got it.
 
 ## Update the API
 
