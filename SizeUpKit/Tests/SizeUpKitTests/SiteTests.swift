@@ -1,0 +1,235 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import SizeUpKit
+
+private final class FakeSiteHub: SiteHub, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _offered: Result<SiteOffer?, HubFailure> = .success(SiteOffer(kinds: ["elevator"]))
+    private var _failure: HubFailure?
+    private var _answer = SiteAnswer.taken
+    private var _isAnswerLost = false
+    private var _got: [String: (item: SiteItem, file: Data?)] = [:]
+    private var _tries: [String] = []
+
+    var offered: Result<SiteOffer?, HubFailure> { get { lock.withLock { _offered } } set { lock.withLock { _offered = newValue } } }
+    var failure: HubFailure? { get { lock.withLock { _failure } } set { lock.withLock { _failure = newValue } } }
+    var answer: SiteAnswer { get { lock.withLock { _answer } } set { lock.withLock { _answer = newValue } } }
+    /// Takes it, and the answer never gets back.
+    var isAnswerLost: Bool { get { lock.withLock { _isAnswerLost } } set { lock.withLock { _isAnswerLost = newValue } } }
+    var got: [String: (item: SiteItem, file: Data?)] { lock.withLock { _got } }
+    var tries: [String] { lock.withLock { _tries } }
+
+    func offer() async throws(HubFailure) -> SiteOffer? { try offered.get() }
+    func record(at _: SitePlace) async throws(HubFailure) -> SiteRecord { SiteRecord() }
+    func picture(_: String) async throws(HubFailure) -> Data { throw .notServed }
+    func document(_: String) async throws(HubFailure) -> Data { throw .notServed }
+
+    func send(_ item: SiteItem, file: Data?) async throws(HubFailure) -> SiteAnswer {
+        if let failure { throw failure }
+        lock.withLock {
+            _tries.append(item.id)
+            if _answer == .taken { _got[item.id] = (item, file) }
+        }
+        if isAnswerLost { throw .unreachable }
+        return answer
+    }
+}
+
+private let place = SitePlace(Point(latitude: 41.5, longitude: -73.5), address: "100 Example Ave")
+
+private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.temporaryDirectory.appending(path: "site-\(UUID().uuidString)")) }
+
+@MainActor private func additions(_ hub: FakeSiteHub, _ shelf: SiteShelf, as owner: String = "d1") -> SiteAdditions {
+    let additions = SiteAdditions(hub: hub, shelf: shelf)
+    additions.signedIn(as: owner)
+    return additions
+}
+
+@MainActor struct SiteAdditionsTests {
+    @Test func whatIsAddedOutlivesTheAppAndGoesOnce() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .unreachable
+        let first = additions(hub, shelf)
+        try first.add(SiteItem(.photo(title: "Rear door", heading: 45), at: place), file: Data([1, 2, 3]))
+        try first.add(SiteItem(.point(SitePointKind("gas_shutoff")), at: place, floor: "B1"))
+        #expect(await first.sendAll())
+        #expect(first.waiting.count == 2)
+
+        // The app was closed, and opened again with signal.
+        hub.failure = nil
+        let second = additions(hub, shelf)
+        #expect(second.waiting.map(\.name) == ["Photo: Rear door", "Gas shutoff"])
+        #expect(!(await second.sendAll()))
+        #expect(second.waiting.isEmpty && second.sent == 2)
+        #expect(hub.got.count == 2 && hub.tries.count == 2)
+        #expect(hub.got.values.compactMap(\.file) == [Data([1, 2, 3])])
+        #expect(try shelf.items().isEmpty)
+    }
+
+    @Test func aLostAnswerIsSentAgainUnderTheSameKey() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.isAnswerLost = true
+        let additions = additions(hub, shelf)
+        try additions.add(SiteItem(.point(SitePointKind("fdc")), at: place))
+        #expect(await additions.sendAll())
+        #expect(additions.waiting.count == 1)
+        hub.isAnswerLost = false
+        #expect(!(await additions.sendAll()))
+        #expect(hub.tries.count == 2 && Set(hub.tries).count == 1 && hub.got.count == 1)
+    }
+
+    @Test func aRefusedOneIsKeptUntilThePersonSays() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.answer = .refused
+        let additions = additions(hub, shelf)
+        try additions.add(SiteItem(.point(SitePointKind("fdc")), at: place))
+        await additions.sendAll()
+        await additions.sendAll()
+        #expect(additions.waiting.map(\.isRefused) == [true] && hub.tries.count == 1)
+        hub.answer = .taken
+        additions.retry(additions.waiting[0].id)
+        await additions.sendAll()
+        #expect(additions.waiting.isEmpty && hub.got.count == 1)
+    }
+
+    @Test func nobodyElsesSignInSendsIt() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let mine = additions(hub, shelf, as: "d1")
+        try mine.add(SiteItem(.point(SitePointKind("fdc")), at: place))
+        // The sign-in ran out: nothing is sent, nothing is lost.
+        mine.signedOut()
+        await mine.sendAll()
+        #expect(hub.tries.isEmpty && mine.waiting.isEmpty)
+        mine.signedIn(as: "d1")
+        #expect(mine.waiting.count == 1)
+        // Someone else signs in.
+        let theirs = additions(hub, shelf, as: "d2")
+        await theirs.sendAll()
+        #expect(hub.tries.isEmpty && theirs.waiting.isEmpty)
+        #expect(try shelf.items().isEmpty)
+    }
+
+    @Test func signingOutRemovesIt() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(FakeSiteHub(), shelf)
+        try additions.add(SiteItem(.plan(title: "Ground floor"), at: place), file: Data([1]))
+        additions.forget()
+        #expect(additions.waiting.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: shelf.folder.path))
+        #expect(throws: HubFailure.signInNeeded) { try additions.add(SiteItem(.point(SitePointKind("fdc")), at: place)) }
+    }
+
+    @Test func aHalfWrittenOneIsNotSent() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        try FileManager.default.createDirectory(at: shelf.folder.appending(path: "new-abc"), withIntermediateDirectories: true)
+        try Data([1]).write(to: shelf.folder.appending(path: "new-abc/file"))
+        #expect(try shelf.items().isEmpty)
+    }
+
+    @Test func whatIsOfferedIsRememberedWhereThereIsNoSignal() async {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        #expect(!first.mayAdd)
+        await first.look()
+        #expect(first.offer?.kinds == ["elevator"])
+        hub.offered = .failure(.unreachable)
+        let second = additions(hub, shelf)
+        #expect(second.mayAdd)
+        await second.look()
+        #expect(second.mayAdd)
+        // (not to another person)
+        #expect(!additions(hub, shelf, as: "d2").mayAdd)
+        hub.offered = .success(nil)
+        await second.look()
+        #expect(!second.mayAdd && !additions(hub, shelf).mayAdd)
+    }
+
+    @Test func aHubWithoutItOffersNothing() async {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let none = SiteAdditions(hub: nil, shelf: shelf)
+        none.signedIn(as: "d1")
+        await none.look()
+        #expect(!none.mayAdd)
+    }
+}
+
+struct SiteRuleTests {
+    @Test func theDirectionIsKeptWithinACircleAndNamed() {
+        #expect(Heading.normal(-90) == 270 && Heading.normal(360) == 0 && Heading.normal(725) == 5)
+        #expect([0, 22, 23, 90, 180, 270, 337, 338].map { Heading.name($0) } == ["N", "N", "NE", "E", "S", "W", "NW", "N"])
+        #expect(Heading.compass(true: 10, magnetic: 22, accuracy: 5) == 10)
+        #expect(Heading.compass(true: -1, magnetic: 22, accuracy: 5) == 22)
+        #expect(Heading.compass(true: 10, magnetic: 22, accuracy: -1) == nil)
+    }
+
+    @Test func whatIsTypedIsCutToWhatTheHubKeeps() {
+        let item = SiteItem(.photo(title: String(repeating: "t", count: 200), heading: -45), at: place, floor: "  2  ", note: String(repeating: "n", count: 400))
+        #expect(item.floor == "2" && item.note.count == 300)
+        #expect(item.what == .photo(title: String(repeating: "t", count: 80), heading: 315))
+    }
+
+    @Test func kindsAreOfferedInTheAppsOrderAndAnUnknownOneIsStillThere() {
+        #expect(SitePointKind.offered(["fdc", "drone_pad", "elevator"]).map(\.name) == ["Elevator", "FDC", "Drone Pad"])
+    }
+
+    /// A picture as a camera writes it: turned on its side, with where and when it was taken.
+    private func camera(width: Int, height: Int) throws -> Data {
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 0.3, green: 0.5, blue: 0.2, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let made = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(made, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 41.5, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 73.5, kCGImagePropertyGPSLongitudeRef: "W"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:01:02 03:04:05", kCGImagePropertyExifUserComment: "Example"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Example Maker", kCGImagePropertyTIFFModel: "Example Camera"],
+        ] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        return made as Data
+    }
+
+    private func properties(_ data: Data) throws -> [String: Any] {
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+    }
+
+    @Test func aPictureGoesSmallerUprightAndWithNothingOfTheCameras() throws {
+        let original = try camera(width: 4000, height: 3000)
+        #expect(try properties(original)[kCGImagePropertyGPSDictionary as String] != nil)
+        let sent = try #require(SitePicture.jpeg(original))
+        let facts = try properties(sent)
+        #expect(facts[kCGImagePropertyPixelWidth as String] as? Int == 2304)
+        #expect(facts[kCGImagePropertyPixelHeight as String] as? Int == 3072)
+        #expect(facts[kCGImagePropertyGPSDictionary as String] == nil)
+        #expect(facts[kCGImagePropertyTIFFDictionary as String] == nil)
+        let text = String(decoding: sent, as: UTF8.self)
+        #expect(!text.contains("Example") && !text.contains("2026:01:02"))
+    }
+
+    @Test func aSmallPictureIsNotBlownUp() throws {
+        let facts = try properties(try #require(SitePicture.jpeg(try camera(width: 640, height: 480))))
+        #expect(facts[kCGImagePropertyPixelHeight as String] as? Int == 640)
+        #expect(SitePicture.jpeg(Data("not a picture".utf8)) == nil)
+    }
+
+    @Test func scannedPagesBecomeOnePDF() throws {
+        let pdf = try #require(SitePicture.pdf([try camera(width: 1000, height: 800), try camera(width: 1000, height: 800)]))
+        let document = try #require(CGDataProvider(data: pdf as CFData).flatMap(CGPDFDocument.init))
+        #expect(document.numberOfPages == 2)
+        #expect(SitePicture.pdf([]) == nil && SitePicture.pdf([Data()]) == nil)
+    }
+}
