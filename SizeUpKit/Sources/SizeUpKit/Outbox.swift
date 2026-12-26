@@ -81,6 +81,8 @@ public struct Outbox: Codable, Equatable, Sendable {
     private var taken: [Taken] = []
     /// Never got to the hub, or wasn't taken there. Until the person has seen it.
     public private(set) var lost: Set<Statement.Subject> = []
+    /// The newest count for which the phone was asked to wake the app. Optional: what an older app kept doesn't say.
+    private var watched: Int?
 
     public init() {}
 
@@ -113,6 +115,13 @@ public struct Outbox: Codable, Equatable, Sendable {
         waiting.removeAll { $0.statement.subject == statement.subject }
         taken.removeAll { $0.change.statement.subject == statement.subject }
         waiting.append(Change(statement: statement, count: count, tap: tap, isUncompared: isUncompared ? true : nil))
+    }
+
+    /// Whether something waits that the phone hasn't been asked about yet: once for each thing said, also across restarts.
+    mutating func watch() -> Bool {
+        guard let newest = waiting.map(\.count).max(), newest > watched ?? 0 else { return false }
+        watched = newest
+        return true
     }
 
     /// It turns out not to need saying: the hub has it already.
