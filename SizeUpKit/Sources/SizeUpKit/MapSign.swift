@@ -6,6 +6,8 @@ public enum MapSign: Hashable, Sendable {
     case preplan(PreplanKind)
     case hydrant(HydrantSign)
     case firehouse
+    /// Of the layers built into the app.
+    case layer(MapLayers.Mark)
 }
 
 /// The kinds of pre-plan point, as the hub codes them. One this version doesn't know is `other`.
