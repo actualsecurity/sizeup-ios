@@ -181,10 +181,46 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
     }
 }
 
+/// Who is signed in, as the hub has them, and what they may add.
+public struct SiteMe: Sendable, Equatable {
+    /// The person, the same on whatever phone and after any new sign-in: what was added belongs to them.
+    public let person: String
+    /// Nil when they may not add.
+    public let offer: SiteOffer?
+    public init(person: String, offer: SiteOffer?) { (self.person, self.offer) = (person, offer) }
+}
+
+/// What a person has begun and not saved. Kept on the phone as it changes: the app can be ended at any time, and often
+/// is while the camera is open.
+public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
+    public enum Sort: String, Sendable, Codable, CaseIterable { case point, photo, plan }
+
+    /// Becomes the item's id, so that one saved as the app ends is not saved twice. A result that took a while (a picture
+    /// from the library) goes to this draft or nowhere.
+    public let id: String
+    public let sort: Sort
+    public let place: SitePlace
+    public var spot: Point
+    public var kind: SitePointKind?
+    public var document: SiteDocumentKind?
+    public var heading: Double?
+    public var title = "", floor = "", note = ""
+    /// Its picture or PDF is on the phone.
+    public internal(set) var hasFile = false
+    public internal(set) var owner = ""
+
+    public init(_ sort: Sort, at place: SitePlace, id: String = UUID().uuidString.lowercased()) {
+        (self.sort, self.place, self.spot, self.id) = (sort, place, place.point, id)
+    }
+
+    /// Something of the person's is in it: one that is only opened is not worth keeping.
+    public var isBegun: Bool { sort == .point ? kind != nil : hasFile }
+}
+
 /// What the app needs of the hub for this.
 public protocol SiteHub: Sendable {
-    /// Nil when this hub doesn't offer it, or not to this person.
-    func offer() async throws(HubFailure) -> SiteOffer?
+    /// Throws `notServed` when this hub doesn't offer it at all.
+    func me() async throws(HubFailure) -> SiteMe
     func record(at place: SitePlace) async throws(HubFailure) -> SiteRecord
     /// A recorded photo's picture.
     func picture(_ photo: String) async throws(HubFailure) -> Data

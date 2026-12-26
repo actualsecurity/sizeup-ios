@@ -44,9 +44,12 @@ public struct Answer: Hashable, Sendable, Identifiable {
     public let firehouse: SizeUpKit.Place?
     public let rig: NamedRig?
     public let at: Date
+    /// Sent by an automation. Only the person's own says so.
+    public let isAutomatic: Bool
     public var id: String { member.id }
 
     init(_ response: Components.Schemas.Response) {
+        isAutomatic = response.auto ?? false
         member = Member(response.person)
         place = response.to.flatMap(Place.init)
         eta = response.etaAt.map(Date.init(timeIntervalSince1970:))

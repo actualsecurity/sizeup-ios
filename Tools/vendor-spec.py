@@ -22,19 +22,20 @@ NAMES = KIT / "Sources" / "SizeUpKit" / "Resources" / "names.json"
 EXAMPLES = KIT / "Tests" / "SizeUpKitTests" / "Fixtures"
 ROOT = "api/openapi/v1"
 # Designed and merged, but not served yet, so not in sizeup's openapi.yaml: the app is ready before the hub is.
-PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incidents/{id}/response": "me-response",
+PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
+           "/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incidents/{id}/response": "me-response",
            "/api/v1/duty": "duty", "/api/v1/me/duty": "me-duty", "/api/v1/me/push": "me-push",
            "/api/v1/me/push-choices": "me-push-choices", "/api/v1/me/push-tests/{key}": "me-push-test",
+           "/api/v1/area": "area", "/api/v1/me/area": "me-area", "/api/v1/me/area/sharing": "me-area-sharing",
            "/api/v1/rigs": "rig-places",
            "/api/v1/me/rig/position": "me-rig-position", "/api/v1/me/rig/phone": "me-rig-phone",
            "/api/v1/clips/{id}/audio": "clip-audio",
            # (the listen itself is a stream of lines, read by hand: ListenLine)
            "/api/v1/listen/{listen_id}/keep": "listen-keep", "/api/v1/listen/{listen_id}/end": "listen-end",
            "/api/v1/me/profile": "me-profile"}
-# Agreed but not in sizeup's main yet (sizeup#1350): goes once it is, with the commit moved on.
-COMING = {"Incident": {"notice": {"type": "boolean"}}}
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
+        ("AreaResult", "result"), ("AreaMine", "sharing"),
         ("PushState", "environment"), ("PushTest", "state"),
         ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
         ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
@@ -91,9 +92,6 @@ def main() -> None:
             at = at.get("items", at)["properties"][step]
         at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
-    for schema, fields in COMING.items():
-        for name, shape in fields.items():
-            schemas[schema]["properties"].setdefault(name, shape)
     # "None" is said as null, and the generator leaves a nil out of what it sends: any value, so that null is written.
     company = schemas["ProfileWrite"]["properties"]["company"]
     schemas["ProfileWrite"]["properties"]["company"] = {"description": company["description"]}

@@ -20,6 +20,7 @@ struct ShortcutCheck: ViewModifier {
                         }
                         button("on") { words(try await OnDutyIntent().perform()) }
                         button("off") { words(try await OffDutyIntent().perform()) }
+                        button("coming") { words(try await ComingIntent().perform()) }
                     }
                     Text(said).accessibilityIdentifier("shortcut-said")
                 }
