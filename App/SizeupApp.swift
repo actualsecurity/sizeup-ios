@@ -98,6 +98,7 @@ private struct Root: View {
         .onChange(of: phase) { if phase == .active { listener.resume() } }
         // (the two never sound together)
         .onChange(of: radio.isSounding) { _, isSounding in listener.hold(isSounding) }
+        .onChange(of: listener.isOn) { _, isOn in if isOn { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
         // (an alert may be of a possible call: that is read at once, not in its turn)
         .onAppear {

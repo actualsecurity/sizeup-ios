@@ -117,11 +117,10 @@ private final class NoPlayer: LiveSpeaker {
 extension Listener {
     /// The phone's own.
     convenience init(hub: HubClient?) {
-        var speaker: any LiveSpeaker
         #if DEBUG
-        speaker = ProcessInfo.processInfo.environment["SIZEUP_SILENT"] == nil ? LivePlayer() : NoPlayer()
+        let speaker: any LiveSpeaker = ProcessInfo.processInfo.environment["SIZEUP_SILENT"] == nil ? LivePlayer() : NoPlayer()
         #else
-        speaker = LivePlayer()
+        let speaker: any LiveSpeaker = LivePlayer()
         #endif
         self.init(radio: hub ?? NoRadio() as any LiveRadio, speaker: speaker)
     }
