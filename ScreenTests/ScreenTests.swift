@@ -908,7 +908,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Stop using this phone"].waitForExistence(timeout: 5))
         attach("rig-settings")
         app.buttons["Stop using this phone"].tap()
-        XCTAssert(text("No phone stands in for it").waitForExistence(timeout: 5))
+        XCTAssert(text("No phone gives its location").waitForExistence(timeout: 5))
         XCTAssert(app.buttons["Use this phone"].exists)
         XCTAssertEqual(hub.sent("/me/rig/phone").count, 1)
         attach("rig-settings-none")

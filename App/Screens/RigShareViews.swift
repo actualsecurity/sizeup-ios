@@ -65,9 +65,9 @@ struct RigSettingsSection: View {
                     Text("Waiting for a connection to take the phone off.")
                 } else {
                     switch rig.isThisPhone {
-                    case true?: Label("This phone stands in for it", systemImage: "location")
-                    case false?: Text("Another phone stands in for it")
-                    case nil: Text("No phone stands in for it")
+                    case true?: Label("Its location comes from this phone", systemImage: "location")
+                    case false?: Text("Its location comes from your other phone")
+                    case nil: Text("No phone gives its location")
                     }
                 }
                 if rig.isThisPhone != true || sharer.share.removing != nil {
