@@ -642,6 +642,64 @@ final class ScreenTests: XCTestCase {
         XCTFail("still on the call")
     }
 
+    /// The lock screen itself, locked and woken.
+    private func pictureOfTheLockScreen(_ name: String) {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        if phone.buttons["Allow"].exists { phone.buttons["Allow"].tap(); sleep(1) }
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (picture.name, picture.lifetime) = (name, .keepAlways)
+        add(picture)
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        app.activate()
+    }
+
+    func testEveryOpenCallIsOnOneCardOnTheLockScreen() throws {
+        let now = Date.now.timeIntervalSince1970
+        func call(_ id: String, _ address: String, ago: Double, emergency: Bool = false) throws -> StubHub.JSON {
+            try StubHub.example("Incident").merging(["id": id, "address": address, "created_at": now - ago, "emergency": emergency]) { $1 }
+        }
+        var list = try StubHub.example("ResponseList")
+        list["rig_choice"] = nil
+        for id in ["1042", "1043", "1044", "1045"] {
+            hub.answer("/incidents/\(id)/responders", list.merging(["incident_id": id, "mine": id == "1042" ? list["mine"]! : NSNull()]) { $1 })
+        }
+        let first = try call("1042", "100 Example Ave", ago: 600)
+        let second = try call("1043", "200 Sample Street", ago: 120)
+        try board([first])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        sleep(4)
+        pictureOfTheLockScreen("lock-one")
+        try board([first, second])
+        sleep(8)
+        pictureOfTheLockScreen("lock-two")
+        try board([first, second], alarms: [alarm("1", ["drill": false])])
+        sleep(8)
+        pictureOfTheLockScreen("lock-two-mayday")
+        try board([first, second, call("1044", "300 Test Road", ago: 60, emergency: true), call("1045", "400 Demo Lane", ago: 30)])
+        sleep(8)
+        pictureOfTheLockScreen("lock-four")
+        let long = "12345 Example Boulevard of Invented Names Extension"
+        try board([call("1042", long, ago: 600), call("1043", "23456 North Sample Meadow Lane Turnpike South", ago: 120)], alarms: [alarm("1", ["drill": false])])
+        sleep(8)
+        pictureOfTheLockScreen("lock-long-mayday")
+        try board([call("1042", long, ago: 600), call("1043", "23456 North Sample Meadow Lane Turnpike South", ago: 120)])
+        sleep(8)
+        pictureOfTheLockScreen("lock-long")
+        // A call that closes leaves; a new one is on it without the app doing anything more.
+        try board([second])
+        sleep(8)
+        XCTAssert(isOnLockScreen("200 Sample Street", expecting: true))
+        XCTAssertFalse(isOnLockScreen("12345 Example", expecting: false))
+        try board([])
+        XCTAssertFalse(isOnLockScreen("200 Sample Street", expecting: false))
+    }
+
     func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
         hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
         try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])

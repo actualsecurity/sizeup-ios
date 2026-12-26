@@ -29,6 +29,9 @@ final class Route {
 
     func reset() { (place, calls, sheet, linked) = (.calls, [], nil, nil) }
 
+    /// To the list of calls.
+    func goToCalls() { (sheet, place, calls) = (nil, .calls, []) }
+
     func go(toCall id: SizeUp.ID) {
         sheet = nil
         place = .calls

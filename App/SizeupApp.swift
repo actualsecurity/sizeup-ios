@@ -209,7 +209,8 @@ private struct Tabs: View {
         .onChange(of: route.linked, initial: true) { _, id in
             guard let id else { return }
             route.linked = nil
-            route.go(toCall: id)
+            // (empty: the card's "more calls")
+            if id.isEmpty { route.goToCalls() } else { route.go(toCall: id) }
         }
         #if DEBUG
         .task { await alerts.playDebugAlert() }
