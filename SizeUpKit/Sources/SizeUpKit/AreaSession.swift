@@ -35,7 +35,7 @@ public final class AreaSession {
         var isReportUnsent = false
         /// Location was turned off or narrowed: the hub is told the sharing is paused.
         var isPaused = false
-        var hadLocation = false
+        public internal(set) var hadLocation = false
         /// The hub said this phone no longer reports.
         var wasStopped = false
 
