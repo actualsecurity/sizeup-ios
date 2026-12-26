@@ -99,7 +99,9 @@ struct IncomingScreen: View {
             DetailsFields(title: "Add what you know", types: incoming.types, details: $draft)
             if incoming.saving == .failed { Text("Not updated. Try again.").font(.headline).foregroundStyle(Color.critical) }
             Button {
-                Task { if let saved = await incoming.describe(draft) { draft = saved } }
+                let sent = draft
+                // (what was typed while it went stays)
+                Task { if let saved = await incoming.describe(sent), draft == sent { draft = saved } }
             } label: { Text(incoming.saving == .saving ? "Updating…" : "Update everyone").frame(maxWidth: .infinity, minHeight: 48) }
                 .buttonStyle(.bordered).font(.title3.bold())
                 .disabled(incoming.saving == .saving || draft.tidy == page.details)
@@ -135,6 +137,7 @@ private struct DetailsFields: View {
     let types: [CallType]
     @Binding var details: CallDetails
     @State private var showsAll = false
+    @FocusState private var isTyping: Bool
     @ScaledMetric private var width = 104
     /// How many of the types are there before More: the usual ones, which the hub lists first.
     private static let usual = 6
@@ -159,6 +162,14 @@ private struct DetailsFields: View {
             TextField("Rough details", text: $details.note, prompt: Text("Street, floor, what was said").foregroundStyle(.quiet), axis: .vertical)
                 .font(.title3)
                 .lineLimit(1...4)
+                .focused($isTyping)
+                .submitLabel(.done)
+                // (Return puts the keyboard away, which covers the button below: the note is one line to the hub anyway)
+                .onChange(of: details.note) { _, note in
+                    guard isTyping, note.last?.isNewline == true else { return }
+                    details.note = String(note.dropLast())
+                    isTyping = false
+                }
                 .padding(.horizontal, 12).padding(.vertical, 12)
                 .overlay { RoundedRectangle(cornerRadius: 12).stroke(.quiet) }
                 .accessibilityLabel("Rough details")

@@ -171,6 +171,8 @@ extension HubClient {
             }
             return PressAnswer(result: result, page: said.page.map(PreAlert.init))
         case .conflict: return PressAnswer(result: .tooLate, page: nil)
+        // (what it may be never keeps a warning from going out: a hub gone back to an older version takes no details)
+        case .badRequest where details != nil: return try await press(key: key, age: age, isAnotherCall: isAnotherCall, details: nil)
         case .badRequest: return PressAnswer(result: .refused, page: nil)
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed

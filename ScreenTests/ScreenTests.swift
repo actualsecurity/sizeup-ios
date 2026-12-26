@@ -320,6 +320,10 @@ final class ScreenTests: XCTestCase {
         XCTAssert(note.waitForExistence(timeout: 5))
         note.tap()
         note.typeText("Smoke showing")
+        // Return puts the keyboard away, and the button is in reach.
+        note.typeText("\n")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssert(app.buttons["Update everyone"].isHittable)
         attach("details-after")
         app.buttons["Update everyone"].tap()
         XCTAssert(app.buttons["Update everyone"].waitForExistence(timeout: 10))

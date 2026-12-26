@@ -1,4 +1,6 @@
 import Foundation
+import HTTPTypes
+import OpenAPIRuntime
 import Synchronization
 import Testing
 @testable import SizeUpKit
@@ -24,6 +26,21 @@ private func raise(_ result: String, _ page: [String: Any]?, retry: Int? = nil) 
 
 private func stand(_ result: String, _ page: [String: Any]?) throws -> Data {
     try JSONSerialization.data(withJSONObject: ["result": result, "page": page ?? NSNull() as Any, "server_time": 1020])
+}
+
+/// From before details: refuses a press that has them.
+private actor OldHub: ClientTransport {
+    let raised: Data
+    private(set) var sent: [String] = []
+    init(raised: Data) { self.raised = raised }
+
+    func send(_: HTTPRequest, body said: HTTPBody?, baseURL _: URL, operationID _: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let body = if let said { try await String(collecting: said, upTo: 65536) } else { "" }
+        sent.append(body)
+        let isRefused = body.contains("note") || body.contains("type")
+        let refusal = Data(#"{"error":{"code":"bad_request","message":"x"}}"#.utf8)
+        return (HTTPResponse(status: isRefused ? .badRequest : .ok, headerFields: [.contentType: "application/json"]), HTTPBody(isRefused ? refusal : raised))
+    }
 }
 
 /// Answers as a test says, and keeps what it was sent.
@@ -458,6 +475,16 @@ private func ago(_ seconds: TimeInterval) -> Tap {
             await running(button) { #expect(await until { !hub.pressed.isEmpty }) }
             #expect(hub.pressed.first == .some(types == nil ? nil : CallDetails(type: "STRU", note: "Smoke showing")))
         }
+    }
+
+    @Test func aHubThatTakesNoDetailsStillGetsThePress() async throws {
+        let old = OldHub(raised: try stand("raised", page()))
+        let client = HubClient(hub: hub, credential: FixedToken("a-token"), transport: old)
+        let said = try await client.press(key: "00000000-0000-4000-8000-000000000001", age: 1, isAnotherCall: false,
+                                          details: CallDetails(type: "STRU", note: "Smoke"))
+        #expect(said.page?.id == "318")
+        let sent = await old.sent
+        #expect(sent.count == 2 && sent[0].contains("Smoke") && !sent[1].contains("Smoke") && !sent[1].contains("STRU"))
     }
 
     @Test func detailsAreKeptWithAPressThatHasNoAnswerYet() async throws {
