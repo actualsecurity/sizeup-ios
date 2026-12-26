@@ -18,6 +18,7 @@ final class StubHub: @unchecked Sendable {
     private var listeners: [NWConnection] = []
     private var bodies: [String: [JSON]] = [:]
     private var refusals: Set<String> = []
+    private var limits: [String: Int] = [:]
     private var changes: [String: (path: String, json: JSON)] = [:]
     private var hasDesk = false, isRevoked = false
     private var ends: Date?, person = "d"
@@ -107,6 +108,8 @@ final class StubHub: @unchecked Sendable {
     /// Refuses whatever is sent to `path`: the call was closed.
     func refuse(_ path: String) { queue.sync { _ = refusals.insert("/api/v1" + path) } }
 
+    /// From now on `path` is over its limit, for `seconds`.
+    func limit(_ path: String, seconds: Int) { queue.sync { limits["/api/v1" + path] = seconds } }
     /// The head of every request for `path`, also of those cut off.
     func asked(_ path: String) -> [String] { queue.sync { heads.filter { $0.hasPrefix("GET /api/v1\(path) ") } } }
 
@@ -176,7 +179,13 @@ final class StubHub: @unchecked Sendable {
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: \(sound.count)\r\nConnection: close\r\n\r\n"
                 return connection.send(content: Data(head.utf8) + sound, completion: .contentProcessed { _ in connection.cancel() })
             }
-            let json = answers[path] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
+            let bare = String(path.prefix { $0 != "?" })
+            if let seconds = limits[bare] {
+                let body = Data(#"{"error": {"code": "rate_limited", "message": "x"}}"#.utf8)
+                let head = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: \(seconds)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                return connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+            }
+            let json = answers[path] ?? answers[bare] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
             guard let delay = delays[path] else { return send(answer, on: connection) }
