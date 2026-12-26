@@ -1,76 +1,120 @@
 import SizeUpKit
 import SwiftUI
 
-/// What is known at a looked-up place, in the order of a call's screen. No call: nothing to answer and no time running.
+/// What is known at a looked-up place, laid out as a call's page. No call: nothing to answer, no time running, no crew or radio.
 struct PlaceScreen: View {
     let place: FoundPlace
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
 
+    @State private var tab = CallTab.sizeUp
+    @State private var isReadingHazards = false
     @State private var known: PlaceSizeUp?
     @State private var limit: Date?
     @State private var isGone = false
     @State private var failure: HubFailure?
 
+    private static let tabs: [CallTab] = [.sizeUp, .building]
+    /// With very large text, or the phone on its side, the top scrolls with the tabs.
+    private var isLarge: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                heading
-                // (what was read stays, whatever a later read says)
-                if let known {
-                    sections(known)
-                } else if let limit {
-                    Label("Look-up limit reached. Try again \(when(limit)).", systemImage: "hourglass").font(.title3.weight(.semibold))
-                    Text("Calls are not affected.").foregroundStyle(.quiet)
-                } else if isGone {
-                    Text("This result is out of date. Go back and search again.").font(.title3.weight(.semibold))
-                } else if let failure {
-                    Text("\(failure.title). \(failure.advice)").font(.headline)
-                } else {
-                    ProgressView("Loading what's known here").frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
+            if !isLarge {
+                top.padding(.horizontal).padding(.vertical, 8)
+                Divider()
+            }
+            // (all of them there, one in front, so that each keeps its place)
+            ZStack {
+                ForEach(Self.tabs, id: \.self) { one in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if isLarge { top }
+                            content(one)
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 10)
+                    }
+                    .refreshable { await read() }
+                    .opacity(tab == one ? 1 : 0)
+                    .allowsHitTesting(tab == one)
+                    .accessibilityHidden(tab != one)
                 }
             }
-            .padding()
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { CallTabBar(tab: $tab, news: news, tabs: Self.tabs) }
         .navigationTitle("Place")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await read() }
+        .sheet(isPresented: $isReadingHazards) { if let call = known?.call { AllHazards(facts: call.critical, address: place.label) } }
         .task(id: phase == .active) { if phase == .active { await follow() } }
     }
 
-    private var heading: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private var top: some View {
+        let facts = known?.call.critical ?? []
+        return VStack(alignment: .leading, spacing: 8) {
             Label("Looked up. No call.", systemImage: "magnifyingglass")
                 .font(.subheadline.bold()).foregroundStyle(.quiet)
-            Text(place.label).font(.title.bold()).textSelection(.enabled)
-            if !place.whereabouts.isEmpty { Text(place.whereabouts).font(.title3).foregroundStyle(.quiet) }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(place.label).font(.title.bold()).textSelection(.enabled)
+                    if !place.whereabouts.isEmpty { Text(place.whereabouts).font(.body).foregroundStyle(.quiet) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let directions = URL(string: "https://maps.apple.com/?daddr=\(place.point.latitude),\(place.point.longitude)&dirflg=d") {
+                    Button { openURL(directions) } label: {
+                        Image(systemName: "arrow.triangle.turn.up.right.diamond.fill").font(.title)
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
+                            .background(Color.accentColor, in: .rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Directions")
+                }
+            }
             if place.isApproximate {
                 Label("About here: estimated from nearby house numbers", systemImage: "location.magnifyingglass").font(.subheadline.bold())
             }
-            if let directions = URL(string: "https://maps.apple.com/?daddr=\(place.point.latitude),\(place.point.longitude)&dirflg=d") {
-                Button { openURL(directions) } label: {
-                    Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill").frame(maxWidth: .infinity, minHeight: 36)
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 4)
-            }
+            if !facts.isEmpty { Hazards(facts: facts, limit: isLarge ? nil : 2, isAll: $isReadingHazards) }
         }
     }
 
-    @ViewBuilder private func sections(_ known: PlaceSizeUp) -> some View {
-        let call = known.call, around = known.around
-        if !call.critical.isEmpty { Critical(facts: call.critical) }
-        if known.isNotesUnread {
-            Label("Couldn't read all notes and pre-plan. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline)
+    // (what was read stays, whatever a later read says)
+    @ViewBuilder private func content(_ tab: CallTab) -> some View {
+        if let known {
+            let call = known.call, around = known.around
+            if known.isNotesUnread {
+                Label("Couldn't read all notes and pre-plan. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline)
+            }
+            if tab == .sizeUp {
+                LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place", height: 300)
+                WaterSection(water: around.water, oldSince: failure != nil ? around.waterAsOf : nil)
+                if case .known(let building) = around.building { BuildingBrief(building: building) { self.tab = .building } }
+            } else {
+                if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
+                FactSections(call: call)
+                if !known.isNotesUnread, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
+                BuildingSection(building: around.building)
+                HistorySection(history: around.history)
+            }
+        } else if let limit {
+            Label("Look-up limit reached. Try again \(when(limit)).", systemImage: "hourglass").font(.title3.weight(.semibold))
+            Text("Calls are not affected.").foregroundStyle(.quiet)
+        } else if isGone {
+            Text("This result is out of date. Go back and search again.").font(.title3.weight(.semibold))
+        } else if let failure {
+            Text("\(failure.title). \(failure.advice)").font(.headline)
+        } else {
+            ProgressView("Loading what's known here").frame(maxWidth: .infinity)
         }
-        LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place")
-        WaterSection(water: around.water, oldSince: failure != nil ? around.waterAsOf : nil)
-        BuildingSection(building: around.building)
-        FactSections(call: call)
-        if !known.isNotesUnread, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
-        HistorySection(history: around.history)
+    }
+
+    private var news: [CallTab: TabNews] {
+        let notes = known?.call.facts.values.joined().count { !$0.isHighPriority } ?? 0
+        return [.building: TabNews(count: notes, spoken: notes == 0 ? "" : String(localized: "\(notes) notes"))]
     }
 
     /// "at 15:42", and the day when it isn't today.
