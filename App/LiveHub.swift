@@ -151,7 +151,7 @@ final class LiveHub {
             ringAll()
             crew.lookAgain()
             incoming.lookAgain()
-        case .changed("incoming_page", _): incoming.lookAgain()
+        case .changed("incoming_page", _): incoming.hearNews()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)
@@ -245,12 +245,17 @@ final class LiveHub {
         return (read.isWhole, failure)
     }
 
+    /// Something says the list of calls is behind: it is read now rather than in its turn.
+    func lookAtBoard() { boardBell.ring(isUrgent: true) }
+
     /// At once. Returns why it couldn't be read.
     @discardableResult
     func readBoard() async -> HubFailure? {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let board = try await client.board()
+            // (a new call may be the one a warning was for: that is read first, so the two never show together)
+            if incoming.isWarned, board.calls.contains(where: { new in !calls.contains { $0.id == new.id } }) { await incoming.read() }
             guard !Task.isCancelled else { return nil }          // (signed out meanwhile, perhaps)
             calls = board.calls
             alarms = board.alarms

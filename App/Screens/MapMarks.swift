@@ -244,3 +244,65 @@ final class HydrantMark: MLNAnnotationView {
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 }
+
+/// A mark of the built-in layers: an exit on green, a milepost on white, a track's number on grey.
+final class LayerMark: MLNAnnotationView {
+    init(_ mark: MapLayers.Mark) {
+        super.init(reuseIdentifier: nil)
+        let green = UIColor(red: 0.07, green: 0.42, blue: 0.24, alpha: 1), grey = UIColor(white: 0.25, alpha: 1)
+        let (words, fill, ink, rim): (String, UIColor, UIColor, UIColor) = switch mark.kind {
+        case .exit: (String(localized: "Exit \(mark.label)"), green, .white, .white)
+        case .highwayMilepost: (String(localized: "MP \(mark.label)"), .white, green, green)
+        case .railMilepost: (String(localized: "MP \(mark.label)"), .white, .black, grey)
+        case .track: (mark.label, grey, .white, .white)
+        }
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 12, weight: .bold)
+        label.textAlignment = .center
+        label.text = words
+        label.textColor = ink
+        label.backgroundColor = fill
+        label.sizeToFit()
+        frame = CGRect(x: 0, y: 0, width: max(20, label.bounds.width + 10), height: 20)
+        label.frame = bounds
+        label.layer.cornerRadius = mark.kind == .track ? 10 : 5
+        label.layer.masksToBounds = true
+        label.layer.borderWidth = 1.5
+        label.layer.borderColor = rim.cgColor
+        addSubview(label)
+        layer.zPosition = 0.05                                // (under everything that is about the call)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+}
+
+extension MapLayers.Mark {
+    var title: String {
+        switch kind {
+        case .exit: route.isEmpty ? String(localized: "Exit \(label)") : String(localized: "Exit \(label) (\(route))")
+        case .highwayMilepost: String(localized: "Highway milepost \(label)")
+        case .railMilepost: String(localized: "Railroad milepost \(label)")
+        case .track: String(localized: "Track \(label)")
+        }
+    }
+}
+
+extension MapLayers.Kind {
+    /// Farther out than this, marks of its kind would crowd.
+    var fromZoom: Double {
+        switch self {
+        case .exit: 13
+        case .highwayMilepost, .railMilepost: 14
+        case .track: 15.5
+        }
+    }
+
+    /// The lower goes first when two would cover each other.
+    var rank: Int {
+        switch self {
+        case .exit: 0
+        case .highwayMilepost, .railMilepost: 1
+        case .track: 2
+        }
+    }
+}

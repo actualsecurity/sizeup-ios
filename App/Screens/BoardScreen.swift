@@ -9,10 +9,13 @@ struct BoardScreen: View {
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
 
+    @State private var possible: [PossibleCall] = []
+
     var body: some View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
             List {
+                ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
                 ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
@@ -28,7 +31,20 @@ struct BoardScreen: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
             .callDestination()
-            .refreshable { await live.readBoard() }
+            .refreshable {
+                await incoming.read()
+                await live.readBoard()
+            }
+            // (each second: a warning runs out, and goes old, with nothing new read)
+            .task {
+                while !Task.isCancelled {
+                    look()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            .onChange(of: incoming.list?.heard) { look() }
+            .onChange(of: live.calls.map(\.id)) { look() }
+            .onChange(of: incoming.shownInBar) { look() }
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
@@ -49,12 +65,47 @@ struct BoardScreen: View {
         }
     }
 
+    private func look() {
+        let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
+                                   except: incoming.shownInBar)
+        if now != possible { possible = now }
+    }
+
     @ViewBuilder private var nothing: some View {
         switch EmptyBoard(asOf: live.boardAsOf, failure: live.boardFailure) {
         case .noCalls: ContentUnavailableView("No open calls", systemImage: "checkmark.circle")
         case .failed(let failure): ContentUnavailableView(failure.title, systemImage: "wifi.exclamationmark", description: Text(failure.advice))
         case .reading: ProgressView()
         }
+    }
+}
+
+/// A warning that a call may be coming: to read, not to answer or open. Plain, so that it is never taken for a call.
+private struct PossibleCallRow: View {
+    let call: PossibleCall
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: call.isCanceled ? "phone.down" : "phone.arrow.down.left").font(.title3).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                // (the kind first, as in the alert)
+                Text(call.isCanceled ? "Possible call canceled" : call.typeName.map { "\($0) · possible call" } ?? "Possible call").font(.title3.weight(.semibold))
+                if !call.note.isEmpty { Text(call.note) }
+                Text("Since \(call.since.clock) · \(from)").foregroundStyle(.quiet)
+                if let unread = call.unread {
+                    Label("Not updated for \(Duration.seconds(unread).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated)))", systemImage: "wifi.slash")
+                        .font(.subheadline.bold()).foregroundStyle(Color.critical)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var from: String {
+        guard let sender = call.sender else { return String(localized: "Station phone") }
+        let page = sender.isEmpty ? String(localized: "incoming page") : String(localized: "page from \(sender)")
+        return call.phoneRang ? String(localized: "Station phone and \(page)") : page.prefix(1).uppercased() + page.dropFirst()
     }
 }
 

@@ -152,6 +152,21 @@ private final class Drawer: PressStore {
         #expect(button.list == nil)
     }
 
+    @Test func whatTheBarShowsIsNotShownAgainToItsSender() async throws {
+        let hub = TinyHub(), button = button(hub)
+        // Another's page, and a ring: nothing of theirs in the bar.
+        try hub.lists(page(key: nil, id: "1"), page(key: nil, phone: true, button: nil, id: "2"))
+        await button.read()
+        #expect(button.shownInBar.isEmpty)
+        try hub.lists(page(phone: true))
+        await button.read()
+        #expect(button.shownInBar == ["318"])
+        // Theirs withdrawn, the station phone rang too: the warning is shown again, as the ring's.
+        try hub.lists(page(phone: true, canceledAt: 1015))
+        await button.read()
+        #expect(button.shownInBar.isEmpty)
+    }
+
     @Test func aPressIsSentOnlyOnceTheHubHasIt() async throws {
         let hub = TinyHub(), store = Drawer(), button = button(hub, store)
         try hub.answers(200, raise("raised", page()))
