@@ -9,14 +9,15 @@ struct SizeupApp: App {
     @State private var live: LiveHub
     @State private var crew: Crew
     @State private var line: AlertLine
-    @State private var alerts = Alerts()
-    @State private var route = Route()
+    @State private var alerts: Alerts
+    @State private var route: Route
     @State private var radio: RadioPlayer
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
     @State private var additions: SiteAdditions
     @State private var site = SiteSession()
+    @State private var layers: HubLayers
     private let actions: QuickActions
 
     init() {
@@ -32,18 +33,36 @@ struct SizeupApp: App {
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
         _additions = State(initialValue: SiteAdditions(hub: hub.site, shelf: .onThisPhone))
+        // (made here: a tap that starts the app is told to it right away, with no screen at all)
+        let alerts = Alerts()
+        alerts.onAnswer = { answer, call in
+            // (only the alert of a call has the buttons; one that is a notice by now loses its card at the next read)
+            lock.answered(answer, to: call, isNotice: false)
+            await crew.answerFromAlert(answer, call: call)
+            await lock.readAgain()
+        }
+        _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
+        // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
+        _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
-        actions = QuickActions(hub: hub.client, crew: crew) {
+        let actions = QuickActions(hub: hub.client, crew: crew) {
             await account.read()
             return account.state == .unknown ? nil : account.state == .signedIn
         }
+        self.actions = actions
+        let route = Route()
+        _route = State(initialValue: route)
+        (InApp.actions, InApp.route) = (actions, route)
     }
 
     var body: some Scene {
         WindowGroup {
             Root()
                 .modifier(IconMenuPicks(actions: actions))
+                #if DEBUG
+                .modifier(ShortcutCheck())
+                #endif
                 .environment(account)
                 .environment(live)
                 .environment(crew)
@@ -57,6 +76,7 @@ struct SizeupApp: App {
                 .environment(sharer)
                 .environment(additions)
                 .environment(site)
+                .environment(layers)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -77,6 +97,7 @@ private struct Root: View {
     @Environment(RigSharer.self) private var sharer
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
+    @Environment(HubLayers.self) private var layers
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -127,6 +148,7 @@ private struct Root: View {
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            layers.forget()
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
@@ -142,6 +164,7 @@ private struct Root: View {
     private func forget(keepingTapped: Bool) {
         address.drop()
         lock.end()
+        layers.forget()
         sharer.forget()
         live.forget()
         radio.forget()
@@ -180,6 +203,7 @@ private struct Tabs: View {
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
     @Environment(SiteAdditions.self) private var additions
+    @Environment(HubLayers.self) private var layers
 
     var body: some View {
         @Bindable var route = route
@@ -210,6 +234,7 @@ private struct Tabs: View {
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
+        .task(id: phase == .active) { if phase == .active { await layers.follow() } }
         // (a warning that ended may have ended in a call)
         .onChange(of: incoming.isWarned) { _, isWarned in if !isWarned { live.lookAtBoard() } }
         .task(id: phase == .active) {

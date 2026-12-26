@@ -2,11 +2,12 @@ import Foundation
 
 /// The map layers that don't change from one call to the next, built into the app so that they show with no signal:
 /// highway exits and mileposts, and the railroad with its track numbers and mileposts. Made by Tools/map-layers.py.
+/// With them go the hub's own (`HubLayer`): pole numbers, and its mileposts where both have one.
 public struct MapLayers: Sendable {
     public enum Group: String, CaseIterable, Sendable { case railroad, highway }
 
     public enum Kind: Hashable, Sendable {
-        case exit, highwayMilepost, railMilepost, track
+        case exit, highwayMilepost, railMilepost, track, pole
         public var group: Group { self == .exit || self == .highwayMilepost ? .highway : .railroad }
     }
 
@@ -15,8 +16,10 @@ public struct MapLayers: Sendable {
         public let point: Point
         /// The exit, the mile or the track's number.
         public let label: String
-        /// An exit's highway, "I-95"; empty when not known.
+        /// The highway of an exit or a milepost, "I-95"; empty when not known.
         public let route: String
+        /// A tenth of a mile, between the mileposts.
+        public var isTenth = false
     }
 
     /// The nearest milepost or exit to a call that is on a highway or by the tracks, when it is really near.
@@ -32,8 +35,10 @@ public struct MapLayers: Sendable {
         /// The groups that show by themselves: the call is on or beside that highway, or beside the railroad.
         public let mattering: Set<Group>
         public let marks: [Mark]
-        /// At most one of each group.
+        /// At most one of each kind that is written, the nearest first.
         public let nearest: [Nearest]
+        /// Whose the hub's points among `marks` are.
+        public var credits: [String] = []
 
         public static let nothing = Around(offered: [], mattering: [], marks: [], nearest: [])
 
@@ -66,11 +71,13 @@ public struct MapLayers: Sendable {
     /// The nearest milepost or exit is written on the call only when the call is this near.
     static let on: [Group: Double] = [.highway: 50, .railroad: 75]
     /// ... and it is this near.
-    static let reallyNear: [Kind: Double] = [.exit: 500, .highwayMilepost: 300, .railMilepost: 400]
+    static let reallyNear: [Kind: Double] = [.exit: 500, .highwayMilepost: 300, .railMilepost: 400, .pole: 150]
     /// What is drawn is this near.
     static let drawn = 2000.0
     /// A track's number is put on a track this near.
     static let numbered = 100.0
+    /// A built-in milepost gives way to the hub's when the hub has one this near it.
+    static let same = 1000.0
 
     public struct Unreadable: Error {}
 
@@ -112,7 +119,7 @@ public struct MapLayers: Sendable {
         return try? MapLayers(data: data)
     }
 
-    public func around(_ call: Point) -> Around {
+    public func around(_ call: Point, hub: [HubLayer] = []) -> Around {
         let flat = Flat(call)
         // (a box first: there are tens of thousands of lines)
         let (north, east) = (Self.drawn / flat.north, Self.drawn / flat.east)
@@ -128,13 +135,41 @@ public struct MapLayers: Sendable {
                   closest.metres < tracks[line.label]?.metres ?? .infinity else { continue }
             tracks[line.label] = (closest.metres, line, closest.at, closest.point)
         }
-        var found = marks.filter { abs($0.point.latitude - call.latitude) <= north && abs($0.point.longitude - call.longitude) <= east }
-            .map { Nearest(mark: $0, metres: flat.distance(to: $0.point)) }
-            .filter { $0.metres <= Self.drawn }
-        let nearest = Group.allCases.compactMap { group -> Nearest? in
-            guard away[group] ?? .infinity <= Self.on[group]! else { return nil }
-            return found.filter { $0.mark.kind.group == group && $0.metres <= Self.reallyNear[$0.mark.kind]! }.min { $0.metres < $1.metres }
+        func isNear(_ point: Point) -> Bool { abs(point.latitude - call.latitude) <= north && abs(point.longitude - call.longitude) <= east }
+        var theirs: [Mark] = [], credits: [String] = []
+        for layer in hub {
+            let kind: Kind = switch layer.key {
+            case .railPoles: .pole
+            case .railMileposts: .railMilepost
+            case .highwayMileposts: .highwayMilepost
+            }
+            var new: [Mark] = []
+            for spot in layer.spots {
+                let point = Point(latitude: spot.latitude, longitude: spot.longitude)
+                guard isNear(point), flat.distance(to: point) <= Self.drawn else { continue }
+                // (one for both carriageways: which side a call is on is not known)
+                if !spot.route.isEmpty, new.contains(where: { $0.label == spot.label && $0.route == spot.route && Flat($0.point).distance(to: point) < 100 }) { continue }
+                new.append(Mark(kind: kind, point: point, label: spot.label, route: spot.route, isTenth: spot.kind == "tenth"))
+            }
+            theirs += new
+            if !new.isEmpty, !credits.contains(layer.credit) { credits.append(layer.credit) }
         }
+        let ours = marks.filter { mark in
+            isNear(mark.point) && !((mark.kind == .railMilepost || mark.kind == .highwayMilepost)
+                && theirs.contains { $0.kind == mark.kind && Flat(mark.point).distance(to: $0.point) <= Self.same })
+        }
+        var found = (ours + theirs).map { Nearest(mark: $0, metres: flat.distance(to: $0.point)) }
+            .filter { $0.metres <= Self.drawn }
+        let written: [Kind] = [.pole, .railMilepost, .exit, .highwayMilepost]
+        let nearest = written.compactMap { kind -> Nearest? in
+            guard away[kind.group] ?? .infinity <= Self.on[kind.group]!,
+                  // (an exit or a highway milepost, whichever is nearer: one line for a road)
+                  let best = found.filter({ $0.mark.kind == kind && $0.metres <= Self.reallyNear[kind]! }).min(by: { $0.metres < $1.metres })
+            else { return nil }
+            return best
+        }
+        let road = nearest.filter { $0.mark.kind.group == .highway }.min { $0.metres < $1.metres }
+        let lines = (nearest.filter { $0.mark.kind.group == .railroad } + [road].compactMap(\.self)).sorted { $0.metres < $1.metres }
         // (side by side, tracks are a few metres apart: each number a little further along its own track)
         let numbers = tracks.keys.sorted { ($0.count, $0) < ($1.count, $1) }
         for (order, number) in numbers.enumerated() {
@@ -145,7 +180,7 @@ public struct MapLayers: Sendable {
         found.sort { ($0.metres, $0.mark.label) < ($1.metres, $1.mark.label) }
         let mattering = Set(Group.allCases.filter { away[$0] ?? .infinity <= Self.beside[$0]! })
         return Around(offered: Group.allCases.filter { group in found.contains { $0.mark.kind.group == group } },
-                      mattering: mattering, marks: found.map(\.mark), nearest: nearest)
+                      mattering: mattering, marks: found.map(\.mark), nearest: lines, credits: credits)
     }
 }
 
