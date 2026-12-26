@@ -43,13 +43,18 @@ public struct HubClient: Sendable {
 
     let api: Client
     let hub: URL, credential: any Credential, session: URLSession
+    /// For documents (Documents.swift): a page may be 20 seconds being drawn before a byte of it comes.
+    let documents: any ClientTransport
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
-        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)), session: session)
+        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)), session: session,
+                  documents: URLSessionTransport(configuration: .init(session: session.patient())))
     }
 
-    init(hub: URL, credential: any Credential, transport: any ClientTransport, session: URLSession = .hub) {
+    init(hub: URL, credential: any Credential, transport: any ClientTransport, session: URLSession = .hub,
+         documents: (any ClientTransport)? = nil) {
         (self.hub, self.credential, self.session) = (hub, credential, session)
+        self.documents = documents ?? transport
         api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(credential: credential)])
     }
 
@@ -342,6 +347,16 @@ extension HubFailure {
 }
 
 extension URLSession {
+    /// How long a request for a document may wait for its next bytes.
+    static let documentTimeout: TimeInterval = 45
+
+    /// This session, waiting longer.
+    func patient() -> URLSession {
+        let configuration = self.configuration
+        configuration.timeoutIntervalForRequest = Self.documentTimeout
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
     /// Nothing about a call is written to the phone's disk, and a dead connection is given up on quickly.
     public static let hub: URLSession = {
         func set(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
