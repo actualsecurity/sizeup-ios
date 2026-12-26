@@ -94,7 +94,7 @@ struct WhichBuilding: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(item.name).font(.title2.bold())
-                    SiteMap(look: .init(point: item.spot ?? item.place.point), outline: building?.outline ?? []) { _, _ in }
+                    SiteMap(look: .init(point: item.spot ?? item.place.point), outline: building?.outline ?? [], showsAll: true) { _, _ in }
                         .frame(height: 220).clipShape(.rect(cornerRadius: 12))
                     if let spot {
                         Label(spot.name, systemImage: "mappin").font(.title3.bold())

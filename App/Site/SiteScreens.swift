@@ -360,7 +360,7 @@ private struct SitePlaceScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(title).font(.title.bold())
                 SiteMap(look: .init(point: place.point), points: record?.points ?? [], photos: record?.photos ?? [],
-                        outline: site.picks[place]?.spot == false ? record?.building?.outline ?? [] : []) { _, _ in } tapped: { id in
+                        outline: site.picks[place]?.spot == false ? record?.building?.outline ?? [] : [], showsAll: true) { _, _ in } tapped: { id in
                     photo = record?.photos.first { $0.id == id }
                 }
                 .frame(height: 220).clipShape(.rect(cornerRadius: 12))
