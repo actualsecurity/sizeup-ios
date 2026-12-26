@@ -159,6 +159,69 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
+    /// The app's icon pressed and held, and one of what it offers picked.
+    private func pickFromTheIcon(_ name: String, line: UInt = #line) {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        let icon = phone.icons["Sizeup"].firstMatch
+        XCTAssert(icon.waitForExistence(timeout: 5), line: line)
+        // (it may be on a later page of the home screen)
+        for _ in 0..<3 where !icon.isHittable { phone.swipeLeft() }
+        icon.press(forDuration: 1.5)
+        let item = phone.buttons[name].firstMatch
+        XCTAssert(item.waitForExistence(timeout: 5), "not offered: \(name)", line: line)
+        // (of the screen: the app may not be running)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (shot.name, shot.lifetime) = ("icon-menu, \(name)", .keepAlways)
+        add(shot)
+        item.tap()
+        XCTAssert(app.wait(for: .runningForeground, timeout: 10), line: line)
+    }
+
+    func testTheIconsMenuOpensTheNewestCallAndSetsDuty() throws {
+        let now = Date.now.timeIntervalSince1970
+        var off = try StubHub.example("DutyRoster"), result = try StubHub.example("DutyResult")
+        off["server_time"] = now
+        off["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": NSNull()]
+        var on = off
+        on["mine"] = ["on": true, "since": now, "until": now + 86400, "updated_at": now]
+        (result["current"], result["server_time"]) = (on["mine"], now)
+        hub.answer("/duty", off)
+        hub.answer("/me/duty", result)
+        hub.answer("/duty", on, after: "/me/duty")
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        pickFromTheIcon("On duty")
+        XCTAssert(app.alerts["You're on duty"].waitForExistence(timeout: 10))
+        attach("menu-on-duty")
+        XCTAssertEqual(hub.sent("/me/duty").count, 1)
+        XCTAssertEqual(hub.sent("/me/duty").first?["on"] as? Bool, true)
+        XCTAssertNil(hub.sent("/me/duty").first?["until"])
+        app.alerts.buttons["OK"].tap()
+        // Now it offers the other one. With the hub gone, it says that nothing was sent.
+        hub.goDown()
+        pickFromTheIcon("Off duty")
+        XCTAssert(app.alerts["Not sent yet"].waitForExistence(timeout: 30))
+        attach("menu-not-sent")
+        app.alerts.buttons["OK"].tap()
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.alerts["Can't get the calls"].waitForExistence(timeout: 30))
+    }
+
+    func testTheIconsMenuSaysWhenThereIsNoCall() throws {
+        try board([])
+        open()
+        XCTAssert(text("No open calls").waitForExistence(timeout: 10))
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.alerts["No open calls"].waitForExistence(timeout: 10))
+        // Picked with the app gone, it starts the app and is still acted on (that start gets no stub hub).
+        app.terminate()
+        pickFromTheIcon("Newest call")
+        XCTAssert(app.alerts.firstMatch.waitForExistence(timeout: 30) || app.buttons["Directions"].exists)
+    }
+
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = (name, .keepAlways)

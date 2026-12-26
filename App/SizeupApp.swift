@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct SizeupApp: App {
     @UIApplicationDelegateAdaptor(AlertAddress.self) private var address
-    @State private var account = Account(hub: .configured)
+    @State private var account: Account
     @State private var live: LiveHub
     @State private var crew: Crew
     @State private var line: AlertLine
@@ -17,10 +17,13 @@ struct SizeupApp: App {
     @State private var sharer: RigSharer
     @State private var additions: SiteAdditions
     @State private var site = SiteSession()
+    private let actions: QuickActions
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
         _crew = State(initialValue: crew)
+        let account = Account(hub: hub)
+        _account = State(initialValue: account)
         _line = State(initialValue: AlertLine(hub: hub.client))
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
@@ -31,11 +34,16 @@ struct SizeupApp: App {
         _additions = State(initialValue: SiteAdditions(hub: hub.site, shelf: .onThisPhone))
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
+        actions = QuickActions(hub: hub.client, crew: crew) {
+            await account.read()
+            return account.state == .unknown ? nil : account.state == .signedIn
+        }
     }
 
     var body: some Scene {
         WindowGroup {
             Root()
+                .modifier(IconMenuPicks(actions: actions))
                 .environment(account)
                 .environment(live)
                 .environment(crew)
@@ -116,6 +124,7 @@ private struct Root: View {
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
             incoming.forget()
+            IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
             route.linked = nil
@@ -210,6 +219,9 @@ private struct Tabs: View {
         }
         .task { await additions.deliver() }
         .modifier(LockScreenUpkeep())
+        // (the menu on the icon offers the one that would change something; also as the app goes, for a duty that ran out)
+        .onChange(of: onDuty, initial: true) { offerInMenu() }
+        .onChange(of: phase) { if phase == .background { offerInMenu() } }
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }
@@ -227,6 +239,14 @@ private struct Tabs: View {
         #if DEBUG
         .task { await alerts.playDebugAlert() }
         #endif
+    }
+
+    /// Nil while it isn't known.
+    private var onDuty: Bool? { crew.roster == nil ? nil : crew.isOnDuty(at: live.now()) }
+
+    private func offerInMenu() {
+        // (not yet read: what the menu offers stays, unless the hub has said it has no duty)
+        if let onDuty { IconMenu.offer(onDuty: onDuty) } else if crew.rosterFailure == .notServed { IconMenu.offer(onDuty: nil) }
     }
 
     /// What the hub must know of this phone, once all of it is known.
