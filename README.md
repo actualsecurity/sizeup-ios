@@ -15,7 +15,7 @@ Gives a responder the critical information about a call before they get on scene
 | Path | What |
 |---|---|
 | `App` | The app: the open calls, one call's size-up, and the units |
-| `Widget` | The call on the lock screen and in the Dynamic Island |
+| `Widget` | The call on the lock screen and in the Dynamic Island, and the Home Screen widget |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
 | `SizeUpKit/Sources/SizeUpLock` | What the app and the widget share |
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
@@ -29,7 +29,7 @@ Gives a responder the critical information about a call before they get on scene
 ## Rules the code keeps
 
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
-- **Nothing about a call is written to disk.** (The map keeps its tiles.)
+- **Nothing about a call is written to disk**, but the Home Screen widget's small copy of the open calls, removed at sign-out. (The map keeps its tiles.)
 - **A mayday is over every screen until the all clear.** Acknowledging it only says someone has seen it.
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
@@ -118,6 +118,14 @@ It follows the call while the app is on screen, and says how old it is. Off scre
 - **iOS grants a background refresh**, asked for after 5 minutes. It may be minutes, hours or never.
 
 Neither works after a force-quit, or with Background App Refresh off (Alerts says so). Between them the card says its age: nothing is pushed to the card itself yet (actualsecurity/sizeup#1270). Signing out takes it off at once.
+
+## The Home Screen widget
+
+Small and medium: the open call (type, address as the alert shows it, how long ago), else who is on duty and your own duty; a mayday is first. It can be behind and never stands in for the alert. It always says from when it is; after 10 minutes it says Open to update and never that there are no calls, and after 2 hours it shows nothing else. `Glance.showsAddress` turns the address off.
+
+It has no sign-in and uses no network. The app leaves it a copy (`Glance`, `App/HomeWidget.swift`) in a folder the two share, while it runs and when an alert wakes it, only while the widget is placed, and removes it at sign-out. An alert that wakes the app marks the copy old until something newer is read. **By default the hazard, units and names on duty show in Today View and StandBy on a locked phone.** They are marked `privacySensitive`, which hides them only for someone who has switched off that access while locked (Settings, Face ID & Passcode).
+
+**Once, with Apple:** the shared folder is the app group `group.<bundle ID>`. Register it at developer.apple.com (Identifiers, App Groups) and turn App Groups on, with that group, for the app's ID and the widget's. Running on a phone from Xcode does the same. Until then TestFlight builds go out without it, with a warning, and the widget only says Open to update.
 
 ## The incoming-page button
 

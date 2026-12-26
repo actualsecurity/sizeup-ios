@@ -21,7 +21,9 @@ final class LiveHub {
     /// The hub's clock when it last answered with the list; nil until it has.
     private(set) var boardAsOf: Date?
     /// The same by the phone's clock.
-    private var boardReadAt: Date?
+    private(set) var boardReadAt: Date?
+    /// When that reading was asked for, by the phone's clock: nothing that happened since need be in it.
+    private(set) var boardAskedAt: Date?
     /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
     private(set) var boardFailure: HubFailure?
     private(set) var callFailure: [SizeUp.ID: HubFailure] = [:]
@@ -76,7 +78,7 @@ final class LiveHub {
         (calls, alarms, units, myRig) = ([], [], [], nil)
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
-        (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
+        (boardAsOf, boardReadAt, boardAskedAt, boardFailure) = (nil, nil, nil, nil)
         pressingNews = PressingNews()
     }
 
@@ -243,6 +245,7 @@ final class LiveHub {
     func readBoard() async -> HubFailure? {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
+            let asked = Date.now
             let board = try await client.board()
             // (a new call may be the one a warning was for: that is read first, so the two never show together)
             if incoming.isWarned, board.calls.contains(where: { new in !calls.contains { $0.id == new.id } }) { await incoming.read() }
@@ -253,6 +256,7 @@ final class LiveHub {
             myRig = board.myRig
             boardAsOf = board.asOf
             boardReadAt = .now
+            boardAskedAt = asked
             boardFailure = nil
             heard(board.asOf)
             return nil

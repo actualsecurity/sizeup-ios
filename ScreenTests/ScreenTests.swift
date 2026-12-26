@@ -226,6 +226,126 @@ final class ScreenTests: XCTestCase {
         add(shot)
     }
 
+    /// Puts the widget on the Home Screen, small and medium, and sees what the app leaves it there.
+    func testTheHomeScreenWidgetShowsTheCallAndSigningOutEmptiesIt() throws {
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let now = Date.now.timeIntervalSince1970
+        var call = try StubHub.example("IncidentDetail")
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        var unit = try XCTUnwrap((call["units"] as? [StubHub.JSON])?.first)
+        unit["status"] = "OL"
+        var second = unit
+        (second["unit_id"], second["name"], second["status"]) = ("8", "L31", "RS")
+        call["units"] = [unit, second]
+        call["premise"] = [["id": "1", "category": "hazard", "priority": 1, "text": "Example oxygen tanks", "label": "100 Example Ave",
+                            "review_due": false, "expires_at": NSNull(), "updated_at": NSNull(), "nearby": false]]
+        var other = call
+        (other["id"], other["address"], other["emergency"], other["created_at"]) = ("1043", "300 Example Ave", false, now - 900)
+        (unit["unit_id"], unit["name"], unit["status"]) = ("9", "E61", "RS")
+        other["units"] = [unit]
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""], "since": now - 60, "until": now + 7200]]
+        hub.answer("/incidents/1042", call)
+        hub.answer("/duty", roster)
+        try board([call, other])
+
+        openSignedOut()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        XCUIDevice.shared.press(.home)
+        addWidget(on: home, medium: false)
+        addWidget(on: home, medium: true)
+        func widget(_ words: String) -> XCUIElement {
+            home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        }
+        func look(_ name: String) {
+            app.activate()
+            sleep(8)
+            XCUIDevice.shared.press(.home)
+            sleep(5)
+            attachScreen(name)
+        }
+        // (now that the widget is there, the app reads the call's hazard for it)
+        look("widget-call")
+        XCTAssert(widget("Example Ave").exists)
+        XCTAssert(widget("oxygen").exists)
+        XCTAssert(widget("L31").exists)
+
+        var alarm = try StubHub.example("Alarm")
+        (alarm["what"], alarm["level"], alarm["channel"], alarm["drill"]) = ("mayday", "urgent", "Example TAC", false)
+        try board([call, other], alarms: [alarm])
+        look("widget-mayday")
+        XCTAssert(widget("MAYDAY").exists)
+
+        try board([])
+        look("widget-duty")
+        XCTAssert(widget("No open calls").exists)
+
+        try board([call])
+        app.activate()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        signOut()
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        attachScreen("widget-signed-out")
+        XCTAssert(widget("Open to update").exists)
+        XCTAssertFalse(widget("Example Ave").exists)
+
+        // As it looks when the app hasn't read for a quarter of an hour.
+        app.terminate()
+        app.launchEnvironment["SIZEUP_WIDGET_AGE"] = "900"
+        open()
+        app.buttons["Sign in"].tap()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        attachScreen("widget-old")
+        XCTAssert(widget("Open to update").exists)
+        XCTAssertFalse(widget("No open calls").exists)
+    }
+
+    private func addWidget(on home: XCUIApplication, medium: Bool) {
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: 3)
+        attachScreen("springboard-1")
+        let edit = home.buttons["Edit"].firstMatch
+        XCTAssert(edit.waitForExistence(timeout: 10))
+        edit.tap()
+        attachScreen("springboard-2")
+        let add = home.buttons["Add Widget"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 10))
+        add.tap()
+        let search = home.searchFields.firstMatch
+        XCTAssert(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Sizeup")
+        sleep(2)
+        attachScreen("springboard-3")
+        // (the row in the list, not the app's icon behind the sheet)
+        let rows = home.staticTexts.matching(identifier: "Sizeup")
+        XCTAssert(rows.firstMatch.waitForExistence(timeout: 10))
+        rows.element(boundBy: rows.count - 1).tap()
+        sleep(3)
+        if medium { home.swipeLeft() }
+        sleep(2)
+        attachScreen("springboard-4")
+        let confirm = home.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch
+        XCTAssert(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        sleep(2)
+        let done = home.buttons["Done"].firstMatch
+        if done.waitForExistence(timeout: 5) { done.tap() }
+        sleep(2)
+        attachScreen("springboard-5")
+    }
+
+    private func attachScreen(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
     func testASizeUpFromTopToBottom() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))

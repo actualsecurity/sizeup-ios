@@ -15,6 +15,7 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    private let widget: HomeWidget
     private let actions: QuickActions
 
     init() {
@@ -28,7 +29,14 @@ struct SizeupApp: App {
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
-        AlertAddress.woken = { await lock.readAgain() }
+        let widget = HomeWidget(client: hub.client, crew: crew)
+        self.widget = widget
+        AlertAddress.arrived = { isOnScreen in widget.markOld(isDrawn: isOnScreen) }
+        AlertAddress.woken = {
+            async let card: Void = lock.readAgain()
+            async let home: Void = widget.readAgain()
+            _ = await (card, home)
+        }
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
         actions = QuickActions(hub: hub.client, crew: crew) {
@@ -52,6 +60,7 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(\.homeWidget, widget)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -70,6 +79,7 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(\.homeWidget) private var widget
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -92,7 +102,11 @@ private struct Root: View {
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
         // (an alert may be of a possible call: that is read at once, not in its turn)
-        .onAppear { alerts.onArrival = { radio.stop(); incoming.hearNews() } }
+        .onAppear { alerts.onArrival = {
+            radio.stop()
+            incoming.hearNews()
+            widget?.markOld(isDrawn: true)
+        } }
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
@@ -113,6 +127,7 @@ private struct Root: View {
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            widget?.clear()
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
@@ -125,6 +140,7 @@ private struct Root: View {
     private func forget(keepingTapped: Bool) {
         address.drop()
         lock.end()
+        widget?.clear()
         sharer.forget()
         live.forget()
         radio.forget()
@@ -194,6 +210,7 @@ private struct Tabs: View {
         // (a warning that ended may have ended in a call)
         .onChange(of: incoming.isWarned) { _, isWarned in if !isWarned { live.lookAtBoard() } }
         .modifier(LockScreenUpkeep())
+        .modifier(HomeWidgetUpkeep())
         // (the menu on the icon offers the one that would change something; also as the app goes, for a duty that ran out)
         .onChange(of: onDuty, initial: true) { offerInMenu() }
         .onChange(of: phase) { if phase == .background { offerInMenu() } }
