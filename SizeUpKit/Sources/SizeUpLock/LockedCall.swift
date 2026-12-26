@@ -3,11 +3,47 @@ import Foundation
 import ActivityKit
 #endif
 
-/// Everything the lock screen says of a call. Anyone can read a lock screen, so it is the call's type and address, as an
-/// alert shows them, and nothing about anyone: no names, no notes, nothing heard on the radio.
+/// Everything the lock screen says of one call. Anyone can read a lock screen, so it is the call's type and address, as
+/// an alert shows them, and nothing about anyone: no names, no notes, nothing heard on the radio.
 ///
 /// Times are seconds since 1970, so that a push from the hub can fill one in later.
 public struct LockedCall: Codable, Hashable, Sendable {
+    public var id, type, address: String
+    public var isEmergency: Bool
+    /// When the call came in.
+    public var opened: Double
+    /// The person's own answer, as the app words it; empty when they have given none, nil when that isn't known.
+    public var answer: String?
+    /// How many are coming or there; nil when that isn't known.
+    public var coming: Int?
+    /// The person said they are on their way to it, or there.
+    public var isGoing: Bool
+
+    public init(id: String, type: String, address: String, isEmergency: Bool, opened: Double,
+                answer: String? = nil, coming: Int? = nil, isGoing: Bool = false) {
+        (self.id, self.type, self.address, self.isEmergency, self.opened) = (id, type, address, isEmergency, opened)
+        (self.answer, self.coming, self.isGoing) = (answer, coming, isGoing)
+    }
+
+    /// Where a tap on the lock screen goes: the app, on this call.
+    public static func link(to call: String) -> URL? {
+        call.addingPercentEncoding(withAllowedCharacters: .alphanumerics).flatMap { URL(string: "\(scheme):\($0)") }
+    }
+
+    /// The app, on the list of calls.
+    public static let listLink = URL(string: "\(scheme):")!
+
+    /// The call a tapped link is for, empty for the list of calls; nil when it isn't one of these links.
+    public static func call(in link: URL) -> String? {
+        guard link.scheme == scheme else { return nil }
+        return String(link.absoluteString.dropFirst(scheme.count + 1)).removingPercentEncoding
+    }
+
+    private static let scheme = "sizeup-call"
+}
+
+/// The one card for all the open calls: the first two, and how many more there are.
+public struct LockedCard: Codable, Hashable, Sendable {
     /// A mayday, an emergency button or an aircraft emergency that isn't over.
     public struct Alarm: Codable, Hashable, Sendable {
         /// "MAYDAY · FG1". Fixed words and the channel.
@@ -16,78 +52,87 @@ public struct LockedCall: Codable, Hashable, Sendable {
         public init(words: String, isDrill: Bool) { (self.words, self.isDrill) = (words, isDrill) }
     }
 
-    public var type, address: String
-    public var isEmergency: Bool
-    /// When the call came in, and the hub's clock when this was last read there.
-    public var opened, asOf: Double
-    /// The person's own answer, as the app words it; nil when they have given none.
-    public var answer: String?
-    /// How many are coming or there; nil when that isn't known.
-    public var coming: Int?
+    /// In the card's order.
+    public var calls: [LockedCall]
+    public var more: Int
+    /// The hub's clock when the calls were last read there.
+    public var asOf: Double
     public var alarm: Alarm?
+    /// Calls the person is not coming to, and whether each was an emergency when they said so.
+    public var declined: [String: Bool]
 
-    public init(type: String, address: String, isEmergency: Bool, opened: Double, asOf: Double,
-                answer: String? = nil, coming: Int? = nil, alarm: Alarm? = nil) {
-        (self.type, self.address, self.isEmergency, self.opened, self.asOf) = (type, address, isEmergency, opened, asOf)
-        (self.answer, self.coming, self.alarm) = (answer, coming, alarm)
+    public init(calls: [LockedCall], more: Int = 0, asOf: Double, alarm: Alarm? = nil, declined: [String: Bool] = [:]) {
+        (self.calls, self.more, self.asOf, self.alarm, self.declined) = (calls, more, asOf, alarm, declined)
     }
 
-    /// Where a tap on the lock screen goes: the app, on this call.
-    public static func link(to call: String) -> URL? {
-        call.addingPercentEncoding(withAllowedCharacters: .alphanumerics).flatMap { URL(string: "\(scheme):\($0)") }
+    public var open: Int { calls.count + more }
+
+    // MARK: what the card says
+
+    /// One call is the whole card; two or more are a row each.
+    public var isSingle: Bool { open == 1 }
+    /// With a mayday over two rows, each call's answer moves up beside its type.
+    public var isTight: Bool { !isSingle && alarm != nil }
+    public var moreWords: String? { more > 0 ? "+ \(more) more \(more == 1 ? "call" : "calls")" : nil }
+
+    /// Under a call: the person's answer and how many are coming. A row of several says when there is no answer.
+    public func answers(_ call: LockedCall) -> String {
+        let mine = call.answer.flatMap { $0.isEmpty ? (isSingle ? nil : "Not answered") : $0 }
+        return [mine, call.coming.map { "\($0) coming" }].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// The call a tapped link is for; nil when it isn't one of these.
-    public static func call(in link: URL) -> String? {
-        guard link.scheme == scheme else { return nil }
-        let id = link.absoluteString.dropFirst(scheme.count + 1)
-        return id.isEmpty ? nil : String(id).removingPercentEncoding
+    /// At once, without a read, when the person says "Not coming": the card with that call off it. Nil when it isn't on
+    /// it, or when only a read can say what would take its place.
+    public func declining(_ id: String) -> LockedCard? {
+        guard let row = calls.firstIndex(where: { $0.id == id }), calls.count > 1 || more == 0 else { return nil }
+        var card = self
+        card.declined[id] = card.calls.remove(at: row).isEmergency
+        return card
     }
 
-    private static let scheme = "sizeup-call"
-
-    /// Which of the cards iOS lists is this call's: by its call, not the first one, which may be another's on its way out.
-    public static func card(of call: String, among cards: [(id: String, call: String, isUp: Bool)], ending: Set<String>) -> String? {
-        cards.first { $0.call == call && $0.isUp && !ending.contains($0.id) }?.id
-    }
-}
-
-/// Which call's card is up or about to be, and which is wanted in its place. One that is up stays until the other's has
-/// really started: iOS refuses to start one while the app is off screen.
-public struct CardChoice: Equatable, Sendable {
-    public private(set) var call: String?
-    public private(set) var next: String?
-    /// `call` was asked for and isn't up yet.
-    public private(set) var isWanted = false
-
-    public init(up call: String? = nil) { self.call = call }
-
-    /// `isCallUp`: whether `call`'s card is on the lock screen now.
-    public mutating func ask(for id: String, isCallUp: Bool) {
-        if isCallUp, let call, call != id { next = id }
-        else { (call, next, isWanted) = (id, nil, true) }
+    /// A card from before cards named their calls, given the name it was started with.
+    public func naming(_ call: String) -> LockedCard {
+        var card = self
+        if card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
+        return card
     }
 
-    /// Starts the card of `id`, if it is the wanted one. `endOthers` only once it has started.
-    public mutating func start(_ id: String, request: () -> Bool, endOthers: () -> Void) {
-        guard id == next || (id == call && isWanted), request() else { return }
-        endOthers()
-        (call, next, isWanted) = (id, nil, false)
+    private enum CodingKeys: String, CodingKey { case calls, more, asOf, alarm, declined }
+    /// A card left by the version before this one: one call, with no id.
+    private enum Old: String, CodingKey { case type, address, isEmergency, opened, answer, coming }
+
+    public init(from decoder: any Decoder) throws {
+        let card = try decoder.container(keyedBy: CodingKeys.self)
+        asOf = try card.decode(Double.self, forKey: .asOf)
+        alarm = try card.decodeIfPresent(Alarm.self, forKey: .alarm)
+        more = try card.decodeIfPresent(Int.self, forKey: .more) ?? 0
+        declined = try card.decodeIfPresent([String: Bool].self, forKey: .declined) ?? [:]
+        if let calls = try card.decodeIfPresent([LockedCall].self, forKey: .calls) {
+            self.calls = calls
+        } else {
+            let old = try decoder.container(keyedBy: Old.self)
+            calls = [LockedCall(
+                id: "", type: try old.decode(String.self, forKey: .type), address: try old.decode(String.self, forKey: .address),
+                isEmergency: try old.decode(Bool.self, forKey: .isEmergency), opened: try old.decode(Double.self, forKey: .opened),
+                answer: try old.decodeIfPresent(String.self, forKey: .answer), coming: try old.decodeIfPresent(Int.self, forKey: .coming))]
+        }
     }
 
-    /// `call`'s card is up.
-    public mutating func isUp(_ id: String) { if id == call { isWanted = false } }
-    /// `call`'s card is gone, or it is no longer wanted: `next` stays wanted.
-    public mutating func leave() { (call, next, isWanted) = (next, nil, next != nil) }
-    /// The person isn't going to `next`, or it closed.
-    public mutating func forgetNext() { next = nil }
+    /// Whether to put this in place of the one that is up. Never an older read; a newer one with nothing else new only
+    /// now and then, for the age it shows.
+    public func replaces(_ old: LockedCard, isLeaving: Bool = false) -> Bool {
+        guard asOf >= old.asOf else { return false }
+        var same = self
+        same.asOf = old.asOf
+        return same != old || asOf - old.asOf >= (isLeaving ? 1 : 30)
+    }
 }
 
 #if os(iOS)
-/// One call's Live Activity.
+/// The Live Activity.
 public struct CallAttributes: ActivityAttributes {
-    public typealias ContentState = LockedCall
-    /// The hub's id of the call.
+    public typealias ContentState = LockedCard
+    /// The call it was started for. (A card from the version before this one says its call only here.)
     public let call: String
     public init(call: String) { self.call = call }
 }

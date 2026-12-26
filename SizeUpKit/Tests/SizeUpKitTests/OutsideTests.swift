@@ -1,4 +1,5 @@
 import Foundation
+import SizeUpAPI
 import Testing
 @testable import SizeUpKit
 
@@ -157,4 +158,10 @@ private func windy(_ mph: Int?, _ gust: Int?) throws -> Outside {
     let said = lines(outside)
     #expect(said.prefix(3).map(\.kind) == [.road, .alert, .road])
     #expect(said[2].text == "Drive in not checked yet")
+}
+
+@Test func aLookedUpPlaceSaysNothingOfRoadsOrWeather() throws {
+    let data = try JSONSerialization.data(withJSONObject: fixture("PlaceSizeUp"))
+    let place = PlaceSizeUp(try JSONDecoder().decode(Components.Schemas.PlaceSizeUp.self, from: data))
+    #expect(place.around.outside == .notKnown)
 }

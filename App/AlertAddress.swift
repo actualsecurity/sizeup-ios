@@ -34,6 +34,17 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
         return .newData
     }
 
+    /// Set as the app starts, like `woken`.
+    static var signal: SignalWatch?
+
+    /// A transfer that was waiting for a signal is over (`SignalWatch`).
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        nonisolated(unsafe) let done = completionHandler
+        guard let signal = Self.signal else { return done() }
+        signal.woken(identifier) { done() }
+    }
+
     /// Signed out: nothing more comes to this phone, even if the hub can't be told yet.
     func drop() {
         token = nil
