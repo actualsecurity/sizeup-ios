@@ -643,6 +643,48 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(play.exists)
     }
 
+    func testACallsPagesAreOnTheRadioTabAndComeByThemselves() throws {
+        try radio(served: true)
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 400, now)
+        var said = (call["radio"] as! [StubHub.JSON])[0]
+        said.merge(["id": "clip-1", "at": now - 390, "channel": "South 2", "unit": "", "text": "Exampleton Fire, structure fire, 100 Example Avenue"]) { $1 }
+        call["radio"] = [said.merging(["id": "clip-2", "at": now - 200, "channel": "FG1", "unit": "E60", "text": "On scene, smoke showing"]) { $1 }, said]
+        call["pages"] = nil
+        hub.answer("/incidents/1042", call)
+        open("1042")
+        // (the first launch after a simulated phone boots can take long)
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 60))
+        show("Radio")
+        XCTAssert(reach("On scene, smoke showing"))
+        XCTAssertFalse(text("Pages").exists)
+
+        func page(_ ago: Double, _ type: String, _ words: String, nested: Bool = false) -> StubHub.JSON {
+            ["at": now - ago, "type": type, "channel": "South 2", "text": words, "opened": false, "nested": nested,
+             "incident_id": nested ? "1043" : NSNull() as Any]
+        }
+        var first = page(390, "STRU", "Exampleton Fire, structure fire, 100 Example Avenue")
+        first["at"] = said["at"]
+        call["pages"] = [first, page(300, "", ""), page(100, "ALARM", "Exampleton Fire, alarm in the area of Example Avenue", nested: true)]
+        hub.answer("/incidents/1042", call)
+        var other = call
+        (other["id"], other["address"], other["pages"]) = ("1043", "102 Example Ave", [Any]())
+        hub.answer("/incidents/1043", other)
+
+        let more = app.buttons["2 more pages"]
+        XCTAssert(more.waitForExistence(timeout: 40))
+        for _ in 0..<12 where !more.isHittable { app.swipeDown(velocity: .slow) }
+        XCTAssertFalse(text("May be this call").exists)
+        more.tap()
+        let maybe = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "May be this call")).firstMatch
+        for _ in 0..<12 where !maybe.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertGreaterThanOrEqual(maybe.frame.height, 44)
+        attach("pages")
+        maybe.tap()
+        XCTAssert(text("102 Example Ave").waitForExistence(timeout: 10))
+    }
+
     func testListeningGoesOnAwayFromTheAppAndSaysWhenItIsLost() throws {
         let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])

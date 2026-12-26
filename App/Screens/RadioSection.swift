@@ -1,29 +1,89 @@
 import SizeUpKit
 import SwiftUI
 
-/// What was said on the radio about the call, the latest first.
+/// The pages that went out for the call, and what was said on the radio about it, the latest first.
 struct RadioSection: View {
     let lines: [RadioLine]
+    let pages: [CallPage]
     @State private var isAll = false
+    @State private var isAllPages = false
     private let first = 6
     @Environment(RadioPlayer.self) private var radio
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        Section(title: "Radio") {
-            ForEach(isAll ? lines : Array(lines.prefix(first))) { line in
-                Line(line: line, lines: lines)
+        let others = lines.besides(pages)
+        let shown = pages.shown(isAll: isAllPages, playing: radio.current?.id)
+        VStack(alignment: .leading, spacing: 16) {
+            if !pages.isEmpty {
+                Section(title: "Pages") {
+                    ForEach(shown) { PageRow(page: $0, lines: lines) }
+                    if pages.isFoldable {
+                        Button(isAllPages ? "Show fewer" : "\(pages.count - shown.count) more") { isAllPages.toggle() }.frame(minHeight: 44)
+                            .accessibilityLabel(isAllPages ? Text("Show fewer pages") : Text("\(pages.count - shown.count) more pages"))
+                    }
+                }
             }
-            if lines.count > first {
-                Button(isAll ? "Show fewer" : "Show all \(lines.count)") { isAll.toggle() }.frame(minHeight: 44)
+            if !others.isEmpty {
+                Section(title: "Radio") {
+                    ForEach(isAll ? others : Array(others.prefix(first))) { line in
+                        Line(line: line, lines: lines)
+                    }
+                    if others.count > first {
+                        Button(isAll ? "Show fewer" : "Show all \(others.count)") { isAll.toggle() }.frame(minHeight: 44)
+                    }
+                }
             }
-            Text("Automatic transcript. It may be wrong.").font(.footnote).foregroundStyle(.quiet)
+            if !others.isEmpty || pages.contains(where: { !$0.words.isEmpty }) {
+                Text("Automatic transcript. It may be wrong.").font(.footnote).foregroundStyle(.quiet)
+            }
         }
         .onChange(of: lines) { radio.update(lines) }
         .task(id: phase == .active) {
             // (until the hub has said whether there are recordings to be had)
             while phase == .active, !Task.isCancelled, await !radio.look() { try? await Task.sleep(for: .seconds(10)) }
         }
+    }
+}
+
+/// One page. One that may be another call's is drawn lighter, says so, and opens that call.
+private struct PageRow: View {
+    let page: CallPage
+    let lines: [RadioLine]
+    @Environment(RadioPlayer.self) private var radio
+
+    private var phase: RadioPlayer.Phase? { radio.current.flatMap { $0.id == page.recording?.id ? $0.phase : nil } }
+    private var trouble: RadioPlayer.Trouble? { page.recording.flatMap { radio.troubles[$0.id] } }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let other = page.other {
+                NavigationLink(value: other) { said.frame(minHeight: 44).contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens that call")
+            } else {
+                said.accessibilityElement(children: .combine)
+            }
+            if let line = page.recording, radio.isOffered, line.hasAudio, trouble != .gone { PlayButton(line: line, lines: lines) }
+        }
+    }
+
+    private var said: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(page.at.clock).monospacedDigit()
+                    Text(page.about).bold()
+                }
+                .font(.subheadline)
+                if page.isUnconfirmed { Text("May be this call").font(.subheadline.italic()) }
+                if !page.words.isEmpty { Text(page.words).fontWeight(phase == nil ? .regular : .semibold) }
+                if let trouble { TroubleWords(trouble: trouble) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if page.other != nil { Image(systemName: "chevron.right").accessibilityHidden(true) }
+        }
+        .foregroundStyle(page.isUnconfirmed ? Color.quiet : .primary)
     }
 }
 
@@ -47,14 +107,28 @@ private struct Line: View {
                 }
                 .foregroundStyle(line.isEmergency ? Color.emergency : .primary)
                 Text(line.words.isEmpty ? "No words yet" : line.words).fontWeight(phase == nil ? .regular : .semibold)
-                if let trouble { Text(trouble == .gone ? "Recording no longer available" : "Couldn't play it. Try again.").font(.subheadline.italic()) }
+                if let trouble { TroubleWords(trouble: trouble) }
             }
             .accessibilityElement(children: .combine)
-            if radio.isOffered, line.hasAudio, trouble != .gone { button }
+            if radio.isOffered, line.hasAudio, trouble != .gone { PlayButton(line: line, lines: lines) }
         }
     }
+}
 
-    private var button: some View {
+private struct TroubleWords: View {
+    let trouble: RadioPlayer.Trouble
+
+    var body: some View { Text(trouble == .gone ? "Recording no longer available" : "Couldn't play it. Try again.").font(.subheadline.italic()) }
+}
+
+private struct PlayButton: View {
+    let line: RadioLine
+    let lines: [RadioLine]
+    @Environment(RadioPlayer.self) private var radio
+
+    private var phase: RadioPlayer.Phase? { radio.current.flatMap { $0.id == line.id ? $0.phase : nil } }
+
+    var body: some View {
         Button { radio.tap(line.id, in: lines) } label: {
             Group {
                 if phase == .loading { ProgressView() } else { Image(systemName: phase == .playing ? "pause.fill" : "play.fill").font(.title2) }

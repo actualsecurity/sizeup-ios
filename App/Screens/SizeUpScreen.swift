@@ -261,7 +261,7 @@ struct SizeUpScreen: View {
             case .radio:
                 if listener.isOffered { Section(title: "Live radio") { LiveRadioView(isBrief: true) } }
                 if isLoading { loading }
-                if !call.radio.isEmpty { RadioSection(lines: call.radio) }
+                if !call.radio.isEmpty || !call.pages.isEmpty { RadioSection(lines: call.radio, pages: call.pages) }
                 else if !isLoading { nothing("Nothing on the radio about this call yet") }
             }
         } else if tab == .sizeUp, let alert = alerts.about[id] {
