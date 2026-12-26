@@ -6,6 +6,7 @@ struct MyAnswer: View {
     let call: SizeUp.ID
     @Environment(Crew.self) private var crew
     @Environment(LockScreen.self) private var lock
+    @Environment(LiveHub.self) private var live
     @Environment(Route.self) private var route
 
     /// A driver or an officer going to the station says which rig too.
@@ -50,7 +51,7 @@ struct MyAnswer: View {
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
             if !(asksRig && isMine) {
                 crew.say(.answer(answer, call: call))
-                lock.answered(answer, to: call)
+                lock.answered(answer, to: call, isNotice: live.listed(call)?.isNotice == true)
             }
             if asksRig { route.sheet = .rigs(call) }
         } label: {
