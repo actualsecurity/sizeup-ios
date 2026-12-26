@@ -21,10 +21,12 @@ final class SiteSession {
     }
 
     var path: [Step] = []
+    /// The building taken for a place, while these screens are up. A new pick replaces it.
+    var picks: [SitePlace: SiteChoice] = [:]
     /// The calls that were open when these screens came up: any other is new.
     var knownCalls: Set<String> = []
 
-    func reset() { (path, knownCalls) = ([], []) }
+    func reset() { (path, knownCalls, picks) = ([], [], [:]) }
 
     /// What would be lost by starting on `step` at `place`: a begun one of the same sort, of another place.
     func inTheWay(of step: Step, at place: SitePlace, _ additions: SiteAdditions) -> SitePlace? {
@@ -35,7 +37,9 @@ final class SiteSession {
     /// Goes on with the unsaved one of this place, or starts one.
     func start(_ step: Step, at place: SitePlace, _ additions: SiteAdditions) {
         if let sort = step.sort, additions.drafts[sort].map({ $0.place != place }) ?? true {
-            additions.begin(SiteDraft(sort, at: place))
+            var draft = SiteDraft(sort, at: place)
+            draft.choice = picks[place]
+            additions.begin(draft)
         }
         path.append(step)
     }

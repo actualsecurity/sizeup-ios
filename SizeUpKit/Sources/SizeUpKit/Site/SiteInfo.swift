@@ -260,6 +260,8 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
     public var buildingName: String?
     /// Its picture or PDF is on the phone.
     public internal(set) var hasFile = false
+    /// It had one once: still the person's unfinished work while it is being taken again.
+    public internal(set) var hadFile: Bool?
     public internal(set) var owner = ""
 
     public init(_ sort: Sort, at place: SitePlace, id: String = UUID().uuidString.lowercased()) {
@@ -267,7 +269,7 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
     }
 
     /// Something of the person's is in it: one that is only opened is not worth keeping.
-    public var isBegun: Bool { sort == .point ? kind != nil : hasFile }
+    public var isBegun: Bool { sort == .point ? kind != nil : hasFile || hadFile == true }
 }
 
 /// What the app needs of the hub for this.

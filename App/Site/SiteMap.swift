@@ -14,6 +14,8 @@ struct SiteMap: UIViewRepresentable {
     let look: Look
     var points: [SiteRecord.SitePoint] = []
     var photos: [SiteRecord.Photo] = []
+    /// The building that is meant, lit.
+    var outline: [[Point]] = []
     /// The spot under the middle, and how close the map is, after each move.
     var moved: (Point, Double) -> Void = { _, _ in }
     var tapped: (String) -> Void = { _ in }
@@ -39,9 +41,13 @@ struct SiteMap: UIViewRepresentable {
             last.look = look
             map.setCenter(CLLocationCoordinate2D(latitude: look.point.latitude, longitude: look.point.longitude), zoomLevel: look.zoom, animated: false)
         }
-        if last.points != points || last.photos != photos {
-            (last.points, last.photos) = (points, photos)
+        if last.points != points || last.photos != photos || last.outline != outline {
+            (last.points, last.photos, last.outline) = (points, photos, outline)
             if let old = map.annotations { map.removeAnnotations(old) }
+            for ring in outline {
+                var corners = ring.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                map.addAnnotation(MLNPolygon(coordinates: &corners, count: UInt(corners.count)))
+            }
             map.addAnnotations(points.compactMap(PointAnnotation.init))
             map.addAnnotations(photos.compactMap(PhotoAnnotation.init))
         }
@@ -66,6 +72,7 @@ struct SiteMap: UIViewRepresentable {
         var look: Look?
         var points: [SiteRecord.SitePoint] = []
         var photos: [SiteRecord.Photo] = []
+        var outline: [[Point]] = []
         var moved: (Point, Double) -> Void = { _, _ in }
         var tapped: (String) -> Void = { _ in }
 
@@ -87,7 +94,13 @@ struct SiteMap: UIViewRepresentable {
             return view
         }
 
-        func mapView(_: MLNMapView, annotationCanShowCallout annotation: any MLNAnnotation) -> Bool { !(annotation is PhotoAnnotation) }
+        func mapView(_: MLNMapView, annotationCanShowCallout annotation: any MLNAnnotation) -> Bool {
+            !(annotation is PhotoAnnotation || annotation is MLNPolygon)
+        }
+
+        func mapView(_: MLNMapView, fillColorForPolygonAnnotation _: MLNPolygon) -> UIColor { .systemOrange }
+        func mapView(_: MLNMapView, strokeColorForShapeAnnotation _: MLNShape) -> UIColor { .systemRed }
+        func mapView(_: MLNMapView, alphaForShapeAnnotation _: MLNShape) -> CGFloat { 0.45 }
 
         func mapView(_ map: MLNMapView, didSelect annotation: any MLNAnnotation) {
             guard let photo = annotation as? PhotoAnnotation else { return }

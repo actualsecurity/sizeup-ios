@@ -1,0 +1,151 @@
+import Foundation
+import HTTPTypes
+import OpenAPIRuntime
+import Testing
+@testable import SizeUpKit
+
+/// Answers each path with what it was told to, and keeps what was asked.
+private actor SiteLine: ClientTransport {
+    private var answers: [String: (Int, Data)] = [:]
+    private(set) var asked: [String] = []
+
+    func say(_ path: String, _ status: Int = 200, _ body: Data) { answers[path] = (status, body) }
+
+    func send(_ request: HTTPRequest, body _: HTTPBody?, baseURL _: URL, operationID _: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let path = String((request.path ?? "").prefix { $0 != "?" })
+        asked.append(path)
+        guard let answer = answers[path] else { return (HTTPResponse(status: .notFound), nil) }
+        return (HTTPResponse(status: .init(code: answer.0), headerFields: [.contentType: "application/json"]), HTTPBody(answer.1))
+    }
+
+    nonisolated func client() -> HubClient { HubClient(hub: hub, credential: FixedToken("a-token"), transport: self) }
+}
+
+private final class Uploads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _sent: [(request: URLRequest, body: Data)] = []
+    private var _status = 200
+    private var _answer = Data()
+    var sent: [(request: URLRequest, body: Data)] { lock.withLock { _sent } }
+
+    func say(_ status: Int, _ body: String = "{}") { lock.withLock { (_status, _answer) = (status, Data(body.utf8)) } }
+
+    func take(_ request: URLRequest, _ body: Data) -> (Data, URLResponse) {
+        lock.withLock {
+            _sent.append((request, body))
+            return (_answer, HTTPURLResponse(url: request.url!, statusCode: _status, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+}
+
+private func data(_ json: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: json) }
+
+private func meta(_ isOn: Bool) -> [String: Any] {
+    ["api": "v1", "min_app": ["ios": "1.0", "android": "1.0"], "features": ["site_info": isOn], "server_time": 1767225600.0]
+}
+
+private func made(_ isOn: Bool = true) async throws -> (HubSite, SiteLine, Uploads) {
+    let line = SiteLine(), uploads = Uploads()
+    await line.say("/api/v1/meta", 200, try data(meta(isOn)))
+    return (HubSite(line.client()) { uploads.take($0, $1) }, line, uploads)
+}
+
+private let spot = SitePlace(Point(latitude: 41.5, longitude: -73.5))
+
+private func body(_ data: Data) throws -> [String: Any] { try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]) }
+
+struct HubSiteTests {
+    @Test func switchedOffNothingButTheFlagIsAsked() async throws {
+        let (site, line, _) = try await made(false)
+        await #expect(throws: HubFailure.notServed) { try await site.me() }
+        await #expect(throws: HubFailure.notServed) { try await site.record(at: spot) }
+        #expect(await line.asked == ["/api/v1/meta"])
+    }
+
+    @Test func whatIsRecordedComesWithItsBuilding() async throws {
+        let (site, line, _) = try await made()
+        await line.say("/api/v1/site", 200, try data(fixture("Site")))
+        let record = try await site.record(at: spot)
+        #expect(record.points.map(\.kind.name) == ["Knox box"])
+        #expect(record.photos.map(\.heading) == [270] && record.plans.isEmpty)
+        #expect(record.building?.match == .inside && record.building?.outline.first?.count == 4)
+        #expect(record.building?.outline.first?.first == Point(latitude: 41.4999, longitude: -73.5001))
+        #expect(record.building?.obvious?.spot == false)
+    }
+
+    @Test func aPointSaysWhichBuildingItIsFor() async throws {
+        let (site, _, uploads) = try await made()
+        let item = SiteItem(.point(SitePointKind("fdc")), at: spot, floor: "1", choice: SiteChoice(id: "abc", label: "100 Example Ave"))
+        guard case .taken = try await site.send(item, file: nil) else { return #expect(Bool(false)) }
+        let sent = try #require(uploads.sent.first)
+        #expect(sent.request.url?.path == "/api/v1/me/site-points/\(item.id)" && sent.request.httpMethod == "PUT")
+        #expect(sent.request.value(forHTTPHeaderField: "Authorization") == "Bearer a-token")
+        let json = try body(sent.body)
+        #expect(json["kind"] as? String == "fdc" && json["level"] as? String == "1")
+        #expect((json["site"] as? [String: Any])?["choice"] as? String == "abc")
+    }
+
+    @Test func aFilesDetailsGoInItsHeaderWithTheNameOfAPlaceNotOnTheMap() async throws {
+        let (site, _, uploads) = try await made()
+        let item = SiteItem(.photo(title: "Rear door", heading: 90), at: spot, note: "A&B = 100%",
+                            choice: SiteChoice(id: "point", label: "Not on the map", spot: true), buildingName: "Pump house")
+        _ = try await site.send(item, file: Data([0xFF, 0xD8, 1]))
+        let sent = try #require(uploads.sent.first)
+        #expect(sent.request.value(forHTTPHeaderField: "Content-Type") == "image/jpeg")
+        #expect(sent.request.value(forHTTPHeaderField: "Content-Length") == "3")
+        let header = try #require(sent.request.value(forHTTPHeaderField: "X-Sizeup-Doc"))
+        #expect(!header.contains(" ") && !header.contains("&"))
+        let json = try body(Data(try #require(header.removingPercentEncoding).utf8))
+        #expect(json["title"] as? String == "Pump house: Rear door" && json["note"] as? String == "A&B = 100%")
+        #expect(json["heading"] as? Double == 90 && json["kind"] as? String == "photo")
+    }
+
+    @Test(arguments: [(409, #"{"error":{"code":"site_full"}}"#, SiteRefusal.full), (409, #"{"error":{"code":"building_changed"}}"#, .building),
+                      (422, #"{"error":{"code":"bad_file"}}"#, .badFile), (403, #"{"error":{"code":"forbidden"}}"#, .notAllowed)])
+    func aRefusalIsKeptAsWhatItIs(status: Int, answer: String, why: SiteRefusal) async throws {
+        let (site, _, uploads) = try await made()
+        uploads.say(status, answer)
+        let item = SiteItem(.point(SitePointKind("fdc")), at: spot, choice: SiteChoice(id: "abc", label: ""))
+        guard case .refused(let said) = try await site.send(item, file: nil) else { return #expect(Bool(false)) }
+        #expect(said == why)
+    }
+
+    @Test func theDaysLimitWaitsAsLongAsSaid() async throws {
+        let (site, _, uploads) = try await made()
+        uploads.say(429, #"{"error":{"code":"daily_limit","retry_after_s":600}}"#)
+        let item = SiteItem(.point(SitePointKind("fdc")), at: spot, choice: SiteChoice(id: "abc", label: ""))
+        guard case .later(let seconds) = try await site.send(item, file: nil) else { return #expect(Bool(false)) }
+        #expect(seconds == 600)
+    }
+
+    @Test func savedWithNoSignalItTakesOnlyAnObviousBuilding() async throws {
+        let (site, line, uploads) = try await made()
+        await line.say("/api/v1/site", 200, try data(fixture("Site")))
+        _ = try await site.send(SiteItem(.point(SitePointKind("fdc")), at: spot), file: nil)
+        #expect((try body(try #require(uploads.sent.first).body)["site"] as? [String: Any])?["choice"] as? String == "b0f1e2d3c4b5a697")
+
+        var near = try fixture("Site")
+        var building = try #require(near["building"] as? [String: Any])
+        building["match"] = "nearest"
+        near["building"] = building
+        await line.say("/api/v1/site", 200, try data(near))
+        guard case .refused(.building) = try await site.send(SiteItem(.point(SitePointKind("fdc")), at: spot), file: nil) else { return #expect(Bool(false)) }
+        // An outline that couldn't be read just now is not "no building".
+        near["failed"] = ["building"]
+        await line.say("/api/v1/site", 200, try data(near))
+        await #expect(throws: HubFailure.busy) { try await site.send(SiteItem(.point(SitePointKind("fdc")), at: spot), file: nil) }
+        #expect(uploads.sent.count == 1)
+    }
+
+    @Test(arguments: [true, false]) func onlyTheHubsWordThatOneMayNotAddIsNoOffer(add: Bool) async throws {
+        let (site, line, _) = try await made()
+        var me: [String: Any] = ["email": "person@example.org", "name": "A Person", "role": "member", "tier": "member", "device_id": "d"]
+        await line.say("/api/v1/me", 200, try data(me))
+        // (nothing said of it is not "no")
+        await #expect(throws: HubFailure.notServed) { try await site.me() }
+        me["site_info"] = ["add": add, "point_kinds": [["kind": "fdc", "label": "FDC"]], "document_kinds": []]
+        await line.say("/api/v1/me", 200, try data(me))
+        let said = try await site.me()
+        #expect((said.offer != nil) == add && said.person.count == 64 && !said.person.contains("@"))
+    }
+}

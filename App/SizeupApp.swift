@@ -297,7 +297,7 @@ private struct Tabs: View {
             Text("Kept on this phone, they are sent when that person signs in.")
         }
         .alert("Delete them for good?", isPresented: .init { isDeletingOthers && isQuiet } set: { if !$0 { isDeletingOthers = false } }) {
-            Button("Keep", role: .cancel) {}
+            Button("Keep", role: .cancel) { additions.keepOthers() }
             Button("Delete", role: .destructive) { additions.discardOthers() }
         } message: {
             Text("They were never sent.")

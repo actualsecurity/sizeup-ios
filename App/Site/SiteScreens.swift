@@ -41,6 +41,9 @@ struct SiteSheet: View {
 /// A mayday, or a call that came in since this was opened. Over everything of site information, the camera too: what is
 /// being added must never hide a call.
 struct NewCallBar: View {
+    /// Said before leaving for the call, where something would be lost by it.
+    var losing: LocalizedStringKey?
+    @State private var going: (() -> Void)?
     @Environment(LiveHub.self) private var live
     @Environment(SiteSession.self) private var site
     @Environment(Route.self) private var route
@@ -62,10 +65,16 @@ struct NewCallBar: View {
             }
         }
         .onAppear { if atFirst == nil { atFirst = Set(live.calls.map(\.id)) } }
+        .confirmationDialog(losing ?? "", isPresented: .init { going != nil } set: { if !$0 { going = nil } }, titleVisibility: .visible) {
+            Button("Go to the call", role: .destructive) { going?() }
+            Button("Stay", role: .cancel) {}
+        }
     }
 
     private func bar(_ words: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) {
+        Button {
+            if losing == nil { go() } else { going = go }
+        } label: {
             HStack {
                 Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
                 Text(words).multilineTextAlignment(.leading)
@@ -219,6 +228,11 @@ private struct PickPlaceScreen: View {
     @State private var named: (address: String, point: Point)?
     @State private var whereabouts = Whereabouts()
     @State private var problem: String?
+    @Environment(SiteAdditions.self) private var additions
+    /// The building under the cross, once the map is close and has come to rest.
+    @State private var under: (spot: Point, building: SiteBuilding)?
+
+    private var lit: SiteBuilding? { under.flatMap { $0.spot == spot && zoom >= 17 ? $0.building : nil } }
 
     /// Where the map opens: a firehouse, or an open call, or the whole country when there is neither.
     private var first: SiteMap.Look {
@@ -238,10 +252,13 @@ private struct PickPlaceScreen: View {
                 if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
             }
             .padding(.horizontal)
-            SiteMap(look: look ?? first) { (spot, zoom) = ($0, $1) }
+            SiteMap(look: look ?? first, outline: lit.flatMap { [.address, .inside].contains($0.match) ? $0.outline : nil } ?? []) { (spot, zoom) = ($0, $1) }
                 .overlay { Crosshair() }
             Unfinished()
             Group {
+                if let lit, [.address, .inside].contains(lit.match), !lit.label.isEmpty {
+                    Label(lit.label, systemImage: "building.2.fill").font(.title3.bold())
+                }
                 if zoom < 15 {
                     Text("Move and zoom the map to the building").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 } else {
@@ -251,6 +268,12 @@ private struct PickPlaceScreen: View {
             .padding(.horizontal).padding(.bottom, 8)
         }
         .navigationTitle("Site information").navigationBarTitleDisplayMode(.inline)
+        .task(id: zoom >= 17 ? spot : nil) {
+            // (not for every place the map passes over)
+            guard zoom >= 17, let point = spot, (try? await Task.sleep(for: .milliseconds(700))) != nil,
+                  let found = (try? await additions.hub?.record(at: SitePlace(point)))?.building, !Task.isCancelled else { return }
+            under = (point, found)
+        }
     }
 
     /// Takes the map to a place, with its address where it is known by one.
@@ -336,11 +359,19 @@ private struct SitePlaceScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(title).font(.title.bold())
-                SiteMap(look: .init(point: place.point), points: record?.points ?? [], photos: record?.photos ?? []) { _, _ in } tapped: { id in
+                SiteMap(look: .init(point: place.point), points: record?.points ?? [], photos: record?.photos ?? [],
+                        outline: site.picks[place]?.spot == false ? record?.building?.outline ?? [] : []) { _, _ in } tapped: { id in
                     photo = record?.photos.first { $0.id == id }
                 }
                 .frame(height: 220).clipShape(.rect(cornerRadius: 12))
-                if additions.mayAdd {
+                if additions.mayAdd, let building = record?.building {
+                    BuildingPick(building: building, choice: site.picks[place]) { one in
+                        site.picks[place] = one
+                        additions.choose(one, at: place)
+                    }
+                }
+                // (with no answer about the building it can still be added: asked before it is sent)
+                if additions.mayAdd, record?.building == nil || site.picks[place] != nil {
                     // (only what the hub takes now: it takes no files while it has nowhere to keep them)
                     if additions.offer?.points.isEmpty == false { BigButton(title: "Add point", symbol: "mappin.and.ellipse") { start(.point) } }
                     if additions.offer?.documents.contains(where: { $0.code == SiteDocumentKind.photo.code }) == true {
@@ -415,6 +446,11 @@ private struct SitePlaceScreen: View {
             guard let hub = additions.hub else { throw .notServed }
             let read = try await hub.record(at: place)
             (record, failure) = (read, nil)
+            if let building = read.building {
+                // (one taken before may no longer be offered there)
+                let kept = site.picks[place].flatMap { was in building.choices.first { $0.id == was.id } }
+                site.picks[place] = kept ?? building.obvious
+            }
         } catch { failure = error }
     }
 }
@@ -425,10 +461,12 @@ private struct SitePlaceScreen: View {
 private struct Waiting: View {
     let items: [SiteItem]
     @Environment(SiteAdditions.self) private var additions
+    @State private var asked: SiteItem?
 
     private func state(of id: String) -> LocalizedStringKey {
         switch additions.stopped {
         case .signIn: return "Sign in again to send"
+        case .off: return "Not sent: adding is switched off for now"
         case .mayNotAdd, nil: break
         }
         if additions.held.contains(id) { return "Upload limit reached. Sends later." }
@@ -442,7 +480,8 @@ private struct Waiting: View {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.name).font(.title3.bold())
-                        if !item.place.address.isEmpty { Text(item.place.address).foregroundStyle(.quiet) }
+                        let at = item.buildingName.flatMap { $0.isEmpty ? nil : $0 } ?? (item.place.address.isEmpty ? item.choice?.label ?? "" : item.place.address)
+                        if !at.isEmpty { Text(at).foregroundStyle(.quiet) }
                         if additions.fileGone.contains(item.id) {
                             Text("Its file is gone from this phone. Add it again.").font(.headline)
                             delete(item.id)
@@ -452,7 +491,11 @@ private struct Waiting: View {
                         } else if let refusal = item.refusal {
                             Text(refusal.words).font(.headline)
                             HStack {
-                                Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                if refusal == .building {
+                                    Button("Which building?") { asked = item }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                } else {
+                                    Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                }
                                 delete(item.id)
                             }
                         } else if additions.gaveUp.contains(item.id) {
@@ -481,6 +524,7 @@ private struct Waiting: View {
                 }
                 Text("Kept on this phone. Sends while the app is open.").font(.subheadline).foregroundStyle(.quiet)
             }
+            .sheet(item: $asked) { WhichBuilding(item: $0) }
         }
     }
 

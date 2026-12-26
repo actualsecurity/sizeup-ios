@@ -1,4 +1,4 @@
-# sizeup d6afc9464ba9474ff8e576209d662e8ba5380a34 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 023ac2d42d7910ec6a58c993f39589eeec172979 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2496,7 +2496,9 @@ paths:
       description: 'Sets the signed-in person''s own answer, replacing the one before. Nothing on the incident,
         its units or its chronology changes. Safe to send again: see `seq`. One phone''s changes are ordered by
         `seq`; two phones of one person by when each was tapped (`age_s`). A retry is recognised before anything
-        else, so it answers 200 even if the call has closed since.
+        else, so it answers 200 even if the call has closed since. With the `auto_answers` feature (#1334) an automation
+        may answer (`auto`) and the person may withdraw that answer (`withdrawn`): an answer by hand always wins
+        (docs/mobile-api.md 10.3).
 
         '
       parameters:
@@ -2521,7 +2523,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ResponseResult'
         '400':
-          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          description: 'A body that is not the schema''s, or breaks a rule in it (bad_request): also `auto: true`
+            or `withdrawn` without the `auto_answers` feature.'
           content:
             application/json:
               schema:
@@ -5779,8 +5782,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen, around, lookup, documents, site_info), all false while the hub's mobile switch
-            is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers), all false while the hub's
+            mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -6375,6 +6378,13 @@ components:
         updated_at:
           type: number
           description: 'When the person tapped, hub clock: show how old the answer is.'
+        auto:
+          type: boolean
+          description: 'True when this answer was sent by an automation. Only on the signed-in person''s own `mine`
+            and `current`, never on `items`: to others an answer is an answer. Left out otherwise, and without the
+            `auto_answers` feature.
+
+            '
     ResponseList:
       type: object
       description: 'Who has answered for one call. A member who is not listed has not been heard from: that is not
@@ -6460,7 +6470,8 @@ components:
           type: string
           description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
             a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
-            Read an unknown value as superseded.
+            An automatic answer over one given by hand, or after a withdrawal, is superseded too, and so is a withdrawal
+            of an answer given by hand. Read an unknown value as superseded.
 
             '
         current:
@@ -6489,6 +6500,18 @@ components:
           - responding
           - arrived
           - not_coming
+          - withdrawn
+          description: 'withdrawn takes back an automatic answer (Undo): by hand only, with no `auto`, `to`, `eta_s`,
+            `place` or `rig`. It is not "not coming": the person is then not listed or counted. It and `auto` come
+            with the `auto_answers` feature (#1334) and are refused (400) without it.
+
+            '
+        auto:
+          type: boolean
+          description: 'True: an automation sent this, not the person''s hand. Left out or false: by hand. It is
+            part of what a `seq` stood for. An automatic answer never replaces one given by hand.
+
+            '
         to:
           type: string
           enum:

@@ -60,6 +60,10 @@ private let offer = SiteOffer(points: [SitePointKind("elevator", label: "Elevato
     return additions
 }
 
+private func point(_ name: String, at seconds: Double) -> SiteItem {
+    SiteItem(.point(SitePointKind("fdc")), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
+}
+
 @MainActor struct SiteAdditionsTests {
     @Test func whatIsAddedOutlivesTheAppAndGoesOnce() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
@@ -108,10 +112,6 @@ private let offer = SiteOffer(points: [SitePointKind("elevator", label: "Elevato
         additions.retry(additions.waiting[0].id)
         await additions.sendAll()
         #expect(additions.waiting.isEmpty && hub.got.count == 1)
-    }
-
-    private func point(_ name: String, at seconds: Double) -> SiteItem {
-        SiteItem(.point(SitePointKind("fdc")), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
     }
 
     private func photo(_ name: String, at seconds: Double) -> SiteItem {
@@ -405,6 +405,7 @@ private let offer = SiteOffer(points: [SitePointKind("elevator", label: "Elevato
         clock.now += 6 * 86400
         let sixth = open()
         #expect(sixth.isLost && sixth.waiting.count == 1 && sixth.drafts.count == 1)
+        await sixth.look()
         clock.now += 2 * 86400
         let eighth = open()
         // With no signal nothing is removed: only on the hub's word, said now.
@@ -606,5 +607,82 @@ struct SiteRuleTests {
         let document = try #require(CGDataProvider(data: pdf as CFData).flatMap(CGPDFDocument.init))
         #expect(document.numberOfPages == 2)
         #expect(SitePicture.pdf([]) == nil && SitePicture.pdf([Data()]) == nil)
+    }
+}
+
+@MainActor struct SiteKeepingTests {
+    private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_000_000) }
+
+    @Test func switchedOffSaysSoAndTakesNothing() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        try first.add(point("one", at: 1))
+        hub.offered = .failure(.notServed)
+        await first.sendAll()
+        #expect(first.stopped == .off && !first.isLost && first.waiting.count == 1)
+        hub.offered = .success(offer)
+        await first.look()
+        #expect(first.stopped == nil)
+    }
+
+    @Test func aPhotoBeingTakenAgainIsStillUnfinishedWork() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        let draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        first.attach(Data([1]), to: draft.id)
+        first.attach(nil, to: draft.id)
+        #expect(first.drafts[.photo]?.isBegun == true && first.unsent == 1)
+        #expect(additions(hub, shelf).drafts[.photo]?.isBegun == true)
+    }
+
+    @Test func aWeekNotHeardOfStartsTheWeekOver() async throws {
+        let hub = FakeSiteHub(), shelf = shelf(), clock = Clock()
+        defer { shelf.empty() }
+        _ = additions(hub, shelf)
+        let first = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 }, now: { clock.now })
+        first.signedIn(as: "d1")
+        try first.add(point("one", at: 1))
+        hub.offered = .success(nil)
+        await first.look()
+        // Given back and taken away again while the app was not opened.
+        clock.now += 30 * 86400
+        await first.look()
+        #expect(first.isLost && first.waiting.count == 1 && first.removed == 0)
+        // Still not allowed, and heard so along the way: then it goes.
+        clock.now += 4 * 86400
+        await first.look()
+        clock.now += 4 * 86400
+        await first.look()
+        #expect(first.waiting.isEmpty && first.removed == 1)
+    }
+
+    @Test func whatIsLeftOnThePhoneIsCountedForTheSignInScreen() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(FakeSiteHub(), shelf)
+        try first.add(point("one", at: 1))
+        first.signedOut()
+        #expect(first.left == 1)
+        first.signedIn(as: "d1")
+        #expect(first.left == 0)
+    }
+
+    @Test func sayingWhichBuildingSendsItOn() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.answer = .refused(.building)
+        let first = additions(hub, shelf)
+        let item = point("one", at: 1)
+        try first.add(item)
+        await first.sendAll()
+        #expect(first.waiting.first?.refusal == .building)
+        hub.answer = .taken
+        first.file(item.id, under: SiteChoice(id: "point", label: "Not on the map", spot: true), named: "Pump house")
+        await first.sendAll()
+        #expect(first.waiting.isEmpty)
+        #expect(hub.got[item.id]?.item.choice?.id == "point" && hub.got[item.id]?.item.buildingName == "Pump house")
     }
 }
