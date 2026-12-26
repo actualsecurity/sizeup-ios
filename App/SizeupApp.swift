@@ -9,8 +9,8 @@ struct SizeupApp: App {
     @State private var live: LiveHub
     @State private var crew: Crew
     @State private var line: AlertLine
-    @State private var alerts = Alerts()
-    @State private var route = Route()
+    @State private var alerts: Alerts
+    @State private var route: Route
     @State private var radio: RadioPlayer
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
@@ -29,18 +29,34 @@ struct SizeupApp: App {
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
+        // (made here: a tap that starts the app is told to it right away, with no screen at all)
+        let alerts = Alerts()
+        alerts.onAnswer = { answer, call in
+            // (only the alert of a call has the buttons; one that is a notice by now loses its card at the next read)
+            lock.answered(answer, to: call, isNotice: false)
+            await crew.answerFromAlert(answer, call: call)
+            await lock.readAgain()
+        }
+        _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
-        actions = QuickActions(hub: hub.client, crew: crew) {
+        let actions = QuickActions(hub: hub.client, crew: crew) {
             await account.read()
             return account.state == .unknown ? nil : account.state == .signedIn
         }
+        self.actions = actions
+        let route = Route()
+        _route = State(initialValue: route)
+        (InApp.actions, InApp.route) = (actions, route)
     }
 
     var body: some Scene {
         WindowGroup {
             Root()
                 .modifier(IconMenuPicks(actions: actions))
+                #if DEBUG
+                .modifier(ShortcutCheck())
+                #endif
                 .environment(account)
                 .environment(live)
                 .environment(crew)

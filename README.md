@@ -91,6 +91,18 @@ Press and hold the app's icon: **Newest call**, and **On duty** or **Off duty**,
 - On duty from here has no firehouse, and ends by itself as the hub ends a duty with no end (24 hours). A duty that is on already keeps its end.
 - Without a connection the duty waits on the phone, as one set on the Duty tab does.
 
+## Shortcuts and Siri
+
+**Newest call**, **Is there an open call?**, **Go on duty** and **Go off duty** (`App/Actions/Shortcuts.swift`), with the same rules as the menu. **Go off duty** is always sent, so that duty set by itself on arriving somewhere doesn't undo it; **Go on duty** leaves alone an end you set, and makes automatic duty yours. What can't be done or told stops the shortcut with a plain sentence.
+
+![Sizeup's actions found by the iPhone's search](Docs/shortcuts.png)
+
+Only Newest call opens the app, and only once the phone is unlocked. **Is there an open call?** says yes or no and nothing about the call, as it answers on a locked phone. The others work from Siri, the Shortcuts app, the Action button or a Home Screen shortcut with the app closed, and on a locked phone once it has been unlocked since its restart.
+
+With no signal a duty is kept on the phone and said to be not sent. **Nothing sends it with the app closed yet:** it goes when Sizeup is opened with signal, and is dropped after 24 hours.
+
+Answering a call comes once the hub can tell an automation's answer from one given by hand, and take it back (actualsecurity/sizeup#1335). There is none for the incoming call, on purpose.
+
 ## Which rig
 
 A driver or an officer who taps To station is then asked which station and which rig (`RigChoiceScreen`), and everyone sees who has what under Members.
@@ -106,6 +118,8 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 ```json
 {"id": "dispatch:1", "kind": "dispatch", "phase": "new", "incident": "1", "at": 1767225600, "expires_at": 1767226200}
 ```
+
+**Answering from the alert** (`aps.category` `"call"`, sizeup#1268). Press and hold the alert, on the lock screen or an Apple Watch: To station, To scene, Not coming. The phone doesn't have to be unlocked, and the app doesn't come up for it (`Crew.answerFromAlert`); the sign-in and what waits to be sent are in the keychain as "after first unlock", so right after a restart, before the first unlock, nothing can be sent and the phone says so. A notification of its own says when an answer isn't at the hub: "Not sent yet" while it waits (it goes when the app next runs), "Call is closed", or "Not recorded"; signing out leaves it. On the lock screen, the card that is up stays until the answered call's has started, which iOS allows only with the app on screen (`CardChoice`). To station already said is not sent again, so a rig picked in the app stays. To see it in a debug build, add `"category": "call"` to `SIZEUP_ALERT`.
 
 **Critical alerts** (sound on a muted phone) need Apple's approval for this app. Once it's given: add `com.apple.developer.usernotifications.critical-alerts` to `Config/Sizeup.entitlements`, set `SizeupCriticalAlerts` to true in `Config/Info.plist`, and ship a new version. Until then alerts are time-sensitive: through a Focus, silent on a muted phone.
 
