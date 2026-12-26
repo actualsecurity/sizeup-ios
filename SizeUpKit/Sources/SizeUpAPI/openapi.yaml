@@ -1,4 +1,4 @@
-# sizeup 387c5c5fbf598f723281f8efeb9581e882c20f53 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 4f4e6be68426610a115469a8785caa85eabeea49 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1018,9 +1018,9 @@ paths:
       operationId: listChannels
       summary: The channels the person may play
       description: 'Channels and talkgroups under the console''s rules, with a busy hint. `live`: a transmission
-        on the channel is streaming now; `live_available`: the station is connected and streams. Ask while the list
-        is on screen (every 5 to 10 seconds, with `If-None-Match`), not in the background. Served only while the
-        `media` feature is on.
+        on the channel is streaming now; `live_available`: the station is connected and streams. `hear`: how it
+        can be heard now (only while the `listen_clips` feature is on). Ask while the list is on screen (every 5
+        to 10 seconds, with `If-None-Match`), not in the background. Served only while the `media` feature is on.
 
         '
       parameters:
@@ -1540,6 +1540,10 @@ paths:
         (429 `too_many_streams`). A hub short of memory refuses new listens (503 `busy`) and drops none. A HEAD
         opens nothing. No line for 12 seconds means the connection is dead.
 
+        With `recordings=true` (and the `listen_clips` feature on), a `recording` line names each finished transmission
+        of a picked channel that was not sent whole live: fetch it at `/api/v1/clips/{id}/audio`. Without it none
+        is sent.
+
         '
       parameters:
       - name: channel
@@ -1592,6 +1596,22 @@ paths:
           items:
             type: string
             pattern: ^[A-Za-z0-9][A-Za-z0-9:._ /-]{0,79}@[0-9]{1,9}$
+      - name: recordings
+        in: query
+        required: false
+        description: 'true: send `recording` lines. Ignored while the `listen_clips` feature is off.'
+        schema:
+          type: boolean
+      - name: since
+        in: query
+        required: false
+        description: 'With `recordings`, when reopening: the server''s time (unix seconds) the last listen was last
+          heard from. Recordings of transmissions that ended after it are sent too, never ones that ended over 60
+          s ago.
+
+          '
+        schema:
+          type: number
       responses:
         '200':
           description: The listen, for as long as it lasts.
@@ -3172,12 +3192,12 @@ paths:
     put:
       operationId: putMyRigPosition
       summary: Where my rig is
-      description: 'From a person an admin tied to a unit, on the phone chosen for it, only while the hub says to
-        share: every 5 to 10 s while moving, every 30 s when stopped. Another phone gets share false (other_phone,
-        or no_phone) and its fixes are not kept. The hub keeps the newest fix of the unit, in memory: no track,
-        nothing written to a database. A retry is harmless. Don''t queue for long: after a dead spot send the last
-        few once. A fix the hub won''t use is not an error: the answer says to stop (share false) or to go on without
-        it (kept false).
+      description: 'From a person an admin tied to a unit, on the phone chosen for it (or, with `response_location`,
+        from the phone that picked a rig and said yes to sharing, #1380), only while the hub says to share: every
+        5 to 10 s while moving, every 30 s when stopped. Another phone gets share false (other_phone, or no_phone)
+        and its fixes are not kept. The hub keeps the newest fix of the unit, in memory: no track, nothing written
+        to a database. A retry is harmless. Don''t queue for long: after a dead spot send the last few once. A fix
+        the hub won''t use is not an error: the answer says to stop (share false) or to go on without it (kept false).
 
         '
       requestBody:
@@ -3239,10 +3259,11 @@ paths:
     put:
       operationId: putMyRigPhone
       summary: Use this phone for my rig, or not in the rig
-      description: 'Only on the person''s own tap. Fixes count from one phone only, the one chosen here; nothing
-        else moves it, however long it is quiet. Signing that phone out or revoking it frees the choice. Sent again
-        it changes nothing. A tap that isn''t allowed now (not in the rig from a phone that isn''t the chosen one,
-        say) changes nothing either: the answer shows my rig as it is.
+      description: 'Only on the person''s own tap. For a rig picked in an answer (#1380) it says whether they are
+        in it. For a tie: fixes count from one phone only, the one chosen here; nothing else moves it, however long
+        it is quiet. Signing that phone out or revoking it frees the choice. Sent again it changes nothing. A tap
+        that isn''t allowed now (not in the rig from a phone that isn''t the chosen one, say) changes nothing either:
+        the answer shows my rig as it is.
 
         '
       requestBody:
@@ -3307,6 +3328,7 @@ paths:
       description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
         map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
         event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
+        With `response_location`, `people` lists those on the way to a firehouse or at it (#1380).
 
         '
       parameters:
@@ -4977,7 +4999,7 @@ components:
           description: One of the department's own.
         live:
           type: boolean
-          description: 'It can be listened to live now. False: its recordings only.'
+          description: 'A transmission on it is streaming live now. Not whether it can stream: that is `hear`.'
         busy:
           type:
           - boolean
@@ -4988,6 +5010,20 @@ components:
           - number
           - 'null'
           description: Unix seconds of the last transmission.
+        hear:
+          type: string
+          description: 'How it can be heard now: `live` (from the key-up), `after` (each transmission''s recording,
+            when it ends) or `none`. An open set: a value the app does not know is read as the field left out. Left
+            out: the hub does not know, or does not offer it. It says nothing of the room for a given listen: that
+            is the listen''s `waiting`.
+
+            '
+        hear_why:
+          type: string
+          description: 'Only with `hear` `none`: `no_receiver` (nothing at the station receives it now) or `station_away`.
+            An open set: a value the app does not know is read as `none` with no reason.
+
+            '
     ChannelList:
       type: object
       required:
@@ -6275,6 +6311,44 @@ components:
                 dur_s:
                   type: number
                   exclusiveMinimum: 0
+      - title: recording
+        description: 'A finished transmission of a picked channel that this listen was not sent whole live, ended
+          at most 60 s ago. Only on a listen opened with `recordings=true`. It carries no sound: fetch /api/v1/clips/{id}/audio.
+
+          '
+        required:
+        - type
+        - channel
+        - name
+        - id
+        - at
+        - dur_s
+        - from_s
+        - emergency
+        properties:
+          type:
+            const: recording
+          channel:
+            type: string
+            description: The channel's key.
+          name:
+            type: string
+          id:
+            type: string
+            description: For /api/v1/clips/{id}/audio. Never played twice.
+          at:
+            type: number
+            description: Unix seconds it was keyed.
+          dur_s:
+            type: number
+            minimum: 0
+            description: Its length; 0 when not known.
+          from_s:
+            type: number
+            minimum: 0
+            description: 'Play from here: this much of it was already sent live.'
+          emergency:
+            type: boolean
       - title: alert
         description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
           alert.
@@ -6422,8 +6496,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, dispatching),
-            all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
+            dispatching), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -6457,8 +6531,10 @@ components:
           $ref: '#/components/schemas/Rev'
     MyRig:
       type: object
-      description: 'The unit an admin tied the signed-in person to, and whether their app should send its location
-        now. The hub decides; the app never does.
+      description: 'The unit an admin tied the signed-in person to, or (by: choice, #1380) the one they said they
+        are getting, and whether their app should send its location now. The hub decides; the app never does. A
+        choice''s is sent only to the phone that picked it and said yes to sharing (docs/mobile-api.md section 6.2),
+        and only while the pick stands.
 
         '
       required:
@@ -6490,9 +6566,35 @@ components:
           type: string
           description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
             | off | not_in_rig (false). Which phone is chosen is this_phone''s to say. A client goes by `share`
-            and reads an unknown reason as none.
+            and reads an unknown reason as none. With response_location also: standby (true), no_firehouse | getting_other
+            | too_long (false).
 
             '
+        by:
+          type: string
+          enum:
+          - tie
+          - choice
+          description: 'Left out: tie.'
+        phase:
+          type: string
+          enum:
+          - on_way
+          - at_firehouse
+          - left
+          - in_rig
+          description: Only for a choice, decided by the hub (section 6.2). Read an unknown value as none.
+        ask:
+          type: boolean
+          description: 'Only for a choice. True: ask "Are you in <name>?" and send the answer with PUT /api/v1/me/rig/phone.
+            Left out: false.
+
+            '
+        place:
+          $ref: '#/components/schemas/DutyPlace'
+        incident_id:
+          type: string
+          description: 'Only for a choice: the call it was picked for.'
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -7154,6 +7256,8 @@ components:
             area''s answers); null if none. The app counts on from it (its own counter may have started over).
 
             '
+        my_rig:
+          $ref: '#/components/schemas/MyRig'
         server_time:
           type: number
     ResponseWrite:
@@ -7310,7 +7414,7 @@ components:
           type:
           - string
           - 'null'
-          description: The unit the person is tied to; null when to none.
+          description: The unit the person is tied to, or for a choice (#1380) the rig picked; null when neither.
         kept:
           type: boolean
           description: 'Whether the fix was taken. False with share true (too old, too inaccurate, too soon after
@@ -7321,14 +7425,25 @@ components:
         reason:
           type: string
           description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
-            | off | not_in_rig | no_phone | other_phone (false). A client goes by `share` and reads an unknown reason
-            as none.
+            | off | not_in_rig | no_phone | other_phone (false); with response_location also standby (true), no_firehouse
+            | getting_other | too_long (false). A client goes by `share` and reads an unknown reason as none.
 
             '
         every_s:
           type: number
           exclusiveMinimum: 0
           description: 'With share true, not required: send no oftener than this while moving (5 when left out).'
+        phase:
+          type: string
+          enum:
+          - on_way
+          - at_firehouse
+          - left
+          - in_rig
+          description: 'Only for a choice (#1380): as MyRig''s.'
+        ask:
+          type: boolean
+          description: 'Only for a choice: as MyRig''s.'
         server_time:
           type: number
     RigFixes:
@@ -7383,6 +7498,64 @@ components:
           - 'null'
           description: 'Its home firehouse; null when none is set for it: show it under every firehouse, marked
             as such.'
+    RigPerson:
+      type: object
+      description: A person getting a rig. Not a unit, and no part of any recommendation, status or time.
+      required:
+      - person
+      - rig
+      - incident_id
+      - place
+      - state
+      - lat
+      - lon
+      - at
+      - stale
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        rig:
+          $ref: '#/components/schemas/RigRef'
+        incident_id:
+          type: string
+        place:
+          $ref: '#/components/schemas/DutyPlace'
+        state:
+          type: string
+          enum:
+          - on_way
+          - at_firehouse
+          description: Read an unknown value as other, and draw no marker for it.
+        lat:
+          type:
+          - number
+          - 'null'
+          description: 'Null at_firehouse: no place is served there.'
+        lon:
+          type:
+          - number
+          - 'null'
+        at:
+          type:
+          - number
+          - 'null'
+          description: When the place was true, hub clock; null with no place.
+        stale:
+          type: boolean
+          description: A place over 60 s old.
+      allOf:
+      - if:
+          properties:
+            state:
+              const: at_firehouse
+        then:
+          properties:
+            lat:
+              type: 'null'
+            lon:
+              type: 'null'
+            at:
+              type: 'null'
     RigPhoneResult:
       type: object
       required:
@@ -7403,7 +7576,9 @@ components:
           type: boolean
           description: 'True: use this phone for my rig. It takes over from any other, and undoes "not in the rig".
             False: this phone is not in the rig; the hub forgets the place it gave at once and takes none until
-            the unit is put on another call.
+            the unit is put on another call. For a choice (#1380) both are about that rig on that call: true says
+            "I''m in it", which counts only from a phone the hub has seen at the firehouse on this call; false always
+            wins: no phone of the person is asked or found in it again there, and the sharing ends.
 
             '
     RigPlace:
@@ -7450,7 +7625,7 @@ components:
     RigPlaces:
       type: object
       description: 'Every unit the console''s map draws, where it draws it. A unit it doesn''t draw (no known place)
-        is not listed. `rev` hashes `items`.
+        is not listed. `rev` hashes `items`, and `people` where there is one.
 
         '
       required:
@@ -7462,6 +7637,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RigPlace'
+        people:
+          type: array
+          description: 'Who is on the way to a firehouse for a rig, or at it (#1380). People, never units. Only
+            with the `response_location` feature, and not required.
+
+            '
+          items:
+            $ref: '#/components/schemas/RigPerson'
         server_time:
           type: number
         rev:
@@ -8062,6 +8245,17 @@ components:
             $ref: '#/components/schemas/Alarm'
         my_rig:
           $ref: '#/components/schemas/MyRig'
+        rig_sharing:
+          type: string
+          enum:
+          - unasked
+          - 'on'
+          - 'off'
+          description: 'Whether this phone shares its location while its person is responding to a rig they picked
+            (#1380). Left out for a person who is not asked which rig or is tied to one, and without the `response_location`
+            feature. unasked: ask once, after the first pick. Read an unknown value as off.
+
+            '
         dispatching:
           $ref: '#/components/schemas/Dispatching'
         server_time:
