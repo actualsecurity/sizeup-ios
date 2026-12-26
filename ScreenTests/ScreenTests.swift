@@ -70,6 +70,33 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    func testAPossibleCallIsSeenByEveryoneUntilItsCallTakesItsPlace() throws {
+        let now = Date.now.timeIntervalSince1970
+        var page = try XCTUnwrap(try StubHub.example("IncomingPageResult")["page"] as? StubHub.JSON)
+        (page["status"], page["at"], page["expires_at"], page["my_key"], page["incident_id"]) = ("open", now - 40, now + 260, NSNull(), NSNull())
+        page["sources"] = [["kind": "phone", "at": now - 40, "by": NSNull(), "cancelled_at": NSNull()],
+                           ["kind": "button", "at": now - 30, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
+        page["details"] = ["type": "structure", "type_name": "Structure fire", "note": "Smoke seen from the road"]
+        var list: StubHub.JSON = ["items": [page], "can_raise": false, "cooldown_until": NSNull(), "server_time": now, "rev": "0a1b2c3d4e5f6a7b"]
+        hub.answer("/incoming-page", list)
+        try board([])
+        open()
+        XCTAssert(text("possible call").waitForExistence(timeout: 10))
+        XCTAssert(text("Station phone and page from Casey Example").exists)
+        XCTAssert(text("Structure fire · possible call").exists && text("Smoke seen from the road").exists)
+        // Nothing to press, and nothing of the messages to phones.
+        XCTAssertFalse(app.buttons["Cancel"].exists || text("Sent to").exists)
+        attach("possible-call")
+        try audit()
+        // The call comes in.
+        (page["status"], page["incident_id"]) = ("matched", "1042")
+        list["items"] = [page]
+        hub.answer("/incoming-page", list)
+        try board([try StubHub.example("Incident").merging(["id": "1042"]) { $1 }])
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
+        XCTAssertFalse(text("possible call").exists)
+    }
+
     func testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap() throws {
         let now = Date.now.timeIntervalSince1970
         var sent = try StubHub.example("IncomingPageResult"), page = try XCTUnwrap(sent["page"] as? StubHub.JSON)

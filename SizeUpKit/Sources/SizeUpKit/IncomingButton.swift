@@ -333,17 +333,23 @@ public final class IncomingButton {
         phone.rest()
     }
 
+    /// A warning is open, as last heard.
+    public var isWarned: Bool { list?.items.contains { $0.status == .open } ?? false }
+
+    /// How soon the list is read again: soon for who may send, and for everyone while a warning is open.
+    var pause: Duration { .seconds(canSend || mine != nil || ended != nil || isWarned ? 5 : 60) }
+
     // MARK: reading
 
     /// Something changed at the hub.
     public func lookAgain() { changed.ring() }
 
-    /// Reads until cancelled: often for someone who may send, now and then to learn whether they may.
+    /// Reads until cancelled: often for someone who may send or while a warning is open, else now and then.
     public func follow() async {
         while !Task.isCancelled {
             let heard = changed.rings
             await read()
-            _ = await changed.wait(since: heard, upTo: .seconds(canSend || mine != nil || ended != nil ? 5 : 60))
+            _ = await changed.wait(since: heard, upTo: pause)
         }
     }
 
