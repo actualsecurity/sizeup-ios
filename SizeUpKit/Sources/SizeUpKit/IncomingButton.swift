@@ -97,6 +97,8 @@ public final class IncomingButton {
         var isToldUnsent = false
     }
     @ObservationIgnored private var endings = 0
+    /// Canceled from this phone: the bar said so.
+    private var canceledHere: Set<String> = []
 
     @ObservationIgnored private let hub: (any IncomingHub)?
     @ObservationIgnored private let store: (any PressStore)?
@@ -146,6 +148,18 @@ public final class IncomingButton {
         case (.sent, .noCall), (.alreadySent, .noCall), (.withdrawn, .noCall): return .noCall
         default: return ended.word
         }
+    }
+
+    /// The warnings the sender's own bar stands for: not shown a second time, as anyone's. One that stays open for the
+    /// station phone after theirs is withdrawn is not among them.
+    public var shownInBar: Set<String> {
+        var ids = canceledHere
+        switch word {
+        case .sent(let page): ids.insert(page.id)
+        case .canceling: if let id = mine?.id { ids.insert(id) }
+        default: break
+        }
+        return ids
     }
 
     /// Whether one tap cancels something.
@@ -206,7 +220,7 @@ public final class IncomingButton {
     public func forget() {
         load()
         keep(nil)
-        (list, ended, waitUntil, isLate, held) = (nil, nil, nil, false, nil)
+        (list, ended, waitUntil, isLate, held, canceledHere) = (nil, nil, nil, false, nil, [])
         phone.takeBack()
         phone.rest()
     }
@@ -319,6 +333,7 @@ public final class IncomingButton {
         isLate = false
         endings += 1
         ended = Ended(word: word, pageID: page?.id)
+        if word == .canceled, let id = page?.id { canceledHere.insert(id) }
         let isUnsent = switch word {
         case .notSent: true
         case .sent(let page): page.phones == .notSent

@@ -19,8 +19,9 @@ public struct PossibleCall: Equatable, Identifiable, Sendable {
     /// Unheard this long, it says how old it is; this long, it is not left standing.
     static let old = 30.0, tooOld = 300.0
 
-    /// The ones to show now, oldest first. Time is the hub's, counted on from when it was heard.
-    public static func all(in list: IncomingList?, at instant: ContinuousClock.Instant, calls: Set<SizeUp.ID>) -> [PossibleCall] {
+    /// The ones to show now, oldest first, but those `except` names (shown to the person otherwise). Time is the hub's,
+    /// counted on from when it was heard.
+    public static func all(in list: IncomingList?, at instant: ContinuousClock.Instant, calls: Set<SizeUp.ID>, except: Set<String> = []) -> [PossibleCall] {
         guard let list else { return [] }
         let unread = max(0, (instant - list.heard) / .seconds(1))
         guard unread < tooOld else { return [] }
@@ -30,7 +31,7 @@ public struct PossibleCall: Equatable, Identifiable, Sendable {
             guard isCanceled ? page.canceledAt.map({ now.timeIntervalSince($0) < canceledFor }) == true
                     : page.status == .open && now < page.expires,
                   // (its call is on the list: that takes its place)
-                  page.callID.map(calls.contains) != true else { return nil }
+                  page.callID.map(calls.contains) != true, !except.contains(page.id) else { return nil }
             return PossibleCall(id: page.id, since: page.at, phoneRang: page.phoneRang,
                                 sender: isCanceled ? page.sender : page.by,
                                 // (what was said of it leaves with the cancel)

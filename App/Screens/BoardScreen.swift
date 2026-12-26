@@ -44,6 +44,7 @@ struct BoardScreen: View {
             }
             .onChange(of: incoming.list?.heard) { look() }
             .onChange(of: live.calls.map(\.id)) { look() }
+            .onChange(of: incoming.shownInBar) { look() }
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
@@ -65,7 +66,8 @@ struct BoardScreen: View {
     }
 
     private func look() {
-        let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)))
+        let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
+                                   except: incoming.shownInBar)
         if now != possible { possible = now }
     }
 
