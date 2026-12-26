@@ -59,6 +59,46 @@ public struct RadioLine: Hashable, Sendable, Identifiable {
     public let hasAudio: Bool
 }
 
+/// A 60 Control page that went out for the call.
+public struct CallPage: Hashable, Sendable, Identifiable {
+    public let at: Date
+    /// The kind of call the page said; empty when none was made out.
+    public let kind: String
+    public let channel: String
+    /// As speech-to-text heard them; empty when there are none.
+    public let words: String
+    /// It may be this call, and no person has said so.
+    public let isUnconfirmed: Bool
+    /// An unconfirmed page's own call, when it has one.
+    public let other: SizeUp.ID?
+    /// The same transmission among the radio lines: its recording is offered here, and it isn't listed again there.
+    public internal(set) var recording: RadioLine?
+
+    public var id: String { "\(at.timeIntervalSince1970) \(channel) \(other ?? "")" }
+    /// Said after the time.
+    public var about: String { [kind, channel].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+extension [CallPage] {
+    /// More than this are folded to the first: "1 more" would take nearly the room the page does.
+    private static var unfolded: Int { 2 }
+    public var isFoldable: Bool { count > Self.unfolded }
+
+    /// Folded, the first page, and the one whose recording is on: it can't be paused out of sight.
+    public func shown(isAll: Bool, playing: RadioLine.ID?) -> [CallPage] {
+        guard isFoldable, !isAll else { return self }
+        return enumerated().filter { $0.offset == 0 || playing != nil && $0.element.recording?.id == playing }.map(\.element)
+    }
+}
+
+extension [RadioLine] {
+    /// Those not already there as a page.
+    public func besides(_ pages: [CallPage]) -> [RadioLine] {
+        let paged = Set(pages.compactMap(\.recording?.id))
+        return filter { !paged.contains($0.id) }
+    }
+}
+
 /// What a responder needs before getting on scene, in the order it is needed.
 ///
 /// Nothing the hub sent is ever left out: a category or kind this version of the app doesn't know lands in `.other`.
@@ -89,6 +129,8 @@ public struct SizeUp: Sendable, Identifiable {
     public let facts: [Topic: [Fact]]
     /// Newest first.
     public let radio: [RadioLine]
+    /// Oldest first. Empty also when the hub doesn't say: either way there is nothing to show.
+    public let pages: [CallPage]
 
     /// Every high-priority fact, hazards first: what the screen shows before anything has to be opened.
     public var critical: [Fact] {
@@ -112,10 +154,10 @@ extension [SizeUp] {
 extension SizeUp {
     /// A call as a list shows it: everything but what is known about its building.
     public init(_ call: Components.Schemas.Incident, asOf: Double, names: Names = .bundled) {
-        self.init(call, asOf: asOf, facts: [:], radio: [], names: names)
+        self.init(call, asOf: asOf, facts: [:], radio: [], pages: [], names: names)
     }
 
-    init(_ call: Components.Schemas.Incident, asOf: Double, facts: [Topic: [Fact]], radio: [RadioLine], names: Names) {
+    init(_ call: Components.Schemas.Incident, asOf: Double, facts: [Topic: [Fact]], radio: [RadioLine], pages: [CallPage], names: Names) {
         id = call.id
         number = call.number
         isEmergency = call.emergency
@@ -139,6 +181,7 @@ extension SizeUp {
             .sorted { ($0.progress, $0.since ?? .distantFuture, $0.name) < ($1.progress, $1.since ?? .distantFuture, $1.name) }
         self.facts = facts
         self.radio = radio
+        self.pages = pages
     }
 
     private static func facts(notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint], address: String) -> [Topic: [Fact]] {
@@ -169,7 +212,7 @@ extension SizeUp {
         (id, number, isEmergency, isOpen, kind, detail) = ("place", nil, false, false, "", "")
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
-        (isNotice, acknowledged, isOurs) = (false, [], false)
+        (isNotice, acknowledged, isOurs, pages) = (false, [], false, [])
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 
@@ -181,7 +224,15 @@ extension SizeUp {
         let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map {
             RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency, hasAudio: $0.hasAudio)
         }
-        self.init(answer.value1, asOf: more.serverTime, facts: facts, radio: radio.sorted { $0.at > $1.at }, names: names)
+        var pages = (more.pages ?? []).map {
+            CallPage(at: Date(timeIntervalSince1970: $0.at), kind: $0._type.isEmpty ? "" : names.type($0._type), channel: $0.channel, words: $0.text,
+                     isUnconfirmed: $0.nested, other: $0.nested ? $0.incidentId : nil)
+        }.sorted { $0.at < $1.at }
+        // (a page is in the radio log too: the same moment on the same channel. A priority message stays among the lines.)
+        for index in pages.indices {
+            pages[index].recording = radio.first { $0.at == pages[index].at && $0.channel == pages[index].channel && !$0.isEmergency }
+        }
+        self.init(answer.value1, asOf: more.serverTime, facts: facts, radio: radio.sorted { $0.at > $1.at }, pages: pages, names: names)
     }
 }
 
