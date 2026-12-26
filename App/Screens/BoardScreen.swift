@@ -19,7 +19,7 @@ struct BoardScreen: View {
                 RigRow()
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 // (under every call, never above one)
                 ForEach(live.calls.newNotices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
