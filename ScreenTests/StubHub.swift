@@ -48,6 +48,9 @@ final class StubHub: @unchecked Sendable {
     }
 
     /// From now on it wants a sign-in. Its page sends the app straight back.
+    /// From now on this path has nothing: a 404.
+    func forget(_ path: String) { queue.sync { answers["/api/v1" + path] = nil } }
+
     /// A picture at this path, as a document's page comes.
     func picture(_ path: String, _ jpeg: Data) { queue.sync { pictures["/api/v1" + path] = jpeg } }
 
