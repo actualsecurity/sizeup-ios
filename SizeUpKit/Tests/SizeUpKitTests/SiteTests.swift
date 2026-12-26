@@ -67,6 +67,56 @@ private func point(_ name: String, at seconds: Double) -> SiteItem {
 }
 
 @MainActor struct SiteAdditionsTests {
+    @Test func choosingAnotherPlaceKeepsWhatWasTypedAndDropsTheBuilding() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        var draft = SiteDraft(.photo, at: place)
+        draft.choice = SiteChoice(id: "old", label: "100 Example Ave")
+        first.begin(draft)
+        first.attach(Data([1, 2, 3]), to: draft.id) { $0.heading = 90 }
+        first.edit(.photo) { ($0.title, $0.note) = ("Rear door", "By the gate") }
+        let there = Point(latitude: 41.51, longitude: -73.5)
+        let new = try #require(first.relocate(.photo, to: there))
+        #expect(new.point == there && new.address.isEmpty)
+
+        // Kept so, also with no signal and the app closed.
+        let kept = try #require(additions(hub, shelf).drafts[.photo])
+        #expect(kept.id == draft.id && kept.place == new && kept.spot == there && kept.choice == nil)
+        #expect(kept.title == "Rear door" && kept.note == "By the gate" && kept.heading == 90 && kept.hasFile)
+    }
+
+    @Test func aFewStepsAwayItIsStillThatAddress() {
+        var from = place
+        from.call = "1042"
+        let step = from.moved(to: Point(latitude: 41.5002, longitude: -73.5))
+        #expect(step.address == "100 Example Ave" && step.call == "1042")
+        let far = from.moved(to: Point(latitude: 41.51, longitude: -73.5), address: "200 Example Ave")
+        #expect(far.address == "200 Example Ave" && far.call == nil)
+    }
+
+    @Test func onlyAPinWellOffIsLookedAtAndOnlyABuildingItIsInIsOffered() {
+        func at(_ north: Double, _ east: Double) -> Point { Point(latitude: 41.5 + north, longitude: -73.5 + east) }
+        let mine = SiteChoice(id: "mine", label: "100 Example Ave")
+        // About 22 m by 17 m round the place.
+        let building = SiteBuilding(match: .inside, outline: [[at(-0.0001, -0.0001), at(-0.0001, 0.0001), at(0.0001, 0.0001), at(0.0001, -0.0001)]], choices: [mine])
+        #expect(building.metres(to: place.point) == 0)
+        var draft = SiteDraft(.point, at: place)
+        draft.choice = mine
+        #expect(!draft.isOff(building))
+        draft.spot = at(0.0003, 0)                      // 22 m from its wall
+        #expect(!draft.isOff(building) && !draft.isBeyondReach)
+        draft.spot = at(0.0006, 0)
+        #expect(draft.isOff(building))
+        draft.spot = at(0.009, 0)                       // a kilometre
+        #expect(draft.isBeyondReach)
+
+        let next = SiteChoice(id: "next", label: "200 Example Ave")
+        #expect(draft.otherBuilding(at: SiteBuilding(match: .inside, choices: [next])) == next)
+        #expect(draft.otherBuilding(at: SiteBuilding(match: .inside, choices: [mine])) == nil)
+        #expect(draft.otherBuilding(at: SiteBuilding(match: .nearest, choices: [next])) == nil)
+    }
+
     @Test func whatIsAddedOutlivesTheAppAndGoesOnce() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }

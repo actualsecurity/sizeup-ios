@@ -88,6 +88,7 @@ private func rows(_ list: IncomingList, after: Int = 0, calls: Set<SizeUp.ID> = 
 private struct Listing: IncomingHub {
     let answer: IncomingList
     func incoming() async throws(HubFailure) -> IncomingList { answer }
-    func press(key: String, age: TimeInterval, isAnotherCall: Bool) async throws(HubFailure) -> PressAnswer { throw .unexpected }
+    func press(key: String, age: TimeInterval, isAnotherCall: Bool, details: CallDetails?) async throws(HubFailure) -> PressAnswer { throw .unexpected }
+    func describePress(key: String, details: CallDetails) async throws(HubFailure) -> DetailsAnswer { throw .unexpected }
     func cancelPress(key: String) async throws(HubFailure) -> CancelAnswer { throw .unexpected }
 }

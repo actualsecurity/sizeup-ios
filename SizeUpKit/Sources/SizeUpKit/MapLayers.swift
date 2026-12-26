@@ -185,7 +185,7 @@ public struct MapLayers: Sendable {
 }
 
 /// Metres around one place: over a few kilometres the earth is flat enough.
-private struct Flat {
+struct Flat {
     let origin: Point
     let north = 111_320.0
     let east: Double

@@ -402,6 +402,16 @@ public final class SiteAdditions {
         drop(sort)
     }
 
+    /// The person chose another place on the map for one begun. What was typed and its file stay; the building is
+    /// dropped, to be read again there (or before it is sent, where it can't be now).
+    @discardableResult
+    public func relocate(_ sort: SiteDraft.Sort, to point: Point, address: String = "") -> SitePlace? {
+        guard let old = drafts[sort]?.place else { return nil }
+        let new = old.moved(to: point, address: address)
+        edit(sort) { ($0.place, $0.spot, $0.choice) = (new, point, nil) }
+        return new
+    }
+
     /// A new pick of the building at a place replaces the one of everything begun there.
     public func choose(_ choice: SiteChoice?, at place: SitePlace) {
         for sort in SiteDraft.Sort.allCases where drafts[sort]?.place == place { edit(sort) { $0.choice = choice } }
