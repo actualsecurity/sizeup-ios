@@ -19,7 +19,7 @@ struct DutyScreen: View {
                         ForEach(onDuty) { entry in
                             HStack(alignment: .firstTextBaseline) {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.member.name).font(.title3.bold())
+                                    MemberName(member: entry.member)
                                     if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
                                     if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
                                 }
@@ -116,7 +116,7 @@ private struct MyDutyRow: View {
     }
 }
 
-private extension Date {
+extension Date {
     /// "18:00", and with the day when that isn't today.
     func day(from now: Date) -> String {
         Calendar.current.isDate(self, inSameDayAs: now) ? clock : "\(formatted(.dateTime.weekday(.abbreviated))) \(clock)"

@@ -6,7 +6,7 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies, incoming
+        case alertSettings, emergencies, incoming, listen, site
         case alert(PushAlert)
         /// Which rig the person is getting for a call.
         case rigs(SizeUp.ID)
@@ -19,6 +19,14 @@ final class Route {
     var sheet: Sheet?
     /// A call tapped on the lock screen, until the screens are there to show it.
     var linked: SizeUp.ID?
+    /// Goes up when an alert or a link brings the person to a call, so that its screen starts over even when already there.
+    private(set) var arrivals = 0
+
+    /// A document is over the whole screen: nothing else can be shown until it has gone.
+    var isViewing = false
+    /// Counts up to tell the screen that has one to put it away.
+    private(set) var leave = 0
+    private var next: (() -> Void)?
 
     init() {
         #if DEBUG
@@ -27,12 +35,33 @@ final class Route {
         #endif
     }
 
-    func reset() { (place, calls, sheet, linked) = (.calls, [], nil, nil) }
+    func reset() {
+        (place, calls, sheet, linked, isViewing, next) = (.calls, [], nil, nil, false, nil)
+        leave += 1
+    }
+
+    /// Puts away a document that is open, then goes.
+    func out(then go: @escaping () -> Void) {
+        guard isViewing else { return go() }
+        next = go
+        leave += 1
+    }
+
+    /// The document has left the screen.
+    func viewerGone() {
+        isViewing = false
+        let go = next
+        next = nil
+        go?()
+    }
 
     func go(toCall id: SizeUp.ID) {
-        sheet = nil
-        place = .calls
-        calls = [id]
+        out { [self] in
+            sheet = nil
+            place = .calls
+            calls = [id]
+            arrivals += 1
+        }
     }
 
     /// To the alert's call, or to the alert itself while it has none.
@@ -40,7 +69,7 @@ final class Route {
         if let call = alert.callID {
             go(toCall: call)
         } else {
-            sheet = .alert(alert)
+            out { [self] in sheet = .alert(alert) }
         }
     }
 }

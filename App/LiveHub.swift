@@ -10,6 +10,7 @@ final class LiveHub {
     private(set) var calls: [SizeUp] = []
     private(set) var alarms: [Alarm] = []
     private(set) var units: [Rig] = []
+    private(set) var myRig: MyRig?
     /// Where the units are, while a call's map is on screen.
     private(set) var places: [RigPlace] = []
     private var placesMark: String?
@@ -34,6 +35,8 @@ final class LiveHub {
     }
 
     private let client: HubClient?
+    /// The copies of site documents: kept only for calls that are open and on this phone.
+    let documents: DocumentStore
     private let crew: Crew
     private let incoming: IncomingButton
     private let boardBell = Bell()
@@ -50,6 +53,7 @@ final class LiveHub {
 
     init(client: HubClient?, crew: Crew, incoming: IncomingButton) {
         (self.client, self.crew, self.incoming) = (client, crew, incoming)
+        documents = DocumentStore(client: client)
     }
 
     /// The emergencies that stand and are not yet acknowledged.
@@ -72,11 +76,12 @@ final class LiveHub {
 
     /// Signed out: everything goes.
     func forget() {
-        (calls, alarms, units) = ([], [], [])
+        (calls, alarms, units, myRig) = ([], [], [], nil)
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
         pressingNews = PressingNews()
+        Task { [documents] in await documents.wipe() }
     }
 
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.
@@ -146,7 +151,7 @@ final class LiveHub {
             ringAll()
             crew.lookAgain()
             incoming.lookAgain()
-        case .changed("incoming_page", _): incoming.lookAgain()
+        case .changed("incoming_page", _): incoming.hearNews()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)
@@ -231,8 +236,17 @@ final class LiveHub {
         guard !Task.isCancelled, place == call(id)?.whereabouts else { return (false, failure) }
         let last = surroundings[id].flatMap { $0.place == place ? $0.around : nil }
         surroundings[id] = Around(around: read.keeping(last), place: place, isWaterOld: read.water == .unread)
+        // (none listed, or none handed out any more: no copy stays. Not read this time: the copies stay)
+        switch read.documents {
+        case .known(let listed): await documents.keep(listed, of: id)
+        case .notKnown: await documents.keep([], of: id)
+        case .unread: break
+        }
         return (read.isWhole, failure)
     }
+
+    /// Something says the list of calls is behind: it is read now rather than in its turn.
+    func lookAtBoard() { boardBell.ring(isUrgent: true) }
 
     /// At once. Returns why it couldn't be read.
     @discardableResult
@@ -240,17 +254,22 @@ final class LiveHub {
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let board = try await client.board()
+            // (a new call may be the one a warning was for: that is read first, so the two never show together)
+            if incoming.isWarned, board.calls.contains(where: { new in !calls.contains { $0.id == new.id } }) { await incoming.read() }
             guard !Task.isCancelled else { return nil }          // (signed out meanwhile, perhaps)
             calls = board.calls
             alarms = board.alarms
             units = board.units
+            myRig = board.myRig
             boardAsOf = board.asOf
             boardReadAt = .now
             boardFailure = nil
             heard(board.asOf)
+            await keepDocuments()
             return nil
         } catch {
             if !Task.isCancelled { boardFailure = error }
+            if error == .accountInactive { await documents.wipe() }
             return error
         }
     }
@@ -264,11 +283,19 @@ final class LiveHub {
             opened[id] = call
             callFailure[id] = nil
             heard(call.asOf)
+            if !call.isOpen { await keepDocuments() }
             return nil
         } catch {
             if !Task.isCancelled { callFailure[id] = error }
             return error
         }
+    }
+
+    /// Copies stay for the calls on the list, and for one on screen that is open (the list is capped).
+    private func keepDocuments() async {
+        let onScreen = looking.keys.filter { opened[$0]?.isOpen == true }
+        let closed = Set(opened.values.filter { !$0.isOpen }.map(\.id))
+        await documents.keep(calls: Set(calls.map(\.id)).union(onScreen).subtracting(closed))
     }
 
     private func heard(_ time: Date) {

@@ -11,6 +11,7 @@
   },
   "interruption-level": "critical",
   "thread-id": "dispatch",
+  "category": "call",
   "content-available": 1
  },
  "sizeup": {

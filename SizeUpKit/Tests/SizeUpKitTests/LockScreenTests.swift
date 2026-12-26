@@ -53,6 +53,27 @@ struct LockScreenTests {
         #expect(LockedCall.card(of: "1043", among: cards, ending: []) == nil)
     }
 
+    @Test func theCardThatIsUpStaysUntilTheOtherHasStarted() {
+        var cards = CardChoice(up: "A"), ended = 0
+        cards.ask(for: "B", isCallUp: true)
+        #expect(cards.call == "A" && cards.next == "B")
+        // (refused: the app is off screen)
+        cards.start("B", request: { false }, endOthers: { ended += 1 })
+        #expect(cards.call == "A" && cards.next == "B" && ended == 0)
+        cards.start("B", request: { true }, endOthers: { ended += 1 })
+        #expect(cards.call == "B" && cards.next == nil && ended == 1 && !cards.isWanted)
+    }
+
+    @Test func withNoCardUpTheNewCallIsTheOneAndOneWaitingOutlivesTheOneUp() {
+        var cards = CardChoice()
+        cards.ask(for: "A", isCallUp: false)
+        #expect(cards.call == "A" && cards.isWanted)
+        cards.isUp("A")
+        cards.ask(for: "B", isCallUp: true)
+        cards.leave()
+        #expect(cards.call == "B" && cards.next == nil && cards.isWanted)
+    }
+
     @Test func onlyAnAlarmThatIsNotOverIsShown() throws {
         let over = try alarm(["clear_at": 900, "clear_by": "x"])
         #expect(LockedCall(try call(), answer: nil, coming: nil, alarms: [over], asOf: .now).alarm == nil)

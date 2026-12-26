@@ -39,6 +39,11 @@ public struct PreAlert: Hashable, Sendable, Identifiable {
     /// Who pressed the button and hasn't withdrawn; "" when the hub has no name for them.
     public let by: String?
     public let pressedAt: Date?
+    /// When it ends if no call comes; when the press was withdrawn. Both by the hub's clock.
+    public let expires: Date
+    public let canceledAt: Date?
+    /// Who sent the page, also once canceled; nil when none was sent.
+    public let sender: String?
     public let callID, callNumber: String?
     /// The key of this person's own press on it, from whichever phone.
     public let myKey: String?
@@ -62,6 +67,10 @@ public struct PreAlert: Hashable, Sendable, Identifiable {
         let press = page.sources.first { $0.kind == "button" && $0.cancelledAt == nil }
         by = press.map { $0.by?.name ?? "" }
         pressedAt = press.map { Date(timeIntervalSince1970: $0.at) }
+        expires = Date(timeIntervalSince1970: page.expiresAt)
+        let button = page.sources.first { $0.kind == "button" }
+        canceledAt = button?.cancelledAt.map { Date(timeIntervalSince1970: $0) }
+        sender = button.map { $0.by?.name ?? "" }
         (callID, callNumber, myKey) = (page.incidentId, page.incidentNumber, page.myKey)
         phones = switch page.delivery.state {
         case "queued": .sending(page.delivery.phones)
@@ -85,6 +94,9 @@ public struct IncomingList: Sendable {
     public let wait: TimeInterval
     /// What a sender may say it is, the usual ones first. Empty: this hub takes no details.
     public let types: [CallType]
+    /// The hub's time of saying this, and this phone's own count from when it was heard (which no clock setting moves).
+    public let asOf: Date
+    public var heard = ContinuousClock.now
 }
 
 public struct PressAnswer: Sendable {
@@ -132,7 +144,8 @@ extension HubClient {
             let list = try reading { try ok.body.json }
             return IncomingList(items: list.items.map(PreAlert.init), canSend: list.canRaise,
                                 wait: list.cooldownUntil.map { max(0, $0 - list.serverTime) } ?? 0,
-                                types: (list.types ?? []).map { CallType(code: $0.code, name: $0.name) })
+                                types: (list.types ?? []).map { CallType(code: $0.code, name: $0.name) },
+                                asOf: Date(timeIntervalSince1970: list.serverTime))
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed

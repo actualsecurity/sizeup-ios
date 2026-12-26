@@ -1,0 +1,6 @@
+maplayers.bin is derived from OpenStreetMap data.
+
+(c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+Available under the Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/
+
+It is rebuilt with Tools/map-layers.py, which also says how it is laid out.

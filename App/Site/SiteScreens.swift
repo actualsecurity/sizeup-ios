@@ -1,0 +1,449 @@
+import SizeUpKit
+import SwiftUI
+
+/// "Site information": pick a place, see what is recorded there, add to it. A call comes first: a new one is over every
+/// page of this, and going to it loses nothing typed here.
+struct SiteSheet: View {
+    @Environment(SiteSession.self) private var site
+    @Environment(LiveHub.self) private var live
+    @State private var isSeen = false
+
+    var body: some View {
+        @Bindable var site = site
+        VStack(spacing: 0) {
+            NewCallBar()
+            NavigationStack(path: $site.path) {
+                PickPlaceScreen()
+                    .navigationDestination(for: SiteSession.Step.self) { step in
+                        Group {
+                            switch step {
+                            case .place(let place): SitePlaceScreen(place: place)
+                            case .point: AddPointScreen()
+                            case .photo: AddPhotoScreen()
+                            case .plan: AddPlanScreen()
+                            case .waiting: WaitingScreen()
+                            }
+                        }
+                        .closeButton()
+                    }
+                    .closeButton()
+            }
+        }
+        // (once: coming back from the camera, a call that came meanwhile is still news)
+        .onAppear {
+            guard !isSeen else { return }
+            isSeen = true
+            site.knownCalls = Set(live.calls.map(\.id)).union(site.path.compactMap { if case .place(let place) = $0 { place.call } else { nil } })
+        }
+    }
+}
+
+/// A mayday, or a call that came in since these screens were opened.
+private struct NewCallBar: View {
+    @Environment(LiveHub.self) private var live
+    @Environment(SiteSession.self) private var site
+    @Environment(Route.self) private var route
+
+    var body: some View {
+        if let alarm = live.alarms.first(where: \.isUrgent) {
+            bar(alarm.headline) { if let call = alarm.callID { route.go(toCall: call) } else { route.sheet = .emergencies } }
+        }
+        if let call = live.calls.first(where: { !site.knownCalls.contains($0.id) }) {
+            bar("New call: \(call.kind) · \(call.address)") { route.go(toCall: call.id) }
+        }
+    }
+
+    private func bar(_ words: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            HStack {
+                Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+                Text(words).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .font(.headline).foregroundStyle(.white)
+            .padding(.horizontal).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(Color.critical)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private extension View {
+    /// Out of these screens from any of them; what isn't saved stays.
+    func closeButton() -> some View { modifier(CloseButton()) }
+}
+
+private struct CloseButton: ViewModifier {
+    @Environment(Route.self) private var route
+
+    func body(content: Content) -> some View {
+        content.toolbar { Button("Close") { route.sheet = nil }.tint(.primary) }
+    }
+}
+
+/// A button as wide as the screen and tall enough for a gloved thumb.
+struct BigButton: View {
+    let title: String
+    let symbol: String
+    var isProminent = true
+    let action: () -> Void
+
+    var body: some View {
+        let button = Button(action: action) {
+            Label(title, systemImage: symbol).font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .controlSize(.large)
+        if isProminent { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+    }
+}
+
+/// Something recorded that opens: the whole line is the button.
+private struct SiteRow: View {
+    let words: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Label(words, systemImage: symbol).multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .font(.title3).frame(maxWidth: .infinity, minHeight: 56).contentShape(.rect)
+        }
+        .tint(.primary)
+    }
+}
+
+/// A photo of a place, on its page and on a call's Building tab.
+struct PhotoRow: View {
+    let photo: SiteRecord.Photo
+    let open: () -> Void
+
+    var body: some View { SiteRow(words: photo.facts.isEmpty ? "Photo" : photo.facts, symbol: "photo", action: open) }
+}
+
+/// On a call's screen.
+struct SiteButton: View {
+    let waiting: Int
+    let action: () -> Void
+
+    var body: some View {
+        BigButton(title: waiting == 0 ? "Site information" : "Site information · \(waiting) not sent yet", symbol: "building.2", isProminent: false, action: action)
+    }
+}
+
+/// On the Calls list, under the calls.
+struct NotSentRow: View {
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
+    @Environment(Route.self) private var route
+
+    var body: some View {
+        let count = additions.waiting.count + additions.unreadable.count
+        if count > 0 {
+            Button {
+                site.path = [.waiting]
+                route.sheet = .site
+            } label: {
+                Label(count == 1 ? "1 site addition not sent yet" : "\(count) site additions not sent yet", systemImage: "tray.and.arrow.up.fill")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .tint(.primary)
+        }
+    }
+}
+
+// MARK: picking a place
+
+private struct PickPlaceScreen: View {
+    @Environment(SiteSession.self) private var site
+    @Environment(LiveHub.self) private var live
+    @Environment(Crew.self) private var crew
+    @State private var look: SiteMap.Look?
+    @State private var spot: Point?
+    @State private var zoom = 0.0
+    /// An address that the map was taken to, and where that is.
+    @State private var named: (address: String, point: Point)?
+    @State private var whereabouts = Whereabouts()
+    @State private var problem: String?
+
+    /// Where the map opens: a firehouse, or an open call, or the whole country when there is neither.
+    private var first: SiteMap.Look {
+        if let point = crew.roster?.firehouses.first?.point { return .init(point: point, zoom: 14) }
+        if let point = live.calls.compactMap(\.point).first { return .init(point: point, zoom: 14) }
+        return .init(point: Point(latitude: 39.8, longitude: -98.6), zoom: 3)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            VStack(spacing: 8) {
+                // (the address search goes here, once it is built: its answer goes to `show(_:at:)`)
+                BigButton(title: whereabouts.isLooking ? "Finding where you are" : "Use where I am", symbol: "location.fill", isProminent: false) {
+                    Task { await useHere() }
+                }
+                .disabled(whereabouts.isLooking)
+                if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
+            }
+            .padding(.horizontal)
+            SiteMap(look: look ?? first) { (spot, zoom) = ($0, $1) }
+                .overlay { Crosshair() }
+            Unfinished()
+            Group {
+                if zoom < 15 {
+                    Text("Move and zoom the map to the building").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                } else {
+                    BigButton(title: "Choose this spot", symbol: "mappin") { choose() }
+                }
+            }
+            .padding(.horizontal).padding(.bottom, 8)
+        }
+        .navigationTitle("Site information").navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Takes the map to a place, with its address where it is known by one.
+    private func show(_ address: String?, at point: Point) {
+        named = address.map { ($0, point) }
+        look = .init(point: point, turn: (look?.turn ?? 0) + 1)
+        (spot, zoom) = (point, 18)
+    }
+
+    private func useHere() async {
+        problem = nil
+        await whereabouts.look()
+        guard let here = whereabouts.here else { return problem = "Can't find where you are. Move the map instead." }
+        show(nil, at: here.point)
+    }
+
+    private func choose() {
+        guard let point = spot else { return }
+        // (still the named place while the pin is on it)
+        let address = named.flatMap { abs($0.point.latitude - point.latitude) < 0.0004 && abs($0.point.longitude - point.longitude) < 0.0005 ? $0.address : nil }
+        site.path.append(.place(SitePlace(point, address: address ?? "")))
+    }
+}
+
+/// The spot the map is set by.
+struct Crosshair: View {
+    var body: some View {
+        Image(systemName: "plus.viewfinder")
+            .font(.system(size: 44, weight: .semibold))
+            .foregroundStyle(.black)
+            .shadow(color: .white, radius: 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Begun and not saved.
+private struct Unfinished: View {
+    @Environment(SiteSession.self) private var site
+
+    var body: some View {
+        ForEach(site.unfinished, id: \.step) { one in
+            HStack {
+                Button {
+                    site.path.append(one.step)
+                } label: {
+                    Label("Finish: \(one.name), \(one.place.title)", systemImage: "pencil").font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                Button("Delete", role: .destructive) { site.discard(one.step) }.frame(minWidth: 60, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+        }
+    }
+}
+
+// MARK: one place
+
+private struct SitePlaceScreen: View {
+    let place: SitePlace
+    @Environment(SiteSession.self) private var site
+    @Environment(SiteAdditions.self) private var additions
+    @State private var record: SiteRecord?
+    @State private var failure: HubFailure?
+    @State private var photo: SiteRecord.Photo?
+    @State private var plan: SiteRecord.Plan?
+    /// Waiting for the person's yes to lose the unsaved one that is in the way.
+    @State private var asking: (step: SiteSession.Step, at: SitePlace)?
+
+    private var title: String { place.address.isEmpty ? (record?.address).flatMap { $0.isEmpty ? nil : $0 } ?? place.title : place.address }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title).font(.title.bold())
+                SiteMap(look: .init(point: place.point), points: record?.points ?? [], photos: record?.photos ?? []) { _, _ in } tapped: { id in
+                    photo = record?.photos.first { $0.id == id }
+                }
+                .frame(height: 220).clipShape(.rect(cornerRadius: 12))
+                if additions.mayAdd {
+                    // (only what the hub takes now: it takes no files while it has nowhere to keep them)
+                    if additions.offer?.points.isEmpty == false { BigButton(title: "Add point", symbol: "mappin.and.ellipse") { start(.point) } }
+                    if additions.offer?.documents.contains(where: { $0.code == SiteDocumentKind.photo.code }) == true {
+                        BigButton(title: "Add photo", symbol: "camera.fill") { start(.photo) }
+                    }
+                    if additions.offer?.plans.isEmpty == false { BigButton(title: "Add plan", symbol: "doc.fill") { start(.plan) } }
+                }
+                Unfinished().padding(.horizontal, -16)
+                Waiting(items: additions.waiting(at: place))
+                recorded
+            }
+            .padding()
+        }
+        .navigationTitle("Site").navigationBarTitleDisplayMode(.inline)
+        .task(id: additions.sent) { await read() }
+        .refreshable { await read() }
+        .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
+        .sheet(item: $plan) { SitePlanScreen(plan: $0) }
+        .confirmationDialog("Delete what you haven't saved at \(asking?.at.title ?? "")?", isPresented: .init { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible) {
+            Button("Delete it", role: .destructive) {
+                if let asking {
+                    site.discard(asking.step)
+                    site.start(asking.step, at: place)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var recorded: some View {
+        if let record {
+            if record.isPartial { Label("Some of what's recorded couldn't be read.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
+            if record.isEmpty { Text("Nothing recorded here yet").foregroundStyle(.quiet) }
+            if !record.points.isEmpty {
+                Section(title: "Points") {
+                    ForEach(record.points) { point in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
+                            let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
+                            if !words.isEmpty { Text(words) }
+                            if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                            if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            if !record.photos.isEmpty {
+                Section(title: "Photos") {
+                    ForEach(record.photos) { one in
+                        PhotoRow(photo: one) { photo = one }
+                    }
+                }
+            }
+            if !record.plans.isEmpty {
+                Section(title: "Plans") {
+                    ForEach(record.plans) { one in
+                        SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                    }
+                }
+            }
+        }
+        if let failure { Label("Can't read what's recorded. \(failure == .unreachable ? "No connection." : failure.title)", systemImage: "wifi.exclamationmark").font(.headline) }
+        else if record == nil { ProgressView().frame(maxWidth: .infinity) }
+    }
+
+    private func start(_ step: SiteSession.Step) {
+        if let held = site.inTheWay(of: step, at: place) { asking = (step, held) } else { site.start(step, at: place) }
+    }
+
+    private func read() async {
+        do throws(HubFailure) {
+            guard let hub = additions.hub else { throw .notServed }
+            let read = try await hub.record(at: place)
+            (record, failure) = (read, nil)
+        } catch { failure = error }
+    }
+}
+
+// MARK: what waits
+
+/// Added here and not at the hub.
+private struct Waiting: View {
+    let items: [SiteItem]
+    @Environment(SiteAdditions.self) private var additions
+    @State private var deleting: String?
+
+    private func state(of id: String) -> LocalizedStringKey {
+        switch additions.stopped {
+        case .signIn: return "Sign in again to send"
+        case .mayNotAdd: return "You can't add site information now. Not sent."
+        case nil: break
+        }
+        if additions.held.contains(id) { return "Upload limit reached. Sends later." }
+        if additions.tried.contains(id) { return "Didn't go through. Trying again." }
+        return additions.isStuck ? "Waiting for signal" : "Sending"
+    }
+
+    var body: some View {
+        if !items.isEmpty || !additions.unreadable.isEmpty {
+            Section(title: "Not sent yet") {
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.name).font(.title3.bold())
+                        if !item.place.address.isEmpty { Text(item.place.address).foregroundStyle(.quiet) }
+                        if additions.fileGone.contains(item.id) {
+                            Text("Its file is gone from this phone. Add it again.").font(.headline)
+                            delete(item.id)
+                        } else if let refusal = item.refusal {
+                            Text(refusal.words).font(.headline)
+                            HStack {
+                                Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                delete(item.id)
+                            }
+                        } else if additions.gaveUp.contains(item.id) {
+                            Text("Didn't send. It's kept on this phone.").font(.headline)
+                            HStack {
+                                Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                delete(item.id)
+                            }
+                        } else {
+                            HStack {
+                                Text(state(of: item.id))
+                                Spacer()
+                                delete(item.id)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.stale.opacity(0.3), in: .rect(cornerRadius: 12))
+                }
+                ForEach(additions.unreadable, id: \.self) { id in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("One addition can't be read").font(.headline)
+                        delete(id)
+                    }
+                }
+                Text("Kept on this phone. Sends while the app is open.").font(.subheadline).foregroundStyle(.quiet)
+            }
+            .confirmationDialog("Delete it? It was never sent.", isPresented: .init { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { if let deleting { additions.discard(deleting) } }
+            }
+        }
+    }
+
+    private func delete(_ id: String) -> some View {
+        Button("Delete", role: .destructive) { deleting = id }.buttonStyle(.bordered).frame(minHeight: 44)
+    }
+}
+
+private struct WaitingScreen: View {
+    @Environment(SiteAdditions.self) private var additions
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Waiting(items: additions.waiting)
+                if additions.waiting.isEmpty, additions.unreadable.isEmpty { Label("All sent", systemImage: "checkmark.circle.fill").font(.title3.bold()) }
+            }
+            .padding()
+        }
+        .navigationTitle("Not sent yet").navigationBarTitleDisplayMode(.inline)
+    }
+}

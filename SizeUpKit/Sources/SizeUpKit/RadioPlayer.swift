@@ -37,6 +37,8 @@ public final class RadioPlayer {
     public enum Trouble: Equatable, Sendable { case gone, failed }
 
     public private(set) var current: Current?
+    /// A recording sounds, or is about to.
+    public var isSounding: Bool { current.map { $0.phase != .paused } ?? false }
     public private(set) var troubles: [RadioLine.ID: Trouble] = [:]
     /// The hub hands out recordings. Until it says so, no line offers one.
     public private(set) var isOffered = false

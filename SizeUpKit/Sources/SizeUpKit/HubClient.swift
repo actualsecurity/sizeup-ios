@@ -37,17 +37,24 @@ public struct HubClient: Sendable {
         public let alarms: [Alarm]
         public let units: [Rig]
         public let asOf: Date
+        /// Nil for a person tied to no rig, and from a hub without rigs.
+        public var myRig: MyRig? = nil
     }
 
     let api: Client
     let hub: URL, credential: any Credential, session: URLSession
+    /// For documents (Documents.swift): a page may be 20 seconds being drawn before a byte of it comes.
+    let documents: any ClientTransport
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
-        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)), session: session)
+        self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)), session: session,
+                  documents: URLSessionTransport(configuration: .init(session: session.patient())))
     }
 
-    init(hub: URL, credential: any Credential, transport: any ClientTransport, session: URLSession = .hub) {
+    init(hub: URL, credential: any Credential, transport: any ClientTransport, session: URLSession = .hub,
+         documents: (any ClientTransport)? = nil) {
         (self.hub, self.credential, self.session) = (hub, credential, session)
+        self.documents = documents ?? transport
         api = Client(serverURL: hub, transport: transport, middlewares: [BearerToken(credential: credential)])
     }
 
@@ -83,13 +90,50 @@ public struct HubClient: Sendable {
         switch answer {
         case .ok(let ok):
             let snapshot = try reading { try ok.body.json }
+            var mine = snapshot.myRig.map(MyRig.init)
+            mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
-                         asOf: Date(timeIntervalSince1970: snapshot.serverTime))
+                         asOf: Date(timeIntervalSince1970: snapshot.serverTime),
+                         myRig: mine)
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// Sends my rig's place. The answer says whether to go on.
+    public func send(_ fix: RigFix, age: TimeInterval) async throws(HubFailure) -> (share: Bool, reason: String) {
+        let one = Components.Schemas.RigFix(lat: fix.latitude, lon: fix.longitude, ageS: age, heading: fix.heading < 0 ? nil : fix.heading,
+                                            speed: fix.speed < 0 ? nil : min(fix.speed, 100), accuracy: fix.accuracy)
+        let answer = try await reaching { try await api.putMyRigPosition(body: .json(.init(fixes: [one]))) }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.share, said.reason ?? "")
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// The person's tap: this phone stands in for their rig, or isn't in it.
+    public func rigPhone(inRig: Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        let answer = try await reaching { try await api.putMyRigPhone(body: .json(.init(inRig: inRig))) }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.myRig.map(MyRig.init), Date(timeIntervalSince1970: said.serverTime))
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
         case .default(let status, _): throw HubFailure(status: status)
         }
     }
@@ -154,7 +198,8 @@ public struct HubClient: Sendable {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }
                 return Reply(result: said.result, at: said.current?.updatedAt, now: said.serverTime, last: said.lastSeq, standing: .answer(said.current.map(Answer.init)))
-            case .badRequest, .notFound, .conflict: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .badRequest, .notFound: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .conflict: return Reply(outcome: .closed, last: nil, standing: nil)
             case .unprocessableContent: return Reply(outcome: .countUsed, last: nil, standing: nil)
             case .unauthorized: throw .signInNeeded
             case .forbidden: throw .notAllowed
@@ -302,6 +347,16 @@ extension HubFailure {
 }
 
 extension URLSession {
+    /// How long a request for a document may wait for its next bytes.
+    static let documentTimeout: TimeInterval = 45
+
+    /// This session, waiting longer.
+    func patient() -> URLSession {
+        let configuration = self.configuration
+        configuration.timeoutIntervalForRequest = Self.documentTimeout
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
     /// Nothing about a call is written to the phone's disk, and a dead connection is given up on quickly.
     public static let hub: URLSession = {
         func set(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
@@ -389,5 +444,11 @@ struct BearerToken: ClientMiddleware {
         case nil: HubFailure.unexpected
         default: HubFailure.notAllowed
         }
+    }
+}
+
+extension MyRig {
+    init(_ rig: Components.Schemas.MyRig) {
+        self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
     }
 }

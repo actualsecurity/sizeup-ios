@@ -7,7 +7,6 @@ final class ClipSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     var onEnd: (@MainActor () -> Void)?
     var onInterrupt: (@MainActor () -> Void)?
     private var player: AVAudioPlayer?
-    private let session = AVAudioSession.sharedInstance()
 
     override init() {
         super.init()
@@ -23,12 +22,9 @@ final class ClipSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         }
     }
 
-    func takeSound() throws {
-        try session.setCategory(.playback, mode: .spokenAudio)
-        try session.setActive(true)
-    }
+    func takeSound() throws { try PhoneSound.take(.recording) }
 
-    func giveBackSound() { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+    func giveBackSound() { PhoneSound.giveBack(.recording) }
 
     func play(_ recording: Data) throws {
         let player = try AVAudioPlayer(data: recording)

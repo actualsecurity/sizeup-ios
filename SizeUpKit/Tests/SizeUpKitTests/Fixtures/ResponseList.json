@@ -6,7 +6,18 @@
    "person": {
     "id": "7",
     "name": "Alex Sample",
-    "callsign": ""
+    "callsign": "",
+    "company": {
+     "id": "example-engine-co",
+     "name": "Example Engine Co."
+    },
+    "quals": [
+     {
+      "id": "ecc",
+      "short": "ECC",
+      "name": "Engine Company Chauffeur"
+     }
+    ]
    },
    "status": "responding",
    "to": "station",
@@ -39,6 +50,22 @@
   "arrived": 0,
   "not_coming": 1
  },
+ "qual_counts": [
+  {
+   "id": "ecc",
+   "short": "ECC",
+   "name": "Engine Company Chauffeur",
+   "coming": 1,
+   "to_station": 1
+  },
+  {
+   "id": "lcc",
+   "short": "LCC",
+   "name": "Ladder Company Chauffeur",
+   "coming": 0,
+   "to_station": 0
+  }
+ ],
  "mine": {
   "person": {
    "id": "7",

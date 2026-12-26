@@ -121,6 +121,9 @@ public actor SignIn: Credential {
     /// Nil when it can't be told yet: the phone hasn't been unlocked since it started.
     public var isSignedIn: Bool? { (try? current()).map { $0.tokens != nil } }
 
+    /// What the hub calls this phone: the same name again only for the same person. Kept when a sign-in runs out.
+    public var device: String? { (try? current())?.device }
+
     /// When the person has to sign in themselves again, whatever the app does until then.
     public var sessionEnds: Date? { (try? current())?.tokens?.sessionEnds }
 
