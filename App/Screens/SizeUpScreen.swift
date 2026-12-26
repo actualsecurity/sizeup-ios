@@ -12,6 +12,8 @@ struct SizeUpScreen: View {
     @Environment(LockScreen.self) private var lock
     @Environment(Route.self) private var route
     @Environment(\.scenePhase) private var phase
+    /// Here, not in the section: what is around the call may be read anew, or cleared, while someone is reading a plan.
+    @State private var looking: Viewable?
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
     /// Photos of the place, on its map.
@@ -82,6 +84,11 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // (the whole screen for the call: the call's own tabs are at the bottom of it)
         .toolbarVisibility(.hidden, for: .tabBar)
+        .fullScreenCover(item: $looking, onDismiss: {
+            route.viewerGone()
+            Task { [documents = live.documents] in await documents.doneLooking() }
+        }) { DocumentViewer(document: $0) }
+        .onChange(of: route.leave) { looking = nil }
         // (its pause button leaves with the screen)
         .onDisappear { radio.stop() }
         .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
@@ -227,6 +234,13 @@ struct SizeUpScreen: View {
                 if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
                 if additions.mayAdd, call.point != nil { SiteButton(waiting: additions.waiting(at: place(of: call)).count) { openSite(call) } }
                 facts(call)
+                // (not where all that's around couldn't be read: the sections below say that already)
+                if let around, around.documents != .notKnown, around.documents != .unread || around.building != .unread {
+                    DocumentsSection(call: id, isOpen: { live.call(id)?.isOpen == true }, documents: around.documents, store: live.documents) {
+                        route.isViewing = true
+                        looking = $0
+                    }
+                }
                 if !photos.isEmpty { Section(title: "Photos") { ForEach(photos) { one in PhotoRow(photo: one) { photo = one } } } }
                 if let around { BuildingSection(building: around.building) }
                 if let around { HistorySection(history: around.history) }
