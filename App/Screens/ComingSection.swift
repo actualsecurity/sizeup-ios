@@ -55,7 +55,10 @@ struct MyAnswer: View {
             settle()
         }
         // (the buttons come back where the one line was: its answer was not taken, or "Change" was tapped)
-        .onChange(of: crew.mine(call) == nil) { _, isGone in if isGone { settle() } }
+        .onChange(of: crew.mine(call) == nil) { _, isGone in
+            touch(false)
+            if isGone { settle() }
+        }
         .onChange(of: isChanging) { _, isChanging in if isChanging { settle() } }
     }
 
