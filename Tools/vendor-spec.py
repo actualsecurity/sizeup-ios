@@ -88,6 +88,8 @@ def main() -> None:
             at = at.get("items", at)["properties"][step]
         at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
+    # A hub with sizeup #1364 says when someone was found in the area only to that person.
+    schemas["Area"]["properties"]["items"]["items"]["required"] = ["person"]
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))

@@ -2479,8 +2479,6 @@ components:
             type: object
             required:
             - person
-            - reported_at
-            - expires_at
             properties:
               person:
                 $ref: '#/components/schemas/Person'
