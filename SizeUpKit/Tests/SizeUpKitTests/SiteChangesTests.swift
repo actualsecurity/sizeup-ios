@@ -12,6 +12,8 @@ private final class ChangeHub: SiteHub, @unchecked Sendable {
     var recorded: Result<SiteRecord, HubFailure> { get { lock.withLock { _record } } set { lock.withLock { _record = newValue } } }
     var sent: [SiteChange] { lock.withLock { _sent } }
     var removed: [Int] { lock.withLock { _removed } }
+    /// What the person does while an answer is on its way.
+    nonisolated(unsafe) var meanwhile: @MainActor () -> Void = {}
 
     func me() async throws(HubFailure) -> SiteMe { throw .notServed }
     func record(at _: SitePlace) async throws(HubFailure) -> SiteRecord { try recorded.get() }
@@ -20,10 +22,12 @@ private final class ChangeHub: SiteHub, @unchecked Sendable {
     func send(_: SiteItem, file _: Data?) async throws(HubFailure) -> SiteAnswer { throw .notServed }
     func change(_: SiteTarget, _ change: SiteChange) async throws(HubFailure) -> SiteChangeAnswer {
         lock.withLock { _sent.append(change) }
+        await MainActor.run { meanwhile() }
         return try answer.get()
     }
     func remove(_: SiteTarget, version: Int) async throws(HubFailure) -> SiteChangeAnswer {
         lock.withLock { _removed.append(version) }
+        await MainActor.run { meanwhile() }
         return try answer.get()
     }
 }
@@ -120,6 +124,43 @@ private func point(version: Int = 1, floor: String = "1", note: String = "Left o
         // It already says what was typed, as after an answer that got lost: nothing left to do.
         changes.read(SiteRecord(points: [point(version: 3, floor: "3", note: "Mine")]))
         #expect(changes.edits.isEmpty)
+    }
+
+    @Test func whileItIsOnItsWayItIsNeitherLeftNorChanged() async {
+        let hub = ChangeHub(), changes = editing("Mine")
+        var seen = 0
+        hub.meanwhile = {
+            changes.drop(target)
+            changes.edit(target) { $0.note = "Typed late" }
+            changes.begin(point(version: 9).recorded, at: place)
+            #expect(changes.isSending(target) && changes.edits[target]?.mine.note == "Mine" && changes.edits[target]?.item.version == 1)
+            seen += 1
+        }
+        hub.answer = .failure(.busy)
+        await changes.save(target, to: hub)
+        #expect(!changes.isSending(target) && changes.edits[target]?.mine.note == "Mine")
+        // Nor while its removal is.
+        await changes.remove(point().recorded, at: place, from: hub)
+        #expect(seen == 2 && changes.edits[target] != nil && !changes.isSending(target))
+        changes.drop(target)
+        #expect(changes.edits.isEmpty)
+    }
+
+    @Test func aStraySpaceDoesNotPutAnOldValueBack() async {
+        let hub = ChangeHub(), changes = editing("Left of the door ")
+        changes.edit(target) { $0.floor = "B1" }
+        hub.answer = .success(.conflict)
+        hub.recorded = .success(SiteRecord(points: [point(version: 2, note: "Behind the door")]))
+        await changes.save(target, to: hub)
+        #expect(changes.edits[target]?.mine.note == "Behind the door")
+        hub.answer = .success(.saved)
+        await changes.save(target, to: hub)
+        #expect(hub.sent.last == SiteChange(version: 2, floor: "B1"))
+    }
+
+    @Test func theQuestionTellsTwoAlikeApart() {
+        let next = SiteRecord.SitePoint(id: "4", kind: SitePointKind("knox_box"), floor: "2", point: place.point, isNearby: true)
+        #expect(next.recorded.fullName == "Knox box, floor 2, may be next door")
     }
 
     @Test func aDocumentLeftWithNoTitleTakesItsKindsName() {

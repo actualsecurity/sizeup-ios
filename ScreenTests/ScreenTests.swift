@@ -2094,25 +2094,32 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(text("Not sent yet").exists)
     }
 
+    private func choose(_ action: String, of name: String) {
+        press("Edit or remove \(name)")
+        let item = app.buttons[action].firstMatch
+        XCTAssert(item.waitForExistence(timeout: 5))
+        item.tap()
+    }
+
     func testSomethingRecordedIsChangedAndRemoved() throws {
         openSite("on")
         openSiteFromTheMenu()
         goWhereIAm()
         XCTAssert(reach("Knox box · Floor 1"))
-        XCTAssert(app.buttons["Edit Knox box"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Edit or remove Knox box"].waitForExistence(timeout: 5))
         app.swipeUp(velocity: .slow)
         attach("site-edit-offered")
-        press("Edit Knox box")
+        choose("Edit", of: "Knox box")
         press("B1")
         press("Save")
         XCTAssert(reach("Knox box · Floor B1"))
-        press("Remove Knox box")
+        choose("Remove", of: "Knox box")
         XCTAssert(text("An admin can restore it on the website").waitForExistence(timeout: 5))
         app.buttons["Remove"].firstMatch.tap()
         XCTAssert(text("Knox box · Floor B1").waitForNonExistence(timeout: 10))
         // (the plan is somebody else's: neither is offered)
         XCTAssert(reach("Ground floor"))
-        XCTAssertFalse(app.buttons["Edit Plan: Ground floor"].exists)
+        XCTAssertFalse(app.buttons["Edit or remove Plan: Ground floor"].exists)
         for _ in 0..<6 { app.swipeDown() }
         press("Add plan")
         press("Invented plan")
@@ -2123,7 +2130,7 @@ final class ScreenTests: XCTestCase {
         openSite("changed")
         openSiteFromTheMenu()
         goWhereIAm()
-        press("Edit Knox box")
+        choose("Edit", of: "Knox box")
         press("B1")
         press("Save")
         XCTAssert(reach("This changed since you opened it"))

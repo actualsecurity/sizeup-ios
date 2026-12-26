@@ -426,31 +426,32 @@ private struct SitePlaceScreen: View {
             if !record.points.isEmpty {
                 Section(title: "Points") {
                     ForEach(record.points) { point in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
-                            let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
-                            if !words.isEmpty { Text(words) }
-                            if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
-                            if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+                        ItemRow(item: point.recorded, place: place) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
+                                let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
+                                if !words.isEmpty { Text(words) }
+                                if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                                if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityElement(children: .combine)
-                        ItemActions(item: point.recorded, place: place)
                     }
                 }
             }
             if !record.photos.isEmpty {
                 Section(title: "Photos") {
                     ForEach(record.photos) { one in
-                        PhotoRow(photo: one) { photo = one }
-                        ItemActions(item: one.recorded, place: place)
+                        ItemRow(item: one.recorded, place: place) { PhotoRow(photo: one) { photo = one } }
                     }
                 }
             }
             if !record.plans.isEmpty {
                 Section(title: "Plans") {
                     ForEach(record.plans) { one in
-                        SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
-                        ItemActions(item: one.recorded, place: place)
+                        ItemRow(item: one.recorded, place: place) {
+                            SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                        }
                     }
                 }
             }

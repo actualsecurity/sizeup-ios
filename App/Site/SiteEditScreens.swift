@@ -40,19 +40,26 @@ private struct NowSays: View {
     }
 }
 
-/// Under a recorded thing on its place's page. Nothing for one this person may not change.
-struct ItemActions: View {
+/// A recorded thing's row on its place's page, with "…" at its end where this person may change it, and under it what
+/// came of that. The row itself does what it did: a photo or plan still opens.
+struct ItemRow<Row: View>: View {
     let item: SiteRecorded
     let place: SitePlace
+    @ViewBuilder let row: Row
     @Environment(SiteSession.self) private var site
     @Environment(SiteAdditions.self) private var additions
     @State private var isAsking = false
 
     private var removal: SiteChanges.Removal? { site.changes.removals[item.target] }
+    private var isSending: Bool { site.changes.isSending(item.target) }
 
     var body: some View {
-        if item.canChange {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                row.frame(maxWidth: .infinity, alignment: .leading)
+                if item.canChange, removal?.isConflict != true { more }
+            }
+            if item.canChange {
                 if site.changes.edits[item.target]?.isChanged == true { Text("Your change isn't saved.").font(.headline) }
                 if let removal, removal.isConflict {
                     Text("Not removed: it changed since you looked. Now it says:").font(.headline)
@@ -62,28 +69,33 @@ struct ItemActions: View {
                         Button("Keep it") { site.changes.keep(item.target) }.tint(.primary)
                     }
                     .buttonStyle(.bordered).controlSize(.large)
-                } else {
-                    if let problem = removal?.problem { Text(words(problem, removing: true)).font(.headline).foregroundStyle(Color.critical) }
-                    HStack(spacing: 12) {
-                        Button {
-                            site.changes.begin(item, at: place)
-                            site.path.append(.edit(item.target, place))
-                        } label: { Label("Edit", systemImage: "pencil").frame(minWidth: 80, minHeight: 30) }
-                        .tint(.primary)
-                        .accessibilityLabel("Edit \(item.name)")
-                        Button(role: .destructive) { isAsking = true } label: { Label("Remove", systemImage: "trash").frame(minWidth: 80, minHeight: 30) }
-                            .accessibilityLabel("Remove \(item.name)")
-                        if removal?.isSending == true { ProgressView() }
-                    }
-                    .buttonStyle(.bordered).controlSize(.large)
-                    .disabled(removal?.isSending == true)
+                    .disabled(isSending)
+                } else if let problem = removal?.problem {
+                    Text(words(problem, removing: true)).font(.headline).foregroundStyle(Color.critical)
                 }
             }
-            .padding(.bottom, 8)
-            .confirmationDialog("Remove \(item.name)? An admin can restore it on the website.", isPresented: $isAsking, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { remove(item) }
+        }
+        .confirmationDialog("Remove \(item.fullName)? An admin can restore it on the website.", isPresented: $isAsking, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { remove(item) }
+        }
+        .closedForNews { isAsking = false }
+    }
+
+    @ViewBuilder private var more: some View {
+        if isSending {
+            ProgressView().frame(width: 44, height: 44)
+        } else {
+            Menu {
+                Button {
+                    site.changes.begin(item, at: place)
+                    site.path.append(.edit(item.target, place))
+                } label: { Label("Edit", systemImage: "pencil") }
+                Button(role: .destructive) { isAsking = true } label: { Label("Remove", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").font(.title3.bold()).frame(width: 44, height: 44).contentShape(.rect)
             }
-            .closedForNews { isAsking = false }
+            .tint(.primary)
+            .accessibilityLabel("Edit or remove \(item.name)")
         }
     }
 
@@ -99,13 +111,15 @@ struct Unsaved: View {
 
     var body: some View {
         ForEach(site.changes.edits.values.filter(\.isChanged).sorted { $0.item.name < $1.item.name }, id: \.item.target) { edit in
+            let isSending = site.changes.isSending(edit.item.target)
             HStack {
                 // (by way of its building, where saving then shows what it says)
                 Button { site.path += [.place(edit.place), .edit(edit.item.target, edit.place)] } label: {
                     Label("Not saved: \(edit.item.name), \(edit.place.title)", systemImage: "pencil").font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                DeleteButton(question: "Delete your change? It was never saved.") { site.changes.drop(edit.item.target) }
+                if isSending { ProgressView().accessibilityLabel("Sending") }
+                DeleteButton(question: "Delete your change? It was never saved.") { site.changes.drop(edit.item.target) }.disabled(isSending)
             }
             .buttonStyle(.bordered)
             .padding(.horizontal)
@@ -128,9 +142,10 @@ struct EditSiteScreen: View {
             if let edit {
                 VStack(alignment: .leading, spacing: 16) {
                     if edit.before != nil { conflict(edit) }
-                    fields(edit)
+                    fields(edit).disabled(site.changes.isSending(target))
                     if edit.isChanged {
                         Button("Undo my changes") { site.changes.edit(target) { $0 = edit.item.fields } }.buttonStyle(.bordered).frame(minHeight: 44)
+                            .disabled(site.changes.isSending(target))
                     }
                 }
                 .padding()
@@ -154,13 +169,19 @@ struct EditSiteScreen: View {
             NowSays(item: edit.item, before: edit.before)
             Text("Below is yours. Save it, or keep theirs.").font(.headline)
             Button("Keep theirs") { site.changes.drop(target) }.buttonStyle(.bordered).controlSize(.large)
+                .disabled(site.changes.isSending(target))
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.stale.opacity(0.3), in: .rect(cornerRadius: 12))
     }
 
-    @ViewBuilder private func fields(_ edit: SiteChanges.Edit) -> some View {
+    /// In one, so that they are disabled together.
+    private func fields(_ edit: SiteChanges.Edit) -> some View {
+        VStack(alignment: .leading, spacing: 16) { parts(edit) }
+    }
+
+    @ViewBuilder private func parts(_ edit: SiteChanges.Edit) -> some View {
         if target.sort == .point {
             HStack {
                 Text(edit.mine.kind?.name ?? "").font(.title2.bold())
@@ -182,20 +203,20 @@ struct EditSiteScreen: View {
                 }
             }
         } else {
-            Words(title: "Title", text: binding(\.title, ""))
+            Words(title: "Title", text: binding(\.title, ""), limit: SiteLimit.title)
         }
         if edit.mine.point != edit.item.fields.point { Label("Pin moved", systemImage: "mappin").font(.headline) }
         BigButton(title: edit.mine.point == nil ? "Put it on the map" : "Move the pin", symbol: "mappin.and.ellipse", isProminent: false) { isMoving = true }
         if target.sort == .document, edit.mine.point != nil { Facing(heading: binding(\.heading, nil)) }
         FloorField(floor: binding(\.floor, ""))
-        Words(title: "Note", text: binding(\.note, ""))
+        Words(title: "Note", text: binding(\.note, ""), limit: SiteLimit.note)
     }
 
     private func saveBar(_ edit: SiteChanges.Edit) -> some View {
         VStack(spacing: 8) {
             if let problem = edit.problem { Text(words(problem, removing: false)).font(.headline).foregroundStyle(Color.critical) }
-            if edit.isSending {
-                ProgressView().frame(minHeight: 44)
+            if site.changes.isSending(target) {
+                ProgressView(edit.isSending ? "Sending…" : "Removing…").font(.headline).frame(minHeight: 44)
             } else {
                 BigButton(title: edit.before == nil ? "Save" : "Save mine", symbol: "checkmark") {
                     guard let hub = additions.hub else { return }

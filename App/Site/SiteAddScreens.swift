@@ -41,6 +41,7 @@ struct FloorField: View {
                 }
             }
             TextField("Other floor", text: $floor).textFieldStyle(.roundedBorder).font(.title3).frame(minHeight: 44)
+                .stops($floor, at: SiteLimit.floor)
         }
     }
 }
@@ -48,9 +49,18 @@ struct FloorField: View {
 struct Words: View {
     let title: LocalizedStringKey
     @Binding var text: String
+    let limit: Int
 
     var body: some View {
         TextField(title, text: $text, axis: .vertical).textFieldStyle(.roundedBorder).font(.title3).frame(minHeight: 44)
+            .stops($text, at: limit)
+    }
+}
+
+private extension View {
+    /// The field stops at what is kept, so that nothing is cut off afterwards without a word.
+    func stops(_ text: Binding<String>, at limit: Int) -> some View {
+        onChange(of: text.wrappedValue) { _, now in if now.count > limit { text.wrappedValue = String(now.prefix(limit)) } }
     }
 }
 
@@ -112,7 +122,7 @@ struct AddPointScreen: View {
                         Text("Move the map until the cross is on it.").font(.headline)
                         Placing(start: draft.spot, spot: binding(\.spot, draft.spot), outline: draft.outline(lookup.building)) {}
                         FloorField(floor: binding(\.floor, ""))
-                        Words(title: "Note", text: binding(\.note, ""))
+                        Words(title: "Note", text: binding(\.note, ""), limit: SiteLimit.note)
                     }
                     .padding()
                 } else {
@@ -239,9 +249,9 @@ struct AddPhotoScreen: View {
             }
         }
         Facing(heading: binding(\.heading, nil))
-        Words(title: "Title", text: binding(\.title, ""))
+        Words(title: "Title", text: binding(\.title, ""), limit: SiteLimit.title)
         FloorField(floor: binding(\.floor, ""))
-        Words(title: "Note", text: binding(\.note, ""))
+        Words(title: "Note", text: binding(\.note, ""), limit: SiteLimit.note)
     }
 
     private func binding<Value>(_ path: WritableKeyPath<SiteDraft, Value>, _ none: Value) -> Binding<Value> {
@@ -363,7 +373,7 @@ struct AddPlanScreen: View {
                         if draft.isFromFiles == true { Text("Everything inside this file goes with it, hidden details too.").font(.headline) }
                         BuildingCheck(sort: .plan, lookup: $lookup)
                         kinds(draft.document ?? additions.offer?.plans.first)
-                        Words(title: "Title", text: binding(\.title))
+                        Words(title: "Title", text: binding(\.title), limit: SiteLimit.title)
                         FloorField(floor: binding(\.floor))
                     } else {
                         BigButton(title: "Choose a PDF", symbol: "folder.fill") { (chosenFor, isChoosing) = (draft.id, true) }

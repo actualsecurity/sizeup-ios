@@ -34,15 +34,22 @@ public struct SiteRecorded: Equatable, Sendable {
     public let fields: SiteFields
     /// A document's kind, for people: "Photo", "Floor plan".
     public let kindName: String
+    /// Matched by place, not by the building: it may be the neighbour's.
+    public let isNearby: Bool
 
-    public init(target: SiteTarget, version: Int, canChange: Bool, fields: SiteFields, kindName: String = "") {
-        (self.target, self.version, self.canChange, self.fields, self.kindName) = (target, version, canChange, fields, kindName)
+    public init(target: SiteTarget, version: Int, canChange: Bool, fields: SiteFields, kindName: String = "", isNearby: Bool = false) {
+        (self.target, self.version, self.canChange, self.fields, self.kindName, self.isNearby) = (target, version, canChange, fields, kindName, isNearby)
     }
 
     /// "Gas shutoff", "Photo: Rear door".
     public var name: String {
         if let kind = fields.kind { return kind.name }
         return fields.title.isEmpty || fields.title == kindName ? kindName : "\(kindName): \(fields.title)"
+    }
+
+    /// The name with what tells two alike apart: "Knox box, floor 2, may be next door".
+    public var fullName: String {
+        [name, fields.floor.isEmpty ? "" : "floor \(fields.floor)", isNearby ? "may be next door" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -58,21 +65,21 @@ extension SiteRecord {
 extension SiteRecord.SitePoint {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.point, id), version: version, canChange: canChange,
-                     fields: SiteFields(kind: kind, floor: floor, note: note, point: point))
+                     fields: SiteFields(kind: kind, floor: floor, note: note, point: point), isNearby: isNearby)
     }
 }
 
 extension SiteRecord.Photo {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.document, id), version: version, canChange: canChange,
-                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: SiteDocumentKind.photo.name)
+                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: SiteDocumentKind.photo.name, isNearby: isNearby)
     }
 }
 
 extension SiteRecord.Plan {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.document, id), version: version, canChange: canChange,
-                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: kindName)
+                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: kindName, isNearby: isNearby)
     }
 }
 
@@ -177,24 +184,28 @@ public final class SiteChanges {
 
     public func acknowledgeGone() { goneName = nil }
 
+    /// A save or a removal of it is on its way: nothing of it is changed or left until that is answered.
+    public func isSending(_ target: SiteTarget) -> Bool { edits[target]?.isSending == true || removals[target]?.isSending == true }
+
     /// Goes on with what the person had typed, or starts from what was read.
     public func begin(_ item: SiteRecorded, at place: SitePlace) {
+        guard !isSending(item.target) else { return }
         removals[item.target] = nil
         if edits[item.target]?.isChanged == true { return catchUp(item) }
         edits[item.target] = Edit(item: item, place: place, mine: item.fields)
     }
 
     public func edit(_ target: SiteTarget, _ change: (inout SiteFields) -> Void) {
-        guard var edit = edits[target], !edit.isSending else { return }
+        guard var edit = edits[target], !isSending(target) else { return }
         change(&edit.mine)
         guard edit.mine != edits[target]?.mine else { return }
         edits[target] = edit
     }
 
     /// The person leaves it as it is at the hub.
-    public func drop(_ target: SiteTarget) { edits[target] = nil }
+    public func drop(_ target: SiteTarget) { if !isSending(target) { edits[target] = nil } }
 
-    public func keep(_ target: SiteTarget) { removals[target] = nil }
+    public func keep(_ target: SiteTarget) { if !isSending(target) { removals[target] = nil } }
 
     /// A fresh reading of a place: what was changed meanwhile is said before anything is sent.
     public func read(_ record: SiteRecord) {
@@ -210,14 +221,15 @@ public final class SiteChanges {
             edits[now.target] = edit
             return
         }
-        let was = edit.item.fields
+        // (untouched is whatever would not be sent: a stray space never puts an old value back over a newer one)
+        let was = edit.item.fields, sends = edit.change
         var mine = edit.mine
-        if mine.kind == was.kind { mine.kind = now.fields.kind }
-        if mine.title == was.title { mine.title = now.fields.title }
-        if mine.floor == was.floor { mine.floor = now.fields.floor }
-        if mine.note == was.note { mine.note = now.fields.note }
-        if mine.point == was.point { mine.point = now.fields.point }
-        if mine.heading == was.heading { mine.heading = now.fields.heading }
+        if sends.kind == nil { mine.kind = now.fields.kind }
+        if sends.title == nil { mine.title = now.fields.title }
+        if sends.floor == nil { mine.floor = now.fields.floor }
+        if sends.note == nil { mine.note = now.fields.note }
+        if sends.point == nil { mine.point = now.fields.point }
+        if sends.heading == nil { mine.heading = now.fields.heading }
         (edit.item, edit.mine, edit.before, edit.problem) = (now, mine, was, nil)
         // (it already says what the person wanted, as after an answer that got lost)
         edits[now.target] = edit.isChanged ? edit : nil
@@ -225,7 +237,7 @@ public final class SiteChanges {
     }
 
     public func save(_ target: SiteTarget, to hub: any SiteHub) async {
-        guard var edit = edits[target], !edit.isSending, edit.isChanged else { return }
+        guard var edit = edits[target], !isSending(target), edit.isChanged else { return }
         (edit.isSending, edit.problem) = (true, nil)
         edits[target] = edit
         let sign = sign
@@ -263,7 +275,7 @@ public final class SiteChanges {
     /// The person has said yes to removing `item`, as it was shown to them.
     public func remove(_ item: SiteRecorded, at place: SitePlace, from hub: any SiteHub) async {
         let target = item.target
-        guard removals[target]?.isSending != true else { return }
+        guard !isSending(target) else { return }
         removals[target] = Removal(item: item, isSending: true)
         let sign = sign
         do throws(HubFailure) {
