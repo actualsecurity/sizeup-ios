@@ -9,7 +9,7 @@ struct SizeupApp: App {
     @State private var live: LiveHub
     @State private var crew: Crew
     @State private var line: AlertLine
-    @State private var alerts = Alerts()
+    @State private var alerts: Alerts
     @State private var route = Route()
     @State private var radio: RadioPlayer
     @State private var incoming: IncomingButton
@@ -26,6 +26,14 @@ struct SizeupApp: App {
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
+        // (made here: a tap that starts the app is told to it right away, with no screen at all)
+        let alerts = Alerts()
+        alerts.onAnswer = { answer, call in
+            lock.answered(answer, to: call)
+            await crew.answerFromAlert(answer, call: call)
+            await lock.readAgain()
+        }
+        _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }

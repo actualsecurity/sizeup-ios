@@ -74,6 +74,9 @@ public final class Crew {
     @ObservationIgnored private var isLoaded = false
     @ObservationIgnored private var saved: Outbox?
     @ObservationIgnored private let tapped = Bell()
+    /// The counts of what is on its way to the hub, and the bell that says one of them is back.
+    @ObservationIgnored private var sending: Set<Int> = []
+    @ObservationIgnored private let back = Bell()
     @ObservationIgnored private let rosterBell = Bell()
     @ObservationIgnored private var comingBells: [String: Bell] = [:]
 
@@ -158,6 +161,48 @@ public final class Crew {
         tapped.ring()
     }
 
+    /// An answer tapped on an alert, maybe with no screen up and nothing else of the app running. Returns once the hub has
+    /// it, or the person has been told that it doesn't. `patience`: the longest to wait to hear what is already said.
+    public func answerFromAlert(_ answer: Statement.Answer, call: String, patience: Duration = .seconds(4)) async {
+        let subject = Statement.Subject.call(call)
+        load()
+        // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
+        if answer == .toStation, unsent(subject) == nil, await isSaid(answer, call: call, within: patience) { return }
+        say(.answer(answer, call: call))
+        // (twice at most: the hub may have it sent again under a higher count)
+        for _ in 0..<2 {
+            guard !Task.isCancelled, let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
+            do throws(HubFailure) { try await deliver(change) } catch {
+                save()
+                // (it waits here, and goes when the app next runs)
+                phone.tellUnsent()
+                tapped.ring()
+                return
+            }
+            save()
+        }
+        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+        phone.rest()
+    }
+
+    /// Whether the hub has this as the person's answer for a call that is still open. False when it can't be told in time.
+    private func isSaid(_ answer: Statement.Answer, call: String, within patience: Duration) async -> Bool {
+        guard let hub else { return false }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                guard let list = try? await hub.coming(to: call) else { return false }
+                return list.isOpen && list.mine?.said == answer
+            }
+            group.addTask {
+                try? await Task.sleep(for: patience)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
     /// The person has seen that it wasn't recorded.
     public func seen(_ subject: Statement.Subject) {
         outbox.seen(subject)
@@ -212,6 +257,14 @@ public final class Crew {
 
     private func deliver(_ change: Outbox.Change) async throws(HubFailure) {
         guard let hub else { throw .signInNeeded }
+        // (an answer from an alert and the app's own sending may both have it: once is enough)
+        while sending.contains(change.count), !Task.isCancelled { _ = await back.wait(since: back.rings, upTo: .seconds(1)) }
+        guard !Task.isCancelled, outbox.changes.contains(change) else { return }
+        sending.insert(change.count)
+        defer {
+            sending.remove(change.count)
+            back.ring()
+        }
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
         let subject = change.statement.subject

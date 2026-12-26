@@ -10,7 +10,7 @@ private final class TinyHub: CrewHub {
         var mine: [String: Any]?
         var duty: [String: Any]?
         var isServingDuty = false
-        var isDown = false, isClosed = false, isBehind = false, isSlow = false
+        var isDown = false, isClosed = false, isBehind = false, isSlow = false, isLocked = false
         var sent: [Outbox.Change] = []
         var reads = 0
     }
@@ -49,6 +49,7 @@ private final class TinyHub: CrewHub {
             state.sent.append(change)
             return (state.isDown, state.isClosed, state.isSlow)
         }
+        if state.withLock({ $0.isLocked }) { throw .phoneLocked }
         if isSlow { try? await Task.sleep(for: .milliseconds(150)) }
         if isDown { throw .busy }
         if isClosed { return .init(outcome: .refused, last: nil, standing: nil) }
@@ -319,5 +320,63 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         let reads = hub.reads, most = 1 + Int((ContinuousClock.now - start) / .milliseconds(200))
         #expect(reads >= 2 && reads <= most)
         reading.cancel()
+    }
+
+    /// Tapped on the alert with no screen up: nothing else delivers it.
+    @Test func anAnswerFromAnAlertIsAtTheHubWhenItReturns() async {
+        let hub = TinyHub(), crew = crew(hub)
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(hub.sent == [.answer(.toScene, call: "1")] && crew.allUnsent.isEmpty && crew.lost.isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func anAnswerFromAnAlertThatDidNotGoSaysSo(isDown: Bool) async {
+        let hub = TinyHub()
+        hub.set { if isDown { $0.isDown = true } else { $0.isClosed = true } }
+        var told = 0
+        let phone = Crew.Phone(stayAwake: { _ in }, rest: {}, tellUnsent: { told += 1 }, takeBack: {})
+        let crew = crew(hub, phone: phone)
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(told == 1 && hub.sent.count == 1)
+        // (not reached: it waits; refused, as for a closed call: it is gone, and shown as not recorded)
+        #expect(crew.allUnsent == (isDown ? [.call("1")] : []) && crew.lost == (isDown ? [] : [.call("1")]))
+    }
+
+    /// Restarted and not unlocked since: neither the sign-in nor what waits can be read.
+    @Test func anAnswerBeforeTheFirstUnlockSaysItIsNotRecorded() async {
+        let hub = TinyHub(), store = Shelf()
+        hub.set { $0.isLocked = true }
+        store.state.withLock { $0.isLocked = true }
+        var told = 0
+        let phone = Crew.Phone(stayAwake: { _ in }, rest: {}, tellUnsent: { told += 1 }, takeBack: {})
+        await crew(hub, store, phone: phone).answerFromAlert(.toScene, call: "1")
+        #expect(told == 1)
+    }
+
+    @Test func anAnswerFromAnAlertGoesOnceWithTheAppRunningToo() async {
+        let hub = TinyHub(), crew = crew(hub)
+        hub.set { $0.isSlow = true }
+        let delivery = Task { await crew.deliver() }
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(hub.sent == [.answer(.toScene, call: "1")] && crew.allUnsent.isEmpty)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(hub.sent.count == 1)
+        delivery.cancel()
+    }
+
+    /// Said again it would replace the answer whole, and with it the rig picked in the app.
+    @Test func toStationAlreadySaidIsNotSaidAgain() async {
+        let hub = TinyHub()
+        await crew(hub).answerFromAlert(.toStation, call: "1")
+        await crew(hub).answerFromAlert(.toStation, call: "1")
+        #expect(hub.sent == [toStation])
+        await crew(hub).answerFromAlert(.notComing, call: "1")
+        #expect(hub.sent == [toStation, standDown])
+    }
+
+    @Test func anAnswerGoesWhenWhatIsSaidCannotBeRead() async {
+        let hub = TinyHub()
+        hub.set { $0.isBehind = true }
+        await crew(hub).answerFromAlert(.toStation, call: "1", patience: .milliseconds(1))
+        #expect(hub.sent == [toStation])
     }
 }
