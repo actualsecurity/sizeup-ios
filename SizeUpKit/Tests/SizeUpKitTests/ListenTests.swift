@@ -68,8 +68,18 @@ private extension Listener.Timing {
     var clips: [String: Data] = [:]
     var fetched: [String] = []
     var hears: [String: LiveChannel.Hear] = [:]
+    /// How the next fetches of a recording fail, and those that never arrive.
+    var fails: [String: [HubFailure]] = [:], slow: Set<String> = []
     func recording(_ id: String) async throws(HubFailure) -> Data {
         fetched.append(id)
+        if slow.contains(id) {
+            try? await Task.sleep(for: .seconds(30))
+            throw .unreachable
+        }
+        if let failure = fails[id]?.first {
+            fails[id]?.removeFirst()
+            throw failure
+        }
         guard let clip = clips[id] else { throw .notServed }
         return clip
     }
@@ -112,9 +122,11 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(done(), sourceLocation: at)
 }
 
-@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick) async -> (Listener, Line, Silent) {
+@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
+                                 hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
     let store = UserDefaults(suiteName: UUID().uuidString)!
     let (line, speaker) = (Line(), Silent())
+    line.hears = hears
     let listener = Listener(radio: line, speaker: speaker, store: store, clock: Quick(), random: { 0 }, timing: timing)
     await listener.look()
     picked.forEach { listener.pick($0, true) }
@@ -555,9 +567,9 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
     await until { speaker.played == [2000, 500] }
 }
 
-@Test @MainActor func nothingIsPlayedTwiceOverANewListenAndNothingOld() async {
+@Test @MainActor func nothingIsPlayedTwiceOverANewListen() async {
     let (_, line, speaker) = await listening()
-    line.clips = ["r1": wav(901), "live": wav(8000), "old": wav(902), "r3": wav(903)]
+    line.clips = ["r1": wav(901), "live": wav(8000), "r3": wav(903)]
     line.say(recorded("r1"))
     await until { speaker.played == [901] }
     // (two seconds of it, heard live)
@@ -572,7 +584,7 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
     speaker.did = []
     line.say(recorded("r1"),
              .recording(.init(channel: "b", name: "Example Police", id: "live", at: at, length: 1, from: 0, isEmergency: false)),
-             recorded("old", ago: 70), recorded("r3", ago: 30))
+             recorded("r3", ago: 30))
     await until { speaker.played == [903] }
     #expect(line.fetched.filter { $0 == "r1" }.count == 1)
 }
@@ -613,4 +625,126 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
     await until { listener.state == .on }
     #expect(listener.unheard.map(\.id) == ["a"], "one waiting for room plays afterwards")
     listener.stop()
+}
+
+@Test @MainActor func anEmergencysRecordingIsHeardThoughARecordingIsBeingPlayedByHand() async {
+    let (listener, line, speaker) = await listening()
+    var stopped = 0
+    listener.onEmergency = { stopped += 1 }
+    line.clips = ["mayday": wav(905)]
+    listener.hold(true)
+    line.say(recorded("mayday", emergency: true))
+    await until { speaker.played == [905] }
+    #expect(stopped == 1 && !listener.isHeld)
+}
+
+@Test @MainActor func aChannelTakenOffStopsItsRecording() async {
+    for byHub in [false, true] {
+        let (listener, line, speaker) = await listening()
+        speaker.isPrompt = false
+        line.clips = ["r1": wav(4500), "r2": wav(906)]
+        line.say(recorded("r1"), recorded("r2"))
+        await until { speaker.played == [2000, 2000, 500] && line.fetched.count == 2 }
+        speaker.did = []
+        if byHub { line.channelsKept = ["a"] } else { listener.pick("b", false) }
+        await until { speaker.did.contains("hush") }
+        #expect(listener.speaking == nil)
+        while !speaker.unheard.isEmpty { speaker.finishOne() }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(speaker.played.isEmpty)
+        listener.stop()
+    }
+}
+
+@Test @MainActor func aNewListenAsksFromAWhileBeforeTheLastLineWasHeard() async {
+    let before = Date()
+    let (_, line, speaker) = await listening()
+    line.clips = ["r1": wav(901)]
+    line.say(recorded("r1"))
+    await until { speaker.played == [901] }
+    try? await Task.sleep(for: .milliseconds(200))
+    let last = Date()
+    line.say(.status(isLive: true, waiting: []))
+    try? await Task.sleep(for: .milliseconds(20))
+    line.out?.finish()
+    await until { line.asked.count == 2 }
+    let since = line.since.last.flatMap { $0 }
+    #expect(since != nil && since! < last && since! >= before)
+    line.open("two")
+    line.say(recorded("r1"))
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(speaker.played == [901])
+}
+
+@Test @MainActor func aFetchThatGetsNoAnswerIsTriedAgain() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["r1": wav(901)]
+    line.fails = ["r1": [.unreachable, .busy, .unreachable]]
+    line.say(recorded("r1"))
+    await until { speaker.played == [901] }
+}
+
+@Test @MainActor func anEmergencysRecordingIsFetchedBesideTheOneOnItsWay() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["mayday": wav(905)]
+    line.slow = ["r1"]
+    line.say(recorded("r1"))
+    await until { line.fetched == ["r1"] }
+    line.say(recorded("mayday", emergency: true))
+    await until { speaker.played == [905] }
+}
+
+@Test @MainActor func aStreamThatNeverEndsHoldsNoRecordingUpThoughNothingMoreIsSaid() async {
+    var timing = Listener.Timing.quick
+    timing.stall = .milliseconds(50)
+    let (_, line, speaker) = await listening(timing: timing)
+    line.clips = ["r1": wav(901)]
+    line.say(talk("fire", "a"), sound("fire", 0, 10), recorded("r1"))
+    await until { speaker.played == [10, 901] }
+}
+
+@Test @MainActor func withNothingLiveRecordingsThatCanComeAreNotSilence() async {
+    var timing = Listener.Timing.quick
+    timing.giveUp = .milliseconds(100)
+    let (listener, line, speaker) = await listening(timing: timing, hears: ["a": .after, "b": .after])
+    speaker.did = []
+    line.say(.status(isLive: false, waiting: []))
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(listener.isOn && listener.isHeard && !speaker.did.contains("warn"))
+    line.clips = ["r1": wav(901)]
+    speaker.isPrompt = false
+    line.say(recorded("r1"))
+    await until { speaker.played == [901] }
+    #expect(speaker.shown.last?.hasPrefix("Example Police | Recorded ") == true)
+}
+
+@Test @MainActor func howOldARecordingIsGoesByWhenItWasNamedHere() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["r1": wav(901)]
+    line.say(recorded("r1", ago: 90))                   // (the station's clock is behind)
+    await until { speaker.played == [901] }
+    var timing = Listener.Timing.quick
+    timing.fresh = .milliseconds(50)
+    let (second, other, its) = await listening(timing: timing)
+    its.isPrompt = false
+    other.clips = ["r2": wav(902)]
+    other.say(talk("fire", "a"), sound("fire", 0, 10), recorded("r2"))
+    await until { other.fetched == ["r2"] }
+    try? await Task.sleep(for: .milliseconds(100))
+    other.say(.end(sid: "fire"))
+    while !its.unheard.isEmpty { its.finishOne() }
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(its.played == [10] && second.isOn)
+}
+
+@Test @MainActor func whatWasPlayedFromItsRecordingIsNotPlayedAgainLive() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["r1": wav(901)]
+    let at = Date().addingTimeInterval(-5)
+    line.say(.recording(.init(channel: "b", name: "Example Police", id: "r1", at: at, length: 0.11, from: 0, isEmergency: false)))
+    await until { speaker.played == [901] }
+    line.say(.stream(.init(sid: "late", channel: "b", name: "Example Police", at: at, isEmergency: false)),
+             sound("late", 0, 8001), .end(sid: "late"), talk("fire", "a"), sound("fire", 0, 10))
+    await until { speaker.played.contains(10) }
+    #expect(speaker.played == [901, 10])
 }

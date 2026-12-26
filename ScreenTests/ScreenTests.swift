@@ -826,7 +826,8 @@ final class ScreenTests: XCTestCase {
         for name in ["Example Fire", "Example Fire Ground", "Example Police", "Example Tower"] {
             let row = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
             XCTAssert(row.waitForExistence(timeout: 10))
-            row.tap()
+            // (a pick stays on the phone from an earlier run)
+            if !row.isSelected { row.tap() }
         }
         app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
         XCTAssert(text("recorded").waitForExistence(timeout: 15))
@@ -843,7 +844,8 @@ final class ScreenTests: XCTestCase {
         // (the picks stay on the phone: the next test starts with none)
         app.buttons["Listen"].tap()
         for name in ["Example Fire", "Example Fire Ground", "Example Police", "Example Tower"] {
-            app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch.tap()
+            let row = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
+            if row.isSelected { row.tap() }
         }
     }
 

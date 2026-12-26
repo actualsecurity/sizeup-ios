@@ -125,6 +125,8 @@ public final class Listener {
         var tick, warnAfter, warnEvery, steady, giveUp, longest, skipNote: Duration
         /// How often the channel list is read again while listening.
         var relook: Duration = .seconds(30)
+        /// How long after a recording is named it may still start (an emergency's: always).
+        var fresh: Duration = .seconds(60)
         /// A transmission nothing more comes of is given up after this, when another waits.
         var stall: Duration
 
@@ -143,8 +145,6 @@ public final class Listener {
     /// The same for sound that waited its turn.
     private static let longBacklog: TimeInterval = 60
 
-    /// The hub's: a recording that ended longer ago isn't started. An emergency's is.
-    private static let fresh: TimeInterval = 60
     /// The most recordings that wait their turn.
     private static let mostWaiting = 8
 
@@ -157,6 +157,8 @@ public final class Listener {
 
     private struct Recorded {
         let info: ListenLine.Recording
+        /// When the phone heard of it: the hub names only fresh ones, and its clock and the station's may differ.
+        let named = ContinuousClock.now
         var sound: [ListenLine.Sound]? = nil
     }
 
@@ -229,10 +231,16 @@ public final class Listener {
     @ObservationIgnored private var asked: [String] = []
     /// Recordings named and not yet started, in the order they are played.
     @ObservationIgnored private var recordings: [Recorded] = []
-    @ObservationIgnored private var fetching: Task<Void, Never>?
+    /// On their way, by id; and the one of them that the others wait their turn behind.
+    @ObservationIgnored private var fetching: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var inLine: String?
     /// What was heard, by both ways, so nothing is played twice over a new listen.
     @ObservationIgnored private var spans: [String: Span] = [:]
     @ObservationIgnored private var heardClips: [String: Date] = [:]
+    /// The air time played from recordings: not played again should it come live.
+    @ObservationIgnored private var playedClips: [String: Span] = [:]
+    /// When Listen was pressed: nothing from before is asked for.
+    @ObservationIgnored private var began = Date()
     /// The hub's clock less the phone's.
     @ObservationIgnored private var offset: TimeInterval = 0
     @ObservationIgnored private var lastLine: Date?
@@ -290,6 +298,7 @@ public final class Listener {
         }
         store.set(picked.sorted(), forKey: Self.key)
         guard isOn, state != .interrupted else { return }
+        if !isPicked { drop([channel]) }
         if listened.isEmpty { stop() } else { connect() }
     }
 
@@ -300,6 +309,7 @@ public final class Listener {
         guard !isOn, !listened.isEmpty else { return }
         stopped = nil
         lastLine = nil
+        began = Date()
         speaker.untell()
         do { try speaker.begin() } catch { return stopped = .noSound }
         connect()
@@ -317,7 +327,7 @@ public final class Listener {
         skipping?.cancel()
         (state, waiting, refused, isLive, isHeld, hasSkipped) = (.off, [], [], true, false, false)
         forgetSound()
-        (spans, heardClips, lastLine) = ([:], [:], nil)
+        (spans, heardClips, playedClips, lastLine) = ([:], [:], [:], nil)
         speaker.setLow(false)
         if let because {
             speaker.tell("Live radio stopped", because.words, after: 0)
@@ -421,8 +431,8 @@ public final class Listener {
     private func forgetSound() {
         hush()
         (lines, current, speaking, spoken) = ([:], nil, nil, nil)
-        fetching?.cancel()
-        (fetching, recordings, isGivingWay) = (nil, [], false)
+        fetching.values.forEach { $0.cancel() }
+        (fetching, inLine, recordings, isGivingWay) = ([:], nil, [], false)
         behind = nil
     }
 
@@ -453,7 +463,8 @@ public final class Listener {
             let have = lines.filter { !$0.value.isOver && $0.value.next > 0 }.map { "\($0.key)@\($0.value.next)" }.prefix(16)
             var wait: TimeInterval?, reason: String?, isBusy = false
             do {
-                let since = lastLine?.addingTimeInterval(offset)
+                // (from a while before: one that ended then may not have been named yet. What was heard isn't repeated.)
+                let since = lastLine.map { max($0.addingTimeInterval(-30), began).addingTimeInterval(offset) }
                 for try await line in radio.listen(to: keys, first: first, have: Array(have), since: since) {
                     guard !Task.isCancelled else { return }
                     if case .close(let why) = line { reason = why; break }
@@ -519,7 +530,7 @@ public final class Listener {
             guard var one = lines[sid], seq >= one.next else { return }
             one.next = seq + 1
             one.lastHeard = .now
-            if !isHeld {
+            if !isHeld, !wasPlayed(one.transmission.channel, at: one.transmission.at.addingTimeInterval(Double(seq) / 4)) {
                 one.sound.append(sound)
                 if current != nil, current != sid { one.hasWaited = true }
             }
@@ -539,11 +550,13 @@ public final class Listener {
     }
 
     /// One whose end never came (its channel was taken off the air for us) doesn't hold up the others for good.
-    private func giveUp() {
+    @discardableResult
+    private func giveUp() -> Bool {
         guard let sid = current, let one = lines[sid], !one.isOver, one.sound.isEmpty, ContinuousClock.now - one.lastHeard > timing.stall,
-              lines.values.contains(where: { !$0.sound.isEmpty }) || !recordings.isEmpty else { return }
+              lines.values.contains(where: { !$0.sound.isEmpty }) || !recordings.isEmpty else { return false }
         lines[sid] = nil
         current = nil
+        return true
     }
 
     private static let clipLine = "recording:"
@@ -554,6 +567,7 @@ public final class Listener {
         let old = Date().addingTimeInterval(offset - 300)
         heardClips = heardClips.filter { $0.value > old }
         spans = spans.filter { $0.value.until > old }
+        playedClips = playedClips.filter { $0.value.until > old }
         guard picked.contains(recording.channel), heardClips[recording.id] == nil,
               !recordings.contains(where: { $0.info.id == recording.id }),
               lines[sid] == nil, !queue.contains(where: { $0.transmission.sid == sid }) else { return }
@@ -561,35 +575,53 @@ public final class Listener {
         let at = recording.isEmergency ? recordings.firstIndex { !$0.info.isEmergency } ?? recordings.count : recordings.count
         recordings.insert(Recorded(info: recording), at: at)
         if recordings.count > Self.mostWaiting, let oldest = recordings.firstIndex(where: { !$0.info.isEmergency }) {
+            forgetFetch(recordings[oldest].info.id)
             recordings.remove(at: oldest)
         }
         fetch()
     }
 
-    /// One at a time, in the order they will be played.
+    /// One at a time, in the order they will be played; an emergency's at once, beside whatever is on its way.
     private func fetch() {
-        guard fetching == nil, let id = recordings.first(where: { $0.sound == nil })?.info.id else { return }
-        fetching = Task { [weak self, radio, clock, random] in
-            // (many phones hear of the same one together)
-            try? await clock.sleep(for: .seconds(random()))
+        for entry in recordings where entry.info.isEmergency && entry.sound == nil && fetching[entry.info.id] == nil {
+            get(entry, after: 0)
+        }
+        guard inLine == nil,
+              let next = recordings.first(where: { $0.sound == nil && fetching[$0.info.id] == nil }) else { return }
+        inLine = next.info.id
+        // (many phones hear of the same one together)
+        get(next, after: random())
+    }
+
+    private func get(_ entry: Recorded, after delay: TimeInterval) {
+        let id = entry.info.id, named = entry.named, fresh = timing.fresh
+        fetching[id] = Task { [weak self, radio, clock, random] in
+            if delay > 0 { try? await clock.sleep(for: .seconds(delay)) }
+            var retries = Retries()
             var sound: [ListenLine.Sound]?
-            for attempt in 1...3 {
-                do throws(HubFailure) {
-                    sound = ListenLine.Sound.pieces(wav: try await radio.recording(id))
-                } catch {
-                    if error == .busy, attempt < 3 {
-                        try? await clock.sleep(for: .seconds(2))
-                        continue
-                    }
+            while !Task.isCancelled {
+                let note = RetryNote()
+                let answer = await RetryNote.$current.withValue(note) { () async -> Result<Data, HubFailure> in
+                    do throws(HubFailure) { return .success(try await radio.recording(id)) } catch { return .failure(error) }
                 }
-                break
+                if case .success(let data) = answer { sound = ListenLine.Sound.pieces(wav: data) }
+                // (busy or no answer: again, while it may still be played)
+                guard case .failure(let failure) = answer,
+                      let wait = retries.wait(after: failure, retryAfter: note.seconds, random: random()),
+                      ContinuousClock.now - named + wait < fresh else { break }
+                try? await clock.sleep(for: wait)
             }
             if !Task.isCancelled { self?.fetched(id, sound) }
         }
     }
 
+    private func forgetFetch(_ id: String) {
+        fetching.removeValue(forKey: id)?.cancel()
+        if inLine == id { inLine = nil }
+    }
+
     private func fetched(_ id: String, _ sound: [ListenLine.Sound]?) {
-        fetching = nil
+        forgetFetch(id)
         if let at = recordings.firstIndex(where: { $0.info.id == id }) {
             if let sound { recordings[at].sound = sound } else { recordings.remove(at: at) }
         }
@@ -599,15 +631,14 @@ public final class Listener {
 
     /// Puts the next recording among what is to be heard: an emergency's at once, another only when nothing else is.
     private func promote() {
-        while !isHeld, let next = recordings.first, var sound = next.sound {
+        while let next = recordings.first, var sound = next.sound, next.info.isEmergency || !isHeld {
             let info = next.info
             let isIdle = queue.isEmpty && current.flatMap({ lines[$0] }) == nil && !lines.values.contains { !$0.sound.isEmpty }
             guard info.isEmergency || isIdle && !isGivingWay else { return }
             recordings.removeFirst()
             let length = sound.reduce(0) { $0 + $1.seconds }
-            let ended = info.at.addingTimeInterval(max(info.length, length))
             guard picked.contains(info.channel),
-                  info.isEmergency || Date().addingTimeInterval(offset).timeIntervalSince(ended) <= Self.fresh else { continue }
+                  info.isEmergency || ContinuousClock.now - next.named <= timing.fresh else { continue }
             let from = max(info.from, heard(of: info, length: length))
             if from > 0 {
                 // (within a second of its end: it was heard)
@@ -617,12 +648,20 @@ public final class Listener {
             let sid = Self.clipLine + info.id
             lines[sid] = Line(transmission: .init(sid: sid, channel: info.channel, name: info.name, at: info.at,
                                                   isEmergency: info.isEmergency, isRecording: true), sound: sound, isOver: true)
+            playedClips[info.id] = Span(channel: info.channel, began: info.at, until: info.at.addingTimeInterval(length))
             if info.isEmergency {
+                // (as a live one: whatever else sounds stops)
                 onEmergency()
+                isHeld = false
                 speaker.setLow(false)
             }
             return
         }
+    }
+
+    /// Whether this moment of a live transmission (a piece is a quarter of a second) was played from its recording.
+    private func wasPlayed(_ channel: String, at: Date) -> Bool {
+        playedClips.values.contains { $0.channel == channel && at >= $0.began.addingTimeInterval(-0.5) && at < $0.until }
     }
 
     /// How far into a recording its channel was already heard live.
@@ -763,17 +802,40 @@ public final class Listener {
         }
     }
 
+    /// Nothing more of these channels: what sounds is hushed, what waits is forgotten.
+    private func drop(_ channels: Set<String>) {
+        for entry in recordings where channels.contains(entry.info.channel) { forgetFetch(entry.info.id) }
+        recordings.removeAll { channels.contains($0.info.channel) }
+        lines = lines.filter { !channels.contains($0.value.transmission.channel) }
+        let kept = queue.filter { !channels.contains($0.transmission.channel) }
+        if kept.count != queue.count {
+            hush()
+            for entry in kept { send(entry) }
+        }
+        if current.flatMap({ lines[$0] }) == nil { current = nil }
+        if queue.isEmpty { (speaking, spoken) = (nil, nil) }
+        fetch()
+        goOn()
+    }
+
     /// One whose Record was turned off, or that isn't the person's any more, has gone from the list.
     private func kept(_ channels: [String]) {
         let gone = Set(asked).subtracting(channels)
         guard !gone.isSubset(of: refused) else { return }
         refused.formUnion(gone)
-        recordings.removeAll { gone.contains($0.info.channel) }
-        show()
+        drop(gone)
     }
 
     /// Silence must never pass for "nothing was said": when the radio can't be heard it says so, out loud too.
-    private var isHeard: Bool { state == .on && isLive && (listened.isEmpty || unheard.count < listened.count) }
+    public var isHeard: Bool {
+        state == .on && (isLive || recordingsCanCome) && (listened.isEmpty || unheard.count < listened.count)
+    }
+
+    /// One plays, or a listened channel can send one: then nothing live is not silence.
+    public var recordingsCanCome: Bool {
+        speaking?.recordedAt != nil
+            || playsRecordings && listened.contains { $0.hear?.isSilent != true && !refused.contains($0.id) }
+    }
 
     /// From Listen to Stop, over every reconnect: two tones while nothing can be heard, an end to that after a while,
     /// and an end to the listening itself.
@@ -790,6 +852,8 @@ public final class Listener {
                 last = now
                 if self.isBack { (unheard, steady, next, self.isBack) = (.zero, .zero, timing.warnAfter, false) }
                 if now - began >= timing.longest { return self.stop(because: .tooLong) }
+                // (also when no line comes any more to show that one is over)
+                if self.giveUp() { self.goOn() }
                 // (a receiver can go, or come, while nobody looks at the list)
                 if now - looked >= timing.relook {
                     looked = now
@@ -821,10 +885,10 @@ public final class Listener {
         case .on where speaking?.recordedAt != nil:
             let time = speaking!.recordedAt!.formatted(date: .omitted, time: .shortened)
             speaker.show(speaking!.name, "Recorded \(time)", isLive: false)
-        case .on where !isLive: say("Live radio unavailable", names)
+        case .on where !isLive && !recordingsCanCome: say("Live radio unavailable", names)
         case .on where !isHeard: say("Not hearing the radio", "Not live: \(missing)")
         case .on:
-            let detail = hasSkipped ? "Skipped ahead" : behind.map { "\($0) s behind" } ?? (!missing.isEmpty ? "Not heard: \(missing)" : speaking == nil ? names : "Live")
+            let detail = hasSkipped ? "Skipped ahead" : behind.map { "\($0) s behind" } ?? (!missing.isEmpty ? "Not heard: \(missing)" : speaking != nil ? "Live" : isLive ? names : "Recordings only")
             say(speaking?.name ?? "Listening", detail)
         case .lost: say("No connection", "Trying again")
         case .full: say("Too many listening", "Trying again")

@@ -157,7 +157,7 @@ struct ListenBar: View {
     }
 
     private var isHeard: Bool {
-        [.on, .connecting].contains(listener.state) && listener.isLive
+        listener.isHeard || listener.state == .connecting && listener.isLive
             && (listener.listened.isEmpty || listener.unheard.count < listener.listened.count)
     }
     private var words: String { listener.isOn ? ListenState.words(listener).0 : "Live radio stopped. \(listener.stopped?.words ?? "")" }
@@ -192,15 +192,16 @@ private struct ListenState: View {
         case .lost: ("No connection. You're not hearing the radio.", "wifi.slash")
         case .full: ("Too many listening. You're not hearing the radio.", "exclamationmark.triangle.fill")
         case .interrupted: ("Paused while the phone is in use", "pause.fill")
-        case .on where !listener.isLive: ("Live radio is down. Check the recordings.", "exclamationmark.triangle.fill")
+        case .on where listener.speaking?.recordedAt != nil:
+            (played(listener.speaking!), listener.speaking!.isEmergency ? "exclamationmark.triangle.fill" : "play.circle")
+        case .on where !listener.isLive && !listener.recordingsCanCome: ("Live radio is down. Check the recordings.", "exclamationmark.triangle.fill")
         case .on where !listener.listened.isEmpty && listener.unheard.count == listener.listened.count:
             (silence(listener.unheard) + " You're not hearing the radio.", "exclamationmark.triangle.fill")
         case .on where listener.isHeld: ("Quiet while a recording plays", "speaker.slash")
-        case .on where listener.speaking?.recordedAt != nil:
-            (played(listener.speaking!), listener.speaking!.isEmergency ? "exclamationmark.triangle.fill" : "play.circle")
         case .on where listener.hasSkipped: ("Skipped ahead to stay live", "forward.fill")
         case .on where !listener.unheard.isEmpty && listener.speaking == nil:
             ("Not heard: \(listener.unheard.map(\.name).joined(separator: ", "))", "exclamationmark.triangle.fill")
+        case .on where !listener.isLive && listener.speaking == nil: ("Nothing live. Recordings play as they come.", "play.circle")
         case .on:
             if let speaking = listener.speaking {
                 (speaking.isEmergency ? "Emergency · \(speaking.name)" : listener.behind.map { "\(speaking.name) · \($0) s behind" } ?? speaking.name,
