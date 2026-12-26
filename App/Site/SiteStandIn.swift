@@ -4,17 +4,20 @@ import UIKit
 
 /// Stands where the hub will, with invented things, so that the screens can be built and tried before the hub serves
 /// them. Debug builds only, and only when `SIZEUP_SITE` asks: "on", or "nosignal" (says what may be added, and nothing
-/// else gets through), or "read" (someone who may not add). Its kinds and answers follow the hub's handler (sizeup#1345).
+/// else gets through), "read" (someone who may not add), or "near" (the spot is in no building, so it asks which). Its
+/// kinds and answers follow the hub's handler (sizeup#1345, #1367).
 /// What it is sent it keeps between runs; `SIZEUP_SITE_FRESH` clears that, and what waits.
 actor SiteStandIn: SiteHub {
     private let isSignal: Bool
     private let mayAdd: Bool
+    private let isNear: Bool
     private static let key = "site-stand-in"
 
     init?(_ mode: String?) {
         guard let mode else { return nil }
         isSignal = mode != "nosignal"
         mayAdd = mode != "read"
+        isNear = mode == "near"
         if ProcessInfo.processInfo.environment["SIZEUP_SITE_FRESH"] != nil {
             UserDefaults.standard.removeObject(forKey: Self.key)
             SiteShelf.onThisPhone.empty()
@@ -44,10 +47,14 @@ actor SiteStandIn: SiteHub {
         guard isSignal else { throw .unreachable }
         func near(_ north: Double, _ east: Double) -> Point { Point(latitude: place.latitude + north, longitude: place.longitude + east) }
         var record = SiteRecord(
-            address: place.address,
+            address: place.address.isEmpty ? "100 Example Ave" : place.address,
             points: [.init(id: "1", kind: SitePointKind("knox_box"), label: "Front door", floor: "1", note: "Left of the front door", point: near(0.0001, -0.0001))],
             photos: [.init(id: "photo-1", title: "Rear door", floor: "1", point: near(-0.0002, 0.0002), heading: 0)],
             plans: [.init(id: "plan-1", title: "Ground floor", floor: "1")])
+        record.building = SiteBuilding(
+            label: record.address, match: isNear ? .nearest : .inside,
+            outline: [[near(-0.00012, -0.00016), near(-0.00012, 0.00016), near(0.00012, 0.00016), near(0.00012, -0.00016)]],
+            choices: [SiteChoice(id: "building", label: record.address), SiteChoice(id: "point", label: "Not on the map", spot: true)])
         for item in taken where abs(item.place.latitude - place.latitude) < 0.002 && abs(item.place.longitude - place.longitude) < 0.002 {
             switch item.what {
             case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot))
@@ -72,6 +79,7 @@ actor SiteStandIn: SiteHub {
     func send(_ item: SiteItem, file _: Data?) throws(HubFailure) -> SiteAnswer {
         guard isSignal else { throw .unreachable }
         guard mayAdd else { return .refused(.notAllowed) }
+        if isNear, item.choice == nil { return .refused(.building) }
         let all = taken.filter { $0.id != item.id } + [item]
         UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: Self.key)
         return .taken

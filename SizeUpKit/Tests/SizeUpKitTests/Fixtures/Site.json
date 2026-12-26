@@ -2,7 +2,43 @@
  "building": {
   "label": "100 Example Ave, Exampleton",
   "lat": 41.5,
-  "lon": -73.5
+  "lon": -73.5,
+  "match": "inside",
+  "outline": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      -73.5001,
+      41.4999
+     ],
+     [
+      -73.4999,
+      41.4999
+     ],
+     [
+      -73.4999,
+      41.5001
+     ],
+     [
+      -73.5001,
+      41.4999
+     ]
+    ]
+   ]
+  },
+  "choices": [
+   {
+    "id": "b0f1e2d3c4b5a697",
+    "label": "100 Example Ave, Exampleton",
+    "spot": false
+   },
+   {
+    "id": "point",
+    "label": "Not on the map",
+    "spot": true
+   }
+  ]
  },
  "points": [
   {

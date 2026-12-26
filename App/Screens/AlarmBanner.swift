@@ -51,7 +51,7 @@ private struct UnsentBanner: View {
         if crew.isStuck {
             // (an acknowledgement says it on its own row)
             ForEach(crew.allUnsent.filter { if case .notice = $0 { false } else { true } }, id: \.self) { subject in
-                line("\(name(subject)) not sent yet. Tell them another way.").accessibilityElement(children: .combine)
+                line("\(name(subject)) not sent yet. It goes when you have signal. If it's urgent, tell them another way.").accessibilityElement(children: .combine)
             }
         }
         ForEach(crew.lost.sorted { name($0) < name($1) }, id: \.self) { subject in

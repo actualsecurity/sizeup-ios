@@ -21,6 +21,8 @@ public struct SiteShelf: Sendable {
         var lost: [String: Date] = [:]
         /// How many of each person's were removed after that, until they have been told.
         var removed: [String: Int]?
+        /// When the hub was last heard to say that each still may not.
+        var heard: [String: Date]?
         /// Under this sign-in the person chose to keep what others added.
         var keepsOthers: Bool?
     }
@@ -162,8 +164,12 @@ public final class SiteAdditions {
     public private(set) var person: String?
     /// The hub has said that this person may no longer add: what they added is not sent, and goes after a week.
     public private(set) var isLost = false
+    /// Drafts whose picture or PDF the phone wouldn't write: it is here only while the app is.
+    public private(set) var notKept: Set<String> = []
     /// How many of theirs were removed after a week of that, and not yet acknowledged.
     public private(set) var removed = 0
+    /// With nobody signed in, what is still on the phone, unsent: said so that it doesn't just vanish from sight.
+    public private(set) var left = 0
     /// What this person has begun and not saved, one of each sort.
     public private(set) var drafts: [SiteDraft.Sort: SiteDraft] = [:]
     /// Added or begun on this phone by someone else, and never sent. Kept until that person, or whoever has the phone, says.
@@ -174,7 +180,11 @@ public final class SiteAdditions {
     /// How long what can no longer be sent is kept.
     nonisolated static let lostFor: TimeInterval = 7 * 86400
 
-    public enum Stop: Sendable { case signIn, mayNotAdd }
+    public enum Stop: Sendable {
+        case signIn, mayNotAdd
+        /// The hub has adding switched off: nobody's permission taken away.
+        case off
+    }
 
     /// Sends of one that may fail before it is left to the person.
     nonisolated static let tries = 5
@@ -209,6 +219,7 @@ public final class SiteAdditions {
     /// the phone after it was revoked, and who they are is for the hub to say.
     public func signedIn(as device: String) {
         self.device = device
+        left = 0
         recall()
         added.ring()
     }
@@ -229,10 +240,15 @@ public final class SiteAdditions {
             let me = try await hub.me()
             guard self.device == device else { return }
             adopt(me)
+            if me.offer != nil, stopped != .signIn {
+                if stopped == .off { added.ring() }
+                stopped = nil
+            }
         } catch {
             guard self.device == device, [.notServed, .notAllowed].contains(error) else { return }
             // (not offered at all, which takes nothing from anyone: what waits stays)
             offer = nil
+            if error == .notServed { stopped = .off }
             if var who = shelf.who(), who.device == device {
                 who.offer = nil
                 shelf.keep(who)
@@ -249,7 +265,12 @@ public final class SiteAdditions {
         var who = shelf.who() ?? .init(device: device, person: me.person)
         if who.device != device || who.person != me.person { who.keepsOthers = nil }
         (who.device, who.person, who.offer) = (device, me.person, me.offer)
-        who.lost[me.person] = me.offer == nil ? who.lost[me.person] ?? now() : nil
+        // (not heard of for a week: it may have been given back and taken again meanwhile, so the week starts over)
+        let isStale = who.heard?[me.person].map { now().timeIntervalSince($0) > Self.lostFor } ?? false
+        who.lost[me.person] = me.offer == nil ? (isStale ? nil : who.lost[me.person]) ?? now() : nil
+        var heard = who.heard ?? [:]
+        heard[me.person] = me.offer == nil ? now() : nil
+        who.heard = heard
         isLost = who.lost[me.person] != nil
         // (only here, with the hub having just said they still may not: never on what was said before)
         if let since = who.lost[me.person], now().timeIntervalSince(since) > Self.lostFor {
@@ -327,6 +348,7 @@ public final class SiteAdditions {
         guard var draft = drafts.values.first(where: { $0.id == id }) else { return false }
         change(&draft)
         draft.hasFile = file != nil
+        if file != nil { draft.hadFile = true }
         draftFiles[id] = file
         if file == nil { shelf.removeDraftFile(id) }
         drafts[draft.sort] = draft
@@ -350,7 +372,13 @@ public final class SiteAdditions {
 
     private func keep(_ draft: SiteDraft, file: Data? = nil) {
         // (one only opened isn't kept; if the phone won't take it now it is still here while the app is)
-        if draft.isBegun { try? shelf.keep(draft, file: file) }
+        guard draft.isBegun else { return }
+        do {
+            try shelf.keep(draft, file: file)
+            if file != nil { notKept.remove(draft.id) }
+        } catch {
+            if file != nil { notKept.insert(draft.id) }
+        }
     }
 
     /// Saved: from here on it is sent. The draft goes only once the item is on the phone.
@@ -369,8 +397,25 @@ public final class SiteAdditions {
         let file = sort == .point ? nil : file(of: draft)
         guard sort == .point || file != nil else { throw HubFailure.unexpected }
         try add(SiteItem(what, at: draft.place, spot: sort == .plan ? nil : draft.spot, floor: draft.floor,
-                         note: sort == .plan ? "" : draft.note, id: draft.id), file: file)
+                         note: sort == .plan ? "" : draft.note, id: draft.id, choice: draft.choice,
+                         buildingName: draft.buildingName ?? ""), file: file)
         drop(sort)
+    }
+
+    /// A new pick of the building at a place replaces the one of everything begun there.
+    public func choose(_ choice: SiteChoice?, at place: SitePlace) {
+        for sort in SiteDraft.Sort.allCases where drafts[sort]?.place == place { edit(sort) { $0.choice = choice } }
+    }
+
+    /// The person says which building one that waits belongs to, and it goes on.
+    public func file(_ id: String, under choice: SiteChoice, named name: String = "") {
+        guard var item = waiting.first(where: { $0.id == id }) else { return }
+        item = SiteItem(item.what, at: item.place, spot: item.spot, floor: item.floor, note: item.note, id: item.id, added: item.added,
+                        choice: choice, buildingName: name).owned(by: item.owner)
+        settle(id)
+        try? shelf.update(item)
+        read()
+        added.ring()
     }
 
     // MARK: what waits
@@ -402,6 +447,16 @@ public final class SiteAdditions {
     public func wake() {
         // (the phone may have been locked when this was first read)
         recall()
+        added.ring()
+    }
+
+    /// The person moved the pin of one that waits, and it goes on.
+    public func move(_ id: String, to spot: Point) {
+        guard var item = waiting.first(where: { $0.id == id }) else { return }
+        (item.spot, item.refusal) = (spot, nil)
+        settle(id)
+        try? shelf.update(item)
+        read()
         added.ring()
     }
 
@@ -457,6 +512,7 @@ public final class SiteAdditions {
 
     /// Nobody is signed in: nothing is shown or sent, and what waits stays for the same person's return.
     public func signedOut() {
+        left = ((try? shelf.contents().items.count) ?? 0) + shelf.drafts().count { $0.isBegun }
         (waiting, unreadable, fileGone, offer, device, person, isStuck, isLost, others, asksAboutOthers) = ([], [], [], nil, nil, nil, false, false, 0, false)
         (misses, holds, held, tried, gaveUp, stopped, drafts, draftFiles) = ([:], [:], [], [], [], nil, [:], [:])
         removed = 0
@@ -529,7 +585,7 @@ public final class SiteAdditions {
                 if [.notServed, .notAllowed].contains(error) {
                     offer = nil
                     // (switched off is not this person's permission taken away, and isn't said to be)
-                    if error == .notAllowed { stopped = .mayNotAdd }
+                    stopped = error == .notAllowed ? .mayNotAdd : .off
                     return false
                 }
                 if error == .signInNeeded { stopped = .signIn }
@@ -564,11 +620,12 @@ public final class SiteAdditions {
                 guard waiting.contains(where: { $0.id == item.id }) else { continue }
                 misses[item.id, default: 0] += 1
                 tried.insert(item.id)
-                if misses[item.id, default: 0] >= Self.tries {
+                // (busy is no refusal: it goes on being tried, each time after longer)
+                if misses[item.id, default: 0] >= Self.tries, error != .busy {
                     gaveUp.insert(item.id)
                     holds[item.id] = nil
                 } else {
-                    holds[item.id] = .now + .seconds(pause(misses[item.id, default: 0]))
+                    holds[item.id] = .now + .seconds(pause(min(misses[item.id, default: 0], Self.tries)))
                     isStuck = true
                 }
             }
@@ -588,5 +645,11 @@ public final class SiteAdditions {
 }
 
 extension SiteItem {
+    func owned(by owner: String) -> SiteItem {
+        var item = self
+        item.owner = owner
+        return item
+    }
+
     var isPoint: Bool { if case .point = what { true } else { false } }
 }
