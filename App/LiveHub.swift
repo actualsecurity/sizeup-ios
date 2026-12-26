@@ -10,6 +10,7 @@ final class LiveHub {
     private(set) var calls: [SizeUp] = []
     private(set) var alarms: [Alarm] = []
     private(set) var units: [Rig] = []
+    private(set) var myRig: MyRig?
     /// Where the units are, while a call's map is on screen.
     private(set) var places: [RigPlace] = []
     private var placesMark: String?
@@ -72,7 +73,7 @@ final class LiveHub {
 
     /// Signed out: everything goes.
     func forget() {
-        (calls, alarms, units) = ([], [], [])
+        (calls, alarms, units, myRig) = ([], [], [], nil)
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
@@ -244,6 +245,7 @@ final class LiveHub {
             calls = board.calls
             alarms = board.alarms
             units = board.units
+            myRig = board.myRig
             boardAsOf = board.asOf
             boardReadAt = .now
             boardFailure = nil

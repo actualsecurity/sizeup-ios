@@ -13,6 +13,7 @@ struct BoardScreen: View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
             List {
+                RigRow()
                 ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
