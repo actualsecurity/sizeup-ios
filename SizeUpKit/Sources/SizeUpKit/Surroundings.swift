@@ -31,22 +31,23 @@ public struct Surroundings: Hashable, Sendable {
     public let history: Known<History>
     /// Weather, road closures, rail and highways. `notKnown` from a hub that doesn't send them.
     public let outside: Known<Outside>
+    /// The building's site documents. `notKnown` also when the hub hands none out: nothing is said of them then.
+    public var documents: Known<[SiteDocument]> = .notKnown
     /// The hub's clock when it answered for the hydrants; nil until it has. One may have been put out of service since.
     public let waterAsOf: Date?
 
     /// Nothing could be read.
-    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, outside: .unread, waterAsOf: nil)
+    public static let unread = Surroundings(water: .unread, building: .unread, history: .unread, outside: .unread, documents: .unread, waterAsOf: nil)
 
     /// Whether every part was answered.
-    public var isWhole: Bool { water != .unread && building != .unread && history != .unread && outside != .unread }
+    public var isWhole: Bool { water != .unread && building != .unread && history != .unread && outside != .unread && documents != .unread }
 
     /// This answer, with the last good one in place of what couldn't be read this time.
     public func keeping(_ last: Surroundings?) -> Surroundings {
         guard let last else { return self }
         return Surroundings(
             water: water.keeping(last.water), building: building.keeping(last.building), history: history.keeping(last.history),
-            outside: outside.keeping(last.outside),
-            waterAsOf: waterAsOf ?? last.waterAsOf)
+            outside: outside.keeping(last.outside), documents: documents.keeping(last.documents), waterAsOf: waterAsOf ?? last.waterAsOf)
     }
 }
 
@@ -112,6 +113,7 @@ extension Surroundings {
                 use: building.useCode.isEmpty ? nil : PropertyClass.name(building.useCode),
                 style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf)
         }
+        documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
         history = Known(answer.history, "history", failed: answer.failed) { history in
             History(
                 total: history.total,
