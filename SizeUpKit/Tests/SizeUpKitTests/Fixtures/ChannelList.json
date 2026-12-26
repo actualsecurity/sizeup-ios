@@ -7,9 +7,10 @@
    "system_label": "Analog",
    "service": "fire",
    "ours": true,
-   "live": true,
+   "live": false,
    "busy": false,
-   "last_heard_at": 1767225650.0
+   "last_heard_at": 1767225650.0,
+   "hear": "live"
   },
   {
    "key": "p25:county:65001",
@@ -18,9 +19,10 @@
    "system_label": "County",
    "service": "fire",
    "ours": false,
-   "live": true,
+   "live": false,
    "busy": true,
-   "last_heard_at": 1767225798.0
+   "last_heard_at": 1767225798.0,
+   "hear": "after"
   },
   {
    "key": "air:Example Tower",
@@ -30,8 +32,10 @@
    "service": "air",
    "ours": false,
    "live": false,
-   "busy": null,
-   "last_heard_at": null
+   "busy": false,
+   "last_heard_at": null,
+   "hear": "none",
+   "hear_why": "no_receiver"
   }
  ],
  "live_available": true,
