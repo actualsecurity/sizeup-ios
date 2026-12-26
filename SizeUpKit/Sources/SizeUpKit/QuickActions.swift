@@ -89,6 +89,8 @@ extension HubClient: QuickHub {}
     }
 
     private func duty(on: Bool, _ hub: any QuickHub) async -> Done {
+        // (the opposite still waits: replaced before anything that can hang, or given up on, it would go out later)
+        if case .duty(let waiting, _, _) = crew.unsent(.duty), waiting != on { crew.say(.duty(isOn: on, until: nil)) }
         var roster: Roster?
         do throws(HubFailure) { roster = try await hub.roster() } catch {
             if let end = Self.ends(error) { return end }

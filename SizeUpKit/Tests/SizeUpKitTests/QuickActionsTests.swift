@@ -175,6 +175,16 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
         #expect(hub.sent.isEmpty && crew.unsent(.duty) == nil)
     }
 
+    @Test func givenUpOnTheOldWordStillDoesNotGo() async {
+        var (hub, actions, crew) = cold(goOff, hubIsOn: true)
+        actions.limit = .milliseconds(50)
+        hub.set { $0.isHung = true }
+        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true, why: nil))
+        #expect(crew.unsent(.duty) == goOn)
+        try? await Task.sleep(for: .milliseconds(700))
+        #expect(!hub.sent.contains(goOff))
+    }
+
     @Test func whyItWasNotSentIsKeptApart() async {
         let hub = FewHub(), (actions, _) = made(hub)
         hub.set { $0.sendFailure = .busy }
