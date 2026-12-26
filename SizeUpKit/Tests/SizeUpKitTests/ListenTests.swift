@@ -135,16 +135,64 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 
 @Test @MainActor func oneTransmissionAtATimeAndOursFirst() async {
     let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
     #expect(line.asked[0].channels == ["a", "b"] && line.asked[0].first == ["a"])
-    line.say(talk("police", "b"), sound("police", 0, 1), talk("fire", "a", at: 101), sound("fire", 0, 10))
+    line.say(talk("police", "b"), sound("police", 0, 1))
     await until { speaker.played == [1] }
     #expect(listener.speaking?.name == "Example Police")
-    line.say(sound("police", 1, 2), .end(sid: "police"))
-    await until { speaker.played == [1, 2, 10] }
+    // (ours comes over it: heard at once, and the other afterwards from where it was)
+    line.say(talk("fire", "a", at: 101), sound("fire", 0, 10))
+    await until { speaker.played == [1, 10] }
     #expect(listener.speaking?.name == "Example Fire")
+    line.say(sound("police", 1, 2), .end(sid: "police"))
     line.say(sound("fire", 0, 10), sound("fire", 1, 11), .end(sid: "fire"))     // (one heard before comes again)
-    await until { listener.speaking == nil }
-    #expect(speaker.played == [1, 2, 10, 11])
+    await until { speaker.played == [1, 10, 11, 1, 2] }
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(listener.speaking == nil)
+}
+
+/// Nothing of a transmission is lost for having had to wait, and ours is heard first, from its beginning.
+@Test @MainActor func soundThatWaitedItsTurnIsAllHeard() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    // (the police on the air; ours comes over it and is heard at once, the police after)
+    line.say(talk("police", "b"), sound("police", 0, 701))
+    await until { speaker.played == [701] }
+    speaker.did = []
+    line.say(talk("fire", "a", at: 101), sound("fire", 0, 801))
+    await until { speaker.played == [801] }
+    speaker.finishOne()
+    line.say(.end(sid: "fire"))
+    await until { speaker.played == [801, 701] }
+    // (fifteen seconds that waited behind ours, handed over at once: all of it)
+    speaker.finishOne()
+    line.say(.end(sid: "police"), talk("fire2", "a", at: 102), sound("fire2", 0, 802), talk("police2", "b", at: 103))
+    await until { speaker.played.contains(802) }
+    speaker.did = []
+    for n in 0..<15 { line.say(sound("police2", n, 8000)) }
+    line.say(.end(sid: "fire2"), .end(sid: "police2"))
+    await until { speaker.played.filter { $0 == 8000 }.count == 15 }
+    #expect(!speaker.did.contains("hush"))
+}
+
+@Test @MainActor func anEmergencysSoundIsNeverSkippedNorCutByAnother() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.say(talk("mayday", "b", emergency: true))
+    for n in 0..<12 { line.say(sound("mayday", n, 8000)) }
+    await until { speaker.played.count == 12 }
+    speaker.did = []
+    line.say(.end(sid: "mayday"), talk("fire", "a"), sound("fire", 0, 5), talk("second", "a", at: 105, emergency: true), sound("second", 0, 6), .end(sid: "second"))
+    // (the first one is heard out before the second, and both before the rest)
+    await until { speaker.played.suffix(14) == Array(repeating: 8000, count: 12) + [6, 5] }
+    #expect(!listener.hasSkipped)
+}
+
+@Test @MainActor func aSoundThatCantStartDuringACallEndsNothing() async {
+    let (listener, _, speaker) = await listening()
+    speaker.onInterrupted?()
+    speaker.onFailed?()
+    #expect(listener.state == .interrupted)
 }
 
 @Test @MainActor func anEmergencyCutsInAndIsNeverTurnedDown() async {
@@ -336,7 +384,8 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(listener.speaking?.name == "Example Fire", "the second has only arrived")
     speaker.finishOne()
     #expect(listener.speaking?.name == "Example Police")
-    // (eleven seconds of it at once)
+    // (eleven seconds of it at once, with nothing waiting before it)
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
     speaker.did = []
     for n in 1...11 { line.say(sound("police", n, 8000)) }
     await until { listener.hasSkipped }

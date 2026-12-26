@@ -19,14 +19,17 @@ final class LivePlayer: LiveSpeaker {
     private var isOn = false, isWatched = false
     /// Counts the beginnings: an end still sounding its tones leaves a newer one alone.
     private var turn = 0
+    private var retrying: Task<Void, Never>?
     private var path: NWPathMonitor?
     private var network: String?
-    private static let notice = "listen"
+    static let notice = "listen"
 
     func begin() throws {
         watchTheSystem()
         try PhoneSound.take(.live)
         turn += 1
+        retrying?.cancel()
+        retrying = nil
         do { try start() } catch {
             PhoneSound.giveBack(.live)
             throw error
@@ -49,6 +52,8 @@ final class LivePlayer: LiveSpeaker {
 
     func end(isToned: Bool) {
         isOn = false
+        retrying?.cancel()
+        retrying = nil
         path?.cancel()
         (path, network) = (nil, nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -107,7 +112,7 @@ final class LivePlayer: LiveSpeaker {
         do {
             try PhoneSound.take(.live)
             try start()
-        } catch { onFailed?() }
+        } catch { tryAgain() }
     }
 
     /// A new network is told at once: the connection over the old one says nothing for a while yet.
@@ -130,7 +135,25 @@ final class LivePlayer: LiveSpeaker {
 
     private func run() {
         guard isOn, engine?.isRunning != true else { return }
-        do { try start() } catch { onFailed?() }
+        do { try start() } catch { tryAgain() }
+    }
+
+    /// The system may be busy with the sound for a moment (a call coming in): a few goes before it is given up.
+    private func tryAgain() {
+        guard retrying == nil else { return }
+        retrying = Task { [weak self] in
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, isOn, !Task.isCancelled else { break }
+                if (try? PhoneSound.take(.live)) != nil, (try? start()) != nil {
+                    retrying = nil
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self, isOn else { return }
+            retrying = nil
+            onFailed?()
+        }
     }
 
     func play(_ sound: ListenLine.Sound, done: @escaping @MainActor () -> Void) {

@@ -76,7 +76,13 @@ final class Alerts: NSObject {
     func forget(keepingTapped: Bool) {
         tapped = keepingTapped ? opened.flatMap { $0.expires > .now ? $0 : nil } : nil
         (opened, about) = (nil, [:])
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        // (the live radio's own word that it stopped stays: it is said as the sign-in ends)
+        let center = UNUserNotificationCenter.current()
+        let kept = LivePlayer.notice
+        center.getDeliveredNotifications { delivered in
+            UNUserNotificationCenter.current().removeDeliveredNotifications(
+                withIdentifiers: delivered.map(\.request.identifier).filter { $0 != kept })
+        }
     }
 
     func ask() async {

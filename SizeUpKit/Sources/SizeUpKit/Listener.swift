@@ -114,6 +114,8 @@ public final class Listener {
     public static let most = 32
     /// More than this waiting to be played is no longer live: it is skipped.
     private static let backlog: TimeInterval = 10
+    /// The same for sound that waited its turn.
+    private static let longBacklog: TimeInterval = 60
 
     public struct Heard: Equatable, Sendable {
         public let channel, name: String
@@ -150,6 +152,15 @@ public final class Listener {
         var sound: [ListenLine.Sound] = []
         var isOver = false
         var lastHeard = ContinuousClock.now
+        /// Some of the sound arrived while another had the turn.
+        var hasWaited = false
+    }
+
+    private struct Queued {
+        let transmission: ListenLine.Transmission
+        let sound: ListenLine.Sound
+        /// It waited behind another: it is late for that reason, and is heard all the same.
+        let hasWaited: Bool
     }
 
     @ObservationIgnored private var lines: [String: Line] = [:]
@@ -162,7 +173,9 @@ public final class Listener {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var skipping: Task<Void, Never>?
     /// What the speaker still has to play.
-    @ObservationIgnored private var queue: [(sid: String, heard: Heard, seconds: TimeInterval)] = []
+    @ObservationIgnored private var queue: [Queued] = []
+    /// The app was away: what couldn't be heard meanwhile isn't counted.
+    @ObservationIgnored private var isBack = false
     /// Counts the hushes: what was dropped isn't counted as heard.
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var spoken: String?
@@ -184,7 +197,10 @@ public final class Listener {
         speaker.onResumable = { [weak self] in self?.resume() }
         speaker.onOutputLost = { [weak self] in self?.stop(because: .outputLost) }
         speaker.onStopAsked = { [weak self] in self?.stop() }
-        speaker.onFailed = { [weak self] in self?.stop(because: .noSound) }
+        // (during a phone call the sound can't be started, and needn't be: it is started when the call is over)
+        speaker.onFailed = { [weak self] in
+            if self?.state != .interrupted { self?.stop(because: .noSound) }
+        }
         speaker.onPath = { [weak self] in self?.path(isUp: $0) }
     }
 
@@ -253,6 +269,8 @@ public final class Listener {
     /// Signed out: nothing of it stays. `isForced`: it wasn't the person's doing.
     public func forget(isForced: Bool = false) {
         stop(because: isForced ? .signedOut : nil)
+        // (what was said of a sign-out stays; asked for, nothing of it does)
+        if !isForced { speaker.untell() }
         (channels, picked, isOffered, stopped) = ([], [], false, nil)
         store.removeObject(forKey: Self.key)
     }
@@ -304,6 +322,7 @@ public final class Listener {
         guard state == .interrupted else { return }
         // (the phone may still be in its call: then it stays as it is)
         guard (try? speaker.begin()) != nil else { return }
+        isBack = true
         speaker.untell()
         connect()
     }
@@ -396,16 +415,23 @@ public final class Listener {
             if transmission.isEmergency, current != transmission.sid {
                 onEmergency()
                 isHeld = false
-                hush()
                 speaker.setLow(false)
-                (current, spoken) = (transmission.sid, transmission.sid)
-                speaking = Heard(transmission)
+                // (an earlier emergency is heard to its end first)
+                if current.flatMap({ lines[$0]?.transmission.isEmergency }) != true,
+                   !queue.contains(where: \.transmission.isEmergency) {
+                    makeRoom(for: 0)
+                    (current, spoken) = (transmission.sid, transmission.sid)
+                    speaking = Heard(transmission)
+                }
             }
         case .audio(let sid, let seq, let sound):
             guard var one = lines[sid], seq >= one.next else { return }
             one.next = seq + 1
             one.lastHeard = .now
-            if !isHeld { one.sound.append(sound) }
+            if !isHeld {
+                one.sound.append(sound)
+                if current != nil, current != sid { one.hasWaited = true }
+            }
             lines[sid] = one
         case .end(let sid):
             lines[sid]?.isOver = true
@@ -428,17 +454,40 @@ public final class Listener {
         current = nil
     }
 
-    /// One transmission at a time, each to its end: ours first, then in the order they went on the air.
+    /// An emergency before ours, ours before the rest.
+    private func rank(_ transmission: ListenLine.Transmission) -> Int {
+        transmission.isEmergency ? 0 : channels.contains { $0.isFirst && $0.id == transmission.channel } ? 1 : 2
+    }
+
+    /// What ranks lower gives up its turn, and is heard afterwards from where it was.
+    private func makeRoom(for rank: Int) {
+        if let sid = current, let one = lines[sid], self.rank(one.transmission) > rank { current = nil }
+        let back = queue.filter { self.rank($0.transmission) > rank }
+        guard !back.isEmpty else { return }
+        let kept = queue.filter { self.rank($0.transmission) <= rank }
+        hush()
+        for entry in kept { send(entry) }
+        for (sid, entries) in Dictionary(grouping: back, by: \.transmission.sid) {
+            var one = lines[sid] ?? Line(transmission: entries[0].transmission, isOver: true)
+            one.sound.insert(contentsOf: entries.map(\.sound), at: 0)
+            one.hasWaited = true
+            lines[sid] = one
+        }
+    }
+
+    /// One transmission at a time, each to its end: by rank, then in the order they went on the air.
     private func play() {
+        if !isHeld, let best = lines.values.filter({ !$0.sound.isEmpty }).map({ rank($0.transmission) }).min() {
+            makeRoom(for: best)
+        }
         while !isHeld {
             if current == nil || lines[current!] == nil {
-                let first = Set(channels.filter(\.isFirst).map(\.id))
                 current = lines.values.filter { !$0.sound.isEmpty }.map(\.transmission)
-                    .min { (first.contains($0.channel) ? 0 : 1, $0.at, $0.sid) < (first.contains($1.channel) ? 0 : 1, $1.at, $1.sid) }?.sid
+                    .min { (rank($0), $0.at, $0.sid) < (rank($1), $1.at, $1.sid) }?.sid
             }
             guard let sid = current, var one = lines[sid] else { return }
-            for sound in one.sound { give(sound, of: one.transmission) }
-            one.sound = []
+            for sound in one.sound { give(sound, of: one.transmission, hasWaited: one.hasWaited) }
+            (one.sound, one.hasWaited) = ([], false)
             lines[sid] = one
             guard one.isOver else { return }
             lines[sid] = nil
@@ -448,11 +497,18 @@ public final class Listener {
         lines = lines.filter { !$0.value.isOver }
     }
 
-    private func give(_ sound: ListenLine.Sound, of transmission: ListenLine.Transmission) {
-        // (too far behind to pass as live: what hasn't been heard goes)
-        if !transmission.isEmergency, queue.reduce(sound.seconds, { $0 + $1.seconds }) > Self.backlog { skip() }
-        queue.append((transmission.sid, Heard(transmission), sound.seconds))
-        speaker.play(sound) { [weak self, turn] in self?.played(turn) }
+    private func give(_ sound: ListenLine.Sound, of transmission: ListenLine.Transmission, hasWaited: Bool) {
+        // (what comes behind sound that waited is late with it)
+        let hasWaited = hasWaited || queue.contains { $0.transmission.sid != transmission.sid || $0.hasWaited }
+        // (too far behind to pass as live: what hasn't been heard goes. Never an emergency's.)
+        if !transmission.isEmergency, !queue.contains(where: \.transmission.isEmergency),
+           queue.reduce(sound.seconds, { $0 + $1.sound.seconds }) > (hasWaited ? Self.longBacklog : Self.backlog) { skip() }
+        send(Queued(transmission: transmission, sound: sound, hasWaited: hasWaited))
+    }
+
+    private func send(_ entry: Queued) {
+        queue.append(entry)
+        speaker.play(entry.sound) { [weak self, turn] in self?.played(turn) }
     }
 
     private func skip() {
@@ -475,8 +531,8 @@ public final class Listener {
     /// Whose sound is coming out now, not the last to arrive.
     private func label() {
         if let next = queue.first {
-            spoken = next.sid
-            speaking = next.heard
+            spoken = next.transmission.sid
+            speaking = Heard(next.transmission)
         } else if spoken == nil || current != spoken || lines[spoken!] == nil {
             speaking = nil
         }
@@ -532,8 +588,10 @@ public final class Listener {
             while !Task.isCancelled {
                 try? await Task.sleep(for: timing.tick)
                 guard !Task.isCancelled, let self else { return }
-                let now = ContinuousClock.now, passed = now - last
+                // (a long gap is the app having been asleep, which is no time spent listening to nothing)
+                let now = ContinuousClock.now, passed = min(now - last, timing.tick * 10)
                 last = now
+                if self.isBack { (unheard, steady, next, self.isBack) = (.zero, .zero, timing.warnAfter, false) }
                 if now - began >= timing.longest { return self.stop(because: .tooLong) }
                 if self.isHeard {
                     // (a line that comes and goes is not heard: only a while of it starts the count again)
