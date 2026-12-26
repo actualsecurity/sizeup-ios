@@ -111,3 +111,50 @@ private func windy(_ mph: Int?, _ gust: Int?) throws -> Outside {
         #expect(!said.contains { $0.localizedCaseInsensitiveContains("way in") || $0.contains("No closures") })
     }
 }
+
+@Test func aDayFarOffIsSaidByItsDate() throws {
+    var far = quiet()
+    let until = { (days: Double) in ["checked_at": 1_767_225_600, "items": [["event": "Flood Watch", "level": "watch",
+                                     "until": 1_767_225_600 + days * 86400, "starts": NSNull()] as [String: Any]]] as [String: Any] }
+    for (days, said) in [(5.0, "Flood Watch until Tue 19:00"), (6.0, "Flood Watch until Jan 6 19:00"), (21.0, "Flood Watch until Jan 21 19:00")] {
+        far["alerts"] = until(days)
+        #expect(lines(try around(far)).map(\.text) == [said])
+    }
+}
+
+@Test func whatHasEndedIsNotShownFromAKeptAnswer() throws {
+    var kept = quiet()
+    kept["alerts"] = ["checked_at": 1_767_225_600,
+                      "items": [["event": "Flood Watch", "level": "watch", "until": 1_767_229_200, "starts": NSNull()] as [String: Any]]]
+    let example = try #require(try fixture("SizeUp")["around"] as? [String: Any])
+    var roads = try #require(example["roads"] as? [String: Any])
+    var road = try #require((roads["items"] as? [[String: Any]])?.first)
+    road["until"] = 1_767_229_200
+    roads["items"] = [road]
+    kept["roads"] = roads
+    let outside = try around(kept)
+    #expect(lines(outside).map(\.kind) == [.alert, .road])
+    #expect(lines(outside, after: 2 * 3600).isEmpty)
+}
+
+@Test func aDriveInNotCheckedIsReadAgainSoonAFewTimes() throws {
+    var quietRoads = quiet()
+    quietRoads["roads"] = ["checked_at": 1_767_225_600, "sources": ["511NY"], "way_in_checked": false, "items": [Any]()]
+    let unchecked = Known.known(try around(quietRoads)), checked = Known.known(try nothing())
+    var pace = SurroundingsPace()
+    #expect((0..<6).map { _ in pace.pause(isWhole: true, outside: unchecked) } == [5, 5, 5, 5, 60, 60].map { .seconds($0) })
+    #expect(pace.pause(isWhole: true, outside: checked) == .seconds(60))
+    #expect(pace.pause(isWhole: true, outside: unchecked) == .seconds(5))
+    #expect(pace.pause(isWhole: false, outside: checked) == .seconds(5))
+}
+
+@Test func aClosedRoadRanksAboveAnAdvisoryAndAnUncheckedDriveInIsSaid() throws {
+    let example = try #require(try fixture("SizeUp")["around"] as? [String: Any])
+    var roads = try #require(example["roads"] as? [String: Any])
+    roads["way_in_checked"] = false
+    let outside = try around(["roads": roads, "alerts": ["checked_at": 1_767_225_600,
+        "items": [["event": "Wind Advisory", "level": "advisory", "until": NSNull(), "starts": NSNull()] as [String: Any]]]])
+    let said = lines(outside)
+    #expect(said.prefix(3).map(\.kind) == [.road, .alert, .road])
+    #expect(said[2].text == "Drive in not checked yet")
+}

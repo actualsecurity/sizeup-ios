@@ -222,7 +222,7 @@ struct SizeUpScreen: View {
             case .sizeUp:
                 if isLoading { loading }
                 map(call)
-                if call.isOpen { OutsideSection(outside: around?.outside) }
+                if call.isOpen { OutsideSection(outside: around == .unread ? nil : around?.outside) }
                 if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                 if call.isOpen { QuietLine(outside: around?.outside) }
                 if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }

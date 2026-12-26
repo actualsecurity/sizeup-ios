@@ -94,12 +94,12 @@ extension Outside {
             guard let read, now.timeIntervalSince(read) > limit else { return "" }
             return "As of \(clock(read))"
         }
-        for alert in alerts ?? [] {
+        func alert(_ alert: Alert) {
             let from = alert.starts.flatMap { $0 > now ? " from \(clock($0))" : nil } ?? ""
             let until = alert.until.map { " until \(clock($0))" } ?? ""
             add(.alert, alert.event + from + until, [age(alertsChecked, Self.oldReading)], warning: alert.level != "statement")
         }
-        for road in roads?.items ?? [] {
+        func closure(_ road: Road) {
             let feet = "\(road.feet.formatted()) ft"
             let word = Self.word(road.closure)
             let from = road.stations.isEmpty ? "" : " from \(road.stations.joined(separator: ", "))"
@@ -111,7 +111,21 @@ extension Outside {
                 more: [Self.in24Hours(road.text), road.isOnWayIn ? "On the way in\(from)" : "", "\(feet) from the call",
                        road.updated.map { "Updated \(clock($0))" } ?? "", age(roads?.checked, Self.oldReading)])
         }
-        for line in rail { add(.rail, "Railroad \(line.feet) ft: \(line.name)", [line.note]) }
+        func railroad(_ line: Beside) { add(.rail, "Railroad \(line.feet) ft: \(line.name)", [line.note]) }
+        // (a kept answer may hold what has ended since)
+        let inForce = (alerts ?? []).filter { $0.until.map { $0 > now } ?? true }
+        let closures = (roads?.items ?? []).filter { $0.until.map { $0 > now } ?? true }
+        let isMinor = { (alert: Alert) in alert.level == "advisory" || alert.level == "statement" }
+        let isThirdRail = { (line: Beside) in line.note.localizedCaseInsensitiveContains("third rail") }
+        // A closed road and a live rail come before an advisory.
+        inForce.filter { !isMinor($0) }.forEach(alert)
+        closures.filter { $0.closure == "full" }.forEach(closure)
+        rail.filter(isThirdRail).forEach(railroad)
+        inForce.filter(isMinor).forEach(alert)
+        closures.filter { $0.closure != "full" }.forEach(closure)
+        // (some closures listed must not read as all of them)
+        if !closures.isEmpty, roads?.wayInChecked == false { add(.road, "Drive in not checked yet", [], warning: false) }
+        rail.filter { !isThirdRail($0) }.forEach(railroad)
         for line in highways { add(.highway, "Highway \(line.feet) ft: \(line.name)", []) }
         if let weather {
             var parts: [String] = []
@@ -183,13 +197,35 @@ extension Outside {
         }
     }
 
-    /// "15:16" today, else "Sat 15:16": 24-hour, as it is said on the radio.
+    /// "15:16" today, "Sat 15:16" within days of it, else "Oct 18 15:16" (a weekday alone would read as the next one):
+    /// 24-hour, as it is said on the radio.
     private static func time(_ date: Date, now: Date, calendar: Calendar) -> String {
         let clock: Date.FormatString = "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)"
         let style = Date.VerbatimFormatStyle(format: clock, timeZone: calendar.timeZone, calendar: calendar)
         guard !calendar.isDate(date, inSameDayAs: now) else { return date.formatted(style) }
-        let day = Date.VerbatimFormatStyle(format: "\(weekday: .abbreviated)", locale: Locale(identifier: "en_US"), timeZone: calendar.timeZone, calendar: calendar)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        let format: Date.FormatString = abs(days) < 6 ? "\(weekday: .abbreviated)" : "\(month: .abbreviated) \(day: .defaultDigits)"
+        let day = Date.VerbatimFormatStyle(format: format, locale: Locale(identifier: "en_US"), timeZone: calendar.timeZone, calendar: calendar)
         return "\(date.formatted(day)) \(date.formatted(style))"
+    }
+}
+
+/// How soon to read a call's surroundings again.
+public struct SurroundingsPace: Sendable {
+    /// Quick looks for a drive in that isn't checked yet: a closure on it mustn't come a minute late.
+    static let quickLooks = 4
+    private var looked = 0
+
+    public init() {}
+
+    public mutating func pause(isWhole: Bool, outside: Known<Outside>?) -> Duration {
+        guard isWhole else { return .seconds(5) }
+        guard case .known(let outside)? = outside, outside.roads?.wayInChecked == false else {
+            looked = 0
+            return .seconds(60)
+        }
+        looked += 1
+        return .seconds(looked <= Self.quickLooks ? 5 : 60)
     }
 }
 

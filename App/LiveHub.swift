@@ -195,13 +195,13 @@ final class LiveHub {
             if known.place != place { surroundings[id] = nil }
             else if let read = known.around.waterAsOf, now().timeIntervalSince(read) > 90 { surroundings[id]?.isWaterOld = true }
         }
-        var isWhole = false
+        var isWhole = false, pace = SurroundingsPace()
         await keepReading(pressing: pressing, isUnderAlarm: isUnderAlarm) {
             let read = await readSurroundings(id, at: place)
             isWhole = read.isWhole
             return read.failure
         } usually: {
-            try? await Task.sleep(for: .seconds(isWhole ? 60 : 5))
+            try? await Task.sleep(for: pace.pause(isWhole: isWhole, outside: surroundings[id]?.around.outside))
         }
     }
 

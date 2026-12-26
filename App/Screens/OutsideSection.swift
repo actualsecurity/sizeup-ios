@@ -106,8 +106,13 @@ struct QuietLine: View {
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if case .known(let outside) = outside, let note = outside.quietLine(now: live.now()) {
-            Text(note).font(.subheadline).foregroundStyle(.quiet)
+        if case .known(let outside) = outside {
+            // (by the clock too, as the card: with no signal the line has to grow its "as of")
+            TimelineView(.periodic(from: .now, by: 30)) { time in
+                if let note = outside.quietLine(now: live.now(time.date)) {
+                    Text(note).font(.subheadline).foregroundStyle(.quiet)
+                }
+            }
         }
     }
 }
