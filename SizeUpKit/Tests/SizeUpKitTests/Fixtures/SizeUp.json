@@ -147,7 +147,8 @@
     {
      "event": "Winter Storm Warning",
      "level": "warning",
-     "until": 1767250800.0
+     "until": 1767250800.0,
+     "starts": null
     }
    ]
   },
