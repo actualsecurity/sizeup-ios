@@ -34,10 +34,10 @@ private actor Hub {
         return (inRig ? rig() : rig(false, reason: "not_in_rig"), start)
     }
 
-    func send() throws(HubFailure) -> (share: Bool, reason: String) {
+    func send() throws(HubFailure) -> RigReply {
         sends += 1
         guard isReachable else { throw .unreachable }
-        return (true, "on_call")
+        return RigReply(share: true, reason: "on_call")
     }
 
     func read() throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
@@ -251,4 +251,72 @@ private extension Hub { func set(_ new: MyRig) { reading = new } }
     #expect(share.removing == .other)
     share.heard(rig(phone: nil), at: start)
     #expect(share.removing == nil)
+}
+
+private func choice(_ phase: RigPhase?, asks: Bool = false, reason: String = "on_call") -> MyRig {
+    var mine = rig(reason: reason)
+    (mine.isChoice, mine.phase, mine.asks) = (true, phase, asks)
+    return mine
+}
+
+@Test func aPersonIsToldOnlyWhenTheHubFindsThemInTheRig() {
+    var share = RigShare()
+    share.heard(choice(.atFirehouse), at: start)
+    #expect(share.shownAs == nil)
+    share.heard(choice(.inRig), at: start)
+    #expect(share.shownAs == "E99")
+    // (their own word needs no telling, and neither does standing by)
+    share.tapped(inRig: true, at: start)
+    share.heard(choice(.left), at: start)
+    share.heard(choice(.inRig), at: start)
+    #expect(share.shownAs == nil)
+    var other = RigShare()
+    other.heard(choice(.left), at: start)
+    other.heard(choice(.inRig, reason: "standby"), at: start)
+    #expect(other.shownAs == nil)
+}
+
+@Test func aTiedPhoneIsNotSaidToBeSharingUntilAPlaceIsTaken() {
+    var share = RigShare()
+    share.location = .granted
+    share.heard(rig(), at: start)
+    share.answered(share: true, reason: "on_call", kept: false, at: start)
+    #expect(share.isReading && !share.isCounted)
+    share.answered(share: true, reason: "on_call", at: start)
+    #expect(share.isCounted)
+    share.heard(rig(false, reason: "in_quarters"), at: start)
+    #expect(!share.isCounted)
+}
+
+@Test @MainActor func aNoToSharingStopsReadingAtTheTapAndIsOwedUntilTheHubHasIt() async {
+    actor Consent {
+        var isDown = true
+        var said: [Bool] = []
+        func up() { isDown = false }
+        func tell(_ on: Bool) throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) {
+            said.append(on)
+            if isDown { throw .unreachable }
+            return (on ? .on : .off, on ? choice(.onWay) : nil, start)
+        }
+    }
+    let (hub, clock, consent) = (Hub(), Clock(), Consent())
+    let session = RigSession(hub: .init(tell: { inRig throws(HubFailure) in try await hub.tell(inRig) },
+                                        send: { _, _ throws(HubFailure) in try await hub.send() },
+                                        read: { () throws(HubFailure) in try await hub.read() },
+                                        consent: { on throws(HubFailure) in try await consent.tell(on) }),
+                             now: { clock.now })
+    session.location = .granted
+    session.heard(choice(.onWay), consent: .on, asOf: start)
+    #expect(session.share.isReading)
+    await session.agree(false)
+    #expect(!session.share.isReading && session.share.removing == .sharing)
+    // (a board with no rig in it, or with the old yes, drops nothing)
+    session.heard(nil, consent: .on, asOf: start)
+    #expect(session.share.removing == .sharing)
+    await consent.up()
+    session.heard(choice(.onWay), consent: .on, asOf: start)
+    await until { session.share.removing == nil }
+    #expect(session.share.consent == .off && !session.share.isReading)
+    await session.agree(true)
+    #expect(session.share.consent == .on && session.share.isReading)
 }

@@ -4093,6 +4093,72 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/rig/sharing:
+    put:
+      operationId: putMyRigSharing
+      summary: Share my location while responding, or not
+      description: 'The consent for location from the rig choice (#1380, docs/mobile-api.md section 6.2). Only on
+        the person''s own tap. Yes is for the phone that says it; no takes back every phone of the person and ends
+        sharing at once. Sent again it changes nothing. A person who is not asked (tied to a unit, or neither a
+        driver nor an officer) gets rig_sharing null and nothing is shared. Served only with the `response_location`
+        feature.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RigSharingWrite'
+      responses:
+        '200':
+          description: My sharing and my rig as they now are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigSharingResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -6597,17 +6663,9 @@ components:
             '
         by:
           type: string
-          enum:
-          - tie
-          - choice
           description: 'Left out: tie.'
         phase:
           type: string
-          enum:
-          - on_way
-          - at_firehouse
-          - left
-          - in_rig
           description: Only for a choice, decided by the hub (section 6.2). Read an unknown value as none.
         ask:
           type: boolean
@@ -7460,11 +7518,6 @@ components:
           description: 'With share true, not required: send no oftener than this while moving (5 when left out).'
         phase:
           type: string
-          enum:
-          - on_way
-          - at_firehouse
-          - left
-          - in_rig
           description: 'Only for a choice (#1380): as MyRig''s.'
         ask:
           type: boolean
@@ -7547,9 +7600,6 @@ components:
           $ref: '#/components/schemas/DutyPlace'
         state:
           type: string
-          enum:
-          - on_way
-          - at_firehouse
           description: Read an unknown value as other, and draw no marker for it.
         lat:
           type:
@@ -7568,19 +7618,6 @@ components:
         stale:
           type: boolean
           description: A place over 60 s old.
-      allOf:
-      - if:
-          properties:
-            state:
-              const: at_firehouse
-        then:
-          properties:
-            lat:
-              type: 'null'
-            lon:
-              type: 'null'
-            at:
-              type: 'null'
     RigPhoneResult:
       type: object
       required:
@@ -7687,6 +7724,34 @@ components:
         name:
           type: string
           description: Its board code, E60.
+    RigSharingResult:
+      type: object
+      required:
+      - rig_sharing
+      - server_time
+      properties:
+        rig_sharing:
+          type:
+          - string
+          - 'null'
+          description: As the snapshot's, after the tap; null for a person who is not asked.
+        my_rig:
+          $ref: '#/components/schemas/MyRig'
+        server_time:
+          type: number
+    RigSharingWrite:
+      type: object
+      description: A person's own tap. Never sent by the app by itself.
+      required:
+      - 'on'
+      additionalProperties: false
+      properties:
+        'on':
+          type: boolean
+          description: 'True: this phone may share its location while I am responding to a rig I picked. False:
+            none of my phones may; sharing ends at once.
+
+            '
     Site:
       type: object
       required:
@@ -8272,10 +8337,6 @@ components:
           $ref: '#/components/schemas/MyRig'
         rig_sharing:
           type: string
-          enum:
-          - unasked
-          - 'on'
-          - 'off'
           description: 'Whether this phone shares its location while its person is responding to a rig they picked
             (#1380). Left out for a person who is not asked which rig or is tied to one, and without the `response_location`
             feature. unasked: ask once, after the first pick. Read an unknown value as off.

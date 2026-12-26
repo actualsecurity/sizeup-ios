@@ -10,9 +10,30 @@ public struct MyRig: Equatable, Sendable {
     public var reason: String
     /// The calls the board shows the rig on; nil where the answer didn't come with the board.
     public var calls: Set<SizeUp.ID>? = nil
+    /// A rig picked in an answer (#1380), not one an admin tied the person to.
+    public var isChoice = false
+    /// Of a choice only, as the hub decides it; nil: none, or a word this version doesn't know.
+    public var phase: RigPhase? = nil
+    /// Of a choice: the hub asks "Are you in it?".
+    public var asks = false
+    /// Of a choice: the firehouse they are going to or were at.
+    public var place: String? = nil
 
     public init(unit: String, isShared: Bool, isThisPhone: Bool?, reason: String) {
         (self.unit, self.isShared, self.isThisPhone, self.reason) = (unit, isShared, isThisPhone, reason)
+    }
+}
+
+/// What the hub says of a place sent to it. `kept` false with `share` true: not taken, go on.
+public struct RigReply: Sendable {
+    public let share: Bool
+    public let reason: String
+    public var kept = true
+    public var phase: RigPhase? = nil
+    public var asks = false
+
+    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false) {
+        (self.share, self.reason, self.kept, self.phase, self.asks) = (share, reason, kept, phase, asks)
     }
 }
 
@@ -39,10 +60,19 @@ public struct RigHold: Codable, Equatable, Sendable {
     public var isUnsure = false
 }
 
+public enum RigPhase: String, Sendable {
+    case onWay = "on_way", atFirehouse = "at_firehouse", left, inRig = "in_rig"
+}
+
+/// Whether this phone shares its location while its person responds to a rig they picked; nil where they aren't asked.
+public enum RigConsent: String, Sendable { case unasked, on, off }
+
 /// "Stop using this phone", until the hub has it: kept across launches.
 public enum RigRemoval: String, Sendable {
     /// This phone was the rig's, or it was the person's other one that they took off.
     case own, other
+    /// "Don't share my location": the no to sharing for a rig picked in an answer.
+    case sharing
 }
 
 /// Whether iOS lets this app read where the phone is.
@@ -55,6 +85,13 @@ public struct RigShare: Sendable {
     public private(set) var held: RigHold?
     /// The person took a phone off the rig and the hub hasn't confirmed it: nothing is sent whatever it says.
     public private(set) var removing: RigRemoval?
+    public private(set) var consent: RigConsent?
+    /// Of a tied rig: the hub has taken a place of this share, which it does only from a phone that stands for the rig.
+    public private(set) var isCounted = false
+    /// The rig this phone has just started to be shown as by the hub's own finding, for whoever tells the person.
+    public private(set) var shownAs: String?
+    /// The person said themselves that they are in it: nothing to tell them.
+    private var saidIn = false
     /// The calls the last board showed the rig on.
     private var calls: Set<SizeUp.ID> = []
     /// The hub hasn't answered for too long while sharing: reading has stopped, as the phone can't learn that the share ended.
@@ -111,24 +148,46 @@ public struct RigShare: Sendable {
     /// What the hub says of the rig, nil for none. `asOf` is the hub's time of saying it.
     public mutating func heard(_ said: MyRig?, asOf: Date? = nil, at now: Date) {
         if let asOf, let tapAsOf, asOf < tapAsOf { return }     // (read before the hub had the last tap)
-        let was = isSending
+        let was = isSending, before = rig
         rig = said
         if said == nil { calls = [] } else if let on = said?.calls { calls = on }
         // (it has the word, or there is nothing left to hold back)
         if !isTelling, said?.isShared != true || said?.isThisPhone != true { (held, pending) = (nil, nil) }
         // (no phone is set for the rig, or this one no longer is: there is nothing left to take off)
-        if !isTelling, said == nil || said?.isThisPhone == nil || removing == .own && said?.isThisPhone == false { removing = nil }
+        if !isTelling, removing != .sharing, said == nil || said?.isThisPhone == nil || removing == .own && said?.isThisPhone == false { removing = nil }
         weigh(at: now)
         (isLost, answeredAt) = (false, now)
+        notice(since: before)
         settle(was: was, at: now)
     }
 
+    /// Whether the person shares, as the hub has it.
+    public mutating func heard(consent: RigConsent?, asOf: Date? = nil) {
+        if let asOf, let tapAsOf, asOf < tapAsOf { return }
+        self.consent = consent
+        if !isTelling, removing == .sharing, consent != .on, consent != .unasked { removing = nil }
+    }
+
+    /// A phone that begins to give the rig's place without its person having said so is told to them.
+    private mutating func notice(since before: MyRig?) {
+        guard let rig, rig.isChoice, rig.phase == .inRig else {
+            // (their word, given before the hub has them in it, still stands when it does)
+            if rig == nil { saidIn = false }
+            shownAs = nil
+            return
+        }
+        if let phase = before?.phase, phase != .inRig, !saidIn, rig.reason != "standby", !rig.asks { shownAs = rig.unit }
+    }
+
     /// The hub's answer to a place.
-    public mutating func answered(share: Bool, reason: String, at now: Date) {
+    public mutating func answered(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false,
+                                  at now: Date) {
         guard var rig else { return }
         if isLost && share { return }     // (only a fresh read of the rig starts it again)
         rig.isShared = share
         rig.reason = reason
+        if rig.isChoice { (rig.phase, rig.asks) = (phase ?? rig.phase, asks) }
+        if share && kept { isCounted = true }
         if reason == "other_phone" { rig.isThisPhone = false }
         if reason == "no_phone" { rig.isThisPhone = nil }
         heard(rig, at: now)
@@ -139,16 +198,18 @@ public struct RigShare: Sendable {
     public mutating func tapped(inRig: Bool, at now: Date) -> Int {
         taps += 1
         (held, pending, isLost, removing) = (inRig ? nil : RigHold(at: now, calls: calls), inRig, false, nil)
+        (saidIn, shownAs, isCounted) = (inRig, nil, false)
         answeredAt = now
         (since, latest, sentAt) = (isSending ? now : nil, nil, nil)
         return taps
     }
 
-    /// The person's tap on "stop using this phone" (or the other one). Returns its number.
+    /// The person's tap on "stop using this phone" (or the other one), or on not sharing. Returns its number.
     @discardableResult
-    public mutating func removed(at now: Date) -> Int {
+    public mutating func removed(sharing: Bool = false, at now: Date) -> Int {
         taps += 1
-        removing = rig?.isThisPhone == false ? .other : .own
+        removing = sharing ? .sharing : rig?.isThisPhone == false ? .other : .own
+        (saidIn, shownAs, isCounted) = (false, nil, false)
         (held, pending, isLost) = (nil, nil, false)
         answeredAt = now
         (since, latest, sentAt) = (nil, nil, nil)
@@ -156,8 +217,9 @@ public struct RigShare: Sendable {
     }
 
     /// The hub took the phone off at tap number `tap`; false and nothing changes if the person has tapped since.
-    public mutating func confirmedRemoval(tap: Int, _ said: MyRig?, asOf: Date, at now: Date) -> Bool {
+    public mutating func confirmedRemoval(tap: Int, _ said: MyRig?, consent: RigConsent? = nil, asOf: Date, at now: Date) -> Bool {
         guard tap == taps else { return false }
+        if removing == .sharing { self.consent = consent }
         (removing, isTelling, tapAsOf) = (nil, false, asOf)
         heard(said, at: now)
         return true
@@ -171,6 +233,13 @@ public struct RigShare: Sendable {
             removing = nil
             if isSending { (since, latest, sentAt) = (now, nil, nil) }
         }
+    }
+
+    /// The person's yes to sharing has reached the hub.
+    public mutating func agreed(_ said: MyRig?, consent: RigConsent?, asOf: Date, at now: Date) {
+        if removing == .sharing { removing = nil }
+        (self.consent, tapAsOf) = (consent, asOf)
+        heard(said, at: now)
     }
 
     /// The hub's answer to tap number `tap`; false and nothing changes if the person has tapped since.
@@ -206,7 +275,7 @@ public struct RigShare: Sendable {
 
     /// A share that ends takes its places with it; one that begins starts from now.
     private mutating func settle(was: Bool, at now: Date) {
-        if !isSending { (since, latest, sentAt) = (nil, nil, nil) }
+        if !isSending { (since, latest, sentAt, isCounted) = (nil, nil, nil, false) }
         else if !was { (since, latest, sentAt) = (now, nil, nil) }
     }
 

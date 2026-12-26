@@ -69,7 +69,9 @@ struct SizeupApp: App {
         // (not sent now: it is kept, and the row and the call's page say so)
         alerts.onAcknowledge = { call in await crew.acknowledgeFromAlert(call) }
         _alerts = State(initialValue: alerts)
-        _sharer = State(initialValue: RigSharer(client: hub.client))
+        let sharer = RigSharer(client: hub.client)
+        alerts.onNotInRig = { await sharer.say(inRig: false) }
+        _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
         AlertAddress.woken = {
             listener.makeWay()           // (an alert that wakes the app turns the live radio down too)
@@ -166,7 +168,7 @@ private struct Root: View {
         }
         .task { await account.followEnds() }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
-        .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, asOf: asOf) } }
+        .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf) } }
         // (the person may have been in Settings)
         .onChange(of: phase) { if phase == .active { sharer.look() } }
     }

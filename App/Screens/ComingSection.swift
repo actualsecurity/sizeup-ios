@@ -12,6 +12,7 @@ struct MyAnswer: View {
     @Environment(Route.self) private var route
 
     /// A driver or an officer going to the station says which rig too.
+    @Environment(RigSharer.self) private var sharer
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
@@ -54,6 +55,7 @@ struct MyAnswer: View {
                 if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             }
             if isAskedForRig, crew.mine(call) == .toStation { rigButton }
+            if sharer.share.consent == .unasked, sharer.share.removing == nil, crew.getting(call)?.rig != nil { RigQuestion() }
         }
         .disabled(isSettling)
         .onDisappear { touch(false) }

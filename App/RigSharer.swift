@@ -21,14 +21,15 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
+        session.shown = { ShownNotice.tell($0) }
         look()
     }
 
     var share: RigShare { session.share }
 
-    func heard(_ rig: MyRig?, asOf: Date) {
+    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date) {
         // (a share stopped for want of an answer starts again only with the app open)
-        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, asOf: asOf) }
+        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf) }
     }
 
     /// The person's tap.
@@ -40,6 +41,12 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// "Stop using this phone".
     func remove() async {
         await deliver(mustArrive: true) { await session.remove() }
+    }
+
+    /// The person's yes or no to sharing their location while responding.
+    func agree(_ on: Bool) async {
+        if on { ask() }
+        await deliver(mustArrive: !on) { await session.agree(on) }
     }
 
     private func deliver(mustArrive: Bool, _ tap: () async -> Void) async {

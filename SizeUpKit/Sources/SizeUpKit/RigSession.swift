@@ -7,15 +7,17 @@ import Observation
 public final class RigSession {
     public struct Hub: Sendable {
         var tell: @Sendable (Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
-        var send: @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> (share: Bool, reason: String)
+        var send: @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> RigReply
         var read: @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
         var remove: @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
+        var consent: @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date)
 
         public init(tell: @escaping @Sendable (Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date),
-                    send: @escaping @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> (share: Bool, reason: String),
+                    send: @escaping @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> RigReply,
                     read: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date),
-                    remove: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date) = { () throws(HubFailure) in throw .notServed }) {
-            (self.tell, self.send, self.read, self.remove) = (tell, send, read, remove)
+                    remove: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date) = { () throws(HubFailure) in throw .notServed },
+                    consent: @escaping @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) = { _ throws(HubFailure) in throw .notServed }) {
+            (self.tell, self.send, self.read, self.remove, self.consent) = (tell, send, read, remove, consent)
         }
 
         public init(_ client: HubClient) {
@@ -25,7 +27,8 @@ public final class RigSession {
                           let board = try await client.board()
                           return (board.myRig, board.asOf)
                       },
-                      remove: { () throws(HubFailure) in try await client.removeRigPhone() })
+                      remove: { () throws(HubFailure) in try await client.removeRigPhone() },
+                      consent: { on throws(HubFailure) in try await client.rigSharing(on) })
         }
     }
 
@@ -37,6 +40,9 @@ public final class RigSession {
     public var isBusy: Bool { share.isTelling }
     /// Something that decides whether to read the location may have changed.
     @ObservationIgnored public var changed: () -> Void = {}
+    /// This phone has started (a rig's name), or stopped (nil), being shown as the rig by the hub's own finding.
+    @ObservationIgnored public var shown: (String?) -> Void = { _ in }
+    @ObservationIgnored private var told: String?
 
     @ObservationIgnored private let hub: Hub?
     @ObservationIgnored private let now: () -> Date
@@ -73,6 +79,35 @@ public final class RigSession {
         await tell()
     }
 
+    /// The person's yes or no to sharing their location while responding. A no stops the reading at once and is owed
+    /// to the hub until it has it.
+    public func agree(_ on: Bool) async {
+        cantRemove = false
+        guard on else {
+            share.removed(sharing: true, at: now())
+            changed()
+            return await tell()
+        }
+        guard let hub, !share.isTelling else { return }
+        share.isTelling = true
+        do throws(HubFailure) {
+            let said = try await hub.consent(true)
+            share.isTelling = false
+            share.agreed(said.rig, consent: said.consent, asOf: said.asOf, at: now())
+            failure = nil
+        } catch {
+            share.isTelling = false
+            failure = error
+        }
+        changed()
+    }
+
+    private func tellShown() {
+        guard share.shownAs != told else { return }
+        told = share.shownAs
+        shown(told)
+    }
+
     /// What hasn't reached the hub and may not be dropped.
     private var isOwed: Bool { share.pending == false || share.removing != nil }
 
@@ -91,10 +126,15 @@ public final class RigSession {
         while share.isTelling {
             share.weigh(at: now())
             let tap = share.taps
-            if share.removing != nil {
+            if let owed = share.removing {
                 do throws(HubFailure) {
-                    let said = try await hub.remove()
-                    if share.confirmedRemoval(tap: tap, said.rig, asOf: said.asOf, at: now()) { failure = nil }
+                    if owed == .sharing {
+                        let said = try await hub.consent(false)
+                        if share.confirmedRemoval(tap: tap, said.rig, consent: said.consent, asOf: said.asOf, at: now()) { failure = nil }
+                    } else {
+                        let said = try await hub.remove()
+                        if share.confirmedRemoval(tap: tap, said.rig, asOf: said.asOf, at: now()) { failure = nil }
+                    }
                 } catch {
                     if tap == share.taps {
                         (cantRemove, failure) = (error == .notServed, error == .notServed ? nil : error)
@@ -119,8 +159,10 @@ public final class RigSession {
     }
 
     /// What a read of the board said of the rig.
-    public func heard(_ rig: MyRig?, asOf: Date) {
+    public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date) {
+        share.heard(consent: consent, asOf: asOf)
         share.heard(rig, asOf: asOf, at: now())
+        tellShown()
         // (said while the hub couldn't be reached: said again)
         if isOwed, !share.isTelling { Task { await tell() } }
         changed()
@@ -145,7 +187,8 @@ public final class RigSession {
                 do throws(HubFailure) {
                     let said = try await hub.send(due.fix, due.age)
                     guard tap == share.taps else { return }
-                    share.answered(share: said.share, reason: said.reason, at: now())
+                    share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, at: now())
+                    tellShown()
                 } catch {
                     // (busy or out of reach: the next one is sent. A hub that won't take them at all: stop.)
                     if [.notServed, .signInNeeded, .accountInactive, .notAllowed].contains(error) { share.heard(nil, at: now()) }
@@ -159,6 +202,7 @@ public final class RigSession {
                 defer { isAsking = false }
                 guard let said = try? await hub.read(), tap == share.taps, !share.isLost else { return }
                 share.heard(said.rig, asOf: said.asOf, at: now())
+                tellShown()
                 changed()
             }
         }
@@ -170,6 +214,7 @@ public final class RigSession {
         share = RigShare()
         share.location = location
         (failure, cantRemove) = (nil, false)
+        tellShown()
         changed()
     }
 }

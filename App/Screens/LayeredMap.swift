@@ -7,6 +7,7 @@ struct LayeredMap: View {
     let water: Known<Water>?
     let rigs: [RigMark]
     let firehouses: [Firehouse]
+    var people: [RigPerson] = []
     var name: LocalizedStringResource = "Map of the call"
     var photos: [SiteRecord.Photo] = []
     var onPhoto: (String) -> Void = { _ in }
@@ -29,7 +30,7 @@ struct LayeredMap: View {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses, photos: photos, onPhoto: onPhoto,
+            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses, people: people, photos: photos, onPhoto: onPhoto,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty, name: name)
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }

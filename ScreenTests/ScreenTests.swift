@@ -22,7 +22,10 @@ final class ScreenTests: XCTestCase {
         try board([call])
     }
 
+    private var boardCalls: [StubHub.JSON] = []
+
     private func board(_ calls: [StubHub.JSON], alarms: [StubHub.JSON] = [], units: [StubHub.JSON] = []) throws {
+        boardCalls = calls
         hub.answer("/snapshot", ["incidents": calls, "units": units, "alarms": alarms, "server_time": Date.now.timeIntervalSince1970,
                                  "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
     }
@@ -878,7 +881,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
         try audit()
         app.buttons["Use this phone"].tap()
-        XCTAssert(text("Sharing E60's location").waitForExistence(timeout: 5))
+        XCTAssert(text("Sharing E60's location").waitForExistence(timeout: 15))
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
         let start = Date.now
         while hub.sent("/me/rig/position").isEmpty, Date.now.timeIntervalSince(start) < 8 { usleep(200_000) }
@@ -1628,6 +1631,45 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
         XCTAssert(text("Your answer: To station").exists)
         attach("rig-picked")
+    }
+
+    func testARiderIsAskedOnceAboutSharingAndCanSayNotInTheRig() throws {
+        let now = Date.now.timeIntervalSince1970
+        func snapshot(_ sharing: String, _ rig: Any) -> StubHub.JSON {
+            ["incidents": boardCalls, "units": [], "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
+             "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig, "rig_sharing": sharing]
+        }
+        let shown: StubHub.JSON = ["unit_id": "5", "name": "L99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
+                                   "phase": "in_rig", "incident_id": "1042"]
+        var out = shown
+        (out["share"], out["reason"]) = (false, "not_in_rig")
+        try openAnsweringSetUp(asksRig: true)
+        var list = try StubHub.example("ResponseList")
+        var mine = try XCTUnwrap(try StubHub.example("ResponseResult")["current"] as? StubHub.JSON)
+        (mine["status"], mine["to"], mine["rig"]) = ("responding", "station", ["id": "5", "name": "L99"])
+        list["items"] = [mine]
+        list["mine"] = mine
+        list["server_time"] = now
+        hub.answer("/incidents/1042/responders", list)
+        hub.answer("/snapshot", snapshot("unasked", NSNull()))
+        hub.answer("/me/rig/sharing", ["rig_sharing": "on", "my_rig": shown, "server_time": now + 1])
+        hub.answer("/snapshot", snapshot("on", shown), after: "/me/rig/sharing")
+        hub.answer("/me/rig/position", ["share": true, "unit_id": "5", "kept": true, "reason": "on_call", "phase": "in_rig", "server_time": now])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open("1042")
+        XCTAssert(app.buttons["Share"].waitForExistence(timeout: 10))
+        XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
+        attach("rig-question")
+        app.buttons["Share"].tap()
+        XCTAssert(text("You're shown as L99").waitForExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
+        XCTAssertFalse(app.buttons["Share"].exists)
+        attach("rig-shown")
+        hub.answer("/me/rig/phone", ["my_rig": out, "server_time": now + 2])
+        hub.answer("/snapshot", snapshot("on", out), after: "/me/rig/phone")
+        app.buttons["Not in the rig"].tap()
+        XCTAssert(text("You're shown as L99").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {

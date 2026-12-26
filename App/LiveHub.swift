@@ -11,6 +11,8 @@ final class LiveHub {
     private(set) var alarms: [Alarm] = []
     private(set) var units: [Rig] = []
     private(set) var myRig: MyRig?
+    private(set) var rigSharing: RigConsent?
+    private(set) var people: [RigPerson] = []
     /// Where the units are, while a call's map is on screen.
     private(set) var places: [RigPlace] = []
     private var placesMark: String?
@@ -79,6 +81,7 @@ final class LiveHub {
     /// Signed out: everything goes.
     func forget() {
         (calls, alarms, units, myRig) = ([], [], [], nil)
+        (rigSharing, people) = (nil, [])
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
@@ -240,13 +243,13 @@ final class LiveHub {
                 guard let client else { return }
                 let read = try await client.rigs(since: placesMark)
                 guard !Task.isCancelled else { return }
-                if let read { (places, placesMark) = (read.places, read.mark) }
+                if let read { (places, people, placesMark) = (read.places, read.people, read.mark) }
                 placesReadAt = .now
             } catch {
                 // (a hub without them: ask now and then, for the day it has them)
-                if error == .notServed { wait = 60; (places, placesMark) = ([], nil) }
+                if error == .notServed { wait = 60; (places, people, placesMark) = ([], [], nil) }
                 // (too old to show: a rig is somewhere else by now)
-                else if placesReadAt.map({ Date.now.timeIntervalSince($0) > 300 }) ?? false { (places, placesMark) = ([], nil) }
+                else if placesReadAt.map({ Date.now.timeIntervalSince($0) > 300 }) ?? false { (places, people, placesMark) = ([], [], nil) }
             }
             try? await Task.sleep(for: .seconds(wait + .random(in: 0...0.5)))
         }
@@ -287,7 +290,7 @@ final class LiveHub {
             calls = board.calls
             alarms = board.alarms
             units = board.units
-            myRig = board.myRig
+            (myRig, rigSharing) = (board.myRig, board.rigSharing)
             boardAsOf = board.asOf
             boardReadAt = .now
             boardFailure = nil

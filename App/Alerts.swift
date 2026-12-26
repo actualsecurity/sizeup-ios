@@ -21,6 +21,7 @@ final class Alerts: NSObject {
     /// That word itself tapped.
     @ObservationIgnored var onCall: @MainActor (SizeUp.ID) -> Void = { _ in }
     @ObservationIgnored var onAcknowledge: @MainActor (SizeUp.ID) async -> Void = { _ in }
+    @ObservationIgnored var onNotInRig: @MainActor () async -> Void = {}
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -51,7 +52,7 @@ final class Alerts: NSObject {
     override init() {
         super.init()
         center.delegate = self
-        center.setNotificationCategories([Self.answers, Self.acknowledging, AutoNotice.category])
+        center.setNotificationCategories([Self.answers, Self.acknowledging, AutoNotice.category, ShownNotice.category])
     }
 
     /// The answers the hub's alert of an open call offers (`aps.category`). They work on a locked phone and an Apple Watch:
@@ -256,6 +257,30 @@ enum AutoNotice {
     }
 }
 
+/// "You're shown as <rig>": this phone has started to give its place by the hub's own finding (#1380). The button works on
+/// a locked phone.
+enum ShownNotice {
+    static let notInRig = "notInRig"
+    private static let id = "rig-shown"
+
+    static var category: UNNotificationCategory {
+        UNNotificationCategory(identifier: "shown", actions: [UNNotificationAction(identifier: notInRig, title: "Not in the rig", options: [], icon: UNNotificationActionIcon(systemImageName: "xmark"))],
+                               intentIdentifiers: [])
+    }
+
+    /// Nil: no longer shown, so the word of it goes too.
+    @MainActor static func tell(_ rig: String?) {
+        let center = UNUserNotificationCenter.current()
+        guard let rig else { return center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "You're shown as \(rig)")
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        content.categoryIdentifier = "shown"
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+}
+
 extension IncomingButton.Phone {
     /// The same for the incoming-page button.
     static let this: IncomingButton.Phone = {
@@ -306,6 +331,13 @@ extension Alerts: UNUserNotificationCenterDelegate {
                 }
                 Task {
                     await onUndo(ours)
+                    done()
+                }
+                return
+            }
+            if action == ShownNotice.notInRig {
+                Task {
+                    await onNotInRig()
                     done()
                 }
                 return
