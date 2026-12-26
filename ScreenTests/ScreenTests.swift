@@ -1116,6 +1116,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Faces northeast").waitForExistence(timeout: 10))
         attach("site-photo")
         press("Turn right")
+        press("Turn right")    // (from 45 degrees, in steps of 15)
         XCTAssert(reach("Faces east"))
         attach("site-photo-facing")
         press("Save")

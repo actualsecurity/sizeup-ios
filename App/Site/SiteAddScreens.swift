@@ -185,7 +185,7 @@ struct AddPhotoScreen: View {
     @ViewBuilder private func fields(_ draft: SiteSession.PhotoDraft, _ jpeg: Data) -> some View {
         HStack(alignment: .top) {
             if let picture = UIImage(data: jpeg) {
-                Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 160).clipShape(.rect(cornerRadius: 8)).accessibilityLabel("Your picture")
+                Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 96).clipShape(.rect(cornerRadius: 8)).accessibilityLabel("Your picture")
             }
             Spacer()
             Button("Retake") { site.photo?.jpeg = nil }.buttonStyle(.bordered).frame(minHeight: 44)
@@ -257,17 +257,16 @@ private struct Facing: View {
     @Binding var heading: Double?
 
     var body: some View {
-        Section(title: "Facing") {
+        VStack(spacing: 8) {
+            // (straight under the map and never behind Save: a drag on the map moves the map, not the page)
             HStack {
                 turn("Turn left", "arrow.counterclockwise", -15)
-                Spacer()
-                dial
-                Spacer()
+                Text(heading.map { "Faces \(Heading.word($0))" } ?? "No direction set").font(.title3.bold()).frame(maxWidth: .infinity)
                 turn("Turn right", "arrow.clockwise", 15)
             }
-            Text(heading.map { "Faces \(Heading.word($0))" } ?? "No direction set").font(.title3.bold()).frame(maxWidth: .infinity)
+            dial
             if heading != nil {
-                Button("No direction") { heading = nil }.buttonStyle(.bordered).frame(maxWidth: .infinity, minHeight: 44)
+                Button("No direction") { heading = nil }.buttonStyle(.bordered).frame(minHeight: 44)
             }
         }
     }
