@@ -97,6 +97,8 @@ public final class IncomingButton {
         var isToldUnsent = false
     }
     @ObservationIgnored private var endings = 0
+    /// Canceled from this phone: the bar said so.
+    private var canceledHere: Set<String> = []
 
     @ObservationIgnored private let hub: (any IncomingHub)?
     @ObservationIgnored private let store: (any PressStore)?
@@ -146,6 +148,18 @@ public final class IncomingButton {
         case (.sent, .noCall), (.alreadySent, .noCall), (.withdrawn, .noCall): return .noCall
         default: return ended.word
         }
+    }
+
+    /// The warnings the sender's own bar stands for: not shown a second time, as anyone's. One that stays open for the
+    /// station phone after theirs is withdrawn is not among them.
+    public var shownInBar: Set<String> {
+        var ids = canceledHere
+        switch word {
+        case .sent(let page): ids.insert(page.id)
+        case .canceling: if let id = mine?.id { ids.insert(id) }
+        default: break
+        }
+        return ids
     }
 
     /// Whether one tap cancels something.
@@ -206,7 +220,7 @@ public final class IncomingButton {
     public func forget() {
         load()
         keep(nil)
-        (list, ended, waitUntil, isLate, held) = (nil, nil, nil, false, nil)
+        (list, ended, waitUntil, isLate, held, canceledHere) = (nil, nil, nil, false, nil, [])
         phone.takeBack()
         phone.rest()
     }
@@ -319,6 +333,7 @@ public final class IncomingButton {
         isLate = false
         endings += 1
         ended = Ended(word: word, pageID: page?.id)
+        if word == .canceled, let id = page?.id { canceledHere.insert(id) }
         let isUnsent = switch word {
         case .notSent: true
         case .sent(let page): page.phones == .notSent
@@ -333,17 +348,36 @@ public final class IncomingButton {
         phone.rest()
     }
 
+    /// A warning is open, as last heard.
+    public var isWarned: Bool { list?.items.contains { $0.status == .open } ?? false }
+
+    /// How soon the list is read again: soon for who may send, and for everyone while a warning is open.
+    var pause: Duration { .seconds(canSend || mine != nil || ended != nil || isWarned ? 5 : 60) }
+
     // MARK: reading
 
     /// Something changed at the hub.
     public func lookAgain() { changed.ring() }
 
-    /// Reads until cancelled: often for someone who may send, now and then to learn whether they may.
+    /// News that reaches every phone at the same moment (the stream's, an alert): all but the sender's wait a moment of their
+    /// own before asking, so that they don't all ask in the same instant.
+    var spread: Duration { mine != nil || isUnanswered ? .zero : .milliseconds(.random(in: 0...500)) }
+
+    public func hearNews() {
+        let wait = spread
+        if wait == .zero { return lookAgain() }
+        Task {
+            try? await Task.sleep(for: wait)
+            lookAgain()
+        }
+    }
+
+    /// Reads until cancelled: often for someone who may send or while a warning is open, else now and then.
     public func follow() async {
         while !Task.isCancelled {
             let heard = changed.rings
             await read()
-            _ = await changed.wait(since: heard, upTo: .seconds(canSend || mine != nil || ended != nil ? 5 : 60))
+            _ = await changed.wait(since: heard, upTo: pause)
         }
     }
 

@@ -18,6 +18,8 @@ public struct Outside: Hashable, Sendable {
     public struct Alert: Hashable, Sendable {
         public let event, level: String
         public let until: Date?
+        /// When it takes effect, if it wasn't in effect when the hub answered.
+        public let starts: Date?
     }
 
     public struct Road: Hashable, Sendable {
@@ -93,8 +95,9 @@ extension Outside {
             return "As of \(clock(read))"
         }
         for alert in alerts ?? [] {
+            let from = alert.starts.flatMap { $0 > now ? " from \(clock($0))" : nil } ?? ""
             let until = alert.until.map { " until \(clock($0))" } ?? ""
-            add(.alert, alert.event + until, [age(alertsChecked, Self.oldReading)], warning: alert.level != "statement")
+            add(.alert, alert.event + from + until, [age(alertsChecked, Self.oldReading)], warning: alert.level != "statement")
         }
         for road in roads?.items ?? [] {
             let feet = "\(road.feet.formatted()) ft"
@@ -198,7 +201,7 @@ extension Outside {
                 at: date(w.observedAt), windMph: w.wind?.mph, gustMph: w.wind?.gustMph, windFrom: w.wind?.from ?? "",
                 temperature: w.tempF, concern: w.tempConcern ?? "", precipitation: w.precipitation ?? "")
         }
-        alerts = answer.alerts.map { $0.items.map { Alert(event: $0.event, level: $0.level, until: $0.until.map(date)) } }
+        alerts = answer.alerts.map { $0.items.map { Alert(event: $0.event, level: $0.level, until: $0.until.map(date), starts: $0.starts.map(date)) } }
         alertsChecked = answer.alerts.map { date($0.checkedAt) }
         roads = answer.roads.map { r in
             Roads(

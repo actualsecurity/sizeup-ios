@@ -1,4 +1,4 @@
-# sizeup a3d51797eebd130f073aeb87cf35eb07af88165e api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup b4efe76122907181bcf36debd786f0b230eaa926 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2332,9 +2332,9 @@ components:
           type:
           - object
           - 'null'
-          description: 'National Weather Service alerts in force for our county''s zones, marine ones left out.
-            Null when they have not been read for 15 minutes and none read before is still in force, and for a call
-            outside the county.
+          description: 'National Weather Service alerts for our county''s zones that are in force or start within
+            6 hours, marine ones left out. Null when they have not been read for 15 minutes and none read before
+            is still in force, and for a call outside the county.
 
             '
           required:
@@ -2366,6 +2366,11 @@ components:
                     - number
                     - 'null'
                     description: Unix seconds; null when NWS gives no end.
+                  starts:
+                    type:
+                    - number
+                    - 'null'
+                    description: Unix seconds it takes effect, when that is still ahead; else null.
         roads:
           type:
           - object
@@ -2388,8 +2393,9 @@ components:
               type:
               - number
               - 'null'
-              description: 'The oldest of the listed sources'' last reads, rounded down to 15 minutes; null when
-                only kept items are left.
+              description: 'The oldest of the listed sources'' last reads, rounded down to 15 minutes; when none
+                of them was read lately, the oldest of the feeds the items came from. The app shows its age when
+                it is old.
 
                 '
             sources:
@@ -2399,8 +2405,8 @@ components:
                 type: string
             way_in_checked:
               type: boolean
-              description: 'False when the drive from the firehouses could not be worked out (yet): ask again. Then
-                only the address and its street were looked at.
+              description: 'False when the drive from some firehouse could not be worked out (yet): ask again. Then
+                what is on that drive is not known, beside the address and its street.
 
                 '
             items:
@@ -2469,6 +2475,123 @@ components:
                     type: string
                   distance_ft:
                     type: integer
+    AroundBuilding:
+      type: object
+      description: 'The building at the map point (the call''s, or the looked-up place''s), null when the county
+        has none there. County records: its height from aerial photos, the rest from the tax roll, for the lot the
+        point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated, and
+        not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+
+        '
+      required:
+      - at_point
+      - height_ft
+      - height_as_of
+      - year_built
+      - living_area_sqft
+      - style
+      - use_code
+      - heat
+      - fuel
+      - record_as_of
+      properties:
+        at_point:
+          type: boolean
+          description: True when that map point is inside this building; false when it is only the nearest one.
+        height_ft:
+          type:
+          - number
+          - 'null'
+        height_as_of:
+          type: string
+          description: When the height was measured, as the county words it; empty when not known.
+        year_built:
+          type:
+          - integer
+          - 'null'
+        living_area_sqft:
+          type:
+          - integer
+          - 'null'
+          description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
+        style:
+          type: string
+          description: As the tax roll words it; empty when not known, as the next three.
+        use_code:
+          type: string
+          description: 'New York State property class code (411: apartments).'
+        heat:
+          type: string
+        fuel:
+          type: string
+        record_as_of:
+          type: string
+          description: The tax roll's date, as the county words it; empty with no record.
+    AroundHistory:
+      type: object
+      description: 'The department''s calls at this building. For an incident, only those made before it (duplicate
+        cards of a call, this one''s too, are left out); for a looked-up place, every one, open ones too.
+
+        '
+      required:
+      - total
+      - recent
+      - past_year
+      properties:
+        total:
+          type: integer
+        recent:
+          type: array
+          description: The last 5, newest first.
+          items:
+            $ref: '#/components/schemas/PastCall'
+        past_year:
+          type: object
+          required:
+          - total
+          - false_alarms
+          - by_type
+          properties:
+            total:
+              type: integer
+            false_alarms:
+              type: integer
+            by_type:
+              type: array
+              description: Most frequent first.
+              items:
+                type: object
+                required:
+                - type
+                - total
+                properties:
+                  type:
+                    type: string
+                    description: The event type code (ALARM).
+                  total:
+                    type: integer
+    AroundHydrants:
+      type: object
+      description: Around the map point (the call's, or the looked-up place's), removed ones never.
+      required:
+      - near
+      - out_of_service
+      properties:
+        near:
+          type: array
+          description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay come
+            after every one that has one, by straight line. Only those within 300 m in a straight line are looked
+            at. Empty: none that close, and the data does have hydrants in the call''s town.
+
+            '
+          items:
+            $ref: '#/components/schemas/Hydrant'
+        out_of_service:
+          type: array
+          description: Every one within 300 m that gives no water (out of service or dry), in the same order; some
+            are in `near` too.
+          items:
+            $ref: '#/components/schemas/Hydrant'
     AroundRoad:
       type: object
       description: One road closure or road work near a call, or on the way to it.
@@ -3281,87 +3404,11 @@ components:
           premise:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - category
-              - priority
-              - text
-              - label
-              - review_due
-              - expires_at
-              - updated_at
-              - nearby
-              properties:
-                id:
-                  type: string
-                category:
-                  type: string
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                text:
-                  type: string
-                label:
-                  type: string
-                review_due:
-                  type: boolean
-                expires_at:
-                  type:
-                  - number
-                  - 'null'
-                updated_at:
-                  type:
-                  - number
-                  - 'null'
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PremiseNote'
           preplan:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - kind
-              - label
-              - note
-              - lat
-              - lon
-              - level
-              - priority
-              - review_due
-              - nearby
-              properties:
-                id:
-                  type: string
-                kind:
-                  type: string
-                label:
-                  type: string
-                note:
-                  type: string
-                lat:
-                  type:
-                  - number
-                  - 'null'
-                lon:
-                  type:
-                  - number
-                  - 'null'
-                level:
-                  type:
-                  - string
-                  - integer
-                  - 'null'
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                review_due:
-                  type: boolean
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PreplanPoint'
           radio:
             type: array
             items:
@@ -3553,10 +3600,6 @@ components:
       properties:
         result:
           type: string
-          enum:
-          - saved
-          - already_ended
-          - not_raised
           description: 'saved: the page says this now, and the phones that have the alert are updated without a
             sound. already_ended: cancelled, matched, dismissed or expired first; nothing changed. not_raised: the
             hub has no page of theirs from this key. Read an unknown value as "not saved".
@@ -3753,7 +3796,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around), all false while the hub's mobile switch is off. A flag the app does
+            not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3866,6 +3910,88 @@ components:
           description: Qualifications, in the admins' order. Show the short forms.
           items:
             $ref: '#/components/schemas/Title'
+    PremiseNote:
+      type: object
+      description: A premise note on a building (hazard, access, medical ...), as the reader's role may see it.
+      required:
+      - id
+      - category
+      - priority
+      - text
+      - label
+      - review_due
+      - expires_at
+      - updated_at
+      - nearby
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        priority:
+          type:
+          - integer
+          - 'null'
+        text:
+          type: string
+        label:
+          type: string
+        review_due:
+          type: boolean
+        expires_at:
+          type:
+          - number
+          - 'null'
+        updated_at:
+          type:
+          - number
+          - 'null'
+        nearby:
+          type: boolean
+    PreplanPoint:
+      type: object
+      description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
+      required:
+      - id
+      - kind
+      - label
+      - note
+      - lat
+      - lon
+      - level
+      - priority
+      - review_due
+      - nearby
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        note:
+          type: string
+        lat:
+          type:
+          - number
+          - 'null'
+        lon:
+          type:
+          - number
+          - 'null'
+        level:
+          type:
+          - string
+          - integer
+          - 'null'
+        priority:
+          type:
+          - integer
+          - 'null'
+        review_due:
+          type: boolean
+        nearby:
+          type: boolean
     PushChoices:
       type: object
       required:
@@ -4540,9 +4666,6 @@ components:
         '
       required:
       - incident_id
-      - hydrants
-      - building
-      - history
       - failed
       - server_time
       - rev
@@ -4550,129 +4673,11 @@ components:
         incident_id:
           type: string
         hydrants:
-          type:
-          - object
-          - 'null'
-          description: Around the call's map point, removed ones never.
-          required:
-          - near
-          - out_of_service
-          properties:
-            near:
-              type: array
-              description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay
-                come after every one that has one, by straight line. Only those within 300 m in a straight line
-                are looked at. Empty: none that close, and the data does have hydrants in the call''s town.
-
-                '
-              items:
-                $ref: '#/components/schemas/Hydrant'
-            out_of_service:
-              type: array
-              description: Every one within 300 m that gives no water (out of service or dry), in the same order;
-                some are in `near` too.
-              items:
-                $ref: '#/components/schemas/Hydrant'
+          $ref: '#/components/schemas/AroundHydrants'
         building:
-          type:
-          - object
-          - 'null'
-          description: 'The building at the call''s map point, null when the county has none there. County records:
-            its height from aerial photos, the rest from the tax roll, for the lot the point is in (blank when the
-            building is not on that lot, or the roll''s records there differ). Dated, and not survey-accurate: the
-            app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
-
-            '
-          required:
-          - at_point
-          - height_ft
-          - height_as_of
-          - year_built
-          - living_area_sqft
-          - style
-          - use_code
-          - heat
-          - fuel
-          - record_as_of
-          properties:
-            at_point:
-              type: boolean
-              description: True when the call's map point is inside this building; false when it is only the nearest
-                one.
-            height_ft:
-              type:
-              - number
-              - 'null'
-            height_as_of:
-              type: string
-              description: When the height was measured, as the county words it; empty when not known.
-            year_built:
-              type:
-              - integer
-              - 'null'
-            living_area_sqft:
-              type:
-              - integer
-              - 'null'
-              description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
-            style:
-              type: string
-              description: As the tax roll words it; empty when not known, as the next three.
-            use_code:
-              type: string
-              description: 'New York State property class code (411: apartments).'
-            heat:
-              type: string
-            fuel:
-              type: string
-            record_as_of:
-              type: string
-              description: The tax roll's date, as the county words it; empty with no record.
+          $ref: '#/components/schemas/AroundBuilding'
         history:
-          type:
-          - object
-          - 'null'
-          description: 'The department''s calls at this building made before this one. Duplicate cards of a call,
-            this one''s too, are left out.
-
-            '
-          required:
-          - total
-          - recent
-          - past_year
-          properties:
-            total:
-              type: integer
-            recent:
-              type: array
-              description: The last 5, newest first.
-              items:
-                $ref: '#/components/schemas/PastCall'
-            past_year:
-              type: object
-              required:
-              - total
-              - false_alarms
-              - by_type
-              properties:
-                total:
-                  type: integer
-                false_alarms:
-                  type: integer
-                by_type:
-                  type: array
-                  description: Most frequent first.
-                  items:
-                    type: object
-                    required:
-                    - type
-                    - total
-                    properties:
-                      type:
-                        type: string
-                        description: The event type code (ALARM).
-                      total:
-                        type: integer
+          $ref: '#/components/schemas/AroundHistory'
         around:
           $ref: '#/components/schemas/Around'
         failed:

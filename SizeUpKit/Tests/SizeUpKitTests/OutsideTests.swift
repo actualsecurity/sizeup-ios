@@ -88,3 +88,26 @@ private func windy(_ mph: Int?, _ gust: Int?) throws -> Outside {
     let failed = try surroundings(["around": NSNull(), "failed": ["around"]])
     #expect(failed.outside == .unread && !failed.isWhole && failed.keeping(good).outside == good.outside)
 }
+
+@Test func anAlertStillAheadSaysFromWhen() throws {
+    var soon = quiet()
+    soon["alerts"] = ["checked_at": 1_767_225_600,
+                      "items": [["event": "Winter Storm Warning", "level": "warning", "until": NSNull(), "starts": 1_767_238_200]]]
+    let outside = try around(soon)
+    #expect(lines(outside).map(\.text) == ["Winter Storm Warning from 22:30"])
+    #expect(lines(outside, after: 4 * 3600).map(\.text) == ["Winter Storm Warning"])
+}
+
+@Test func aDriveInNotCheckedIsNeverSpokenOfAsChecked() throws {
+    let example = try #require(try fixture("SizeUp")["around"] as? [String: Any])
+    var roads = try #require(example["roads"] as? [String: Any])
+    roads["way_in_checked"] = false
+    var near = try #require((roads["items"] as? [[String: Any]])?.first)
+    (near["where"], near["stations"]) = ("near", [String]())
+    for items in [[near], []] {
+        roads["items"] = items
+        let outside = try around(["roads": roads])
+        let said = lines(outside).flatMap { [$0.text, $0.detail] + $0.more } + [outside.quietLine(now: read, calendar: newYork) ?? ""]
+        #expect(!said.contains { $0.localizedCaseInsensitiveContains("way in") || $0.contains("No closures") })
+    }
+}

@@ -1,6 +1,25 @@
 import Foundation
 import SizeUpAPI
 
+/// What the sender says the call may be: one of the hub's types, and a few words of their own. Either may be missing.
+public struct CallDetails: Codable, Hashable, Sendable {
+    /// The hub cuts a longer note.
+    public static let longestNote = 200
+    /// The code of a `CallType`.
+    public var type: String?
+    public var note: String
+
+    public init(type: String? = nil, note: String = "") { (self.type, self.note) = (type, note) }
+
+    public var isEmpty: Bool { type == nil && note.isEmpty }
+
+    /// The note on one line and no longer than the hub keeps.
+    public var tidy: CallDetails {
+        let line = note.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return CallDetails(type: type, note: String(String.UnicodeScalarView(line.unicodeScalars.prefix(Self.longestNote))))
+    }
+}
+
 /// One warning that a call is coming: the station phone ringing, the incoming-page button, or both.
 public struct PreAlert: Hashable, Sendable, Identifiable {
     /// An unknown one reads as over.
@@ -15,10 +34,19 @@ public struct PreAlert: Hashable, Sendable, Identifiable {
     /// Who pressed the button and hasn't withdrawn; "" when the hub has no name for them.
     public let by: String?
     public let pressedAt: Date?
+    /// When it ends if no call comes; when the press was withdrawn. Both by the hub's clock.
+    public let expires: Date
+    public let canceledAt: Date?
+    /// Who sent the page, also once canceled; nil when none was sent.
+    public let sender: String?
     public let callID, callNumber: String?
     /// The key of this person's own press on it, from whichever phone.
     public let myKey: String?
     public let phones: Phones
+    /// What the sender says it may be, unconfirmed; empty when nothing.
+    public let details: CallDetails
+    /// The type as the department names it.
+    public let typeName: String?
 
     init(_ page: Components.Schemas.IncomingPage) {
         id = page.id
@@ -34,12 +62,18 @@ public struct PreAlert: Hashable, Sendable, Identifiable {
         let press = page.sources.first { $0.kind == "button" && $0.cancelledAt == nil }
         by = press.map { $0.by?.name ?? "" }
         pressedAt = press.map { Date(timeIntervalSince1970: $0.at) }
+        expires = Date(timeIntervalSince1970: page.expiresAt)
+        let button = page.sources.first { $0.kind == "button" }
+        canceledAt = button?.cancelledAt.map { Date(timeIntervalSince1970: $0) }
+        sender = button.map { $0.by?.name ?? "" }
         (callID, callNumber, myKey) = (page.incidentId, page.incidentNumber, page.myKey)
         phones = switch page.delivery.state {
         case "queued": .sending(page.delivery.phones)
         case "handed_off": .sent(page.delivery.phones)
         default: .notSent
         }
+        details = CallDetails(type: page.details?._type, note: page.details?.note ?? "")
+        typeName = page.details?.typeName
     }
 
     /// This person's own press, still standing on a warning that is still open.
@@ -53,6 +87,9 @@ public struct IncomingList: Sendable {
     public let canSend: Bool
     /// After a cancel a press raises nothing for this long, from when the list was read.
     public let wait: TimeInterval
+    /// The hub's time of saying this, and this phone's own count from when it was heard (which no clock setting moves).
+    public let asOf: Date
+    public var heard = ContinuousClock.now
 }
 
 public struct PressAnswer: Sendable {
@@ -88,7 +125,8 @@ extension HubClient {
         case .ok(let ok):
             let list = try reading { try ok.body.json }
             return IncomingList(items: list.items.map(PreAlert.init), canSend: list.canRaise,
-                                wait: list.cooldownUntil.map { max(0, $0 - list.serverTime) } ?? 0)
+                                wait: list.cooldownUntil.map { max(0, $0 - list.serverTime) } ?? 0,
+                                asOf: Date(timeIntervalSince1970: list.serverTime))
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed

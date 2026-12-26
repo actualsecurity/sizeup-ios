@@ -44,10 +44,9 @@ struct SizeUpScreen: View {
                     if call.point != nil {
                         // (by the clock too: a place grows old while nothing comes in)
                         TimelineView(.periodic(from: .now, by: 10)) { time in
-                            CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
-                                    firehouses: crew.roster?.firehouses ?? [])
+                            LayeredMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
+                                       firehouses: crew.roster?.firehouses ?? [])
                         }
-                        .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                     }
                     if call.isOpen { QuietLine(outside: around?.outside) }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
