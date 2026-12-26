@@ -160,6 +160,8 @@ extension Crew.Phone {
             tell("unsent", title: "Not sent", body: "Your last answer or duty change didn't go out. Tell them another way.")
         }, takeBack: {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["unsent"])
+        }, tellCallNow: {
+            tell("call-now", title: "Not acknowledged", body: "It is a call now. Open Sizeup to answer.")
         })
     }()
 }

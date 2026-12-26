@@ -15,12 +15,20 @@ public enum Statement: Codable, Hashable, Sendable {
     case duty(isOn: Bool, until: Date?, place: String? = nil)
 
     /// What it is about: only the newest on each counts.
-    public enum Subject: Codable, Hashable, Sendable { case call(String), duty }
+    /// A notice has been seen: never an answer, and never takes one's place.
+    case acknowledge(call: String)
+
+    public enum Subject: Codable, Hashable, Sendable {
+        case call(String), duty, notice(String)
+
+        var isNotice: Bool { if case .notice = self { true } else { false } }
+    }
 
     public var subject: Subject {
         switch self {
         case .answer(_, let call, _): .call(call)
         case .duty: .duty
+        case .acknowledge(let call): .notice(call)
         }
     }
 }
@@ -80,7 +88,21 @@ public struct Outbox: Codable, Equatable, Sendable {
     public var changes: [Change] { waiting }
     var next: Change? { waiting.first }
 
+    /// Said here: still to send, or taken lately.
+    public func isSaid(_ subject: Statement.Subject) -> Bool {
+        unsent(subject) != nil || taken.contains { $0.change.statement.subject == subject }
+    }
+
+    /// The hub doesn't have it and won't. A notice just shows as not acknowledged again: nobody relied on it.
+    private mutating func giveUp(_ subject: Statement.Subject) -> End {
+        if subject.isNotice { return .settled }
+        lost.insert(subject)
+        return .lost
+    }
+
     public mutating func say(_ statement: Statement, at tap: Tap = .now) {
+        // (acknowledged once, however often it is pressed: the first tap counts)
+        if statement.subject.isNotice, isSaid(statement.subject) { return }
         count += 1
         lost.remove(statement.subject)
         waiting.removeAll { $0.statement.subject == statement.subject }
@@ -98,6 +120,8 @@ public struct Outbox: Codable, Equatable, Sendable {
         case countUsed
         /// It won't ever take it: the call is closed, or it's too late.
         case refused
+        /// Acknowledged, but it is a call now: the person has to be told, and to answer it.
+        case notANotice
     }
 
     /// Whether that was the end of a change.
@@ -123,6 +147,9 @@ public struct Outbox: Codable, Equatable, Sendable {
             return .settled
         case .refused:
             waiting.remove(at: place)
+            return giveUp(change.statement.subject)
+        case .notANotice:
+            waiting.remove(at: place)
             lost.insert(change.statement.subject)
             return .lost
         case .other(let time, let hubNow):
@@ -136,8 +163,7 @@ public struct Outbox: Codable, Equatable, Sendable {
         case .countUsed:
             if change.isAgain {
                 waiting.remove(at: place)
-                lost.insert(change.statement.subject)
-                return .lost
+                return giveUp(change.statement.subject)
             }
         }
         count += 1
@@ -170,7 +196,7 @@ public struct Outbox: Codable, Equatable, Sendable {
         let old = waiting.filter { $0.tap.age(at: now) >= Self.limit }
         waiting.removeAll { old.contains($0) }
         taken.removeAll { $0.change.tap.age(at: now) >= Self.limit }
-        lost.formUnion(old.map(\.statement.subject))
+        lost.formUnion(old.map(\.statement.subject).filter { !$0.isNotice })
         return old.map(\.statement)
     }
 

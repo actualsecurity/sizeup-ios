@@ -5,6 +5,7 @@ import Observation
 public protocol CrewHub: Sendable {
     func coming(to call: String) async throws(HubFailure) -> Coming
     func roster() async throws(HubFailure) -> Roster
+    func person() async throws(HubFailure) -> String?
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply
 }
 
@@ -34,10 +35,13 @@ public final class Crew {
         /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
         var tellUnsent: @MainActor () -> Void
         var takeBack: @MainActor () -> Void
+        /// A notice was acknowledged after it had become a call: it wasn't recorded, and wants an answer.
+        var tellCallNow: @MainActor () -> Void
 
         public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
-                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void) {
-            (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
+                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void,
+                    tellCallNow: @escaping @MainActor () -> Void = {}) {
+            (self.stayAwake, self.rest, self.tellUnsent, self.takeBack, self.tellCallNow) = (stayAwake, rest, tellUnsent, takeBack, tellCallNow)
         }
 
         static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: {})
@@ -45,6 +49,8 @@ public final class Crew {
 
     public private(set) var coming: [String: Coming] = [:]
     public private(set) var roster: Roster?
+    /// The person's id as others see them; nil until the hub has said, or when it keeps no acknowledgements.
+    public private(set) var person: String?
     /// Why it couldn't be read last time.
     public private(set) var comingFailure: [String: HubFailure] = [:]
     public private(set) var rosterFailure: HubFailure?
@@ -147,14 +153,22 @@ public final class Crew {
         return failure != .notServed && isServed != false
     }
 
+    /// A notice this person has still to acknowledge. One on its way stays so until it has arrived.
+    public func isNew(_ call: SizeUp) -> Bool {
+        guard call.isNotice, call.isOpen, let person, !call.acknowledged.contains(where: { $0.person == person }) else { return false }
+        return unsent(.notice(call.id)) != nil || !outbox.isSaid(.notice(call.id))
+    }
+
     public func say(_ statement: Statement) {
         load()
+        if case .acknowledge = statement, outbox.isSaid(statement.subject) { return }
         outbox.say(statement)
         save()
         // (the phone goes back into the pocket right after the tap)
         phone.stayAwake { [weak self] in
             guard let self else { return }
-            if !outbox.changes.isEmpty { phone.tellUnsent() }
+            // (an acknowledgement still on its way is said on its row, and is no cause for alarm)
+            if outbox.changes.contains(where: { !$0.statement.subject.isNotice }) { phone.tellUnsent() }
             phone.rest()
         }
         tapped.ring()
@@ -192,11 +206,11 @@ public final class Crew {
     /// Signed out: nothing goes on to whoever signs in next.
     public func forget() {
         load()
-        leftUnsent = !outbox.changes.isEmpty
+        leftUnsent = outbox.changes.contains { !$0.statement.subject.isNotice }
         outbox.forget()
         save()
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
-        (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
+        (roster, rosterFailure, duty, isServed, person) = (nil, nil, nil, nil, nil)
         isStuck = false
         phone.takeBack()
         phone.rest()
@@ -208,9 +222,10 @@ public final class Crew {
         while !Task.isCancelled {
             let heard = tapped.rings
             load()
-            if !outbox.dropOld().isEmpty {
+            let old = outbox.dropOld()
+            if !old.isEmpty {
                 save()
-                phone.tellUnsent()
+                if old.contains(where: { !$0.subject.isNotice }) { phone.tellUnsent() }
             }
             var failure: HubFailure?
             for change in outbox.changes {
@@ -253,7 +268,7 @@ public final class Crew {
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
-        if end == .lost { phone.tellUnsent() }
+        if end == .lost { if subject.isNotice { phone.tellCallNow() } else { phone.tellUnsent() } }
         switch (reply.standing, subject) {
         case (.answer(let answer), .call(let call)): answers[call] = answer
         case (.duty(let new), .duty): duty = new
@@ -277,6 +292,7 @@ public final class Crew {
         switch subject {
         case .call(let call): comingBells[call]?.ring()
         case .duty: rosterBell.ring()
+        case .notice: break                                        // (the list of calls says it, as it says all of a notice)
         }
     }
 
@@ -300,7 +316,9 @@ public final class Crew {
 
     /// Reads who is on duty until cancelled.
     public func followRoster() async {
+        var isPersonKnown = await readPerson()
         await read(.duty, on: rosterBell, every: .seconds(15)) { hub throws(HubFailure) in
+            if !isPersonKnown { isPersonKnown = await readPerson() }
             let asked = ContinuousClock.now, new = try await hub.roster()
             guard !Task.isCancelled else { return true }
             (roster, isServed) = (new, true)
@@ -312,6 +330,18 @@ public final class Crew {
             rosterFailure = failure
             if failure == .notServed { (roster, isServed) = (nil, false) }
         }
+    }
+
+    /// Whether the hub has said.
+    @discardableResult
+    private func readPerson() async -> Bool {
+        guard let hub else { return false }
+        do throws(HubFailure) {
+            let id = try await hub.person()
+            guard !Task.isCancelled else { return false }
+            person = id
+            return true
+        } catch { return false }
     }
 
     /// `one` returns whether the answer can be relied on for the person's own.

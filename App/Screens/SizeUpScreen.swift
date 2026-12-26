@@ -26,7 +26,13 @@ struct SizeUpScreen: View {
                     Heading(call: call)
                     if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
-                    if call.isOpen, crew.mayAnswer(call.id) { MyAnswer(call: id) }
+                    // (a notice is acknowledged, not answered, where the server keeps who has)
+                    if call.isNotice, crew.person != nil {
+                        if crew.isNew(call) { AcknowledgeButton(call: id) }
+                        AcknowledgedSection(call: call)
+                    } else if call.isOpen, crew.mayAnswer(call.id) {
+                        MyAnswer(call: id)
+                    }
                     if call.point != nil {
                         // (by the clock too: a place grows old while nothing comes in)
                         TimelineView(.periodic(from: .now, by: 10)) { time in

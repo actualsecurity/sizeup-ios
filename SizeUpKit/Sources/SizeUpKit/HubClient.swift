@@ -187,6 +187,23 @@ public struct HubClient: Sendable {
     public func send(_ change: Outbox.Change) async throws(HubFailure) -> Reply {
         let age = min(change.tap.age(at: .now), Outbox.limit)
         switch change.statement {
+        case .acknowledge(let call):
+            let body = Components.Schemas.AcknowledgementWrite(seq: change.count, ageS: age)
+            switch try await reaching({ try await api.putMyAcknowledgement(path: .init(id: call), body: .json(body)) }) {
+            case .ok(let ok):
+                let said = try reading { try ok.body.json }
+                return Reply(outcome: .taken(at: Date(timeIntervalSince1970: said.at)), last: said.lastSeq, standing: nil)
+            case .conflict(let conflict):
+                let why = try reading { try conflict.body.json.error.code }
+                return Reply(outcome: why == "not_notice" ? .notANotice : .refused, last: nil, standing: nil)
+            case .badRequest, .notFound: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .unauthorized: throw .signInNeeded
+            case .forbidden: throw .notAllowed
+            case .tooManyRequests, .serviceUnavailable: throw .busy
+            // (the count is shared with the answers, and may be behind here too)
+            case .default(422, _): return Reply(outcome: .countUsed, last: nil, standing: nil)
+            case .default(let status, _): throw HubFailure(status: status)
+            }
         case .answer(let answer, let call, let getting):
             let body = Components.Schemas.ResponseWrite(answer, getting: getting, seq: change.count, age: age)
             switch try await reaching({ try await api.putMyResponse(path: .init(id: call), body: .json(body)) }) {
@@ -299,6 +316,14 @@ public struct HubClient: Sendable {
         }
         // (a transmission is seconds long: 16 MB is half an hour)
         do { return try await Data(collecting: body, upTo: 16 << 20) } catch { throw .unreachable }
+    }
+
+    /// The person's id as others see them; nil when the hub doesn't keep acknowledgements.
+    public func person() async throws(HubFailure) -> String? {
+        switch try await reaching({ try await api.getMe() }) {
+        case .ok(let ok): return try reading { try ok.body.json.personId }
+        case .default(let status, _): throw HubFailure(status: status)
+        }
     }
 
     public func isAdmin() async throws(HubFailure) -> Bool {
