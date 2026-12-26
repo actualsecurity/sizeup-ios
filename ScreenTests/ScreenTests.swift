@@ -297,6 +297,58 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    /// Invented layers around the made-up call: tracks just north of it, and a highway with an exit well to the south.
+    private func layers() throws -> String {
+        var data = Data("SZML\u{1}".utf8)
+        func number<T: FixedWidthInteger>(_ value: T) { data += withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        func text(_ value: String) { number(UInt8(value.utf8.count)); data += Data(value.utf8) }
+        text("(c) Example"); text("2026-01-31")
+        let lines: [(UInt8, String, Int32)] = [(1, "1", 4_150_040), (1, "2", 4_150_045), (0, "", 4_149_922)]
+        number(UInt32(lines.count))
+        for (kind, label, north) in lines {
+            number(kind); text(label); number(UInt16(2)); number(north); number(Int32(-7_351_000)); number(Int16(0)); number(Int16(2000))
+        }
+        let marks: [(UInt8, Int32, Int32, String, String)] = [(2, 4_150_042, -7_350_065, "25", ""), (0, 4_149_922, -7_349_940, "21", "I-999")]
+        number(UInt32(marks.count))
+        for (kind, north, east, label, route) in marks { number(kind); number(north); number(east); text(label); text(route) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "layers-\(UUID()).bin")
+        try data.write(to: file)
+        return file.path
+    }
+
+    func testTheRailroadShowsByItselfBesideItAndTheHighwayWhenAsked() throws {
+        app.launchEnvironment["SIZEUP_LAYERS"] = try layers()
+        // (a hydrant farther off, so that the first view reaches the highway)
+        var around = try StubHub.example("SizeUp")
+        around["server_time"] = Date.now.timeIntervalSince1970
+        var water = around["hydrants"] as! StubHub.JSON
+        var near = water["near"] as! [StubHub.JSON]
+        (near[0]["lat"], near[0]["lon"]) = (41.4993, -73.5007)
+        near[0]["lay"] = ["length_ft": 300, "path": [[-73.5007, 41.4993], [-73.5, 41.5]]]
+        water["near"] = near
+        around["hydrants"] = water
+        hub.answer("/incidents/1042/size-up", around)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(text("Railroad milepost 25").waitForExistence(timeout: 10))
+        XCTAssert(text("track not known").exists)
+        XCTAssertFalse(text("exit 21").exists)
+        let button = app.buttons["Layers"]
+        for _ in 0..<6 where !button.isHittable || button.frame.minY > app.frame.height / 2 { app.swipeUp(velocity: .slow) }
+        XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+        sleep(3)
+        attach("layers-by-themselves")
+        button.tap()
+        let highway = app.buttons["Highway exits and mileposts"]
+        XCTAssert(highway.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Railroad mileposts and tracks"].exists)
+        attach("layers-menu")
+        highway.tap()
+        sleep(3)
+        attach("layers-both")
+        try audit()
+    }
+
     func testALostHubKeepsTheCallAndSaysSo() throws {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
