@@ -58,9 +58,15 @@ private extension Listener.Timing {
     var ended: [String] = [], kept = 0, isKept = true
     var out: AsyncThrowingStream<ListenLine, any Error>.Continuation?
 
-    func listeningServed() async throws(HubFailure) -> Bool { offered }
+    var isUp = true, givesChannels = true
+
+    func listeningServed() async throws(HubFailure) -> Bool {
+        guard isUp else { throw .unreachable }
+        return offered
+    }
     func liveChannels() async throws(HubFailure) -> [LiveChannel] {
-        [LiveChannel(id: "a", name: "Example Fire", group: "Ours", isOurs: true, isFirst: true, hear: hears["a"]),
+        guard givesChannels else { throw .busy }
+        return [LiveChannel(id: "a", name: "Example Fire", group: "Ours", isOurs: true, isFirst: true, hear: hears["a"]),
          LiveChannel(id: "b", name: "Example Police", group: "Town", isOurs: false, isFirst: false, hear: hears["b"])]
             + (2..<max(count, 2)).map { LiveChannel(id: "c\($0)", name: "Example \($0)", group: "Town", isOurs: false, isFirst: false) }
     }
@@ -161,6 +167,23 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     let listener = Listener(radio: line, speaker: Silent(), store: UserDefaults(suiteName: UUID().uuidString)!)
     await listener.look()
     #expect(!listener.isOffered && listener.channels.isEmpty)
+}
+
+@Test @MainActor func noAnswerIsToldApartFromNotOffered() async {
+    let line = Line()
+    let listener = Listener(radio: line, speaker: Silent(), store: UserDefaults(suiteName: UUID().uuidString)!)
+    // The hub is changing over just as the app is opened.
+    line.isUp = false
+    #expect(await !listener.look() && !listener.isOffered)
+    (line.isUp, line.givesChannels) = (true, false)
+    #expect(await !listener.look() && listener.isOffered)
+    line.givesChannels = true
+    #expect(await listener.look() && listener.channels.count == 2)
+    // A later one that fails takes nothing away.
+    line.isUp = false
+    #expect(await !listener.look() && listener.isOffered && listener.channels.count == 2)
+    (line.isUp, line.offered) = (true, false)
+    #expect(await listener.look() && !listener.isOffered)
 }
 
 @Test @MainActor func oneTransmissionAtATimeAndOursFirst() async {

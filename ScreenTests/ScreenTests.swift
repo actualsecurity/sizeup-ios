@@ -758,7 +758,8 @@ final class ScreenTests: XCTestCase {
 
     func testListeningGoesOnAwayFromTheAppAndSaysWhenItIsLost() throws {
         let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
-        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        // (opened while the hub changes over: it gives no answer yet)
+        hub.answer("/meta", [:])
         hub.answer("/channels", try StubHub.example("ChannelList"))
         hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": ["fm:Example Fire"]])
         // (a transmission with no sound in it, and the app plays none under test)
@@ -769,7 +770,9 @@ final class ScreenTests: XCTestCase {
         ])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
         open()
-        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Listen"].waitForExistence(timeout: 3))
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 20), "asked once, and never again")
         app.buttons["Listen"].tap()
         let channel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Example Fire")).firstMatch
         XCTAssert(channel.waitForExistence(timeout: 10))

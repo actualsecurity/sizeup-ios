@@ -272,12 +272,19 @@ public final class Listener {
 
     public var isOn: Bool { state != .off }
 
-    /// Whether the hub offers it, and the channels if it does. Without an answer, what was known stays.
-    public func look() async {
-        guard let offered = try? await radio.listeningServed() else { return }
+    /// Whether the hub offers it, and the channels if it does. Without an answer, what was known stays: false,
+    /// and it has to be asked again, or there is no button.
+    @discardableResult
+    public func look() async -> Bool {
+        guard let offered = try? await radio.listeningServed() else { return false }
         isOffered = offered
-        guard offered else { return stop(because: isOn ? .notOffered : nil) }
-        if let channels = try? await radio.liveChannels() { self.channels = channels }
+        guard offered else {
+            stop(because: isOn ? .notOffered : nil)
+            return true
+        }
+        guard let channels = try? await radio.liveChannels() else { return false }
+        self.channels = channels
+        return true
     }
 
     /// The hub says how each channel is heard, and sends recordings of what isn't heard live.
