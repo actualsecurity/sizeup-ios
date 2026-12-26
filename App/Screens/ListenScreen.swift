@@ -29,7 +29,7 @@ struct ListenScreen: View {
                     SwiftUI.Section {
                         ForEach(group.channels) { row($0) }
                     } header: {
-                        ListHeading(title: group.name)
+                        ListHeading(title: LocalizedStringKey(group.name))
                     }
                 }
             }
