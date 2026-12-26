@@ -87,7 +87,7 @@ final class AutoDuty {
     }
 
     /// Asks iOS not to stop the app in the middle: the phone may be in a pocket.
-    private func inTime(_ work: () async -> Void) async {
+    private func inTime(_ work: @MainActor () async -> Void) async {
         var background = UIBackgroundTaskIdentifier.invalid
         let end = {
             if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
@@ -98,12 +98,11 @@ final class AutoDuty {
         end()
     }
 
-    private final class Changes: NSObject, CLLocationManagerDelegate {
-        @MainActor var changed: () -> Void = {}
+    // (called where the manager was made: the main thread)
+    @MainActor private final class Changes: NSObject, @preconcurrency CLLocationManagerDelegate {
+        var changed: () -> Void = {}
 
-        nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-            Task { @MainActor in changed() }
-        }
+        func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { changed() }
     }
 }
 
