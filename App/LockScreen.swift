@@ -65,6 +65,8 @@ final class LockScreen {
     func answered(_ answer: Statement.Answer, to id: SizeUp.ID, isNotice: Bool) {
         if answer == .notComing {
             declining.insert(id)
+            // (also with no signal: its row goes now, not at the next read)
+            if let card = previous?.declining(id) { show(card) }
         } else {
             declining.remove(id)
             last?.declined[id] = nil

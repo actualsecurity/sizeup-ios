@@ -14,6 +14,7 @@ private final class FewHub: QuickHub, CrewHub {
         var isClosed = false
         var sent: [Statement] = []
         var isSlow = false
+        var isHung = false, isAutomatic = false
     }
     let state = Mutex(State())
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
@@ -26,6 +27,7 @@ private final class FewHub: QuickHub, CrewHub {
     }
 
     func board() async throws(HubFailure) -> HubClient.Board {
+        await hang()
         let (failure, ids, notices) = state.withLock { ($0.readFailure, $0.calls, $0.notices) }
         if let failure { throw failure }
         do {
@@ -37,11 +39,17 @@ private final class FewHub: QuickHub, CrewHub {
     }
 
     private var mine: [String: Any] {
-        let (isOn, until) = state.withLock { ($0.isOn, $0.until) }
-        return ["on": isOn, "since": isOn ? 1.0 : NSNull(), "until": isOn ? until : NSNull(), "updated_at": NSNull()]
+        let (isOn, until, isAutomatic) = state.withLock { ($0.isOn, $0.until, $0.isAutomatic) }
+        return ["auto": isAutomatic, "on": isOn, "since": isOn ? 1.0 : NSNull(), "until": isOn ? until : NSNull(), "updated_at": NSNull()]
+    }
+
+    /// A connection that neither answers nor gives up.
+    private func hang() async {
+        if state.withLock({ $0.isHung }) { await Task.detached { try? await Task.sleep(for: .milliseconds(400)) }.value }
     }
 
     func roster() async throws(HubFailure) -> Roster {
+        await hang()
         if let failure = state.withLock({ $0.readFailure }) { throw failure }
         do { return try await client("DutyRoster") { $0["mine"] = mine; $0["server_time"] = 1000.0 }.roster() }
         catch { throw .unexpected }
@@ -61,6 +69,13 @@ private final class FewHub: QuickHub, CrewHub {
         do { return try await client("DutyResult") { $0["current"] = mine; $0["result"] = "applied"; $0["last_seq"] = change.count }.send(change) }
         catch { throw .unexpected }
     }
+}
+
+private final class Kept: OutboxStore {
+    private let kept: Mutex<Outbox>
+    init(_ outbox: Outbox) { kept = Mutex(outbox) }
+    func read() -> Outbox? { kept.withLock { $0 } }
+    func write(_ outbox: Outbox) { kept.withLock { $0 = outbox } }
 }
 
 @MainActor private func made(_ hub: FewHub, signedIn: Bool? = true) -> (QuickActions, Crew) {
@@ -109,12 +124,84 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
     }
 
     /// Asking again must not move an end that was set.
-    @Test func whatIsSoAlreadyIsLeftAlone() async {
+    @Test func onByHandAlreadyIsLeftAlone() async {
         let hub = FewHub(), (actions, _) = made(hub)
-        #expect(await actions.run(.offDuty) == .offDuty(already: true))
         hub.set { ($0.isOn, $0.until) = (true, 5000) }
         #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 5000), already: true))
         #expect(hub.sent.isEmpty)
+    }
+
+    /// Else arriving somewhere later could put them back on.
+    @Test func offIsAlwaysSaid() async {
+        let hub = FewHub(), (actions, _) = made(hub)
+        #expect(await actions.run(.offDuty) == .offDuty(already: true))
+        #expect(hub.sent == [goOff])
+    }
+
+    @Test func automaticDutyBecomesTheirsByAskingForIt() async {
+        let hub = FewHub(), (actions, _) = made(hub)
+        hub.set { ($0.isOn, $0.until, $0.isAutomatic) = (true, 5000, true) }
+        #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 90_000), already: false))
+        #expect(hub.sent == [goOn])
+    }
+
+    // MARK: started cold, with something kept from before
+
+    private func cold(_ waiting: Statement, ago: TimeInterval = 60, hubIsOn: Bool) -> (FewHub, QuickActions, Crew) {
+        var outbox = Outbox()
+        let now = Tap.now
+        outbox.say(waiting, at: .init(boot: now.boot, clock: now.clock - ago, wall: now.wall - ago))
+        let hub = FewHub(), store = Kept(outbox)
+        hub.set { ($0.isOn, $0.until) = (hubIsOn, 5000) }
+        let crew = Crew(hub: hub, store: store, phone: .none, settling: .zero, spacing: .zero)
+        return (hub, QuickActions(hub: hub, crew: crew) { true }, crew)
+    }
+
+    @Test func onReplacesAnOffThatStillWaits() async {
+        let (hub, actions, crew) = cold(goOff, hubIsOn: true)
+        #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 90_000), already: false))
+        #expect(hub.sent == [goOn] && crew.unsent(.duty) == nil)
+    }
+
+    @Test func offReplacesAnOnThatStillWaits() async {
+        let (hub, actions, crew) = cold(goOn, hubIsOn: false)
+        #expect(await actions.run(.offDuty) == .offDuty(already: false))
+        #expect(hub.sent == [goOff] && crew.unsent(.duty) == nil)
+    }
+
+    @Test func whatWaitedOverADayDoesNotGo() async {
+        let (hub, actions, crew) = cold(goOff, ago: 25 * 3600, hubIsOn: true)
+        #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 5000), already: true))
+        #expect(hub.sent.isEmpty && crew.unsent(.duty) == nil)
+    }
+
+    @Test func givenUpOnTheOldWordStillDoesNotGo() async {
+        var (hub, actions, crew) = cold(goOff, hubIsOn: true)
+        actions.limit = .milliseconds(50)
+        hub.set { $0.isHung = true }
+        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true, why: nil))
+        #expect(crew.unsent(.duty) == goOn)
+        try? await Task.sleep(for: .milliseconds(700))
+        #expect(!hub.sent.contains(goOff))
+    }
+
+    @Test func whyItWasNotSentIsKeptApart() async {
+        let hub = FewHub(), (actions, _) = made(hub)
+        hub.set { $0.sendFailure = .busy }
+        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true, why: .busy))
+        hub.set { $0.sendFailure = .signInNeeded }
+        #expect(await actions.run(.offDuty) == .signedOut)
+    }
+
+    @Test func itGivesUpInItsOwnTime() async {
+        let hub = FewHub()
+        var (actions, crew) = made(hub)
+        actions.limit = .milliseconds(50)
+        hub.set { $0.isHung = true }
+        #expect(await actions.run(.onDuty) == .tooSlow)
+        #expect(await actions.run(.newestCall) == .cannotRead(.unreachable))
+        try? await Task.sleep(for: .milliseconds(700))
+        #expect(hub.sent.isEmpty && crew.unsent(.duty) == nil)        // (nor later)
     }
 
     @Test func aHubWithoutDutyIsSaidAndSentNothing() async {
@@ -128,7 +215,7 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
     @Test func whatCantBeSentSaysSoAndWaits() async {
         let hub = FewHub(), (actions, crew) = made(hub)
         hub.set { ($0.readFailure, $0.sendFailure) = (.unreachable, .unreachable) }
-        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true))
+        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true, why: .unreachable))
         #expect(crew.unsent(.duty) == goOn)
         // Asked again with the connection back: the one already said goes, once.
         hub.set { ($0.readFailure, $0.sendFailure) = (nil, nil) }
@@ -153,6 +240,20 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
         #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 90_000), already: false))
         #expect(hub.sent == [goOn])
         delivery.cancel()
+    }
+
+    /// Asked by a shortcut, nothing else of the app may be running: the phone is let rest once it is at the hub, and only then.
+    @Test func thePhoneStaysAwakeOnlyForWhatHasntGone() async {
+        let hub = FewHub()
+        var rests = 0
+        let crew = Crew(hub: hub, store: nil, phone: .init(stayAwake: { _ in }, rest: { rests += 1 }, tellUnsent: {}, takeBack: {}), settling: .zero, spacing: .zero)
+        let actions = QuickActions(hub: hub, crew: crew) { true }
+        hub.set { $0.sendFailure = .unreachable }
+        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true, why: .unreachable))
+        #expect(rests == 0)
+        hub.set { $0.sendFailure = nil }
+        #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 90_000), already: false))
+        #expect(rests == 1)
     }
 
     @Test func whatTheHubWontTakeIsSaid() async {

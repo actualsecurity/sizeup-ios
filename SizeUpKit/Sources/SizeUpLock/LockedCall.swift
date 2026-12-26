@@ -81,6 +81,15 @@ public struct LockedCard: Codable, Hashable, Sendable {
         return [mine, call.coming.map { "\($0) coming" }].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// At once, without a read, when the person says "Not coming": the card with that call off it. Nil when it isn't on
+    /// it, or when only a read can say what would take its place.
+    public func declining(_ id: String) -> LockedCard? {
+        guard let row = calls.firstIndex(where: { $0.id == id }), calls.count > 1 || more == 0 else { return nil }
+        var card = self
+        card.declined[id] = card.calls.remove(at: row).isEmergency
+        return card
+    }
+
     /// A card from before cards named their calls, given the name it was started with.
     public func naming(_ call: String) -> LockedCard {
         var card = self

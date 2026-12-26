@@ -94,6 +94,13 @@ struct LockScreenTests {
         #expect(try card([upgraded], ["1": .notComing]).calls.isEmpty)
     }
 
+    @Test func saidNotComingItsRowGoesAtOnce() throws {
+        let two = try card([try incident("1"), try incident("2", ["emergency": true])])
+        let one = try #require(two.declining("2"))
+        #expect(one.calls.map(\.id) == ["1"] && one.declined == ["2": true] && one.replaces(two))
+        #expect(one.declining("1")?.calls.isEmpty == true && one.declining("9") == nil)
+    }
+
     @Test func aNoticeIsNeverOnItAndAnEmergencyAlwaysIs() throws {
         let calls = [try incident("1", ["notice": true]), try incident("2", ["emergency": true, "notice": true])]
         #expect(try card(calls).calls.map(\.id) == ["2"])

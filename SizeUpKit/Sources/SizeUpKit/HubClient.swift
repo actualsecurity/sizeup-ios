@@ -193,7 +193,8 @@ public struct HubClient: Sendable {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }
                 return Reply(result: said.result, at: said.current?.updatedAt, now: said.serverTime, last: said.lastSeq, standing: .answer(said.current.map(Answer.init)))
-            case .badRequest, .notFound, .conflict: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .badRequest, .notFound: return Reply(outcome: .refused, last: nil, standing: nil)
+            case .conflict: return Reply(outcome: .closed, last: nil, standing: nil)
             case .unprocessableContent: return Reply(outcome: .countUsed, last: nil, standing: nil)
             case .unauthorized: throw .signInNeeded
             case .forbidden: throw .notAllowed
