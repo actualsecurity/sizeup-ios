@@ -8,6 +8,9 @@ struct BoardScreen: View {
     @Environment(AlertLine.self) private var line
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
+    @Environment(Listener.self) private var listener
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
 
     @State private var possible: [PossibleCall] = []
 
@@ -27,6 +30,7 @@ struct BoardScreen: View {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
                 // (below the calls: it can wait for them)
+                NotSentRow()
                 SignInAgainRow()
                 let notices = live.calls.notices
                 if !notices.isEmpty {
@@ -68,12 +72,25 @@ struct BoardScreen: View {
                 Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
             }
             .toolbar {
+                if listener.isOffered {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Listen", systemImage: "dot.radiowaves.left.and.right") { route.sheet = .listen }.tint(.primary)
+                    }
+                }
+            }
+            .toolbar {
                 // (no menu with nothing in it)
-                if incoming.canSend || live.canLookUp {
+                if incoming.canSend || live.canLookUp || additions.mayAdd {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("More", systemImage: "ellipsis.circle") {
                             if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
                             if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
+                            if additions.mayAdd {
+                                Button("Site information", systemImage: "building.2") {
+                                    site.path = []
+                                    route.sheet = .site
+                                }
+                            }
                         }
                         .tint(.primary)
                     }

@@ -1,4 +1,4 @@
-# sizeup 43d2b97809a02edc00c486a62ba2da15a524c0ad api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup dd9d0b442917f0940fde2d22148fc642af8070c1 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2924,6 +2924,651 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/site:
+    get:
+      operationId: getSite
+      summary: What is recorded at a building, with no call
+      description: 'The pre-plan points, documents and photos of the building at a place, for every active member,
+        and whether this person may add or change them. The building is chosen by a result of the place search (`place`,
+        `/api/v1/places`, #1257) or by a point on the map (`lat` and `lon`): one of the two. What the person''s
+        role may not see is left out, and nothing says it was. Admin-only documents go to admins alone. Feature
+        `site_info`.
+
+        '
+      parameters:
+      - name: place
+        in: query
+        required: false
+        description: 'An id from `/api/v1/places`, used instead of `lat` and `lon`.
+
+          '
+        schema:
+          type: string
+          maxLength: 600
+      - name: lat
+        in: query
+        required: false
+        description: 'A point on the map, with `lon`.
+
+          '
+        schema:
+          type: number
+          minimum: -90
+          maximum: 90
+      - name: lon
+        in: query
+        required: false
+        description: 'A point on the map, with `lat`.
+
+          '
+        schema:
+          type: number
+          minimum: -180
+          maximum: 180
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: What is there.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '400':
+          description: Neither `place` nor both `lat` and `lon`, or one is wrong (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: A place the hub cannot read (search again), or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site-points/{key}:
+    put:
+      operationId: putMySitePoint
+      summary: Add a point
+      description: 'A Knox box, a stairway, a shutoff and so on, where it is. For dispatchers, admins and a person
+        with the permission "Add site information". The same key always gets the point it made, as it now is, and
+        never makes a second one, however late the retry. Feature `site_info`.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'A UUID the app makes for one new point and keeps until it knows the outcome. Per person.
+
+          '
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SitePointAdd'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePointResult'
+        '400':
+          description: A body or key that is not the schema's, or a kind the person may not use (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information (forbidden), or deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'site_full: this building has as many points as it may.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site/points/{id}:
+    put:
+      operationId: putMySitePointChange
+      summary: Change a point
+      description: 'Only the fields sent are changed. A dispatcher or admin may change any point they see; a person
+        who only has "Add site information", the ones they added. When the point already is as asked, the answer
+        is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SitePointChange'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePointResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMySitePoint
+      summary: Remove a point
+      description: 'Who may is as for a change. An admin can restore it on the website. Removing again what this
+        person removed is 200.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: version
+        in: query
+        required: true
+        description: 'The version the person was looking at.
+
+          '
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePointResult'
+        '400':
+          description: No `version` (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site-documents/{key}:
+    put:
+      operationId: putMySiteDocument
+      summary: Add a photo, a plan or another document
+      description: 'The body is the file itself: a JPEG, PNG or PDF of at most 25 MB, judged by its content, never
+        its name (a phone''s HEIC is refused: the app sends a JPEG). Its details are in the header `X-Sizeup-Doc`.
+        The hub stores a picture without its metadata (where and on what it was taken; only its right way up is
+        kept), and a PDF saved again with only its pages: a picture inside a PDF keeps its own metadata. The only
+        place kept is `lat` and `lon` as sent. For dispatchers, admins and a person with "Add site information".
+        The same key always gets the document it made and never stores a second one. One upload at a time from a
+        person, and the hub takes one at a time: the app sends them one after another, with a long timeout, and
+        retries with the same key.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'A UUID the app makes for one new document and keeps until it knows the outcome. Per person.
+
+          '
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      - name: X-Sizeup-Doc
+        in: header
+        required: true
+        description: 'The details as a URI-encoded JSON object (`schemas/SiteDocumentAdd.yaml`), at most 8192 characters.
+
+          '
+        schema:
+          type: string
+          maxLength: 8192
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              contentMediaType: image/jpeg
+          image/png:
+            schema:
+              type: string
+              contentMediaType: image/png
+          application/pdf:
+            schema:
+              type: string
+              contentMediaType: application/pdf
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteDocumentResult'
+        '400':
+          description: A key or header that is not the schema's, or no Content-Length (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or `admin_only` from someone not an admin (forbidden);
+            or deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'site_full: this building has as many documents as it may.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Over 25 MB (body_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'bad_file: not a JPEG, PNG or PDF, damaged, or a PDF the hub refuses. The message says which;
+            do not send it again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 'Too many requests (rate_limited), or this person''s uploads for the day are used up (daily_limit:
+            `retry_after_s` is how long until one more is taken). With Retry-After.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site/documents/{id}:
+    put:
+      operationId: putMySiteDocumentChange
+      summary: Change a document's details, or where a photo is and which way it faces
+      description: 'Only the fields sent are changed; the file is not (remove it and add another). Who may, and
+        a repeated send, are as for a point''s change.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteDocumentChange'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteDocumentResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMySiteDocument
+      summary: Remove a document
+      description: 'Who may is as for a change. Its file is deleted. Removing again what this person removed is
+        200.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: version
+        in: query
+        required: true
+        description: 'The version the person was looking at.
+
+          '
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteDocumentResult'
+        '400':
+          description: No `version` (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -3484,7 +4129,7 @@ components:
           type: boolean
           description: 'The rig is on the call only by the full department rule and nothing says it went: draw it
             lighter. Left out otherwise, and never on a cleared row. Not to be worked out from the times or the
-            status. Not served yet.
+            status.
 
             '
     Change:
@@ -3879,12 +4524,12 @@ components:
                 log is not ready, with Retry-After). Change log (#561): bad_limit (400), epoch_changed (409, with
                 `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap on all streams).
                 With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). With in-the-area
-                (not served yet): area_off and other_device (409). Site information (not served yet): version_conflict
-                (409, with `version`), site_full (409), bad_file (422), daily_limit (429: a person''s uploads for
-                the day are used up, with `retry_after_s` until one more is taken). Radio audio (#564): no_channel
-                (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401:
-                token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign in again).
-                /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
+                (not served yet): area_off and other_device (409). Site information (#1327): version_conflict (409,
+                with `version`), site_full (409), bad_file (422), incomplete_body (408), daily_limit (429: a person''s
+                uploads for the day are used up, with `retry_after_s` until one more is taken). Radio audio (#564):
+                no_channel (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558),
+                all 401: token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign
+                in again). /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
 
                 '
             message:
@@ -4029,8 +4674,8 @@ components:
         notice:
           type: boolean
           description: 'An event type nobody responds to (Settings > Lists): show it apart from the calls and leave
-            it out of their number. Left out when false. Never on an emergency. Not to be worked out from the type.
-            Not served yet.
+            it out of their number. Left out when false. Never on an emergency, on an event the alerts treat as
+            an emergency, or on a type that is an emergency type. Not to be worked out from the type.
 
             '
         received_via:
@@ -4978,8 +5623,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen, around, lookup, documents), all false while the hub's mobile switch is off.
-            A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info), all false while the hub's mobile switch
+            is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -5953,6 +6598,90 @@ components:
         name:
           type: string
           description: Its board code, E60.
+    Site:
+      type: object
+      required:
+      - building
+      - points
+      - documents
+      - kinds
+      - may
+      - failed
+      - server_time
+      - rev
+      properties:
+        building:
+          type: object
+          description: What the hub took the place to be.
+          required:
+          - label
+          - lat
+          - lon
+          properties:
+            label:
+              type: string
+              description: Its address; empty when the hub knows none there.
+            lat:
+              type: number
+            lon:
+              type: number
+        points:
+          type:
+          - array
+          - 'null'
+          description: By priority, then kind. Null only when they could not be read (`points` is then in `failed`).
+          items:
+            $ref: '#/components/schemas/SitePoint'
+        documents:
+          type:
+          - array
+          - 'null'
+          description: 'Photos and documents, by kind, floor and title. Files and page pictures are those of `/api/v1/documents/{id}`
+            (#1256). Null: the hub has no document storage, or could not read them (then in `failed`).
+
+            '
+          items:
+            $ref: '#/components/schemas/SiteEntry'
+        kinds:
+          type: object
+          description: What may be added, by this person, in the order to offer it.
+          required:
+          - points
+          - documents
+          properties:
+            points:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiteKind'
+            documents:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiteKind'
+        may:
+          type: object
+          required:
+          - add
+          - change_any
+          - admin_only
+          properties:
+            add:
+              type: boolean
+              description: Show the add buttons.
+            change_any:
+              type: boolean
+              description: 'A dispatcher or admin: what others added too.'
+            admin_only:
+              type: boolean
+              description: 'An admin: may mark a document admin-only.'
+        failed:
+          type: array
+          items:
+            type: string
+            description: points | documents
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
     SiteDocument:
       type: object
       description: A building's site document, as the console lists it on the incident (#459).
@@ -6035,6 +6764,92 @@ components:
           description: The way a photo faces, degrees clockwise from true north.
         note:
           type: string
+    SiteDocumentChange:
+      type: object
+      description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off
+        the map, and its direction with it. `heading` null: no direction.
+
+        '
+      required:
+      - version
+      additionalProperties: false
+      dependentRequired:
+        lat:
+        - lon
+        lon:
+        - lat
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        floor:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        note:
+          type: string
+          maxLength: 300
+        admin_only:
+          type: boolean
+          description: Admins only.
+        lat:
+          type:
+          - number
+          - 'null'
+          minimum: -90
+          maximum: 90
+        lon:
+          type:
+          - number
+          - 'null'
+          minimum: -180
+          maximum: 180
+        heading:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          exclusiveMaximum: 360
+    SiteDocumentResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          enum:
+          - saved
+          - removed
+          description: 'removed: it is gone, or no longer the person''s to see; there is no `document`.'
+        document:
+          $ref: '#/components/schemas/SiteEntry'
+        server_time:
+          type: number
+    SiteEntry:
+      description: A site document as `/api/v1/site` lists it.
+      allOf:
+      - $ref: '#/components/schemas/SiteDocument'
+      - type: object
+        required:
+        - version
+        - can_change
+        - lat
+        - lon
+        - heading
+        - note
+        properties:
+          version:
+            type: integer
+            minimum: 1
+            description: Goes up with every change, wherever it was made.
+          can_change:
+            type: boolean
     SiteKind:
       type: object
       required:
@@ -6046,6 +6861,189 @@ components:
         label:
           type: string
           description: What the app shows.
+    SitePoint:
+      type: object
+      description: A pre-plan point (#456), as this person may see it.
+      required:
+      - id
+      - kind
+      - label
+      - note
+      - lat
+      - lon
+      - level
+      - priority
+      - review_due
+      - nearby
+      - version
+      - can_change
+      - updated_at
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: One of `kinds.points`; a kind the app does not know is shown as other.
+        label:
+          type: string
+        note:
+          type: string
+        lat:
+          type: number
+        lon:
+          type: number
+        level:
+          type:
+          - string
+          - 'null'
+          description: 'The floor, as typed: "1", "B1", "Roof".'
+        priority:
+          type: integer
+          description: 1 high, 2 normal, 3 low.
+        review_due:
+          type: boolean
+        nearby:
+          type: boolean
+          description: Matched by place, not by the building, so it may be a neighbour's.
+        version:
+          type: integer
+          minimum: 1
+          description: Goes up with every change, wherever it was made. Send it back with one.
+        can_change:
+          type: boolean
+          description: This person may change or remove it.
+        updated_at:
+          type: number
+    SitePointAdd:
+      type: object
+      required:
+      - kind
+      - lat
+      - lon
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          description: From `kinds.points`.
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        site:
+          $ref: '#/components/schemas/SiteRef'
+        label:
+          type: string
+          maxLength: 60
+        note:
+          type: string
+          maxLength: 300
+        level:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        priority:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+    SitePointChange:
+      type: object
+      description: Only what is sent is changed. `lat` and `lon` go together.
+      required:
+      - version
+      additionalProperties: false
+      dependentRequired:
+        lat:
+        - lon
+        lon:
+        - lat
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        kind:
+          type: string
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        label:
+          type: string
+          maxLength: 60
+        note:
+          type: string
+          maxLength: 300
+        level:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        priority:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+    SitePointResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          enum:
+          - saved
+          - removed
+          description: 'removed: it is gone, or no longer the person''s to see; there is no `point`.'
+        point:
+          $ref: '#/components/schemas/SitePoint'
+        server_time:
+          type: number
+    SiteRef:
+      type: object
+      description: 'Which building: a result of `/api/v1/places` (`place`), or a point on the map (`lat` and `lon`).
+        The app sends back what it opened `/api/v1/site` with.
+
+        '
+      oneOf:
+      - required:
+        - place
+        not:
+          anyOf:
+          - required:
+            - lat
+          - required:
+            - lon
+      - required:
+        - lat
+        - lon
+        not:
+          required:
+          - place
+      additionalProperties: false
+      properties:
+        place:
+          type: string
+          maxLength: 600
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
     SizeUp:
       type: object
       description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls
@@ -6300,7 +7298,7 @@ components:
         assumed:
           type: boolean
           description: 'The unit is on its call only by the full department rule and nothing says it went: draw
-            it lighter. Left out otherwise. Not served yet.
+            it lighter. Left out otherwise.
 
             '
         rev:
