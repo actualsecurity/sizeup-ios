@@ -34,7 +34,7 @@ struct SizeupApp: App {
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
-        let lock = LockScreen(client: hub.client), listener = Listener(hub: hub.client)
+        let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
         lock.isRefreshWanted = { crew.mayBeWaiting }
         _lock = State(initialValue: lock)
         _additions = State(initialValue: SiteAdditions(hub: hub.site, shelf: .onThisPhone))
@@ -313,7 +313,8 @@ private struct Tabs: View {
         .onChange(of: route.linked, initial: true) { _, id in
             guard let id else { return }
             route.linked = nil
-            route.go(toCall: id)
+            // (empty: the card's "more calls")
+            if id.isEmpty { route.goToCalls() } else { route.go(toCall: id) }
         }
         #if DEBUG
         .task { await alerts.playDebugAlert() }
