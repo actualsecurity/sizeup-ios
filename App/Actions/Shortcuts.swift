@@ -101,10 +101,10 @@ private extension QuickActions {
         let done = await run(action)
         switch done {
         case .onDuty, .offDuty: return "\(Said(done)?.sentence ?? "")"
-        // (with the app closed nothing sends it: this mustn't sound as if it would go by itself)
+        // (it goes later by itself, `SignalWatch`: not after a force-quit, so no more is promised than that)
         case .dutyNotSent(_, let why):
-            guard let why, why != .unreachable else { throw CouldNot(sentence: "Not sent yet. Open Sizeup when you have signal.") }
-            throw CouldNot(sentence: "Not sent yet. \(why.title). Open Sizeup to send it.")
+            guard let why, why != .unreachable else { throw CouldNot(sentence: "Not sent yet. It goes when you have signal.") }
+            throw CouldNot(sentence: "Not sent yet. \(why.title). It goes by itself.")
         default: throw CouldNot(done)
         }
     }

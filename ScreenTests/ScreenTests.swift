@@ -288,7 +288,7 @@ final class ScreenTests: XCTestCase {
         // No signal: nothing is guessed, and what wasn't sent is said to be so, both times.
         hub.goDown()
         shortcut("open?", says: "Stopped: Can't get the calls")
-        shortcut("off", says: "Stopped: Not sent yet. Open Sizeup when you have signal.")
+        shortcut("off", says: "Stopped: Not sent yet. It goes when you have signal.")
         shortcut("off", says: "Stopped: Not sent yet")
         XCTAssertEqual(hub.sent("/me/duty").count, 1)
     }

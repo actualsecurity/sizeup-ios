@@ -22,7 +22,8 @@ struct Said: Equatable {
         case .offDuty(let already): self.init(already ? "You're already off duty" : "You're off duty")
         case .dutyNotSent(let on, let why):
             let what = why.map { $0 == .unreachable ? "" : "\($0.title). " } ?? ""
-            self.init("Not sent yet", "\(what)\(on ? "On" : "Off") duty is saved on this iPhone. Sizeup sends it when it's open.")
+            let when = what.isEmpty ? "when you have signal" : "by itself"
+            self.init("Not sent yet", "\(what)\(on ? "On" : "Off") duty is saved on this iPhone. It goes \(when).")
         case .tooSlow: self.init("Taking too long", "Nothing was changed.")
         case .dutyNotRecorded: self.init("Not recorded", "Set your duty on the Duty tab.")
         case .noDuty: self.init("Duty isn't available")

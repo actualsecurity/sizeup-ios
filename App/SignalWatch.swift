@@ -11,8 +11,8 @@ import UIKit
 @MainActor final class SignalWatch: NSObject {
     private static let identifier = "\(Bundle.main.bundleIdentifier!).signal"
     private let page: URL?
-    /// Sends what waits, and says whether something still does.
-    var send: (@MainActor () async -> Bool)?
+    /// Sends what waits. While something still does, how long from now to try again (`Crew.sendWaiting`).
+    var send: (@MainActor () async -> Duration?)?
     private var work: Task<Void, Never>?
     /// iOS's, for when what it woke the app for is done.
     private var done: (@MainActor () -> Void)?
@@ -41,19 +41,20 @@ import UIKit
             if !isWaiting { waiting.forEach { $0.cancel() } }
             else if waiting.isEmpty { session.downloadTask(with: page).resume() }
         }
-        if isWaiting { askForRefresh() }
+        if isWaiting { askForRefresh(in: .seconds(5 * 60)) }
     }
 
     /// The same request as the lock screen's (iOS keeps one refresh per app), so neither puts the other off.
-    func askForRefresh() {
+    private func askForRefresh(in pause: Duration) {
         let request = BGAppRefreshTaskRequest(identifier: LockScreen.refresh)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 5 * 60)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: Double(pause.components.seconds))
         try? BGTaskScheduler.shared.submit(request)
     }
 
-    /// What a background refresh does for the outbox.
+    /// What a background refresh does for the outbox, and what follows the transfer's end: another is asked for while
+    /// something still waits, as the transfer itself isn't asked for again.
     func refresh() async {
-        if await send?() == true { askForRefresh() }
+        if let pause = await send?() { askForRefresh(in: pause) }
     }
 
     func woken(_ identifier: String, done: @escaping @MainActor () -> Void) {
@@ -63,9 +64,8 @@ import UIKit
     }
 
     private func arrived() {
-        let send = send
         work = Task {
-            let sending = Task { _ = await send?() }
+            let sending = Task { await refresh() }
             // (iOS ends an app that takes over 30 seconds)
             let limit = Task {
                 try await Task.sleep(for: .seconds(25))

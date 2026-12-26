@@ -540,10 +540,10 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         #expect(told.wakes == [true, true])                     // (two things said, five failed tries and more)
         // Not by the next run of the app either.
         let next = Told(), woken = wired(hub, store, next)
-        #expect(await woken.sendWaiting())
+        #expect(await woken.sendWaiting() != nil)
         #expect(next.wakes == [])
         hub.set { $0.isDown = false }
-        #expect(await woken.sendWaiting() == false)
+        #expect(await woken.sendWaiting() == nil)
         #expect(next.wakes == [false] && next.said == [])
     }
 
@@ -564,7 +564,7 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
 
     @Test func aLateAnswerGoesWithItsAgeAndNothingPopsUp() async {
         let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 3 * 3600), told)
-        #expect(await crew.sendWaiting() == false)
+        #expect(await crew.sendWaiting() == nil)
         #expect(hub.sent == [toStation] && abs(hub.age - 3 * 3600) < 5)
         #expect(crew.mine("1") == .toStation && told.said == [])
     }
@@ -572,21 +572,47 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
     @Test func aLateAnswerToAClosedCallIsDroppedAndSaid() async {
         let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 3600), told)
         hub.set { $0.isClosed = true }
-        #expect(await crew.sendWaiting() == false)
+        #expect(await crew.sendWaiting() == nil)
         #expect(told.said == ["closed"] && crew.lost == [.call("1")])
     }
 
     @Test func lateDutyDoesNotOverwriteWhatWasSetSince() async {
         let hub = TinyHub(), told = Told(), crew = wired(hub, kept(.duty(isOn: true, until: nil), ago: 3600), told)
         hub.set { $0.isNewer = true }
-        #expect(await crew.sendWaiting() == false)
+        #expect(await crew.sendWaiting() == nil)
         #expect(hub.sent.count == 1 && abs(hub.age - 3600) < 5)
         #expect(told.said == [] && crew.lost.isEmpty)
     }
 
     @Test func whatWaitedOverADayIsNotSentByAWakeUp() async {
         let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 25 * 3600), told)
-        #expect(await crew.sendWaiting() == false)
+        #expect(await crew.sendWaiting() == nil)
         #expect(hub.sent == [] && told.said == ["lost"])
+    }
+
+    /// The transfer that wakes the app is asked for once: after it, only this brings the app back.
+    @Test func aFailedTrySaysWhenToTryAgain() async {
+        let hub = TinyHub()
+        hub.set { $0.isDown = true }
+        #expect(await wired(hub, kept(toStation, ago: 30), Told()).sendWaiting() == .seconds(300))
+        let later = await wired(hub, kept(toStation, ago: 1200), Told()).sendWaiting()
+        #expect(later.map { $0 >= .seconds(1200) && $0 < .seconds(1210) } == true)
+        #expect(await wired(hub, kept(toStation, ago: 5 * 3600), Told()).sendWaiting() == .seconds(3600))
+    }
+
+    /// The lock screen's card shares the background refresh, and must not cancel it then.
+    @Test func theRefreshIsWantedWhileSomethingWaits() async {
+        let hub = TinyHub(), store = kept(toStation, ago: 30), crew = wired(hub, store, Told())
+        #expect(crew.mayBeWaiting)                                // (also in a new run, before anything is sent)
+        _ = await crew.sendWaiting()
+        #expect(!crew.mayBeWaiting)
+    }
+
+    @Test func notSentYetStandsWhileWhatWasKeptCantBeRead() async {
+        let hub = TinyHub(), store = kept(toStation, ago: 30), told = Told(), crew = wired(hub, store, told)
+        store.state.withLock { $0.isLocked = true }
+        told.said = ["waiting"]
+        #expect(await crew.sendWaiting() == .seconds(300))
+        #expect(told.said == ["waiting"] && crew.mayBeWaiting)
     }
 }

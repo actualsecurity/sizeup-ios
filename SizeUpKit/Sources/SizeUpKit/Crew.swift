@@ -209,10 +209,17 @@ public final class Crew {
         phone.wake(true)
     }
 
-    /// iOS woke the app, maybe with no screen: sends what waits, saying nothing unless it can't ever be sent. Whether
-    /// something still waits.
+    /// Something waits to be sent, or that can't be told yet.
+    public var mayBeWaiting: Bool {
+        load()
+        return (!isLoaded && store != nil) || !outbox.changes.isEmpty
+    }
+
+    /// iOS woke the app, maybe with no screen: sends what waits, saying nothing unless it can't ever be sent. While
+    /// something may still wait, how long from now to try again: as long as it has waited already, 5 minutes to an hour,
+    /// so that a hub that is down isn't stormed. Nil: nothing waits.
     @discardableResult
-    public func sendWaiting() async -> Bool {
+    public func sendWaiting() async -> Duration? {
         load()
         if !outbox.dropOld().isEmpty {
             save()
@@ -220,8 +227,11 @@ public final class Crew {
         }
         for subject in outbox.changes.map(\.statement.subject) { _ = await send(subject) }
         save()
-        if outbox.changes.isEmpty, lost.isEmpty { phone.takeBack() }
-        return !outbox.changes.isEmpty
+        // (not while what was kept can't be read: the word that it hasn't gone stands)
+        if !mayBeWaiting, lost.isEmpty { phone.takeBack() }
+        guard mayBeWaiting else { return nil }
+        let waited = outbox.changes.map { $0.tap.age(at: .now) }.max() ?? 0
+        return .seconds(min(max(waited, 300), 3600))
     }
 
     private func tellLost() {

@@ -34,6 +34,7 @@ struct SizeupApp: App {
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client), listener = Listener(hub: hub.client)
+        lock.isRefreshWanted = { crew.mayBeWaiting }
         _lock = State(initialValue: lock)
         // (an alert that wakes the app turns the live radio down too)
         AlertAddress.woken = {
