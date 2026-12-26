@@ -11,6 +11,11 @@ struct SizeUpScreen: View {
     @Environment(LockScreen.self) private var lock
     @Environment(Route.self) private var route
     @Environment(\.scenePhase) private var phase
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
+    /// Photos of the place, on its map.
+    @State private var photos: [SiteRecord.Photo] = []
+    @State private var photo: SiteRecord.Photo?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
 
@@ -76,6 +81,12 @@ struct SizeUpScreen: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         // (its pause button leaves with the screen)
         .onDisappear { radio.stop() }
+        .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
+        // (again when something was sent: it may be a photo of this place)
+        .task(id: SiteRead(place: call?.whereabouts, sent: additions.sent, isActive: phase == .active)) {
+            guard phase == .active, let call, call.point != nil, let hub = additions.hub else { return }
+            if let record = try? await hub.record(at: place(of: call)) { photos = record.photos }
+        }
         .sheet(isPresented: $isReadingHazards) { if let call { AllHazards(facts: call.critical, address: call.address) } }
         // (a mayday is over the page, never behind a sheet of it)
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { isReadingHazards = false } }
@@ -209,7 +220,9 @@ struct SizeUpScreen: View {
             case .building:
                 if isLoading { loading }
                 if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
+                if additions.mayAdd, call.point != nil { SiteButton(waiting: additions.waiting(at: place(of: call)).count) { openSite(call) } }
                 facts(call)
+                if !photos.isEmpty { Section(title: "Photos") { ForEach(photos) { one in PhotoRow(photo: one) { photo = one } } } }
                 if let around { BuildingSection(building: around.building) }
                 if let around { HistorySection(history: around.history) }
             case .crew:
@@ -240,7 +253,7 @@ struct SizeUpScreen: View {
             // (by the clock too: a place grows old while nothing comes in)
             TimelineView(.periodic(from: .now, by: 10)) { time in
                 LayeredMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
-                           firehouses: crew.roster?.firehouses ?? [], height: mapHeight)
+                           firehouses: crew.roster?.firehouses ?? [], photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: mapHeight)
             }
             // (on a short page, a strip beside it to scroll by)
             .padding(.trailing, !isLarge && room < 260 ? 44 : 0)
@@ -314,6 +327,23 @@ extension View {
             if $0 == NoticesScreen.path { NoticesScreen() } else { SizeUpScreen(id: $0).id($0) }
         }
     }
+}
+
+private extension SizeUpScreen {
+    func place(of call: SizeUp) -> SitePlace {
+        SitePlace(call.point ?? Point(latitude: 0, longitude: 0), address: call.street, call: call.id)
+    }
+
+    func openSite(_ call: SizeUp) {
+        site.path = [.place(place(of: call))]
+        route.sheet = .site
+    }
+}
+
+private struct SiteRead: Equatable {
+    let place: CallPlace?
+    let sent: Int
+    let isActive: Bool
 }
 
 /// What is around a call is read anew when either changes.
