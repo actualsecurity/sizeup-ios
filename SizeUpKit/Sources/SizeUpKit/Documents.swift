@@ -1,4 +1,5 @@
 import Foundation
+import HTTPTypes
 import OpenAPIRuntime
 import SizeUpAPI
 
@@ -55,36 +56,49 @@ extension SiteDocument {
 }
 
 extension HubClient {
-    /// One page of a document as a small picture, in pieces as they arrive.
-    func documentPage(_ id: String, page: Int) async throws(HubFailure) -> HTTPBody {
-        let answer = try await reaching { try await api.getDocumentPage(path: .init(id: id, page: String(page))) }
-        switch answer {
-        case .ok(let ok): return try reading { try ok.body.jpeg }
-        case .unauthorized: throw .signInNeeded
-        case .forbidden: throw .notAllowed
-        case .notFound, .unprocessableContent: throw .notServed
-        case .tooManyRequests, .serviceUnavailable: throw .busy
-        case .default(let status, _): throw HubFailure(status: status)
-        default: throw .unexpected
-        }
+    /// Part or all of a document, or of one page's picture, as the hub sends it.
+    struct Sent {
+        let body: HTTPBody
+        /// The first byte of the file that `body` holds.
+        let from: Int
+        /// The length of the whole file, when the hub says it.
+        let total: Int?
+        /// What to send back to go on from where a download stopped.
+        let tag: String?
     }
 
-    /// The document as stored, in pieces as they arrive.
-    func documentFile(_ id: String) async throws(HubFailure) -> HTTPBody {
-        let answer = try await reaching { try await api.getDocumentFile(path: .init(id: id)) }
-        switch answer {
-        case .ok(let ok):
-            return try reading {
-                switch ok.body {
-                case .pdf(let body), .png(let body), .jpeg(let body): body
-                }
+    /// Asked past the generated client: it gives no headers, and a download that stopped is resumed by them.
+    /// nil: the hub has no such part any more, so what is here is no use.
+    func document(_ path: String, from: Int, tag: String?) async throws(HubFailure) -> Sent? {
+        var request = HTTPRequest(method: .get, scheme: nil, authority: nil, path: path)
+        // (as stored: a length that counts squeezed bytes can't be checked)
+        request.headerFields[.acceptEncoding] = "identity"
+        if from > 0, let tag {
+            request.headerFields[.range] = "bytes=\(from)-"
+            request.headerFields[.ifRange] = tag
+        }
+        let transport = documents
+        let answer: (HTTPResponse, HTTPBody?)
+        do {
+            answer = try await BearerToken(credential: credential).intercept(request, body: nil, baseURL: hub, operationID: "document") {
+                try await transport.send($0, body: $1, baseURL: $2, operationID: "document")
             }
-        case .unauthorized: throw .signInNeeded
-        case .forbidden: throw .notAllowed
-        case .notFound: throw .notServed
-        case .tooManyRequests, .serviceUnavailable: throw .busy
-        case .default(let status, _): throw HubFailure(status: status)
-        default: throw .unexpected
+        } catch let failure as HubFailure { throw failure } catch { throw .unreachable }
+        let (response, body) = answer
+        let headers = response.headerFields
+        let length = headers[.contentEncoding] == nil ? headers[.contentLength].flatMap { Int($0) } : nil
+        switch response.status.code {
+        case 200:
+            guard let body else { throw .unexpected }
+            return Sent(body: body, from: 0, total: length, tag: headers[.eTag])
+        case 206:
+            // ("bytes 100-999/1000")
+            guard let body, let range = headers[.contentRange]?.wholeMatch(of: /bytes (\d+)-\d+\/(\d+)/),
+                  let start = Int(range.1), let total = Int(range.2) else { throw .unexpected }
+            return Sent(body: body, from: start, total: total, tag: headers[.eTag])
+        case 416: return nil
+        case 404, 422: throw .notServed
+        case let status: throw HubFailure(status: status)
         }
     }
 }
@@ -111,17 +125,17 @@ public actor DocumentStore {
     }
 
     /// The picture of a page, from the copy kept or from the hub. `isOpen` false: nothing is kept for the call.
-    public func page(_ page: Int, of document: SiteDocument, call: String, isOpen: Bool) async throws(HubFailure) -> Data {
-        try await copy("\(document.name)-p\(page).jpg", in: isOpen ? Self.safe(call) : Self.passing) { client throws(HubFailure) in
-            try await client.documentPage(document.id, page: page)
-        }
+    public func page(_ page: Int, of document: SiteDocument, call: String, isOpen: Bool,
+                     progress: @Sendable (Double) -> Void = { _ in }) async throws(HubFailure) -> Data {
+        try await copy("\(document.name)-p\(page).jpg", in: isOpen ? Self.safe(call) : Self.passing,
+                       from: "/api/v1/documents/\(Self.number(document.id))/pages/\(page)", bytes: nil, progress: progress)
     }
 
     /// The document itself: every detail, and as large as it is.
-    public func file(of document: SiteDocument, call: String, isOpen: Bool) async throws(HubFailure) -> Data {
-        try await copy("\(document.name)-file", in: isOpen ? Self.safe(call) : Self.passing) { client throws(HubFailure) in
-            try await client.documentFile(document.id)
-        }
+    public func file(of document: SiteDocument, call: String, isOpen: Bool,
+                     progress: @Sendable (Double) -> Void = { _ in }) async throws(HubFailure) -> Data {
+        try await copy("\(document.name)-file", in: isOpen ? Self.safe(call) : Self.passing,
+                       from: "/api/v1/documents/\(Self.number(document.id))/file", bytes: document.bytes, progress: progress)
     }
 
     /// The person left the viewer.
@@ -134,7 +148,7 @@ public actor DocumentStore {
         if !open.isSubset(of: kept) { generation += 1 }
         open = kept
         for folder in contents(of: root)
-        where folder.lastPathComponent != Self.passing && folder.pathExtension != "part" && !kept.contains(folder.lastPathComponent) {
+        where folder.lastPathComponent != Self.passing && !kept.contains(folder.lastPathComponent) {
             remove(folder)
         }
     }
@@ -160,39 +174,76 @@ public actor DocumentStore {
         (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
     }
 
-    private func copy(_ name: String, in folderName: String,
-                      fetch: @Sendable (HubClient) async throws(HubFailure) -> HTTPBody) async throws(HubFailure) -> Data {
+    /// The copy, or the file fetched. Only a whole file gets its name. What of one has come is kept beside it and gone on
+    /// from, for as long as anything of the call is kept.
+    private func copy(_ name: String, in folderName: String, from path: String, bytes: Int?,
+                      progress: @Sendable (Double) -> Void) async throws(HubFailure) -> Data {
         let folder = root.appending(path: folderName), file = folder.appending(path: name)
         if let kept = try? Data(contentsOf: file) { return kept }
         guard let client else { throw .signInNeeded }
         let began = generation
-        let body = try await fetch(client)
-        // (in pieces, into a file that takes its name only when whole)
-        let partial = root.appending(path: "\(UUID().uuidString).part")
-        defer { try? FileManager.default.removeItem(at: partial) }
-        let handle: FileHandle
+        let part = folder.appending(path: "\(name).part"), label = folder.appending(path: "\(name).tag")
+        // (a name of its own while it is written to: an attempt given up may still be winding down)
+        let mine = folder.appending(path: "\(name).\(UUID().uuidString).part")
         do {
-            try makeFolder(root)
-            guard FileManager.default.createFile(atPath: partial.path, contents: nil, attributes: Self.protection) else {
-                throw CocoaError(.fileWriteUnknown)
+            try makeFolder(folder)
+            if (try? FileManager.default.moveItem(at: part, to: mine)) == nil {
+                guard FileManager.default.createFile(atPath: mine.path, contents: nil, attributes: Self.protection) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
             }
-            handle = try FileHandle(forWritingTo: partial)
         } catch { throw .unexpected }
+        // (not whole: left for the next time, unless the folder has gone meanwhile)
+        defer {
+            let holds = (try? mine.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if holds == 0 || (try? FileManager.default.moveItem(at: mine, to: part)) == nil { try? FileManager.default.removeItem(at: mine) }
+        }
+        guard let handle = try? FileHandle(forUpdating: mine) else { throw .unexpected }
         defer { try? handle.close() }
-        var size = 0
+        let tag = try? String(contentsOf: label, encoding: .utf8)
+        var size = tag == nil ? 0 : Int((try? handle.seekToEnd()) ?? 0)
+
+        var answer = try await client.document(path, from: size, tag: tag)
+        // (what is here is longer than the file the hub now has)
+        if answer == nil { answer = try await client.document(path, from: 0, tag: nil) }
+        guard let sent = answer, sent.from == 0 || sent.from == size else {
+            try? handle.truncate(atOffset: 0)
+            throw .unexpected
+        }
+        size = sent.from
         do {
-            for try await piece in body {
+            try handle.truncate(atOffset: UInt64(size))
+            try handle.seek(toOffset: UInt64(size))
+        } catch { throw .unexpected }
+        if let tag = sent.tag { try? Data(tag.utf8).write(to: label) } else { try? FileManager.default.removeItem(at: label) }
+
+        let whole = sent.total ?? bytes
+        var percent = -1
+        do {
+            for try await piece in sent.body {
                 size += piece.count
                 if size > Self.limit { throw HubFailure.unexpected }
                 try handle.write(contentsOf: Data(piece))
+                if let whole, whole > 0, size * 100 / whole != percent {
+                    percent = size * 100 / whole
+                    progress(min(1, Double(size) / Double(whole)))
+                }
             }
         } catch let failure as HubFailure { throw failure } catch { throw .unreachable }
-        guard let data = try? Data(contentsOf: partial) else { throw .unexpected }
-        // (removed while it was on its way: shown, not kept)
-        if generation == began {
-            try? makeFolder(folder)
-            try? FileManager.default.moveItem(at: partial, to: file)
+        // A cancel ends the pieces with no error, and a cut connection may too: a part is never taken for the whole.
+        if Task.isCancelled { throw .unreachable }
+        for expected in [sent.total, bytes].compactMap(\.self) where size != expected {
+            if size > expected { try? handle.truncate(atOffset: 0) }
+            throw .unreachable
         }
+        // (read through the handle: it may have been removed meanwhile, and is then shown, not kept)
+        guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() else { throw .unexpected }
+        if generation == began {
+            try? FileManager.default.moveItem(at: mine, to: file)
+        } else {
+            try? FileManager.default.removeItem(at: mine)
+        }
+        try? FileManager.default.removeItem(at: label)
         return data
     }
 
@@ -211,6 +262,9 @@ public actor DocumentStore {
         nil
         #endif
     }
+
+    /// A document's id in a path: the hub's are numbers.
+    static func number(_ id: String) -> String { id.filter { $0.isASCII && $0.isNumber } }
 
     /// An id from the hub as a file name: nothing in it that means a folder.
     static func safe(_ id: String) -> String {

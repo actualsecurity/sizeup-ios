@@ -7,15 +7,17 @@ import SwiftUI
 /// where the pages come from.
 struct Viewable: Identifiable {
     let id: String
+    /// The call it was opened from; nil with none.
+    var call: SizeUp.ID?
     let title: String
     let pages: Int
     let firstPage: Int
     /// A small picture of a page is to be had. Without, only the file itself.
     let hasPagePictures: Bool
-    /// A page's small picture.
-    let picture: (Int) async throws(HubFailure) -> Data
+    /// A page's small picture. The second says how far it has come, from 0 to 1.
+    let picture: (Int, @escaping @Sendable (Double) -> Void) async throws(HubFailure) -> Data
     /// The file as stored: a PDF or a picture.
-    let file: () async throws(HubFailure) -> Data
+    let file: (@escaping @Sendable (Double) -> Void) async throws(HubFailure) -> Data
 }
 
 /// One page at a time on black, pinch to see closer. Nothing here saves or sends it anywhere.
@@ -28,6 +30,8 @@ struct DocumentViewer: View {
     @State private var shown: Shown?
     @State private var failure: HubFailure?
     @State private var tries = 0
+    /// How much of what is asked for has come.
+    @State private var came: (wanted: Wanted, part: Double)?
 
     private struct Shown { let page: Int, isFull: Bool, image: UIImage }
     private struct Wanted: Equatable { let page: Int, isFull: Bool, tries: Int }
@@ -56,10 +60,13 @@ struct DocumentViewer: View {
                     }
                     .foregroundStyle(.white)
                 } else if shown?.page != page || shown?.isFull != isFull {
-                    ProgressView("Loading").tint(.white).foregroundStyle(.white)
+                    Loading(part: came?.wanted == Wanted(page: page, isFull: isFull, tries: tries) ? came?.part : nil)
+                        .tint(.white).foregroundStyle(.white)
                         .padding().background(.black.opacity(0.7), in: .rect(cornerRadius: 8))
                 }
             }
+            // (a mayday, a lost connection and what didn't go out are over a plan too)
+            .safeAreaInset(edge: .top, spacing: 0) { Banners(call: document.call, isOverDocument: true) }
             .navigationTitle(document.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -83,13 +90,18 @@ struct DocumentViewer: View {
     }
 
     private func load() async {
-        let wanted = (page: page, isFull: isFull)
+        let wanted = (page: page, isFull: isFull), asked = Wanted(page: page, isFull: isFull, tries: tries)
+        let progress: @Sendable (Double) -> Void = { part in
+            Task { @MainActor in
+                if came?.wanted != asked || part > (came?.part ?? 0) { came = (asked, part) }
+            }
+        }
         failure = nil
         if shown?.page != wanted.page { shown = nil }
         var busy = 0
         while !Task.isCancelled {
             do throws(HubFailure) {
-                let data = try await wanted.isFull ? document.file() : document.picture(wanted.page)
+                let data = try await wanted.isFull ? document.file(progress) : document.picture(wanted.page, progress)
                 guard !Task.isCancelled else { return }
                 guard let image = await Picture.draw(data, page: wanted.page) else { throw .unexpected }
                 shown = Shown(page: wanted.page, isFull: wanted.isFull, image: image)
@@ -114,6 +126,18 @@ struct DocumentViewer: View {
     }
 }
 
+private struct Loading: View {
+    let part: Double?
+
+    var body: some View {
+        if let part, part < 1 {
+            ProgressView(value: part) { Text("Loading \(Int(part * 100))%").monospacedDigit() }.frame(width: 200)
+        } else {
+            ProgressView("Loading")
+        }
+    }
+}
+
 /// A file's page as a picture: no more dots than a phone can use, however large the file.
 private enum Picture {
     static let side = 4096
@@ -121,11 +145,27 @@ private enum Picture {
     @concurrent static func draw(_ data: Data, page: Int) async -> UIImage? {
         if data.starts(with: Array("%PDF".utf8)) {
             guard let document = PDFDocument(data: data), let sheet = document.page(at: min(page, document.pageCount) - 1) else { return nil }
-            return sheet.thumbnail(of: CGSize(width: side, height: side), for: .cropBox)
+            // (drawn at a set number of dots: PDFKit's own thumbnail comes out at the screen's scale, three times a side)
+            let box = sheet.bounds(for: .cropBox), isTurned = sheet.rotation % 180 != 0
+            let width = isTurned ? box.height : box.width, height = isTurned ? box.width : box.height
+            guard width > 0, height > 0 else { return nil }
+            let scale = CGFloat(side) / max(width, height)
+            let size = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            format.preferredRange = .standard
+            return UIGraphicsImageRenderer(size: size, format: format).image { drawn in
+                UIColor.white.setFill()
+                drawn.fill(CGRect(origin: .zero, size: size))
+                drawn.cgContext.translateBy(x: 0, y: size.height)
+                drawn.cgContext.scaleBy(x: scale, y: -scale)
+                sheet.draw(with: .cropBox, to: drawn.cgContext)
+            }
         }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         return UIImage(cgImage: image)
     }

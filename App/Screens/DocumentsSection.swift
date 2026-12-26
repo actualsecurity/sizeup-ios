@@ -7,7 +7,7 @@ struct DocumentsSection: View {
     let isOpen: Bool
     let documents: Known<[SiteDocument]>
     let store: DocumentStore
-    @State private var looking: Viewable?
+    let open: (Viewable) -> Void
 
     var body: some View {
         Section(title: "Site documents") {
@@ -17,20 +17,21 @@ struct DocumentsSection: View {
             case .known(let documents):
                 if documents.isEmpty { Text("None for this building").foregroundStyle(.quiet) }
                 ForEach(documents) { document in
-                    Button { looking = viewable(document) } label: { Row(document: document) }.buttonStyle(.plain)
+                    Button { open(viewable(document)) } label: { Row(document: document) }.buttonStyle(.plain)
                 }
             }
         }
-        .fullScreenCover(item: $looking, onDismiss: { Task { await store.doneLooking() } }) { DocumentViewer(document: $0) }
     }
 
     private func viewable(_ document: SiteDocument) -> Viewable {
         let (store, call, isOpen) = (store, call, isOpen)
         return Viewable(
-            id: document.id, title: document.title, pages: document.pages, firstPage: document.firstPage,
+            id: document.id, call: call, title: document.title, pages: document.pages, firstPage: document.firstPage,
             hasPagePictures: document.hasPagePictures,
-            picture: { page throws(HubFailure) in try await store.page(page, of: document, call: call, isOpen: isOpen) },
-            file: { () throws(HubFailure) in try await store.file(of: document, call: call, isOpen: isOpen) })
+            picture: { page, progress throws(HubFailure) in
+                try await store.page(page, of: document, call: call, isOpen: isOpen, progress: progress)
+            },
+            file: { progress throws(HubFailure) in try await store.file(of: document, call: call, isOpen: isOpen, progress: progress) })
     }
 }
 

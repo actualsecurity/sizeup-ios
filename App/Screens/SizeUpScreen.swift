@@ -10,6 +10,9 @@ struct SizeUpScreen: View {
     @Environment(RadioPlayer.self) private var radio
     @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
+    @Environment(Route.self) private var route
+    /// Here, not in the section: what is around the call may be read anew, or cleared, while someone is reading a plan.
+    @State private var looking: Viewable?
 
     private var call: SizeUp? { live.call(id) }
     /// What is around the call where it is now: never what was around a place it was moved from.
@@ -38,7 +41,10 @@ struct SizeUpScreen: View {
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     // (not where all that's around couldn't be read: the sections above say that already)
                     if let around, around.documents != .notKnown, around.documents != .unread || around.building != .unread {
-                        DocumentsSection(call: id, isOpen: call.isOpen, documents: around.documents, store: live.documents)
+                        DocumentsSection(call: id, isOpen: call.isOpen, documents: around.documents, store: live.documents) {
+                            route.isViewing = true
+                            looking = $0
+                        }
                     }
                     if let around { BuildingSection(building: around.building) }
                     if !call.units.isEmpty { Units(units: call.units) }
@@ -66,6 +72,11 @@ struct SizeUpScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // (the whole screen for the call: the tabs would lie over its last lines)
         .toolbarVisibility(.hidden, for: .tabBar)
+        .fullScreenCover(item: $looking, onDismiss: {
+            route.viewerGone()
+            Task { [documents = live.documents] in await documents.doneLooking() }
+        }) { DocumentViewer(document: $0) }
+        .onChange(of: route.leave) { looking = nil }
         // (its pause button leaves with the screen)
         .onDisappear { radio.stop() }
         .refreshable {
