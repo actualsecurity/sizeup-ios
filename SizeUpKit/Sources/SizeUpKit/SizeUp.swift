@@ -1,7 +1,7 @@
 import Foundation
 import SizeUpAPI
 
-public struct Point: Hashable, Sendable {
+public struct Point: Hashable, Sendable, Codable {
     public let latitude, longitude: Double
 
     public init(latitude: Double, longitude: Double) {
