@@ -12,6 +12,7 @@ struct SizeupApp: App {
     @State private var alerts = Alerts()
     @State private var route = Route()
     @State private var radio: RadioPlayer
+    @State private var listener: Listener
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
@@ -28,6 +29,7 @@ struct SizeupApp: App {
         AlertAddress.woken = { await lock.readAgain() }
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
+        _listener = State(initialValue: Listener(hub: hub.client))
     }
 
     var body: some Scene {
@@ -41,6 +43,7 @@ struct SizeupApp: App {
                 .environment(alerts)
                 .environment(route)
                 .environment(radio)
+                .environment(listener)
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
@@ -59,6 +62,7 @@ private struct Root: View {
     @Environment(Alerts.self) private var alerts
     @Environment(Route.self) private var route
     @Environment(RadioPlayer.self) private var radio
+    @Environment(Listener.self) private var listener
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
@@ -80,11 +84,25 @@ private struct Root: View {
         .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, asOf: asOf) } }
         // (the person may have been in Settings)
         .onChange(of: phase) { if phase == .active { sharer.look() } }
-        // (no sound carries on out of sight)
+        // (no recording carries on out of sight; the live radio does: it was asked to)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
+        // (the system doesn't always say that a phone call is over)
+        .onChange(of: phase) { if phase == .active { listener.resume() } }
+        // (the two never sound together)
+        .onChange(of: radio.isSounding) { _, isSounding in listener.hold(isSounding) }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
-        .onAppear { alerts.onArrival = { radio.stop() } }
-        .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
+        .onAppear {
+            alerts.onArrival = {
+                radio.stop()
+                listener.makeWay()
+            }
+            listener.onEmergency = { radio.stop() }
+        }
+        .onChange(of: live.urgent) { old, new in
+            guard !new.isSubset(of: old) else { return }
+            radio.stop()
+            listener.makeWay()
+        }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
         .onAppear { account.makeWay = {
@@ -118,6 +136,7 @@ private struct Root: View {
         sharer.forget()
         live.forget()
         radio.forget()
+        listener.forget()
         line.forget()
         alerts.forget(keepingTapped: keepingTapped)
         route.reset()
@@ -152,6 +171,7 @@ private struct Tabs: View {
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
+    @Environment(Listener.self) private var listener
 
     var body: some View {
         @Bindable var route = route
@@ -166,6 +186,7 @@ private struct Tabs: View {
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
             case .incoming: IncomingScreen()
+            case .listen: ListenScreen()
             case .rigs(let call): RigChoiceScreen(call: call)
             }
         }
@@ -178,6 +199,7 @@ private struct Tabs: View {
         }
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
+        .task(id: phase == .active) { if phase == .active { await listener.look() } }
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }

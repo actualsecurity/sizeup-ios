@@ -1,4 +1,4 @@
-# sizeup e23ca7da886cd32b427e80d0c513c32eb729292e api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup ce44da3c3c4e3d93c70acb78d9ab7aff1147e8d0 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1463,6 +1463,79 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/incoming-pages/{key}/details:
+    put:
+      operationId: putMyIncomingPageDetails
+      summary: Say what my incoming page may be
+      description: 'The event type and a few words, added or changed after the press while the page is open. Only
+        the sender''s own page, and only while they may still send one. Safe to send again.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: A UUID the app makes for one press of the button and keeps until it knows the outcome. Per
+          person.
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncomingPageDetailsWrite'
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncomingPageDetailsResult'
+        '400':
+          description: A body or key that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The person may not send an incoming page (forbidden), or was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or no pre-alerts on this hub (unavailable), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/incoming-pages/{key}/cancellation:
     put:
       operationId: putMyIncomingPageCancellation
@@ -1843,78 +1916,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/rigs:
-    get:
-      operationId: getRigPlaces
-      summary: Where each unit is now
-      description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
-        map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
-        event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
-
-        '
-      parameters:
-      - name: If-None-Match
-        in: header
-        required: false
-        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
-          no body.
-        schema:
-          type: string
-      responses:
-        '200':
-          description: The places.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RigPlaces'
-        '304':
-          description: Not modified. No body.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy or unavailable, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /api/v1/me/rig/position:
     put:
       operationId: putMyRigPosition
@@ -2037,6 +2038,197 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/rigs:
+    get:
+      operationId: getRigPlaces
+      summary: Where each unit is now
+      description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
+        map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
+        event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The places.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigPlaces'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen/{listen_id}/keep:
+    get:
+      operationId: keepListen
+      summary: Renew a listen's lease
+      description: 'Says the person is still listening. It changes only the lease, which is in the hub''s memory:
+        no dispatch data, and nothing is written to a database. Send it every `keep_every_s` only while audio can
+        be heard: not while paused, muted or interrupted.
+
+        '
+      parameters:
+      - name: listen_id
+        in: path
+        required: true
+        description: From the listen's first line.
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '200':
+          description: Kept.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenKeep'
+        '404':
+          description: 'listen_ended: it lapsed, was superseded, or the hub restarted. Open a new one if still listening.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen/{listen_id}/end:
+    get:
+      operationId: endListen
+      summary: End a listen now
+      description: 'Releases the lease at once, so the station stops without waiting for it to lapse. Closing the
+        connection does the same, later. Safe to repeat: an unknown or another device''s listen answers the same
+        and nothing happens.
+
+        '
+      parameters:
+      - name: listen_id
+        in: path
+        required: true
+        description: From the listen's first line.
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '200':
+          description: Ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ended
+                properties:
+                  ended:
+                    type: boolean
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
           content:
             application/json:
               schema:
@@ -2396,6 +2588,123 @@ components:
                     type: string
                   distance_ft:
                     type: integer
+    AroundBuilding:
+      type: object
+      description: 'The building at the map point (the call''s, or the looked-up place''s), null when the county
+        has none there. County records: its height from aerial photos, the rest from the tax roll, for the lot the
+        point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated, and
+        not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+
+        '
+      required:
+      - at_point
+      - height_ft
+      - height_as_of
+      - year_built
+      - living_area_sqft
+      - style
+      - use_code
+      - heat
+      - fuel
+      - record_as_of
+      properties:
+        at_point:
+          type: boolean
+          description: True when that map point is inside this building; false when it is only the nearest one.
+        height_ft:
+          type:
+          - number
+          - 'null'
+        height_as_of:
+          type: string
+          description: When the height was measured, as the county words it; empty when not known.
+        year_built:
+          type:
+          - integer
+          - 'null'
+        living_area_sqft:
+          type:
+          - integer
+          - 'null'
+          description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
+        style:
+          type: string
+          description: As the tax roll words it; empty when not known, as the next three.
+        use_code:
+          type: string
+          description: 'New York State property class code (411: apartments).'
+        heat:
+          type: string
+        fuel:
+          type: string
+        record_as_of:
+          type: string
+          description: The tax roll's date, as the county words it; empty with no record.
+    AroundHistory:
+      type: object
+      description: 'The department''s calls at this building. For an incident, only those made before it (duplicate
+        cards of a call, this one''s too, are left out); for a looked-up place, every one, open ones too.
+
+        '
+      required:
+      - total
+      - recent
+      - past_year
+      properties:
+        total:
+          type: integer
+        recent:
+          type: array
+          description: The last 5, newest first.
+          items:
+            $ref: '#/components/schemas/PastCall'
+        past_year:
+          type: object
+          required:
+          - total
+          - false_alarms
+          - by_type
+          properties:
+            total:
+              type: integer
+            false_alarms:
+              type: integer
+            by_type:
+              type: array
+              description: Most frequent first.
+              items:
+                type: object
+                required:
+                - type
+                - total
+                properties:
+                  type:
+                    type: string
+                    description: The event type code (ALARM).
+                  total:
+                    type: integer
+    AroundHydrants:
+      type: object
+      description: Around the map point (the call's, or the looked-up place's), removed ones never.
+      required:
+      - near
+      - out_of_service
+      properties:
+        near:
+          type: array
+          description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay come
+            after every one that has one, by straight line. Only those within 300 m in a straight line are looked
+            at. Empty: none that close, and the data does have hydrants in the call''s town.
+
+            '
+          items:
+            $ref: '#/components/schemas/Hydrant'
+        out_of_service:
+          type: array
+          description: Every one within 300 m that gives no water (out of service or dry), in the same order; some
+            are in `near` too.
+          items:
+            $ref: '#/components/schemas/Hydrant'
     AroundRoad:
       type: object
       description: One road closure or road work near a call, or on the way to it.
@@ -2613,6 +2922,18 @@ components:
         rev:
           type: string
           description: Changes with the list, `busy` included (the ETag).
+    CompanyRef:
+      type: object
+      description: A person's company (or rig).
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the company is renamed.'
+        name:
+          type: string
     Delivery:
       type: object
       description: 'What the hub knows about telling members'' phones. There is deliberately no "delivered": the
@@ -3196,87 +3517,11 @@ components:
           premise:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - category
-              - priority
-              - text
-              - label
-              - review_due
-              - expires_at
-              - updated_at
-              - nearby
-              properties:
-                id:
-                  type: string
-                category:
-                  type: string
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                text:
-                  type: string
-                label:
-                  type: string
-                review_due:
-                  type: boolean
-                expires_at:
-                  type:
-                  - number
-                  - 'null'
-                updated_at:
-                  type:
-                  - number
-                  - 'null'
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PremiseNote'
           preplan:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - kind
-              - label
-              - note
-              - lat
-              - lon
-              - level
-              - priority
-              - review_due
-              - nearby
-              properties:
-                id:
-                  type: string
-                kind:
-                  type: string
-                label:
-                  type: string
-                note:
-                  type: string
-                lat:
-                  type:
-                  - number
-                  - 'null'
-                lon:
-                  type:
-                  - number
-                  - 'null'
-                level:
-                  type:
-                  - string
-                  - integer
-                  - 'null'
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                review_due:
-                  type: boolean
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PreplanPoint'
           radio:
             type: array
             items:
@@ -3421,6 +3666,8 @@ components:
             '
         delivery:
           $ref: '#/components/schemas/Delivery'
+        details:
+          $ref: '#/components/schemas/IncomingPageDetails'
     IncomingPageCancelResult:
       type: object
       required:
@@ -3438,6 +3685,66 @@ components:
           $ref: '#/components/schemas/IncomingPage'
         server_time:
           type: number
+    IncomingPageDetails:
+      type: object
+      description: What the sender said the call may be. Unconfirmed.
+      required:
+      - type
+      - type_name
+      - note
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+        type_name:
+          type:
+          - string
+          - 'null'
+          description: The type as the department names it.
+        note:
+          type: string
+          description: '"" when there is none.'
+    IncomingPageDetailsResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          enum:
+          - saved
+          - already_ended
+          - not_raised
+          description: 'saved: the page says this now, and the phones that have the alert are updated without a
+            sound. already_ended: cancelled, matched, dismissed or expired first; nothing changed. not_raised: the
+            hub has no page of theirs from this key. Read an unknown value as "not saved".
+
+            '
+        page:
+          $ref: '#/components/schemas/IncomingPage'
+        server_time:
+          type: number
+    IncomingPageDetailsWrite:
+      type: object
+      description: 'What the sender now says of their own page: all of it each time. A field left out or null is
+        empty, so {} takes everything back.
+
+        '
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+          description: 'What the sender thinks it is: a code from IncomingPageList.types. One the hub no longer
+            has is left out.'
+        note:
+          type:
+          - string
+          - 'null'
+          description: The sender's own words, 200 characters at most (longer is cut). Shown in the app and at the
+            console, never in a notification.
     IncomingPageList:
       type: object
       required:
@@ -3459,7 +3766,23 @@ components:
           type:
           - number
           - 'null'
-          description: Set for the 30 s after a cancel, when a press raises nothing.
+          description: 'Always null: there is no wait after a cancel. Kept for apps that read it.'
+        types:
+          type: array
+          description: 'The event types a sender may pick, the usual ones first. Absent from a hub that takes no
+            details: send none.
+
+            '
+          items:
+            type: object
+            required:
+            - code
+            - name
+            properties:
+              code:
+                type: string
+              name:
+                type: string
         server_time:
           type: number
         rev:
@@ -3484,6 +3807,18 @@ components:
             page, a ring, or a call already in): it gets a pre-alert of its own, which alerts. A new key.
 
             '
+        type:
+          type:
+          - string
+          - 'null'
+          description: 'What the sender thinks it is: a code from IncomingPageList.types. One the hub no longer
+            has is left out.'
+        note:
+          type:
+          - string
+          - 'null'
+          description: The sender's own words, 200 characters at most (longer is cut). Shown in the app and at the
+            console, never in a notification.
     IncomingPageResult:
       type: object
       required:
@@ -3496,8 +3831,9 @@ components:
           type: string
           description: 'raised: a new pre-alert. joined: added to the one there already (the phone rang, or its
             call just came in: see page.status). already_raised: one is open or its call is in, nothing new was
-            sent (see another_call); page.sources says who and when. cooling_down: just cancelled, nothing was raised;
-            press again after retry_after_s. Read an unknown value as "not raised".
+            sent (see another_call); page.sources says who and when. cooling_down: this press was cancelled before
+            it arrived, nothing was raised (retry_after_s is 0: a new press may be sent at once). Read an unknown
+            value as "not raised".
 
             '
         page:
@@ -3516,6 +3852,29 @@ components:
             '
         server_time:
           type: number
+    ListenKeep:
+      type: object
+      required:
+      - listen_id
+      - lease_s
+      - keep_every_s
+      - live_available
+      - channels
+      properties:
+        listen_id:
+          type: string
+        lease_s:
+          type: number
+          description: The listen ends this long after this answer unless kept again.
+        keep_every_s:
+          type: number
+        live_available:
+          type: boolean
+        channels:
+          type: array
+          description: The keys still being listened to (one whose Record was turned off has gone).
+          items:
+            type: string
     Me:
       type: object
       required:
@@ -3540,6 +3899,17 @@ components:
         device_id:
           type: string
           description: This device's id (also `did` in the access token and `device_id` of the token response).
+        app_role:
+          type: string
+          enum:
+          - firefighter
+          - chauffeur
+          - officer
+          description: 'The person''s role in the app, set by an admin, apart from `role` (the website''s). It comes
+            with the `profiles` feature; read a missing or unknown value as firefighter. Chauffeur and officer may
+            do nothing more than firefighter yet.
+
+            '
     Meta:
       type: object
       required:
@@ -3566,7 +3936,7 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3653,7 +4023,8 @@ components:
           description: The units that were on it, by board code.
     Person:
       type: object
-      description: A member as others see them. Never an email. Later fields (qualifications) are added here.
+      description: A member as others see them. Never an email. company, rank and quals come with the `profiles`
+        feature and are left out when there is nothing to say.
       required:
       - id
       - name
@@ -3668,6 +4039,98 @@ components:
         callsign:
           type: string
           description: Empty for none.
+        company:
+          $ref: '#/components/schemas/CompanyRef'
+        rank:
+          $ref: '#/components/schemas/Title'
+        quals:
+          type: array
+          minItems: 1
+          description: Qualifications, in the admins' order. Show the short forms.
+          items:
+            $ref: '#/components/schemas/Title'
+    PremiseNote:
+      type: object
+      description: A premise note on a building (hazard, access, medical ...), as the reader's role may see it.
+      required:
+      - id
+      - category
+      - priority
+      - text
+      - label
+      - review_due
+      - expires_at
+      - updated_at
+      - nearby
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        priority:
+          type:
+          - integer
+          - 'null'
+        text:
+          type: string
+        label:
+          type: string
+        review_due:
+          type: boolean
+        expires_at:
+          type:
+          - number
+          - 'null'
+        updated_at:
+          type:
+          - number
+          - 'null'
+        nearby:
+          type: boolean
+    PreplanPoint:
+      type: object
+      description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
+      required:
+      - id
+      - kind
+      - label
+      - note
+      - lat
+      - lon
+      - level
+      - priority
+      - review_due
+      - nearby
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        note:
+          type: string
+        lat:
+          type:
+          - number
+          - 'null'
+        lon:
+          type:
+          - number
+          - 'null'
+        level:
+          type:
+          - string
+          - integer
+          - 'null'
+        priority:
+          type:
+          - integer
+          - 'null'
+        review_due:
+          type: boolean
+        nearby:
+          type: boolean
     PushChoices:
       type: object
       required:
@@ -3794,6 +4257,33 @@ components:
           enum:
           - critical
           - ordinary
+    QualCount:
+      type: object
+      description: 'Of those coming to a call, how many have one qualification. 0 says that nobody coming is marked
+        with it.
+
+        '
+      required:
+      - id
+      - short
+      - name
+      - coming
+      - to_station
+      properties:
+        id:
+          type: string
+        short:
+          type: string
+        name:
+          type: string
+        coming:
+          type: integer
+          minimum: 0
+          description: Items that are responding or arrived, with this qualification.
+        to_station:
+          type: integer
+          minimum: 0
+          description: Of those, the ones whose `to` is station.
     RadioRow:
       type: object
       description: 'One transmission in the radio log, on a call or on a channel. `unit` is the talker''s alias
@@ -3943,6 +4433,14 @@ components:
             not_coming:
               type: integer
               minimum: 0
+        qual_counts:
+          type: array
+          description: 'One entry for each qualification that some active member has, in the admins'' order, counted
+            over `items`. Left out without the `profiles` feature, and when no member has a qualification.
+
+            '
+          items:
+            $ref: '#/components/schemas/QualCount'
         mine:
           $ref: '#/components/schemas/Response'
         rig_choice:
@@ -4307,9 +4805,6 @@ components:
         '
       required:
       - incident_id
-      - hydrants
-      - building
-      - history
       - failed
       - server_time
       - rev
@@ -4317,129 +4812,11 @@ components:
         incident_id:
           type: string
         hydrants:
-          type:
-          - object
-          - 'null'
-          description: Around the call's map point, removed ones never.
-          required:
-          - near
-          - out_of_service
-          properties:
-            near:
-              type: array
-              description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay
-                come after every one that has one, by straight line. Only those within 300 m in a straight line
-                are looked at. Empty: none that close, and the data does have hydrants in the call''s town.
-
-                '
-              items:
-                $ref: '#/components/schemas/Hydrant'
-            out_of_service:
-              type: array
-              description: Every one within 300 m that gives no water (out of service or dry), in the same order;
-                some are in `near` too.
-              items:
-                $ref: '#/components/schemas/Hydrant'
+          $ref: '#/components/schemas/AroundHydrants'
         building:
-          type:
-          - object
-          - 'null'
-          description: 'The building at the call''s map point, null when the county has none there. County records:
-            its height from aerial photos, the rest from the tax roll, for the lot the point is in (blank when the
-            building is not on that lot, or the roll''s records there differ). Dated, and not survey-accurate: the
-            app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
-
-            '
-          required:
-          - at_point
-          - height_ft
-          - height_as_of
-          - year_built
-          - living_area_sqft
-          - style
-          - use_code
-          - heat
-          - fuel
-          - record_as_of
-          properties:
-            at_point:
-              type: boolean
-              description: True when the call's map point is inside this building; false when it is only the nearest
-                one.
-            height_ft:
-              type:
-              - number
-              - 'null'
-            height_as_of:
-              type: string
-              description: When the height was measured, as the county words it; empty when not known.
-            year_built:
-              type:
-              - integer
-              - 'null'
-            living_area_sqft:
-              type:
-              - integer
-              - 'null'
-              description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
-            style:
-              type: string
-              description: As the tax roll words it; empty when not known, as the next three.
-            use_code:
-              type: string
-              description: 'New York State property class code (411: apartments).'
-            heat:
-              type: string
-            fuel:
-              type: string
-            record_as_of:
-              type: string
-              description: The tax roll's date, as the county words it; empty with no record.
+          $ref: '#/components/schemas/AroundBuilding'
         history:
-          type:
-          - object
-          - 'null'
-          description: 'The department''s calls at this building made before this one. Duplicate cards of a call,
-            this one''s too, are left out.
-
-            '
-          required:
-          - total
-          - recent
-          - past_year
-          properties:
-            total:
-              type: integer
-            recent:
-              type: array
-              description: The last 5, newest first.
-              items:
-                $ref: '#/components/schemas/PastCall'
-            past_year:
-              type: object
-              required:
-              - total
-              - false_alarms
-              - by_type
-              properties:
-                total:
-                  type: integer
-                false_alarms:
-                  type: integer
-                by_type:
-                  type: array
-                  description: Most frequent first.
-                  items:
-                    type: object
-                    required:
-                    - type
-                    - total
-                    properties:
-                      type:
-                        type: string
-                        description: The event type code (ALARM).
-                      total:
-                        type: integer
+          $ref: '#/components/schemas/AroundHistory'
         around:
           $ref: '#/components/schemas/Around'
         failed:
@@ -4553,6 +4930,23 @@ components:
               description: Then the connection ends and the app reconnects (an unknown reason is read as stopping).
             server_time:
               type: number
+    Title:
+      type: object
+      description: A rank or a qualification, as the admins' list has it now. It gives no permission.
+      required:
+      - id
+      - short
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the title is reworded.'
+        short:
+          type: string
+          description: Shown beside a name, e.g. LT or ECC.
+        name:
+          type: string
+          description: The full name, e.g. Lieutenant.
     Unit:
       type: object
       description: A unit on the board.
