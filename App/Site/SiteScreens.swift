@@ -1,4 +1,3 @@
-import MapKit
 import SizeUpKit
 import SwiftUI
 
@@ -138,16 +137,13 @@ private struct PickPlaceScreen: View {
     @Environment(SiteSession.self) private var site
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
-    @State private var words = ""
-    @State private var found: [FoundPlace]?
     @State private var look: SiteMap.Look?
     @State private var spot: Point?
     @State private var zoom = 0.0
-    /// What was searched for, and where that is.
+    /// An address that the map was taken to, and where that is.
     @State private var named: (address: String, point: Point)?
     @State private var whereabouts = Whereabouts()
     @State private var problem: String?
-    @FocusState private var isTyping: Bool
 
     /// Where the map opens: a firehouse, or an open call, or the whole country when there is neither.
     private var first: SiteMap.Look {
@@ -159,9 +155,7 @@ private struct PickPlaceScreen: View {
     var body: some View {
         VStack(spacing: 8) {
             VStack(spacing: 8) {
-                TextField("Address or place", text: $words)
-                    .font(.title3).textFieldStyle(.roundedBorder).frame(minHeight: 44)
-                    .submitLabel(.search).focused($isTyping).onSubmit { Task { await search() } }
+                // (the address search goes here, once it is built: its answer goes to `show(_:at:)`)
                 BigButton(title: whereabouts.isLooking ? "Finding where you are" : "Use where I am", symbol: "location.fill", isProminent: false) {
                     Task { await useHere() }
                 }
@@ -169,58 +163,38 @@ private struct PickPlaceScreen: View {
                 if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
             }
             .padding(.horizontal)
-            if let found {
-                List {
-                    if found.isEmpty { Text("Nothing found").font(.headline) }
-                    ForEach(found) { place in
-                        Button {
-                            (self.found, named) = (nil, (place.name, place.point))
-                            show(place.point)
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(place.name).font(.title3.bold())
-                                if !place.detail.isEmpty { Text(place.detail).foregroundStyle(.quiet) }
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                        }
-                        .tint(.primary)
-                    }
+            SiteMap(look: look ?? first) { (spot, zoom) = ($0, $1) }
+                .overlay { Crosshair() }
+            Unfinished()
+            Group {
+                if zoom < 15 {
+                    Text("Move and zoom the map to the building").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                } else {
+                    BigButton(title: "Choose this spot", symbol: "mappin") { choose() }
                 }
-                .listStyle(.plain)
-            } else {
-                SiteMap(look: look ?? first) { (spot, zoom) = ($0, $1) }
-                    .overlay { Crosshair() }
-                Unfinished()
-                BigButton(title: zoom < 15 && named == nil ? "Zoom in to the building" : "Choose this spot", symbol: "mappin") { choose() }
-                    .disabled(zoom < 15 && named == nil)
-                    .padding(.horizontal).padding(.bottom, 8)
             }
+            .padding(.horizontal).padding(.bottom, 8)
         }
         .navigationTitle("Site information").navigationBarTitleDisplayMode(.inline)
     }
 
-    private func show(_ point: Point) {
+    /// Takes the map to a place, with its address where it is known by one.
+    private func show(_ address: String?, at point: Point) {
+        named = address.map { ($0, point) }
         look = .init(point: point, turn: (look?.turn ?? 0) + 1)
         (spot, zoom) = (point, 18)
     }
 
     private func useHere() async {
-        (problem, found) = (nil, nil)
-        isTyping = false
+        problem = nil
         await whereabouts.look()
         guard let here = whereabouts.here else { return problem = "Can't find where you are. Move the map instead." }
-        named = nil
-        show(here.point)
-    }
-
-    private func search() async {
-        problem = nil
-        do { found = try await FoundPlace.matching(words, near: spot) } catch { problem = "Can't search. Move the map instead." }
+        show(nil, at: here.point)
     }
 
     private func choose() {
-        let point = spot ?? named?.point ?? first.point
-        // (still the searched place while the pin is on it)
+        guard let point = spot else { return }
+        // (still the named place while the pin is on it)
         let address = named.flatMap { abs($0.point.latitude - point.latitude) < 0.0004 && abs($0.point.longitude - point.longitude) < 0.0005 ? $0.address : nil }
         site.path.append(.place(SitePlace(point, address: address ?? "")))
     }
@@ -235,31 +209,6 @@ struct Crosshair: View {
             .shadow(color: .white, radius: 2)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-}
-
-struct FoundPlace: Identifiable {
-    let id = UUID()
-    let name, detail: String
-    let point: Point
-
-    /// Apple's search; the words typed go to Apple. Invented answers for the screen tests.
-    static func matching(_ words: String, near: Point?) async throws -> [FoundPlace] {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["SIZEUP_SITE"] != nil {
-            return [FoundPlace(name: "100 Example Ave", detail: "Exampleville", point: Point(latitude: 41.5, longitude: -73.5))]
-        }
-        #endif
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = words
-        if let near {
-            request.region = MKCoordinateRegion(center: .init(latitude: near.latitude, longitude: near.longitude), latitudinalMeters: 20000, longitudinalMeters: 20000)
-        }
-        let answer = try await MKLocalSearch(request: request).start()
-        return answer.mapItems.prefix(10).map { item in
-            let coordinate = item.placemark.coordinate
-            return FoundPlace(name: item.name ?? words, detail: item.placemark.title ?? "", point: Point(latitude: coordinate.latitude, longitude: coordinate.longitude))
-        }
     }
 }
 

@@ -980,6 +980,7 @@ final class ScreenTests: XCTestCase {
     private func openSite(_ mode: String, call: String? = nil, isFresh: Bool = true) {
         app.launchEnvironment["SIZEUP_SITE"] = mode
         app.launchEnvironment["SIZEUP_SITE_FRESH"] = isFresh ? "1" : nil
+        app.launchEnvironment["SIZEUP_HERE"] = "41.5,-73.5"
         open(call)
     }
 
@@ -996,12 +997,8 @@ final class ScreenTests: XCTestCase {
         press("Site information")
     }
 
-    private func searchForThePlace() {
-        let field = app.textFields["Address or place"]
-        XCTAssert(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("example\n")
-        press("100 Example Ave")
+    private func goWhereIAm() {
+        press("Use where I am")
         press("Choose this spot")
         XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
     }
@@ -1012,7 +1009,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Use where I am"].waitForExistence(timeout: 5))
         try audit()
         attach("site-pick")
-        searchForThePlace()
+        goWhereIAm()
         XCTAssert(text("Knox box").waitForExistence(timeout: 10))
         try audit()
         attach("site-place")
@@ -1074,7 +1071,7 @@ final class ScreenTests: XCTestCase {
     func testANewCallIsAtHandWhileAddingAndTheWorkIsKept() throws {
         openSite("on")
         openSiteFromTheMenu()
-        searchForThePlace()
+        goWhereIAm()
         press("Add point")
         press("FDC")
         let note = app.textFields["Note"].firstMatch
@@ -1096,18 +1093,19 @@ final class ScreenTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         openSiteFromTheMenu()
         press("Finish: FDC")
-        XCTAssert(reach("By the side gate"))
+        XCTAssertEqual(app.textFields["Note"].firstMatch.value as? String, "By the side gate")
         press("Save")
     }
 
     func testSigningOutAsksAboutWhatWasNeverSent() throws {
         app.launchEnvironment["SIZEUP_SITE"] = "nosignal"
         app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
+        app.launchEnvironment["SIZEUP_HERE"] = "41.5,-73.5"
         openSignedOut()
         app.buttons["Sign in"].tap()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
         openSiteFromTheMenu()
-        searchForThePlace()
+        goWhereIAm()
         press("Add point")
         press("Stairs")
         press("Save")
