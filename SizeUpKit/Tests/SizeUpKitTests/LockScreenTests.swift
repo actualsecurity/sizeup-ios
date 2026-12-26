@@ -27,10 +27,10 @@ struct LockScreenTests {
         try call(["id": id, "status": "active", "emergency": false, "created_at": 1000].merging(changes) { $1 })
     }
 
-    private func card(_ calls: [SizeUp], _ answers: [String: Statement.Answer?] = [:], alarms: [Alarm] = [], notices: Set<String> = [],
+    private func card(_ calls: [SizeUp], _ answers: [String: Statement.Answer?] = [:], alarms: [Alarm] = [], 
                       previous: LockedCard? = nil, declining: Set<String> = []) throws -> LockedCard {
         let answers = answers.mapValues { CardAnswer(mine: $0, words: $0.map { "\($0)" }, coming: 3) }
-        return try #require(LockedCard.of(calls, asOf: now, answers: answers, alarms: alarms, notices: notices, previous: previous, declining: declining))
+        return try #require(LockedCard.of(calls, asOf: now, answers: answers, alarms: alarms, previous: previous, declining: declining))
     }
 
     /// Anyone can read a lock screen.
@@ -95,8 +95,8 @@ struct LockScreenTests {
     }
 
     @Test func aNoticeIsNeverOnItAndAnEmergencyAlwaysIs() throws {
-        let calls = [try incident("1"), try incident("2", ["emergency": true])]
-        #expect(try card(calls, notices: ["1", "2"]).calls.map(\.id) == ["2"])
+        let calls = [try incident("1", ["notice": true]), try incident("2", ["emergency": true, "notice": true])]
+        #expect(try card(calls).calls.map(\.id) == ["2"])
     }
 
     @Test func noAnswerIsToldApartFromOneThatIsNotKnown() throws {

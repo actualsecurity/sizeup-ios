@@ -19,9 +19,9 @@ extension LockedCard {
     /// says there are none. With no call left for it, its `calls` are empty.
     ///
     /// `answers`: a call missing here isn't known, and keeps what `previous` said of it. `declining`: calls the person
-    /// has just said they aren't coming to. `notices` never show, unless they are emergencies.
+    /// has just said they aren't coming to. A notice never shows (an emergency is never one).
     public static func of(_ open: [SizeUp], asOf: Date?, answers: [SizeUp.ID: CardAnswer], alarms: [SizeUpKit.Alarm],
-                          notices: Set<SizeUp.ID> = [], previous: LockedCard? = nil, declining: Set<SizeUp.ID> = []) -> LockedCard? {
+                          previous: LockedCard? = nil, declining: Set<SizeUp.ID> = []) -> LockedCard? {
         guard let asOf else { return nil }
         var declined: [String: Bool] = [:], calls: [LockedCall] = []
         for call in open where call.isOpen {
@@ -34,7 +34,7 @@ extension LockedCard {
                 declined[call.id] = wasEmergency
                 guard call.isEmergency, !wasEmergency else { continue }
             }
-            if notices.contains(call.id), !call.isEmergency { continue }
+            if call.isNotice { continue }
             var shown = LockedCall(call)
             if isNotComing {
                 (shown.answer, shown.coming) = (answer?.words ?? last?.answer ?? "Not coming", answer?.coming ?? last?.coming)

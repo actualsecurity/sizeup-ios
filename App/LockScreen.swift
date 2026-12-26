@@ -51,7 +51,7 @@ final class LockScreen {
         return last.asOf >= up.asOf ? last : up
     }
 
-    /// The person opened a call.
+    /// The person opened a call. Not to be called for a notice.
     func open(_ id: SizeUp.ID, crew: Crew) {
         guard crew.mine(id) != .notComing else { return }
         ask()
@@ -62,13 +62,14 @@ final class LockScreen {
         asks += 1
     }
 
-    func answered(_ answer: Statement.Answer, to id: SizeUp.ID) {
+    func answered(_ answer: Statement.Answer, to id: SizeUp.ID, isNotice: Bool) {
         if answer == .notComing {
             declining.insert(id)
         } else {
             declining.remove(id)
             last?.declined[id] = nil
-            ask()
+            // (a notice gets no card)
+            if !isNotice { ask() }
         }
     }
 
