@@ -33,6 +33,7 @@ Gives a responder the critical information about a call before they get on scene
 - **A mayday is over every screen until the all clear.** Acknowledging it only says someone has seen it.
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
+- **What a person adds about a place is kept on the phone until the hub has it** (`SiteAdditions`), in files that stay out of backups. Each has one key, so it is never added twice; only the place the person set is sent, and a picture goes with nothing of the camera's own. Signing out removes what wasn't sent, after asking.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
 - **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
 - **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
@@ -80,6 +81,14 @@ gh secret set SIZEUP_KEY < ~/.appstoreconnect/private_keys/AuthKey_$(sed -nE 's/
 ```
 
 The key needs the Admin role in App Store Connect: GitHub's Mac has no signing certificate, and Apple signs for it only with such a key.
+
+## The menu on the icon
+
+Press and hold the app's icon: **Newest call**, and **On duty** or **Off duty**, whichever would change something (`QuickActions` in SizeUpKit, `App/Actions/`).
+
+- Each reads the hub at that moment and says what it did, or that it couldn't.
+- On duty from here has no firehouse, and ends by itself as the hub ends a duty with no end (24 hours). A duty that is on already keeps its end.
+- Without a connection the duty waits on the phone, as one set on the Duty tab does.
 
 ## Which rig
 

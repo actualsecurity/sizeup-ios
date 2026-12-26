@@ -9,11 +9,16 @@ struct CallMap: UIViewRepresentable {
     var rigs: [RigMark] = []
     /// Drawn where they fall in the view; they never widen it.
     var firehouses: [Firehouse] = []
+    /// Of the layers built into the app: they give way to everything else.
+    var layers: [MapLayers.Mark] = []
+    /// The Layers button lies over the top left corner.
+    var hasButton = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A rig farther off than this is left off the first view, so that the call's own streets can still be read.
     private static let farthestFramed = 8000.0
+    private static let clearOfButton: CGFloat = 74
 
     func makeUIView(context: Context) -> FramedMap {
         let map = FramedMap(frame: .zero, styleURL: style)
@@ -29,18 +34,23 @@ struct CallMap: UIViewRepresentable {
     func updateUIView(_ map: FramedMap, context: Context) {
         if map.styleURL != style { map.styleURL = style }
         let known: Water? = if case .known(let water) = water { water } else { nil }
-        let pins = Pin.all(on: call, water: known, firehouses: firehouses)
+        let pins = Pin.all(on: call, water: known, firehouses: firehouses, layers: layers)
         // Only the least hose is drawn: every lay at once is a tangle.
         let lay = known?.best?.lay?.path ?? []
         let last = context.coordinator
+        let isRigNews = rigs != last.rigs
+        last.rigs = rigs
         move(rigs, on: map, last)
+        defer { if isRigNews { last.keepClear(map) } }
+        last.hasButton = hasButton
+        let isButtonNews = hasButton != (map.margin.left >= Self.clearOfButton)
         map.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken)).joined(separator: ". ")
         // (framed anew when other rigs are coming or one has driven out of sight, not at every move)
         let coming = rigs.filter { $0.isComing && $0.away <= Self.farthestFramed }
         let isOutOfSight = !map.bounds.isEmpty && coming.contains { !MLNCoordinateInCoordinateBounds($0.point.coordinate, map.visibleCoordinateBounds) }
         let isNews = Set(coming.map(\.id)) != last.coming || isOutOfSight
         let isDrawn = pins != last.pins || lay != last.lay
-        guard isDrawn || isNews else { return }    // (nothing moved: the person may be looking around)
+        guard isDrawn || isNews || isButtonNews else { return }    // (nothing moved: the person may be looking around)
         if isDrawn {
             if let old = map.annotations?.filter({ !($0 is RigAnnotation) }) { map.removeAnnotations(old) }
             if lay.count > 1 {
@@ -61,7 +71,8 @@ struct CallMap: UIViewRepresentable {
                 (west, right) = (min(west, rig.point.longitude), max(right, rig.point.longitude))
             }
             // (a mark stands around its place, a hydrant's words under it, a rig's name to both sides: none cut off at the edge)
-            let side: CGFloat = coming.isEmpty ? 28 : 56
+            // (nor a hydrant under the Layers button)
+            let side: CGFloat = hasButton ? Self.clearOfButton : coming.isEmpty ? 28 : 56
             map.margin = UIEdgeInsets(top: 28, left: side, bottom: 42, right: side)
             map.frameOn(.init(sw: .init(latitude: south, longitude: west), ne: .init(latitude: top, longitude: right)))
         }
@@ -112,7 +123,7 @@ struct CallMap: UIViewRepresentable {
         /// Matched to the call by where it is, not by its address.
         var isNearby = false
 
-        static func all(on call: SizeUp, water: Water?, firehouses: [Firehouse]) -> [Pin] {
+        static func all(on call: SizeUp, water: Water?, firehouses: [Firehouse], layers: [MapLayers.Mark]) -> [Pin] {
             let here = call.point.map { Pin(title: call.address, detail: call.crossStreets, point: $0, sign: .call) }
             let known = SizeUp.Topic.allCases.flatMap { call.facts[$0, default: []] }
                 .compactMap { fact in fact.point.map { Pin(title: fact.title, detail: fact.text, point: $0, sign: .preplan(PreplanKind(code: fact.kind)), isNearby: fact.nearby != nil) } }
@@ -121,7 +132,8 @@ struct CallMap: UIViewRepresentable {
                     point: hydrant.point, sign: .hydrant(HydrantSign(hydrant, isLeast: hydrant.id == water?.best?.id)), hydrant: hydrant)
             }
             let stations = firehouses.map { Pin(title: $0.name, detail: String(localized: "Firehouse"), point: $0.point, sign: .firehouse) }
-            return [here].compactMap(\.self) + known + hydrants + stations
+            let built = layers.map { Pin(title: $0.title, detail: "", point: $0.point, sign: .layer($0)) }
+            return [here].compactMap(\.self) + known + hydrants + stations + built
         }
 
         /// For VoiceOver, to which the map is one thing. The call itself is said above the map.
@@ -131,6 +143,8 @@ struct CallMap: UIViewRepresentable {
             case .preplan: detail.isEmpty ? title : "\(title), \(detail)"
             case .hydrant(let sign): sign.isLeast ? String(localized: "Least hose: \(hydrant?.spoken ?? title)") : hydrant?.spoken
             case .firehouse: title
+            // (the nearest is written above the map)
+            case .layer: nil
             }
         }
 
@@ -157,6 +171,8 @@ struct CallMap: UIViewRepresentable {
         var lay: [Point] = []
         var marks: [String: RigAnnotation] = [:]
         var coming: Set<String> = []
+        var rigs: [RigMark] = []
+        var hasButton = false
         /// The person moved the map: leave it where they put it.
         var isTheirs = false
 
@@ -175,6 +191,7 @@ struct CallMap: UIViewRepresentable {
             if let rig = annotation as? RigAnnotation { return RigView(rig.mark) }
             guard let pin = (annotation as? PinAnnotation)?.pin else { return nil }
             if case .hydrant(let sign) = pin.sign, let hydrant = pin.hydrant { return HydrantMark(sign, color: UIColor(hydrant.color)) }
+            if case .layer(let mark) = pin.sign { return LayerMark(mark) }
             let view = MLNAnnotationView(reuseIdentifier: nil)
             let size: CGFloat = pin.sign == .call ? 28 : 30
             view.frame = CGRect(x: 0, y: 0, width: size, height: size)
@@ -188,7 +205,7 @@ struct CallMap: UIViewRepresentable {
             case .firehouse:
                 image.image = MapArt.firehouse()
                 view.layer.zPosition = 0.2
-            case .call, .hydrant:
+            case .call, .hydrant, .layer:
                 view.layer.cornerRadius = size / 2
                 view.layer.borderWidth = 2
                 view.layer.borderColor = UIColor.white.cgColor
@@ -212,7 +229,7 @@ struct CallMap: UIViewRepresentable {
         /// Zoomed out past a few streets, the points of the building give way to the hydrants and the call. And a near
         /// hydrant falls under the call's pin: the pin stays on its point, and the hydrant's mark is drawn just clear of it,
         /// on the same side, so that its length can still be read.
-        private func keepClear(_ map: MLNMapView) {
+        fileprivate func keepClear(_ map: MLNMapView) {
             guard let call = pins.first, call.sign == .call else { return }
             let pin = map.convert(call.point.coordinate, toPointTo: map)
             for annotation in map.annotations ?? [] {
@@ -233,6 +250,30 @@ struct CallMap: UIViewRepresentable {
                     if out.isFinite { (offset.dx, offset.dy) = (offset.dx + east * out, offset.dy + south * out) } else { offset.dy += high - down }
                 }
                 view.centerOffset = offset
+            }
+            giveWay(map)
+        }
+
+        /// The built-in layers' marks show from their own zoom, and only where they cover nothing else.
+        private func giveWay(_ map: MLNMapView) {
+            var taken: [CGRect] = hasButton ? [CGRect(x: 0, y: 0, width: 64, height: 64)] : []
+            var built: [(Int, MapLayers.Mark, MLNAnnotationView, CGRect)] = []
+            for annotation in map.annotations ?? [] {
+                guard !(annotation is MLNPolyline), let view = map.view(for: annotation) else { continue }
+                let at = map.convert(annotation.coordinate, toPointTo: map)
+                let size = view.bounds.size
+                let area = CGRect(x: at.x + view.centerOffset.dx - size.width / 2, y: at.y + view.centerOffset.dy - size.height / 2,
+                                  width: size.width, height: size.height)
+                if let pin = (annotation as? PinAnnotation)?.pin, case .layer(let mark) = pin.sign {
+                    built.append((pins.firstIndex(of: pin) ?? 0, mark, view, area))
+                } else if !view.isHidden {
+                    taken.append(area)
+                }
+            }
+            // (exits before mileposts before track numbers, the nearest of each first)
+            for (_, mark, view, area) in built.sorted(by: { ($0.1.kind.rank, $0.0) < ($1.1.kind.rank, $1.0) }) {
+                view.isHidden = map.zoomLevel < mark.kind.fromZoom || taken.contains { $0.intersects(area.insetBy(dx: -2, dy: -2)) }
+                if !view.isHidden { taken.append(area) }
             }
         }
     }

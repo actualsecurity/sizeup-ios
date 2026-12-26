@@ -73,6 +73,8 @@ public final class Crew {
     @ObservationIgnored private var takenAt: [Statement.Subject: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var isLoaded = false
     @ObservationIgnored private var saved: Outbox?
+    /// On their way to the hub now.
+    @ObservationIgnored private var sending: [Outbox.Change: Task<HubFailure?, Never>] = [:]
     @ObservationIgnored private let tapped = Bell()
     @ObservationIgnored private let rosterBell = Bell()
     @ObservationIgnored private var comingBells: [String: Bell] = [:]
@@ -164,6 +166,28 @@ public final class Crew {
         tapped.ring()
     }
 
+    /// What became of something said from outside the screens, where nothing else would show it.
+    public enum Told: Equatable, Sendable { case sent, notSent, refused }
+
+    /// Says it and sends it, and returns once that is known. Not sent: it waits here, as anything said does.
+    public func tell(_ statement: Statement) async -> Told {
+        say(statement)
+        return await send(statement.subject)
+    }
+
+    /// Sends what still waits on `subject` now.
+    public func send(_ subject: Statement.Subject) async -> Told {
+        load()
+        // (twice: once more when this phone's count was behind the hub's)
+        for _ in 0..<2 {
+            guard let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
+            do throws(HubFailure) { try await deliver(change) } catch { break }
+            save()
+        }
+        if lost.contains(subject) { return .refused }
+        return unsent(subject) == nil ? .sent : .notSent
+    }
+
     /// The person has seen that it wasn't recorded.
     public func seen(_ subject: Statement.Subject) {
         outbox.seen(subject)
@@ -216,7 +240,19 @@ public final class Crew {
         }
     }
 
+    /// Once at a time for one change: `deliver` and `send` can both have it in hand.
     private func deliver(_ change: Outbox.Change) async throws(HubFailure) {
+        let going = sending[change] ?? Task { () -> HubFailure? in
+            defer { sending[change] = nil }
+            do throws(HubFailure) { try await put(change) } catch { return error }
+            return nil
+        }
+        sending[change] = going
+        let failure = await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
+        if let failure { throw failure }
+    }
+
+    private func put(_ change: Outbox.Change) async throws(HubFailure) {
         guard let hub else { throw .signInNeeded }
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
