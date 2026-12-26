@@ -219,13 +219,15 @@ public final class Crew {
     public func forget() {
         load()
         leftUnsent = !outbox.changes.isEmpty
+        let hadSomething = !outbox.isEmpty
         outbox.forget()
         save()
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
         isStuck = false
         // (signed out with something still waiting: it is gone, and the person is left with that word)
-        if !leftUnsent { phone.takeBack() } else if !isToldLost { tellLost() }
+        // (nothing to forget, as at a later start still signed out: a word left before stays)
+        if leftUnsent { if !isToldLost { tellLost() } } else if hadSomething { phone.takeBack() }
         phone.rest()
     }
 
@@ -237,8 +239,10 @@ public final class Crew {
         let subject = Statement.Subject.call(call)
         load()
         // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
-        if answer == .toStation, case .answer(.toStation, _, _) = unsent(subject) {
-            stayAwake()
+        if answer == .toStation, let waiting = outbox.changes.first(where: { $0.statement.subject == subject }),
+           case .answer(.toStation, _, _) = waiting.statement {
+            // (tapped now: with the old time, something newer from another device would win over it and nothing be said)
+            say(waiting.statement, isUncompared: waiting.isUncompared == true)
         } else {
             // (the tap is kept, and time asked for, before anything is waited for)
             say(.answer(answer, call: call), isUncompared: answer == .toStation && unsent(subject) == nil)

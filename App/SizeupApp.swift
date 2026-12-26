@@ -32,7 +32,8 @@ struct SizeupApp: App {
         // (made here: a tap that starts the app is told to it right away, with no screen at all)
         let alerts = Alerts()
         alerts.onAnswer = { answer, call in
-            lock.answered(answer, to: call)
+            // (only the alert of a call has the buttons; one that is a notice by now loses its card at the next read)
+            lock.answered(answer, to: call, isNotice: false)
             await crew.answerFromAlert(answer, call: call)
             await lock.readAgain()
         }
@@ -174,7 +175,7 @@ private struct Tabs: View {
     var body: some View {
         @Bindable var route = route
         TabView(selection: $route.place) {
-            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.count)
+            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.calls.count)
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
             if crew.roster != nil { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }

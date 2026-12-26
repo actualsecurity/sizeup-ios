@@ -79,6 +79,8 @@ public struct Outbox: Codable, Equatable, Sendable {
     /// Not at the hub yet.
     public func unsent(_ subject: Statement.Subject) -> Statement? { waiting.first { $0.statement.subject == subject }?.statement }
 
+    /// Nothing waiting, taken or lost.
+    var isEmpty: Bool { waiting.isEmpty && taken.isEmpty && lost.isEmpty }
     /// Everything still to send, the oldest first.
     public var changes: [Change] { waiting }
     var next: Change? { waiting.first }
