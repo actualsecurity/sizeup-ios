@@ -1362,6 +1362,7 @@ final class ScreenTests: XCTestCase {
 
     func testWhatIsAddedWithNoSignalOutlivesTheAppAndGoesOnce() throws {
         openSite("nosignal", call: "1042")
+        show("Building")
         press("Site information")
         press("Add point")
         press("Elevator")
@@ -1375,6 +1376,7 @@ final class ScreenTests: XCTestCase {
         attach("site-calls-row")
         app.terminate()
         openSite("on", call: "1042", isFresh: false)
+        show("Building")
         press("Site information")
         XCTAssert(reach("Points"))
         XCTAssert(reach("Elevator"))
@@ -1445,6 +1447,9 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Photo Rear door'")).firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Site information"].exists)
         attach("site-may-not-add")
+        show("Building")
+        XCTAssert(reach("Rear door"))
+        XCTAssertFalse(app.buttons["Site information"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
