@@ -1,4 +1,4 @@
-# sizeup ef7402259cb92d61b30f550d4ad7eedaad179a71 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 55296b8d3fd73ab16a561fbd9e44c7f06c64ddb9 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2833,6 +2833,13 @@ components:
           type:
           - number
           - 'null'
+        assumed:
+          type: boolean
+          description: 'The rig is on the call only by the full department rule and nothing says it went: draw it
+            lighter. Left out otherwise, and never on a cleared row. Not to be worked out from the times or the
+            status. Not served yet.
+
+            '
     Change:
       type: object
       required:
@@ -3372,6 +3379,13 @@ components:
           type: string
         emergency:
           type: boolean
+        notice:
+          type: boolean
+          description: 'An event type nobody responds to (Settings > Lists): show it apart from the calls and leave
+            it out of their number. Left out when false. Never on an emergency. Not to be worked out from the type.
+            Not served yet.
+
+            '
         received_via:
           type: string
         priority:
@@ -4025,15 +4039,16 @@ components:
           description: This device's id (also `did` in the access token and `device_id` of the token response).
         app_role:
           type: string
-          enum:
-          - firefighter
-          - chauffeur
-          - officer
-          description: 'The person''s role in the app, set by an admin, apart from `role` (the website''s). It comes
-            with the `profiles` feature; read a missing or unknown value as firefighter. Chauffeur and officer may
-            do nothing more than firefighter yet.
+          description: 'The id of the person''s role in the app, from a list the admins keep (firefighter, chauffeur
+            and officer to start with), apart from `role` (the website''s). An id does not change when the role
+            is renamed. It comes with the `profiles` feature; read a missing value as firefighter. A role the app
+            does not know has no powers beyond a member''s: show `app_role_name`. Chauffeur and officer may do nothing
+            more than a member yet either.
 
             '
+        app_role_name:
+          type: string
+          description: The role's name as the admins have it now, to show. Sent with `app_role`.
         site_info:
           type: object
           description: 'What this person may add as site information (#1327) with no place read first, for an app
@@ -5151,6 +5166,26 @@ components:
         status:
           type: string
           description: The status code now.
+        state:
+          type: string
+          enum:
+          - available
+          - dispatched
+          - responding
+          - on_scene
+          - out_of_service
+          - other
+          description: 'What that status means, by the hub''s settings now: group units by this, never by the code.
+            other: on a call or tied up some other way (acknowledged, staging), or a code the hub does not know.
+            Absent on an older hub.
+
+            '
+        status_name:
+          type: string
+          description: 'The status''s current name as the console shows it for this unit (another agency''s unit
+            may have its own word). Absent on an older hub.
+
+            '
         status_at:
           type:
           - number
@@ -5171,6 +5206,12 @@ components:
           type:
           - string
           - 'null'
+        assumed:
+          type: boolean
+          description: 'The unit is on its call only by the full department rule and nothing says it went: draw
+            it lighter. Left out otherwise. Not served yet.
+
+            '
         rev:
           $ref: '#/components/schemas/Rev'
     UnitPage:

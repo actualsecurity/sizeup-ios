@@ -174,7 +174,7 @@ private struct Tabs: View {
     var body: some View {
         @Bindable var route = route
         TabView(selection: $route.place) {
-            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.count)
+            Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.calls.count)
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
             if crew.roster != nil { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }
