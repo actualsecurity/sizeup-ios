@@ -1,4 +1,4 @@
-# sizeup dd9d0b442917f0940fde2d22148fc642af8070c1 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup d6afc9464ba9474ff8e576209d662e8ba5380a34 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3092,7 +3092,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 'site_full: this building has as many points as it may.'
+          description: 'site_full: this building has as many points as it may. building_changed: `site.choice` is
+            not one the hub offers there now; read `/api/v1/site` again.'
           content:
             application/json:
               schema:
@@ -3365,7 +3366,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 'site_full: this building has as many documents as it may.'
+          description: 'site_full: this building has as many documents as it may. building_changed: `site.choice`
+            is not one the hub offers there now; read `/api/v1/site` again.'
           content:
             application/json:
               schema:
@@ -4525,11 +4527,12 @@ components:
                 `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap on all streams).
                 With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). With in-the-area
                 (not served yet): area_off and other_device (409). Site information (#1327): version_conflict (409,
-                with `version`), site_full (409), bad_file (422), incomplete_body (408), daily_limit (429: a person''s
-                uploads for the day are used up, with `retry_after_s` until one more is taken). Radio audio (#564):
-                no_channel (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558),
-                all 401: token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign
-                in again). /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
+                with `version`), site_full (409), bad_file (422), incomplete_body (408), building_changed (409:
+                `site.choice` is not one of that place''s choices now), daily_limit (429: a person''s uploads for
+                the day are used up, with `retry_after_s` until one more is taken). Radio audio (#564): no_channel
+                (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401:
+                token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign in again).
+                /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
 
                 '
             message:
@@ -6617,6 +6620,9 @@ components:
           - label
           - lat
           - lon
+          - match
+          - outline
+          - choices
           properties:
             label:
               type: string
@@ -6625,6 +6631,54 @@ components:
               type: number
             lon:
               type: number
+            match:
+              type: string
+              enum:
+              - address
+              - inside
+              - nearest
+              - none
+              description: 'How the building was found. address: the place''s address, its outline as the hub''s
+                maps light it. inside: the point is in the outline. nearest: the point is in no outline and this
+                is the closest, which may be the neighbour''s: something added with no `choice` is then filed by
+                its spot alone. none: no outline.
+
+                '
+            outline:
+              type:
+              - object
+              - 'null'
+              description: A GeoJSON Polygon or MultiPolygon (several buildings of one address), [lon, lat]; null
+                with none.
+              required:
+              - type
+              - coordinates
+              properties:
+                type:
+                  type: string
+                  enum:
+                  - Polygon
+                  - MultiPolygon
+                coordinates:
+                  type: array
+            choices:
+              type: array
+              description: Where something added here can be filed, to show before saving. Never empty.
+              items:
+                type: object
+                required:
+                - id
+                - label
+                - spot
+                properties:
+                  id:
+                    type: string
+                    description: 'Sent back as `site.choice`. Opaque: never read or kept beyond the add.'
+                  label:
+                    type: string
+                  spot:
+                    type: boolean
+                    description: 'True: filed by the spot alone, with no building ("Not on the map").'
         points:
           type:
           - array
@@ -6677,7 +6731,7 @@ components:
           type: array
           items:
             type: string
-            description: points | documents
+            description: 'building | points | documents. building: its outline could not be read (match none).'
         server_time:
           type: number
         rev:
@@ -7044,6 +7098,14 @@ components:
           type: number
           minimum: -180
           maximum: 180
+        choice:
+          type: string
+          maxLength: 40
+          description: 'The id of one of `building.choices` as `/api/v1/site` gave them for this same `place` or
+            point. Without it the building found is taken, or the spot alone when there is none or only the nearest
+            one.
+
+            '
     SizeUp:
       type: object
       description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls

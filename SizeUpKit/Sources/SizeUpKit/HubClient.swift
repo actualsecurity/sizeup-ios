@@ -351,9 +351,9 @@ extension URLSession {
     static let documentTimeout: TimeInterval = 45
 
     /// This session, waiting longer.
-    func patient() -> URLSession {
+    func patient(_ timeout: TimeInterval = URLSession.documentTimeout) -> URLSession {
         let configuration = self.configuration
-        configuration.timeoutIntervalForRequest = Self.documentTimeout
+        configuration.timeoutIntervalForRequest = timeout
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 

@@ -343,8 +343,25 @@ public final class SiteAdditions {
         let file = sort == .point ? nil : file(of: draft)
         guard sort == .point || file != nil else { throw HubFailure.unexpected }
         try add(SiteItem(what, at: draft.place, spot: sort == .plan ? nil : draft.spot, floor: draft.floor,
-                         note: sort == .plan ? "" : draft.note, id: draft.id), file: file)
+                         note: sort == .plan ? "" : draft.note, id: draft.id, choice: draft.choice,
+                         buildingName: draft.buildingName ?? ""), file: file)
         drop(sort)
+    }
+
+    /// A new pick of the building at a place replaces the one of everything begun there.
+    public func choose(_ choice: SiteChoice?, at place: SitePlace) {
+        for sort in SiteDraft.Sort.allCases where drafts[sort]?.place == place { edit(sort) { $0.choice = choice } }
+    }
+
+    /// The person says which building one that waits belongs to, and it goes on.
+    public func file(_ id: String, under choice: SiteChoice, named name: String = "") {
+        guard var item = waiting.first(where: { $0.id == id }) else { return }
+        item = SiteItem(item.what, at: item.place, spot: item.spot, floor: item.floor, note: item.note, id: item.id, added: item.added,
+                        choice: choice, buildingName: name).owned(by: item.owner)
+        settle(id)
+        try? shelf.update(item)
+        read()
+        added.ring()
     }
 
     // MARK: what waits
@@ -559,5 +576,11 @@ public final class SiteAdditions {
 }
 
 extension SiteItem {
+    func owned(by owner: String) -> SiteItem {
+        var item = self
+        item.owner = owner
+        return item
+    }
+
     var isPoint: Bool { if case .point = what { true } else { false } }
 }
