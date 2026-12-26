@@ -106,7 +106,14 @@ Only Newest call opens the app, and only once the phone is unlocked. **Is there 
 
 With no signal a duty is kept on the phone and said to be not sent. It goes later as below.
 
-Answering a call comes once the hub can tell an automation's answer from one given by hand, and take it back (actualsecurity/sizeup#1335). There is none for the incoming call, on purpose.
+**Tell them I'm coming** (to station or to scene) and **Tell them I've arrived** can go in a person's own automation, where the hub has `auto_answers` on (sizeup 10.3); off, they say so and do nothing. The rules (`AutoAnswer`, `QuickActions.answer`), which the hub holds to as well:
+
+- Only for one of our open calls that came in within 30 minutes, never a notice; with two it asks which. "Arrived" after a shortcut's own "coming" may be later.
+- Never over an answer given by hand, and the hub's "no" is final.
+- A notification says what was sent for which call, with **Undo**; so does the call's page. Undo takes the answer back, which is not "Not coming".
+- With no signal at the sending it waits like any answer, and is dropped, and said, if the rules no longer allow it when it can go. With no signal when asked, the calls can't be read: nothing is kept and it says so.
+
+There is none for the incoming call, on purpose.
 
 ## Which rig
 

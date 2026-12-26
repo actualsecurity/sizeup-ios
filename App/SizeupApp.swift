@@ -51,6 +51,7 @@ struct SizeupApp: App {
             await crew.answerFromAlert(answer, call: call)
             await lock.readAgain()
         }
+        alerts.onUndo = { await crew.undo($0) }
         _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
@@ -66,6 +67,7 @@ struct SizeupApp: App {
         let route = Route()
         _route = State(initialValue: route)
         (InApp.actions, InApp.route) = (actions, route)
+        alerts.onCall = { route.linked = $0 }
     }
 
     var body: some Scene {

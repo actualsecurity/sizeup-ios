@@ -70,6 +70,8 @@ public struct SizeUp: Sendable, Identifiable {
     public let id: String
     public let number: String?
     public let isEmergency, isOpen: Bool
+    /// One of ours, as the phones' alerts have it (sizeup/push/sources.py): the county feed's, a page's, or an emergency.
+    public let isOurs: Bool
     /// Of a type nobody responds to (a test, a notification), by the hub's say: listed apart. Never an emergency.
     public let isNotice: Bool
     /// A notice this person hasn't acknowledged: a row of its own under the calls. Nothing says so yet, until the
@@ -116,6 +118,7 @@ extension SizeUp {
         isEmergency = call.emergency
         isNotice = call.notice == true && !call.emergency
         isOpen = !["closed", "dismissed"].contains(call.status)
+        isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
         kind = names.type(call._type)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
         address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")

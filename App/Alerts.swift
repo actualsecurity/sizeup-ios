@@ -16,6 +16,10 @@ final class Alerts: NSObject {
     @ObservationIgnored var onArrival: @MainActor () -> Void = {}
     /// An answer tapped on the alert itself. Returns once it is at the hub, or the person knows that it isn't.
     @ObservationIgnored var onAnswer: @MainActor (Statement.Answer, SizeUp.ID) async -> Void = { _, _ in }
+    /// Undo tapped under the word of an automation's answer. Returns once the hub has it, or it waits.
+    @ObservationIgnored var onUndo: @MainActor (SizeUp.ID) async -> Void = { _ in }
+    /// That word itself tapped.
+    @ObservationIgnored var onCall: @MainActor (SizeUp.ID) -> Void = { _ in }
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -46,7 +50,7 @@ final class Alerts: NSObject {
     override init() {
         super.init()
         center.delegate = self
-        center.setNotificationCategories([Self.answers])
+        center.setNotificationCategories([Self.answers, AutoNotice.category])
     }
 
     /// The answers the hub's alert of an open call offers (`aps.category`). They work on a locked phone and an Apple Watch:
@@ -192,7 +196,37 @@ extension Crew.Phone {
             tell(Crew.Phone.notice, title: "Not sent yet", body: "Your last answer or duty change is waiting. Open Sizeup to send it, or tell them another way.")
         }, tellClosed: {
             tell(Crew.Phone.notice, title: "Call is closed", body: "Your answer wasn't recorded.")
-        }, wake: { signal.wait($0) })
+        }, wake: { signal.wait($0) }, auto: { AutoNotice.tell($0) })
+    }
+}
+
+/// The word of what a shortcut sent, or didn't, one per call. Shown with the app open too: the person didn't tap anything.
+enum AutoNotice {
+    static let call = "sizeupAutoCall", undo = "undo"
+
+    static var category: UNNotificationCategory {
+        UNNotificationCategory(identifier: "auto", actions: [UNNotificationAction(identifier: undo, title: "Undo", options: [], icon: UNNotificationActionIcon(systemImageName: "arrow.uturn.backward"))],
+                               intentIdentifiers: [])
+    }
+
+    @MainActor static func tell(_ news: AutoAnswer.News) {
+        switch news {
+        case .sent(let answer, let id, let line): post(id, "Sent: \(answer.title)", line, undo: true)
+        case .waiting(let answer, let id, let line): post(id, "Not sent yet: \(answer.title)", "\(line)\nIt goes when you have signal.", undo: true)
+        case .dropped(let why, let id, let line): post(id, "Not sent", [why.words, line].filter { !$0.isEmpty }.joined(separator: "\n"), undo: false)
+        case .undone(let id): UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["auto-\(id)"])
+        case .notUndone(let why, let id): post(id, "Not undone", why.words, undo: false)
+        }
+    }
+
+    private static func post(_ id: String, _ title: String, _ body: String, undo: Bool) {
+        let content = UNMutableNotificationContent()
+        (content.title, content.body) = (title, body)
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = [call: id]
+        if undo { content.categoryIdentifier = "auto" }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "auto-\(id)", content: content, trigger: nil))
     }
 }
 
@@ -236,7 +270,19 @@ extension Alerts: UNUserNotificationCenterDelegate {
         // (the app may be ended once this is called: not before the answer is at the hub)
         nonisolated(unsafe) let done = done
         // (UserNotifications calls this on the main thread)
+        let ours = content.userInfo[AutoNotice.call] as? String, isUndo = response.actionIdentifier == AutoNotice.undo
         MainActor.assumeIsolated {
+            if let ours {
+                guard isUndo else {
+                    onCall(ours)
+                    return done()
+                }
+                Task {
+                    await onUndo(ours)
+                    done()
+                }
+                return
+            }
             guard let answer else {
                 if let alert { open(alert) }
                 return done()

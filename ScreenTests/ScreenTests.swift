@@ -372,6 +372,36 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/duty").count, 1)
     }
 
+    /// A shortcut's "coming": sent as automatic, shown on the call as such, and taken back by Undo.
+    func testAShortcutsAnswerIsSentAsAutomaticAndUndone() throws {
+        let now = Date.now.timeIntervalSince1970
+        var call = try StubHub.example("IncidentDetail")
+        (call["created_at"], call["server_time"], call["source"]) = (now - 200, now, "CAD feed")
+        hub.answer("/incidents/1042", call)
+        try board([call])
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["auto_answers": true],
+                             "server_time": now, "epoch": NSNull()])
+        var list = try StubHub.example("ResponseList"), result = try StubHub.example("ResponseResult")
+        list["rig_choice"] = nil
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (mine["status"], mine["to"], mine["auto"], result["current"]) = ("responding", "station", true, mine)
+        result["current"] = mine
+        hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer("/incidents/1042/responders", list.merging(["mine": mine]) { $1 }, after: "/me/incidents/1042/response")
+        app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        shortcut("coming", says: "Sent: To station")
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").first?["auto"] as? Bool, true)
+        text("100 Example Ave").tap()
+        XCTAssert(text("Sent by a shortcut").waitForExistence(timeout: 20))
+        app.buttons["Undo"].tap()
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").count < 2, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").last?["status"] as? String, "withdrawn")
+    }
+
     func testTheShortcutsSaySignInFirst() {
         app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
         openSignedOut()

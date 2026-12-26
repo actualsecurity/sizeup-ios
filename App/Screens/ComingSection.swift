@@ -26,6 +26,14 @@ struct MyAnswer: View {
         VStack(alignment: .leading, spacing: 8) {
             if let mine = crew.mine(call), !isChanging {
                 answered(mine)
+                if crew.isAutomatic(call) {
+                    HStack {
+                        Text("Sent by a shortcut").font(.subheadline).foregroundStyle(.quiet)
+                        Spacer()
+                        Button("Undo") { Task { await crew.undo(call) } }
+                            .font(.headline).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
+                    }
+                }
             } else {
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     if isShort {
@@ -110,7 +118,8 @@ struct MyAnswer: View {
             guard !isSettling else { return }
             let asksRig = answer == .toStation && isAskedForRig
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
-            if !(asksRig && isMine) {
+            // (the same answer from a shortcut is made the person's own)
+            if !(asksRig && isMine && !crew.isAutomatic(call)) {
                 crew.say(.answer(answer, call: call))
                 lock.answered(answer, to: call, isNotice: live.listed(call)?.isNotice == true)
             }

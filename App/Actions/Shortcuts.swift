@@ -70,6 +70,57 @@ struct OffDutyIntent: AppIntent {
     }
 }
 
+// The answers an automation may send, for the one call of ours from the last half hour (`AutoAnswer`). They never
+// replace an answer given by hand, and the phone shows what was sent, with Undo. They work on a locked phone, as an
+// automation runs on one.
+
+enum GoingTo: String, AppEnum {
+    case station, scene
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Going to"
+    static let caseDisplayRepresentations: [GoingTo: DisplayRepresentation] = [.station: "Station", .scene: "Scene"]
+}
+
+struct ComingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Tell them I'm coming"
+    static let description = IntentDescription("Answers the newest call of ours: to station, or to scene.")
+    static let openAppWhenRun = false
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+
+    @Parameter(title: "To", default: .station) var to: GoingTo
+    /// Asked only when it could be for two calls.
+    @Parameter(title: "Call") var call: String?
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let done = await InApp.actions.answer(to == .station ? .toStation : .toScene, chosen: call)
+        if case .which(let calls) = done, call == nil { throw $call.needsDisambiguationError(among: calls, dialog: "Which call?") }
+        return try .result(dialog: done.answerDialog())
+    }
+}
+
+struct ArrivedIntent: AppIntent {
+    static let title: LocalizedStringResource = "Tell them I've arrived"
+    static let description = IntentDescription("Answers our call: arrived.")
+    static let openAppWhenRun = false
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+
+    @Parameter(title: "Call") var call: String?
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let done = await InApp.actions.answer(.arrived, chosen: call)
+        if case .which(let calls) = done, call == nil { throw $call.needsDisambiguationError(among: calls, dialog: "Which call?") }
+        return try .result(dialog: done.answerDialog())
+    }
+}
+
+private extension QuickActions.Done {
+    /// Thrown when it wasn't sent, so that a shortcut doesn't go on as if it were.
+    func answerDialog() throws -> IntentDialog {
+        // (without the call: it may be said aloud on a locked phone; the notification has it)
+        if case .answered(.sent, _, _) = self { return "\(Said(self)?.sentence ?? "")" }
+        throw CouldNot(self)
+    }
+}
+
 /// Ready without setting anything up: in the Shortcuts app, for Siri and on the Action button.
 struct SizeupShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
@@ -81,6 +132,10 @@ struct SizeupShortcuts: AppShortcutsProvider {
                     shortTitle: "Go on duty", systemImageName: "person.fill.checkmark")
         AppShortcut(intent: OffDutyIntent(), phrases: ["Go off duty in \(.applicationName)", "\(.applicationName) off duty"],
                     shortTitle: "Go off duty", systemImageName: "person.fill.xmark")
+        AppShortcut(intent: ComingIntent(), phrases: ["Tell \(.applicationName) I'm coming", "\(.applicationName) I'm coming"],
+                    shortTitle: "I'm coming", systemImageName: "figure.run")
+        AppShortcut(intent: ArrivedIntent(), phrases: ["Tell \(.applicationName) I've arrived", "\(.applicationName) I've arrived"],
+                    shortTitle: "I've arrived", systemImageName: "mappin.and.ellipse")
     }
 }
 
