@@ -55,9 +55,7 @@ struct LayeredMap: View {
     /// Never a guess about which track, nor which direction.
     private func line(_ near: MapLayers.Nearest) -> String {
         let far = Measurement(value: near.metres, unit: UnitLength.meters).formatted(.measurement(width: .abbreviated, usage: .road))
-        return near.mark.kind.group == .railroad
-            ? String(localized: "\(near.mark.title) · \(far) away")
-            : String(localized: "\(near.mark.title) · \(far) away · direction not known")
+        return String(localized: "\(near.mark.title) · \(far) away")
     }
 
     /// Off the main thread, both the reading and the looking.

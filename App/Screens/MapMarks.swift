@@ -279,7 +279,7 @@ final class LayerMark: MLNAnnotationView {
 extension MapLayers.Mark {
     var title: String {
         switch kind {
-        case .exit: route.isEmpty ? String(localized: "Exit \(label)") : String(localized: "\(route) exit \(label)")
+        case .exit: route.isEmpty ? String(localized: "Exit \(label)") : String(localized: "Exit \(label) (\(route))")
         case .highwayMilepost: String(localized: "Highway milepost \(label)")
         case .railMilepost: String(localized: "Railroad milepost \(label)")
         case .track: String(localized: "Track \(label)")
