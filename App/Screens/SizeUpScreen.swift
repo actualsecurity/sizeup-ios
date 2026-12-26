@@ -14,7 +14,9 @@ struct SizeUpScreen: View {
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
     /// Photos of the place, on its map.
-    @State private var photos: [SiteRecord.Photo] = []
+    @State private var recorded: (place: CallPlace?, photos: [SiteRecord.Photo]) = (nil, [])
+    /// Only those of where the call is now.
+    private var photos: [SiteRecord.Photo] { recorded.place == call?.whereabouts ? recorded.photos : [] }
     @State private var photo: SiteRecord.Photo?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
@@ -85,13 +87,15 @@ struct SizeUpScreen: View {
         // (again when something was sent: it may be a photo of this place)
         .task(id: SiteRead(place: call?.whereabouts, sent: additions.sent, isActive: phase == .active)) {
             guard phase == .active, let call, call.point != nil, let hub = additions.hub else { return }
-            if let record = try? await hub.record(at: place(of: call)) { photos = record.photos }
+            let place = call.whereabouts
+            if let record = try? await hub.record(at: self.place(of: call)) { recorded = (place, record.photos) }
         }
         .sheet(isPresented: $isReadingHazards) { if let call { AllHazards(facts: call.critical, address: call.address) } }
         // (a mayday is over the page, never behind a sheet of it)
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { isReadingHazards = false } }
         // (an alert or a link to this very call, already on screen, starts over at the size-up)
-        .onChange(of: route.arrivals) { (tab, isChanging, isReadingHazards) = (.sizeUp, false, false) }
+        .onChange(of: route.arrivals) { (tab, isChanging, isReadingHazards, photo) = (.sizeUp, false, false, nil) }
+        .onChange(of: call?.whereabouts) { photo = nil }
         .onChange(of: Looked(tab: tab, urgent: urgent, remarks: isLoading ? nil : call?.remarks, notes: isLoading ? nil : notes), initial: true) { look() }
         // (on its side each tab has the buttons where it was scrolled to)
         .onChange(of: tab) { if isLarge { settle() } }

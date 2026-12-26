@@ -132,7 +132,8 @@ private struct Root: View {
         .onAppear { account.makeWay = {
             crew.forget()
             incoming.forget()
-            additions.forget()
+            // (their additions stay: it may be the same person, on a sign-in the hub named anew)
+            additions.signedOut()
             site.reset()
             forget(keepingTapped: false)
         } }
@@ -152,8 +153,8 @@ private struct Root: View {
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
-            // (what waits to be sent stays for the same person, when the sign-in only ran out)
-            if account.failure == .accountInactive { additions.forget() } else { additions.signedOut() }
+            // (what was added stays for the same person: only signing out, or their own word, removes it)
+            additions.signedOut()
             site.reset()
             guard old == .signedIn else { return }
             forget(keepingTapped: account.failure == .signInNeeded)
@@ -243,6 +244,14 @@ private struct Tabs: View {
             await additions.look()
         }
         .task { await additions.deliver() }
+        // (never removed without a word: the phone may have changed hands, or not)
+        .alert(additions.others == 1 ? "1 site addition by someone else wasn't sent" : "\(additions.others) site additions by someone else weren't sent",
+               isPresented: .init { additions.asksAboutOthers && route.sheet == nil } set: { _ in }) {
+            Button("Keep", role: .cancel) { additions.keepOthers() }
+            Button("Delete", role: .destructive) { additions.discardOthers() }
+        } message: {
+            Text("Kept on this phone, they are sent when that person signs in.")
+        }
         .modifier(LockScreenUpkeep())
         // (the menu on the icon offers the one that would change something; also as the app goes, for a duty that ran out)
         .onChange(of: onDuty, initial: true) { offerInMenu() }

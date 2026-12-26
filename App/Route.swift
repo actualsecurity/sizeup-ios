@@ -38,12 +38,18 @@ final class Route {
         arrivals += 1
     }
 
+    /// Brought to the front: whatever is over it, a camera or a picker, gets out of the way.
+    func show(_ sheet: Sheet) {
+        self.sheet = sheet
+        arrivals += 1
+    }
+
     /// To the alert's call, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
             go(toCall: call)
         } else {
-            sheet = .alert(alert)
+            show(.alert(alert))
         }
     }
 }

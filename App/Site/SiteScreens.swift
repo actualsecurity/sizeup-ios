@@ -38,19 +38,30 @@ struct SiteSheet: View {
     }
 }
 
-/// A mayday, or a call that came in since these screens were opened.
-private struct NewCallBar: View {
+/// A mayday, or a call that came in since this was opened. Over everything of site information, the camera too: what is
+/// being added must never hide a call.
+struct NewCallBar: View {
     @Environment(LiveHub.self) private var live
     @Environment(SiteSession.self) private var site
     @Environment(Route.self) private var route
+    /// For what is opened from a call's page, which has no list of its own.
+    @State private var atFirst: Set<String>?
+
+    private var news: SizeUp? {
+        let known = route.sheet == .site ? site.knownCalls : atFirst
+        return known.flatMap { known in live.calls.first { !known.contains($0.id) } }
+    }
 
     var body: some View {
-        if let alarm = live.alarms.first(where: \.isUrgent) {
-            bar(alarm.headline) { if let call = alarm.callID { route.go(toCall: call) } else { route.sheet = .emergencies } }
+        VStack(spacing: 1) {
+            if let alarm = live.alarms.first(where: \.isUrgent) {
+                bar(alarm.headline) { if let call = alarm.callID { route.go(toCall: call) } else { route.show(.emergencies) } }
+            }
+            if let call = news {
+                bar("New call: \(call.kind) · \(call.address)") { route.go(toCall: call.id) }
+            }
         }
-        if let call = live.calls.first(where: { !site.knownCalls.contains($0.id) }) {
-            bar("New call: \(call.kind) · \(call.address)") { route.go(toCall: call.id) }
-        }
+        .onAppear { if atFirst == nil { atFirst = Set(live.calls.map(\.id)) } }
     }
 
     private func bar(_ words: String, _ go: @escaping () -> Void) -> some View {
@@ -144,17 +155,22 @@ struct NotSentRow: View {
     @Environment(Route.self) private var route
 
     var body: some View {
-        let count = additions.waiting.count + additions.unreadable.count
-        if count > 0 {
+        if additions.unsent > 0 {
             Button {
                 site.path = [.waiting]
                 route.sheet = .site
             } label: {
-                Label(count == 1 ? "1 site addition not sent yet" : "\(count) site additions not sent yet", systemImage: "tray.and.arrow.up.fill")
+                Label(words, systemImage: "tray.and.arrow.up.fill")
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             .tint(.primary)
         }
+    }
+
+    private var words: LocalizedStringKey {
+        let count = additions.waiting.count + additions.unreadable.count
+        if count == 0 { return additions.unsent == 1 ? "1 site addition not finished" : "\(additions.unsent) site additions not finished" }
+        return count == 1 ? "1 site addition not sent yet" : "\(count) site additions not sent yet"
     }
 }
 
@@ -239,22 +255,36 @@ struct Crosshair: View {
     }
 }
 
+private var noLonger: LocalizedStringKey { "Not sent: you can no longer add site information" }
+
 /// Begun and not saved.
 private struct Unfinished: View {
     @Environment(SiteSession.self) private var site
+    @Environment(SiteAdditions.self) private var additions
+    @State private var deleting: SiteDraft.Sort?
 
     var body: some View {
-        ForEach(site.unfinished, id: \.step) { one in
-            HStack {
-                Button {
-                    site.path.append(one.step)
-                } label: {
-                    Label("Finish: \(one.name), \(one.place.title)", systemImage: "pencil").font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        ForEach(SiteDraft.Sort.allCases.compactMap { additions.drafts[$0] }.filter(\.isBegun)) { draft in
+            VStack(alignment: .leading, spacing: 4) {
+                if additions.isLost { Text(noLonger).font(.headline) }
+                HStack {
+                    if additions.isLost {
+                        Text("\(draft.name), \(draft.place.title)").frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Button {
+                            site.path.append(draft.step)
+                        } label: {
+                            Label("Finish: \(draft.name), \(draft.place.title)", systemImage: "pencil").font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                    }
+                    Button("Delete", role: .destructive) { deleting = draft.sort }.frame(minWidth: 60, minHeight: 44)
                 }
-                Button("Delete", role: .destructive) { site.discard(one.step) }.frame(minWidth: 60, minHeight: 44)
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
             .padding(.horizontal)
+        }
+        .confirmationDialog("Delete it? It was never saved.", isPresented: .init { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let deleting { additions.drop(deleting) } }
         }
     }
 }
@@ -304,8 +334,8 @@ private struct SitePlaceScreen: View {
         .confirmationDialog("Delete what you haven't saved at \(asking?.at.title ?? "")?", isPresented: .init { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible) {
             Button("Delete it", role: .destructive) {
                 if let asking {
-                    site.discard(asking.step)
-                    site.start(asking.step, at: place)
+                    if let sort = asking.step.sort { additions.drop(sort) }
+                    site.start(asking.step, at: place, additions)
                 }
             }
         }
@@ -349,7 +379,7 @@ private struct SitePlaceScreen: View {
     }
 
     private func start(_ step: SiteSession.Step) {
-        if let held = site.inTheWay(of: step, at: place) { asking = (step, held) } else { site.start(step, at: place) }
+        if let held = site.inTheWay(of: step, at: place, additions) { asking = (step, held) } else { site.start(step, at: place, additions) }
     }
 
     private func read() async {
@@ -372,8 +402,7 @@ private struct Waiting: View {
     private func state(of id: String) -> LocalizedStringKey {
         switch additions.stopped {
         case .signIn: return "Sign in again to send"
-        case .mayNotAdd: return "You can't add site information now. Not sent."
-        case nil: break
+        case .mayNotAdd, nil: break
         }
         if additions.held.contains(id) { return "Upload limit reached. Sends later." }
         if additions.tried.contains(id) { return "Didn't go through. Trying again." }
@@ -389,6 +418,9 @@ private struct Waiting: View {
                         if !item.place.address.isEmpty { Text(item.place.address).foregroundStyle(.quiet) }
                         if additions.fileGone.contains(item.id) {
                             Text("Its file is gone from this phone. Add it again.").font(.headline)
+                            delete(item.id)
+                        } else if additions.isLost || additions.stopped == .mayNotAdd {
+                            Text(noLonger).font(.headline)
                             delete(item.id)
                         } else if let refusal = item.refusal {
                             Text(refusal.words).font(.headline)
@@ -439,8 +471,9 @@ private struct WaitingScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Unfinished().padding(.horizontal, -16)
                 Waiting(items: additions.waiting)
-                if additions.waiting.isEmpty, additions.unreadable.isEmpty { Label("All sent", systemImage: "checkmark.circle.fill").font(.title3.bold()) }
+                if additions.unsent == 0 { Label("All sent", systemImage: "checkmark.circle.fill").font(.title3.bold()) }
             }
             .padding()
         }
