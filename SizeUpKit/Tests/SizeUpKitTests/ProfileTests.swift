@@ -42,3 +42,33 @@ private func meta(_ features: [String: Bool]) -> Data {
     #expect(Array(sent.keys) == ["company"])
     #expect(sent["company"] as? String == company)
 }
+
+@Test(arguments: [("72000", TimeInterval?.some(72000)), (nil, nil)]) func theDailyLimitIsNotBusy(header: String?, wait: TimeInterval?) async {
+    let said = Data(#"{"error":{"code":"rate_limited","message":"try again later"}}"#.utf8)
+    let fake = FakeHub(429, said, retryAfter: header)
+    await #expect(throws: CompanyFailure.tooOften(wait)) { try await fake.client().setCompany(nil) }
+    let busy = FakeHub(503, said, retryAfter: "5")
+    await #expect(throws: CompanyFailure.hub(.busy)) { try await busy.client().setCompany(nil) }
+}
+
+@Test func theWaitIsSaidAsTheHubGivesIt() {
+    let said = [nil, 86000, 7200, 600, 30].map { CompanyFailure.tryAgain(after: $0) }
+    #expect(said == ["Try again tomorrow", "Try again tomorrow", "Try again in 2 hours", "Try again in 10 minutes", "Try again in a minute"])
+}
+
+@MainActor @Test func aFailedChangeIsKeptUntilSigningOut() async throws {
+    let own = OwnProfile(hub: FakeHub(503, Data(#"{"error":{"code":"busy","message":"busy"}}"#.utf8)).client())
+    await own.pick("example-ladder-co")
+    #expect(own.failure == .hub(.busy) && !own.isSaving)
+    // (opening the screen again reads; a read that fails says nothing new)
+    await own.read()
+    #expect(own.failure == .hub(.busy))
+    own.forget()
+    #expect(own.failure == nil)
+}
+
+@MainActor @Test func aSaveThatWorksClearsTheFailure() async throws {
+    let own = OwnProfile(hub: FakeHub(200, try body("MyProfile")).client())
+    await own.pick("example-ladder-co")
+    #expect(own.failure == nil && own.profile != nil && !own.isSaving)
+}

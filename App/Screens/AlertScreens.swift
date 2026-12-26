@@ -12,8 +12,7 @@ struct AlertSettingsScreen: View {
     @State private var isTestSent = false
     @Environment(Account.self) private var account
     @State private var isSigningOut = false
-    /// Nil until read, and where the hub has no profiles.
-    @State private var profile: Profile?
+    @Environment(OwnProfile.self) private var own
 
     var body: some View {
         NavigationStack {
@@ -48,7 +47,7 @@ struct AlertSettingsScreen: View {
                         Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.bold()
                     }
                 }
-                CompanySection(profile: $profile)
+                CompanySection()
                 if account.canSignOut {
                     SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
                 }
@@ -64,7 +63,7 @@ struct AlertSettingsScreen: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .task { await line.readRole() }
-            .task { if let read = try? await Hub.configured.client?.profile() { profile = read } }
+            .task { await own.read() }
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
             .callDestination()
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }

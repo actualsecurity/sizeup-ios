@@ -219,7 +219,10 @@ struct MemberName: View {
     let member: Member
 
     var body: some View {
-        Text("\(Text(member.name).font(.title3.bold()))  \(Text(member.titles.map(\.short).joined(separator: " · ")).font(.subheadline.bold()).foregroundStyle(.quiet))")
+        let name = Text(member.name).font(.title3.bold())
+        let titles = Text(member.titles.map(\.short).joined(separator: " · ")).font(.subheadline.bold()).foregroundStyle(.quiet)
+        // (no spaces left behind a name with no titles)
+        (member.titles.isEmpty ? name : Text("\(name)  \(titles)"))
             .accessibilityLabel(([member.name] + member.titles.map(\.name)).joined(separator: ", "))
     }
 }
