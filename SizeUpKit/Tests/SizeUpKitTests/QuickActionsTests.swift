@@ -57,6 +57,8 @@ private final class FewHub: QuickHub, CrewHub {
 
     func coming(to _: String) async throws(HubFailure) -> Coming { throw .notServed }
 
+    func person() async throws(HubFailure) -> String? { nil }
+
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply {
         if let failure = state.withLock({ $0.sendFailure }) { throw failure }
         if state.withLock({ $0.isSlow }) { try? await Task.sleep(for: .milliseconds(100)) }

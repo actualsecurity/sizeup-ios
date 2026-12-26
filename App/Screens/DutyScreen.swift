@@ -12,23 +12,27 @@ struct DutyScreen: View {
             TimelineView(.periodic(from: .now, by: 15)) { time in
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
-                    MyDutyRow(now: now).listRowSeparator(.hidden)
-                    SwiftUI.Section {
-                        if crew.rosterFailure != nil, let asOf = crew.roster?.asOf { Text("As of \(asOf.clock)").font(.subheadline.bold()) }
-                        if onDuty.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
-                        ForEach(onDuty) { entry in
-                            HStack(alignment: .firstTextBaseline) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    MemberName(member: entry.member)
-                                    if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
-                                    if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
+                    if crew.roster != nil { MyDutyRow(now: now).listRowSeparator(.hidden) }
+                    AutoDutyRow()
+                    // (no list where the hub keeps no duty: only the way to turn automatic duty off)
+                    if crew.roster != nil {
+                        SwiftUI.Section {
+                            if crew.rosterFailure != nil, let asOf = crew.roster?.asOf { Text("As of \(asOf.clock)").font(.subheadline.bold()) }
+                            if onDuty.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
+                            ForEach(onDuty) { entry in
+                                HStack(alignment: .firstTextBaseline) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        MemberName(member: entry.member)
+                                        if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
+                                        if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
+                                    }
+                                    Spacer()
+                                    if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit() }
                                 }
-                                Spacer()
-                                if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit() }
+                                .accessibilityElement(children: .combine)
                             }
-                            .accessibilityElement(children: .combine)
-                        }
-                    } header: { ListHeading(title: "On duty") }
+                        } header: { ListHeading(title: "On duty") }
+                    }
                 }
                 .listStyle(.plain)
             }
@@ -38,9 +42,36 @@ struct DutyScreen: View {
     }
 }
 
+/// The way to duty by itself. Nothing where the hub doesn't do it.
+private struct AutoDutyRow: View {
+    @Environment(AutoDuty.self) private var auto
+    @State private var isShown = false
+
+    var body: some View {
+        if auto.session.isOffered || auto.session.isOn || auto.session.isUnsent || auto.session.wasStopped {
+            Button { isShown = true } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatic duty").font(.headline)
+                        if auto.need != nil { Text("Not working: check location").font(.subheadline.bold()).foregroundStyle(Color.critical) }
+                        if auto.session.isUnsent { Text("Not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
+                    }
+                    Spacer()
+                    Text(auto.session.isOn ? "On" : "Off").foregroundStyle(.quiet)
+                    Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $isShown) { AutoDutyScreen() }
+        }
+    }
+}
+
 private struct MyDutyRow: View {
     let now: Date
     @Environment(Crew.self) private var crew
+    @Environment(AutoDuty.self) private var auto
     @Environment(\.scenePhase) private var phase
     @State private var whereabouts = Whereabouts()
     /// Picked here while off duty: a firehouse's id, "" for none.
@@ -52,6 +83,12 @@ private struct MyDutyRow: View {
     private var firehouses: [Firehouse] { crew.roster?.firehouses ?? [] }
 
     private var isOnNext: Bool { crew.isOnDuty(at: now) }
+
+    /// Duty the hub set by itself: "Go on duty" makes it theirs, so that it doesn't end on leaving.
+    private var isAutomatic: Bool { isOn && crew.knownDuty?.isAutomatic == true && crew.unsent(.duty) == nil }
+
+    /// Also while off where the hub may yet put them on: "off" said then keeps it from doing so.
+    private var mayGoOff: Bool { isOn || crew.unsent(.duty) != nil || auto.session.isOn }
 
     /// What was said last, else what the hub has, else where the phone is. Nil when the hub doesn't ask.
     private var place: String? {
@@ -96,6 +133,7 @@ private struct MyDutyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(isOn ? crew.knownDuty?.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty" : "You're off duty").font(.title3.bold())
+            if isOn, crew.knownDuty?.isAutomatic == true { Text("Set by automatic duty").font(.subheadline).foregroundStyle(.quiet) }
             if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
             }
@@ -106,9 +144,9 @@ private struct MyDutyRow: View {
                         let end = now.addingTimeInterval(TimeInterval(hours) * 3600)
                         Button("\(hours) hours, until \(end.day(from: now))") { if isOnNext { crew.stayOnDuty(until: end) } else { crew.say(.duty(isOn: true, until: end, place: place)) } }
                     }
-                } label: { Text(isOn ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
+                } label: { Text(isOn && !isAutomatic ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
-                if isOn || crew.unsent(.duty) != nil { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
+                if mayGoOff { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
             }
             .font(.headline)
         }

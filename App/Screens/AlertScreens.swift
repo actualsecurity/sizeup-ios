@@ -4,7 +4,7 @@ import SwiftUI
 /// Whether alerts will wake this phone, and how to make them.
 struct AlertSettingsScreen: View {
     @Environment(SiteAdditions.self) private var additions
-    private var unsent: Int { additions.waiting.count + additions.unreadable.count }
+    private var unsent: Int { additions.unsent }
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
     @Environment(\.openURL) private var openURL

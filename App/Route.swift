@@ -6,7 +6,7 @@ import SwiftUI
 final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
-        case alertSettings, emergencies, incoming, listen, site
+        case alertSettings, emergencies, incoming, lookUp, listen, site
         case alert(PushAlert)
         /// Which rig the person is getting for a call.
         case rigs(SizeUp.ID)
@@ -55,6 +55,11 @@ final class Route {
         go?()
     }
 
+    /// To the list of calls.
+    func goToCalls() {
+        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
+    }
+
     func go(toCall id: SizeUp.ID) {
         out { [self] in
             sheet = nil
@@ -64,12 +69,20 @@ final class Route {
         }
     }
 
+    /// Brought to the front: whatever is over it, a camera or a picker, gets out of the way.
+    func show(_ sheet: Sheet) {
+        out { [self] in
+            self.sheet = sheet
+            arrivals += 1
+        }
+    }
+
     /// To the alert's call, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
             go(toCall: call)
         } else {
-            out { [self] in sheet = .alert(alert) }
+            show(.alert(alert))
         }
     }
 }

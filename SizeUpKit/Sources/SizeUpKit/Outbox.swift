@@ -13,14 +13,24 @@ public enum Statement: Codable, Hashable, Sendable {
     case answer(Answer, call: String, getting: Getting? = nil)
     /// `until` by the hub's clock. `place`: a firehouse's id, "" for none of them, nil when the hub doesn't ask.
     case duty(isOn: Bool, until: Date?, place: String? = nil)
+    /// Takes back an answer an automation sent. Not "not coming": as before anything was said.
+    case withdraw(call: String)
 
     /// What it is about: only the newest on each counts.
-    public enum Subject: Codable, Hashable, Sendable { case call(String), duty }
+    /// A notice has been seen: never an answer, and never takes one's place.
+    case acknowledge(call: String)
+
+    public enum Subject: Codable, Hashable, Sendable {
+        case call(String), duty, notice(String)
+
+        var isNotice: Bool { if case .notice = self { true } else { false } }
+    }
 
     public var subject: Subject {
         switch self {
-        case .answer(_, let call, _): .call(call)
+        case .answer(_, let call, _), .withdraw(let call): .call(call)
         case .duty: .duty
+        case .acknowledge(let call): .notice(call)
         }
     }
 }
@@ -57,6 +67,11 @@ public struct Outbox: Codable, Equatable, Sendable {
         /// Tapped on an alert, and not yet compared with what the hub has: a "To station" that is there already isn't sent
         /// again, or the rig picked for it would be lost. Optional: what an older app kept doesn't say.
         var isUncompared: Bool?
+        /// Sent by an automation, not the person's hand. Optional for the same reason.
+        public internal(set) var isAuto: Bool?
+
+        /// The hub's "no" to these is the end of it: nothing is said again over what stands.
+        var isFinalWhenRefused: Bool { if case .withdraw = statement { true } else { isAuto == true } }
     }
 
     /// The hub has it, as of its own time.
@@ -73,6 +88,13 @@ public struct Outbox: Codable, Equatable, Sendable {
     private var taken: [Taken] = []
     /// Never got to the hub, or wasn't taken there. Until the person has seen it.
     public private(set) var lost: Set<Statement.Subject> = []
+    /// The newest count for which the phone was asked to wake the app. Optional: what an older app kept doesn't say.
+    private var watched: Int?
+    /// Who the person is, as others see them: kept across runs, so that what they acknowledged is told apart without a
+    /// signal. Forgotten at sign-out. Optional here and below: what an older app kept doesn't say.
+    var person: String?
+    /// Of the lost, the notices that were closed before the acknowledgement arrived.
+    private var closed: Set<Statement.Subject>?
 
     public init() {}
 
@@ -85,12 +107,42 @@ public struct Outbox: Codable, Equatable, Sendable {
     public var changes: [Change] { waiting }
     var next: Change? { waiting.first }
 
-    public mutating func say(_ statement: Statement, at tap: Tap = .now, isUncompared: Bool = false) {
+    /// An automation's answer is on top of nothing the person said by hand.
+    public func isByHand(_ subject: Statement.Subject) -> Bool { waiting.contains { $0.statement.subject == subject && $0.isAuto != true } }
+
+    /// Said here: still to send, or taken lately.
+    public func isSaid(_ subject: Statement.Subject) -> Bool {
+        unsent(subject) != nil || taken.contains { $0.change.statement.subject == subject }
+    }
+
+    /// The hub doesn't have it and won't. A notice just shows as not acknowledged again: nobody relied on it.
+    private mutating func giveUp(_ subject: Statement.Subject) -> End {
+        if subject.isNotice { return .settled }
+        lost.insert(subject)
+        return .lost
+    }
+
+    public mutating func say(_ statement: Statement, at tap: Tap = .now, isUncompared: Bool = false, isAuto: Bool = false) {
+        // (acknowledged once, however often it is pressed: the first tap counts)
+        if statement.subject.isNotice, isSaid(statement.subject) { return }
         count += 1
-        lost.remove(statement.subject)
+        // (an automation saying something doesn't take away the word of an answer by hand that was lost)
+        if !isAuto {
+            lost.remove(statement.subject)
+            closed?.remove(statement.subject)
+            // (answered: "this is a call now, answer it" has been done)
+            if case .answer(_, let call, _) = statement { lost.remove(.notice(call)) }
+        }
         waiting.removeAll { $0.statement.subject == statement.subject }
         taken.removeAll { $0.change.statement.subject == statement.subject }
-        waiting.append(Change(statement: statement, count: count, tap: tap, isUncompared: isUncompared ? true : nil))
+        waiting.append(Change(statement: statement, count: count, tap: tap, isUncompared: isUncompared ? true : nil, isAuto: isAuto ? true : nil))
+    }
+
+    /// Whether something waits that the phone hasn't been asked about yet: once for each thing said, also across restarts.
+    mutating func watch() -> Bool {
+        guard let newest = waiting.map(\.count).max(), newest > watched ?? 0 else { return false }
+        watched = newest
+        return true
     }
 
     /// It turns out not to need saying: the hub has it already.
@@ -108,6 +160,10 @@ public struct Outbox: Codable, Equatable, Sendable {
         case refused
         /// Refused because the call is closed.
         case closed
+        /// An automation's answer the hub won't take for this call.
+        case notTaken
+        /// Acknowledged, but it is a call now: the person has to be told, and to answer it.
+        case notANotice
     }
 
     /// Whether that was the end of a change.
@@ -126,12 +182,33 @@ public struct Outbox: Codable, Equatable, Sendable {
         count = max(count, last ?? 0)
         // (said something else about it meanwhile)
         guard let place = waiting.firstIndex(where: { $0.count == change.count && $0.statement == change.statement }) else { return .settled }
+        // (an automation's, and taking one back: nothing to insist on, and what to tell is not "wasn't recorded")
+        if change.isFinalWhenRefused {
+            switch outcome {
+            case .other, .refused, .closed, .notTaken:
+                waiting.remove(at: place)
+                return .lost
+            case .countUsed where change.isAgain:
+                waiting.remove(at: place)
+                return .lost
+            default: break
+            }
+        }
         switch outcome {
         case .taken(let time):
             waiting.remove(at: place)
             if let time { taken.append(Taken(change: change, at: time)) }
             return .settled
-        case .refused, .closed:
+        case .closed where change.statement.subject.isNotice:
+            // (told, as the design says: the person thinks they have acknowledged it)
+            waiting.remove(at: place)
+            lost.insert(change.statement.subject)
+            closed = (closed ?? []).union([change.statement.subject])
+            return .lost
+        case .refused, .closed, .notTaken:
+            waiting.remove(at: place)
+            return giveUp(change.statement.subject)
+        case .notANotice:
             waiting.remove(at: place)
             lost.insert(change.statement.subject)
             return .lost
@@ -146,8 +223,7 @@ public struct Outbox: Codable, Equatable, Sendable {
         case .countUsed:
             if change.isAgain {
                 waiting.remove(at: place)
-                lost.insert(change.statement.subject)
-                return .lost
+                return giveUp(change.statement.subject)
             }
         }
         count += 1
@@ -167,7 +243,8 @@ public struct Outbox: Codable, Equatable, Sendable {
         if let time, time >= mine.at.addingTimeInterval(-0.001) { return false }
         // The hub was brought back from a copy that hadn't heard of it.
         taken.remove(at: place)
-        guard !mine.change.isAgain, mine.change.tap.age(at: now) < Self.limit, unsent(subject) == nil else { return false }
+        // (nor an automation's: missing may mean the person took it back)
+        guard mine.change.isAuto != true, !mine.change.isAgain, mine.change.tap.age(at: now) < Self.limit, unsent(subject) == nil else { return false }
         var change = mine.change
         change.isAgain = true
         waiting.append(change)
@@ -180,12 +257,17 @@ public struct Outbox: Codable, Equatable, Sendable {
         let old = waiting.filter { $0.tap.age(at: now) >= Self.limit }
         waiting.removeAll { old.contains($0) }
         taken.removeAll { $0.change.tap.age(at: now) >= Self.limit }
-        lost.formUnion(old.map(\.statement.subject))
+        lost.formUnion(old.map(\.statement.subject).filter { !$0.isNotice })
         return old.map(\.statement)
     }
 
     /// The person has seen that it wasn't recorded.
-    mutating func seen(_ subject: Statement.Subject) { lost.remove(subject) }
+    mutating func seen(_ subject: Statement.Subject) {
+        lost.remove(subject)
+        closed?.remove(subject)
+    }
+
+    public func isClosed(_ subject: Statement.Subject) -> Bool { closed?.contains(subject) == true }
 
     /// This one was kept from an earlier run, and `later` was said before it could be read.
     func adding(_ later: Outbox) -> Outbox {
@@ -194,12 +276,15 @@ public struct Outbox: Codable, Equatable, Sendable {
             let isUncompared = change.isUncompared == true
             // (the same answer from before, maybe with its rig, goes instead of a tap on an alert)
             if isUncompared, case .answer(let answer, _, _) = change.statement, case .answer(answer, _, _)? = both.unsent(change.statement.subject) { continue }
-            both.say(change.statement, at: change.tap, isUncompared: isUncompared)
+            if change.isAuto == true, both.isByHand(change.statement.subject) { continue }
+            both.say(change.statement, at: change.tap, isUncompared: isUncompared, isAuto: change.isAuto == true)
         }
         both.lost.formUnion(later.lost)
+        if let closed = later.closed { both.closed = (both.closed ?? []).union(closed) }
+        both.person = later.person ?? both.person
         return both
     }
 
     /// Signed out. The count goes on: to the hub this stays the same phone.
-    public mutating func forget() { (waiting, taken, lost) = ([], [], []) }
+    public mutating func forget() { (waiting, taken, lost, person, closed) = ([], [], [], nil, nil) }
 }
