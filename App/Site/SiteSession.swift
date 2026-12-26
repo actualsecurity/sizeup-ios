@@ -34,7 +34,7 @@ final class SiteSession {
 
     /// Goes on with the unsaved one of this place, or starts one.
     func start(_ step: Step, at place: SitePlace, _ additions: SiteAdditions) {
-        if let sort = step.sort, additions.drafts[sort].map({ $0.place != place || !$0.isBegun }) ?? true {
+        if let sort = step.sort, additions.drafts[sort].map({ $0.place != place }) ?? true {
             additions.begin(SiteDraft(sort, at: place))
         }
         path.append(step)

@@ -19,6 +19,8 @@ public struct SiteShelf: Sendable {
         var offer: SiteOffer?
         /// Since when each person may no longer add.
         var lost: [String: Date] = [:]
+        /// How many of each person's were removed after that, until they have been told.
+        var removed: [String: Int]?
         /// Under this sign-in the person chose to keep what others added.
         var keepsOthers: Bool?
     }
@@ -114,6 +116,7 @@ public struct SiteShelf: Sendable {
 
     func draftFile(_ id: String) -> Data? { try? Data(contentsOf: draftPlace(id).appending(path: "file")) }
     func removeDraftFile(_ id: String) { try? FileManager.default.removeItem(at: draftPlace(id).appending(path: "file")) }
+    func hasDraftFile(_ id: String) -> Bool { FileManager.default.fileExists(atPath: draftPlace(id).appending(path: "file").path) }
     func removeDraft(_ id: String) { try? FileManager.default.removeItem(at: draftPlace(id)) }
 
     private func ready() throws {
@@ -159,6 +162,8 @@ public final class SiteAdditions {
     public private(set) var person: String?
     /// The hub has said that this person may no longer add: what they added is not sent, and goes after a week.
     public private(set) var isLost = false
+    /// How many of theirs were removed after a week of that, and not yet acknowledged.
+    public private(set) var removed = 0
     /// What this person has begun and not saved, one of each sort.
     public private(set) var drafts: [SiteDraft.Sort: SiteDraft] = [:]
     /// Added or begun on this phone by someone else, and never sent. Kept until that person, or whoever has the phone, says.
@@ -211,8 +216,8 @@ public final class SiteAdditions {
     private func recall() {
         if person == nil, hub != nil, let who = shelf.who(), who.device == device {
             (person, offer, isLost) = (who.person, who.offer, who.lost[who.person] != nil)
+            removed = who.removed?[who.person] ?? 0
         }
-        prune()
         loadDrafts()
         read()
     }
@@ -246,29 +251,49 @@ public final class SiteAdditions {
         (who.device, who.person, who.offer) = (device, me.person, me.offer)
         who.lost[me.person] = me.offer == nil ? who.lost[me.person] ?? now() : nil
         isLost = who.lost[me.person] != nil
+        // (only here, with the hub having just said they still may not: never on what was said before)
+        if let since = who.lost[me.person], now().timeIntervalSince(since) > Self.lostFor {
+            let count = remove(of: me.person)
+            if count > 0 { who.removed = (who.removed ?? [:]).merging([me.person: count], uniquingKeysWith: +) }
+        }
+        removed = who.removed?[me.person] ?? 0
         shelf.keep(who)
-        prune()
         loadDrafts()
         read()
     }
 
-    /// What can't be sent any more, a week after that was said.
-    private func prune() {
-        guard let person, let since = shelf.who()?.lost[person], now().timeIntervalSince(since) > Self.lostFor else { return }
-        remove(of: person)
+    /// The person has been told what was removed.
+    public func acknowledgeRemoved() {
+        if let person, var who = shelf.who() {
+            who.removed?[person] = nil
+            shelf.keep(who)
+        }
+        removed = 0
     }
 
-    private func remove(of owner: String) {
-        for item in (try? shelf.contents().items) ?? [] where item.owner == owner { shelf.remove(item.id) }
-        for draft in shelf.drafts() where draft.owner == owner { shelf.removeDraft(draft.id) }
+    /// How many there were that the person would have counted: those waiting, and those begun.
+    @discardableResult
+    private func remove(of owner: String) -> Int {
+        var count = 0
+        for item in (try? shelf.contents().items) ?? [] where item.owner == owner {
+            shelf.remove(item.id)
+            count += 1
+        }
+        for draft in shelf.drafts() where draft.owner == owner {
+            shelf.removeDraft(draft.id)
+            if draft.isBegun { count += 1 }
+        }
         if person == owner { (drafts, draftFiles) = ([:], [:]) }
+        return count
     }
 
     /// Those of this person that the phone has and this run doesn't know of.
     private func loadDrafts() {
         guard let person else { return }
         let saved = Set(((try? shelf.contents().items) ?? []).map(\.id))
-        for draft in shelf.drafts() where draft.owner == person {
+        for var draft in shelf.drafts() where draft.owner == person {
+            // (its picture is gone, or the app ended between taking it away and writing that down)
+            if draft.hasFile, !shelf.hasDraftFile(draft.id) { draft.hasFile = false }
             // (saved, and the app ended before the draft was cleared)
             if saved.contains(draft.id) { shelf.removeDraft(draft.id) }
             else if drafts[draft.sort] == nil { drafts[draft.sort] = draft }
@@ -305,7 +330,8 @@ public final class SiteAdditions {
         draftFiles[id] = file
         if file == nil { shelf.removeDraftFile(id) }
         drafts[draft.sort] = draft
-        keep(draft, file: file)
+        // (taken away is written too, though such a draft is no longer "begun")
+        if file == nil { try? shelf.keep(draft) } else { keep(draft, file: file) }
         return true
     }
 
@@ -450,6 +476,7 @@ public final class SiteAdditions {
     public func signedOut() {
         (waiting, unreadable, fileGone, offer, device, person, isStuck, isLost, others, asksAboutOthers) = ([], [], [], nil, nil, nil, false, false, 0, false)
         (misses, holds, held, tried, gaveUp, stopped, drafts, draftFiles) = ([:], [:], [], [], [], nil, [:], [:])
+        removed = 0
     }
 
     /// Sends what waits until the hub has it. Runs while the app does.
@@ -517,7 +544,9 @@ public final class SiteAdditions {
             } catch {
                 guard self.person == owner && self.device == device else { return false }
                 if [.notServed, .notAllowed].contains(error) {
-                    (offer, stopped) = (nil, .mayNotAdd)
+                    offer = nil
+                    // (switched off is not this person's permission taken away, and isn't said to be)
+                    if error == .notAllowed { stopped = .mayNotAdd }
                     return false
                 }
                 if error == .signInNeeded { stopped = .signIn }
@@ -569,7 +598,7 @@ public final class SiteAdditions {
         unreadable = contents.unreadable
         guard let person else { return (waiting, fileGone, others) = ([], [], 0) }
         waiting = contents.items.filter { $0.owner == person }
-        others = contents.items.count - waiting.count + shelf.drafts().count { $0.owner != person }
+        others = contents.items.count - waiting.count + shelf.drafts().count { $0.owner != person && $0.isBegun }
         asksAboutOthers = others > 0 && shelf.who()?.keepsOthers != true
         fileGone = Set(waiting.filter { !$0.isPoint && !shelf.hasFile($0.id) }.map(\.id))
     }

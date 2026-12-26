@@ -407,8 +407,56 @@ private let offer = SiteOffer(points: [SitePointKind("elevator", label: "Elevato
         #expect(sixth.isLost && sixth.waiting.count == 1 && sixth.drafts.count == 1)
         clock.now += 2 * 86400
         let eighth = open()
+        // With no signal nothing is removed: only on the hub's word, said now.
+        hub.offered = .failure(.unreachable)
+        await eighth.look()
+        #expect(eighth.waiting.count == 1 && eighth.drafts.count == 1)
+        hub.offered = .success(nil)
+        await eighth.look()
         #expect(eighth.waiting.isEmpty && eighth.drafts.isEmpty)
         #expect(try shelf.contents().items.isEmpty && shelf.drafts().isEmpty)
+    }
+
+    @Test func permissionGivenBackLosesNothingHoweverLateTheAppIsOpened() async throws {
+        let hub = FakeSiteHub(), shelf = shelf(), clock = Clock()
+        defer { shelf.empty() }
+        _ = additions(hub, shelf)
+        func open() -> SiteAdditions {
+            let additions = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 }, now: { clock.now })
+            additions.signedIn(as: "d1")
+            return additions
+        }
+        let first = open()
+        try first.add(point("one", at: 1))
+        first.begin(SiteDraft(.point, at: place))
+        first.edit(.point) { $0.kind = SitePointKind("fdc") }
+        hub.offered = .success(nil)
+        await first.look()
+        // Given back, and the app next opened on day eight.
+        hub.offered = .success(offer)
+        clock.now += 8 * 86400
+        let eighth = open()
+        #expect(eighth.waiting.count == 1 && eighth.drafts.count == 1)
+        await eighth.look()
+        #expect(!eighth.isLost && eighth.waiting.count == 1 && eighth.drafts.count == 1)
+    }
+
+    @Test func aRetakenPhotoLeavesADraftThatCanStillBeSaved() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        let draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        first.attach(Data([1]), to: draft.id)
+        first.edit(.photo) { $0.title = "Rear door" }
+        // "Retake", and the app ended with the camera open.
+        first.attach(nil, to: draft.id)
+        let next = additions(hub, shelf)
+        #expect(next.drafts[.photo]?.hasFile == false && next.drafts[.photo]?.title == "Rear door")
+        // And one whose picture is simply not there any more.
+        next.attach(Data([2]), to: draft.id)
+        try FileManager.default.removeItem(at: shelf.folder.appending(path: "draft-\(draft.id)/file"))
+        #expect(additions(hub, shelf).drafts[.photo]?.hasFile == false)
     }
 
     @Test func signingOutRemovesWhatIsTheirsAndNobodyElses() throws {

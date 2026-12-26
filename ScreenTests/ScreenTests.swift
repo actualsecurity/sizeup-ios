@@ -897,6 +897,32 @@ final class ScreenTests: XCTestCase {
         ])
     }
 
+    /// On the call only by the full department rule: lighter, and said.
+    func testAnAssumedRigIsSaidToBeOne() throws {
+        try unitsBoard()
+        try board([StubHub.example("Incident")], units: [
+            try StubHub.example("Unit").merging(["id": "1", "name": "E60", "title": "Engine 60", "board": "main", "status": "RS", "out_of_service": ""]) { $1 },
+            try StubHub.example("Unit").merging(["id": "2", "name": "E61", "title": "Engine 61", "board": "main", "status": "DP", "out_of_service": "", "assumed": true]) { $1 },
+        ])
+        var call = try StubHub.example("IncidentDetail")
+        var units = try XCTUnwrap(call["units"] as? [StubHub.JSON])
+        var second = units[0]
+        (second["unit_id"], second["name"], second["assumed"]) = ("8", "E61", true)
+        units.append(second)
+        call["units"] = units
+        hub.answer("/incidents/1042", call)
+        open()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("E61, assumed").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("E60, assumed").exists)
+        try audit()
+        attach("assumed-board")
+        text("Engine 60").tap()
+        XCTAssert(reach("E61, assumed"))
+        try audit()
+        attach("assumed-call")
+    }
+
     func testTheUnitsBoardSaysWhoIsOutAndOpensTheirCall() throws {
         try unitsBoard()
         open()
@@ -1433,6 +1459,67 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["To scene"].isSelected)
         text("Your answer wasn't recorded").tap()
         XCTAssert(text("Your answer wasn't recorded").waitForNonExistence(timeout: 3))
+    }
+
+    private func meta(profiles: Bool) {
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": profiles],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+    }
+
+    /// Rank and qualifications beside the names, and how many of those coming have each.
+    func testTitlesShowBesidePeopleAndTheChauffeursComing() throws {
+        try openAnswering()
+        show("Crew")
+        XCTAssert(reach("1 ECC (1 to station) · 0 LCC") || reach("Coming: 1 Engine Company Chauffeur"))
+        XCTAssert(reach("Alex Sample, Engine Company Chauffeur"))
+        try audit()
+        attach("titles-call")
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = Date.now.timeIntervalSince1970
+        var items = try XCTUnwrap(roster["items"] as? [StubHub.JSON])
+        items[0]["since"] = Date.now.timeIntervalSince1970 - 60
+        items[0]["until"] = Date.now.timeIntervalSince1970 + 7200
+        roster["items"] = items
+        hub.answer("/duty", roster)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Casey Example, Lieutenant").waitForExistence(timeout: 10))
+        try audit()
+        attach("titles-duty")
+    }
+
+    func testPickingMyCompany() throws {
+        meta(profiles: true)
+        let mine = try StubHub.example("MyProfile")
+        hub.answer("/me/profile", mine)
+        var moved = mine, person = try XCTUnwrap(mine["person"] as? StubHub.JSON)
+        person["company"] = ["id": "example-ladder-co", "name": "Example Ladder Co."]
+        moved["person"] = person
+        open()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch.tap()
+        XCTAssert(reach("Lieutenant · Engine Company Chauffeur"))
+        XCTAssert(reach("Example Engine Co. 1"))
+        try audit()
+        attach("company")
+        hub.answer("/me/profile", moved)
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Company'")).firstMatch.tap()
+        let ladder = app.buttons["Example Ladder Co."]
+        XCTAssert(ladder.waitForExistence(timeout: 5))
+        settled(ladder).tap()
+        let start = Date.now
+        while hub.sent("/me/profile").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/profile").first?["company"] as? String, "example-ladder-co")
+        XCTAssert(text("Example Engine Co. 1").waitForNonExistence(timeout: 5))
+    }
+
+    func testNoCompanyWithoutProfiles() throws {
+        meta(profiles: false)
+        hub.answer("/me/profile", try StubHub.example("MyProfile"))
+        open()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertFalse(text("Company").exists)
     }
 
     func testDutyShowsWhoIsOnAndSetsMine() throws {
