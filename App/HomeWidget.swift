@@ -13,22 +13,32 @@ final class HomeWidget {
     /// Counts the clearing, so that a read begun before a sign-out writes nothing after it.
     private var cleared = 0
 
-    init(client: HubClient?) { self.client = client }
+    /// What was written last, so that no screen reads the file.
+    private(set) var last: Glance?
 
-    var last: Glance? { store?.read() }
+    init(client: HubClient?) {
+        self.client = client
+        last = store?.read()
+    }
 
     func write(_ new: Glance, isLeaving: Bool = false) {
         guard let store else { return }
-        let last = store.read()
+        var new = new
+        #if DEBUG
+        // `SIZEUP_WIDGET_AGE`: for the pictures, how a copy looks that many seconds after it was read.
+        new.asOf -= ProcessInfo.processInfo.environment["SIZEUP_WIDGET_AGE"].flatMap(Double.init) ?? 0
+        #endif
         // (an older read, as after two alerts close together, changes nothing)
         guard new.asOf >= last?.asOf ?? 0, isLeaving ? new != last : new.isNews(after: last) else { return }
         store.write(new)
+        self.last = new
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// Signed out: nothing of a call stays on the Home Screen.
     func clear() {
         cleared += 1
+        last = nil
         store?.clear()
         WidgetCenter.shared.reloadAllTimelines()
     }

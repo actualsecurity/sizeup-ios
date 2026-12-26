@@ -45,7 +45,7 @@ private struct HomeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let glance, glance.age(at: now) != .gone {
-                if let alarm = glance.alarm { AlarmStrip(alarm: alarm) }
+                if let alarm = glance.alarm { AlarmStrip(alarm: alarm, isSmall: isSmall) }
                 if let call = glance.calls.first { CallPart(call: call, glance: glance, isOld: glance.age(at: now) == .old, isSmall: isSmall) }
                 else { DutyPart(glance: glance, now: now, isSmall: isSmall) }
                 Spacer(minLength: 0)
@@ -126,9 +126,14 @@ private struct DutyPart: View {
 
 private struct AlarmStrip: View {
     let alarm: LockedCall.Alarm
+    let isSmall: Bool
 
     var body: some View {
-        Label(alarm.isDrill ? "DRILL · \(alarm.words)" : alarm.words, systemImage: "exclamationmark.triangle.fill")
+        HStack(spacing: 4) {
+            // (the small one has no room for both the sign and the channel)
+            if !isSmall { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+            Text(alarm.isDrill ? "DRILL · \(alarm.words)" : alarm.words)
+        }
             .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.6)
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 2)
