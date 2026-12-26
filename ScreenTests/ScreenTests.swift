@@ -1100,6 +1100,7 @@ final class ScreenTests: XCTestCase {
     /// Rank and qualifications beside the names, and how many of those coming have each.
     func testTitlesShowBesidePeopleAndTheChauffeursComing() throws {
         try openAnswering()
+        show("Crew")
         XCTAssert(reach("1 ECC (1 to station) · 0 LCC") || reach("Coming: 1 Engine Company Chauffeur"))
         XCTAssert(reach("Alex Sample, Engine Company Chauffeur"))
         try audit()
