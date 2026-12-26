@@ -138,6 +138,19 @@ struct LockScreenTests {
         #expect(SizeUp.isOver(call.id, open: [], asOf: after, opened: call))
     }
 
+    @Test func theLayoutsOfOneTwoAndFourCalls() throws {
+        let answers: [String: Statement.Answer?] = ["1": Statement.Answer?.none, "2": .toStation]
+        let calls = try (1...4).map { try incident("\($0)", ["created_at": 1000 - $0]) }
+        let one = try card([calls[0]], answers)
+        #expect(one.isSingle && !one.isTight && one.moreWords == nil && one.answers(one.calls[0]) == "3 coming")
+        let two = try card(Array(calls.prefix(2)), answers)
+        #expect(!two.isSingle && two.calls.count == 2 && two.moreWords == nil)
+        #expect(two.calls.map(two.answers) == ["toStation · 3 coming", "Not answered · 3 coming"])
+        let four = try card(calls, answers)
+        #expect(four.calls.count == 2 && four.moreWords == "+ 2 more calls")
+        #expect(try card(calls, answers, alarms: [try alarm()]).isTight && !(try card([calls[0]], alarms: [try alarm()]).isTight))
+    }
+
     @Test func aTappedLinkNamesItsCall() throws {
         #expect(LockedCall.call(in: LockedCall.listLink) == "")
         for id in ["1042", "a b/c?d"] { #expect(LockedCall.call(in: try #require(LockedCall.link(to: id))) == id) }

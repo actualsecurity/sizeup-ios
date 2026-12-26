@@ -28,7 +28,7 @@ struct CallActivity: Widget {
                         if let alarm = card.alarm { AlarmLine(alarm: alarm) }
                         if let call, !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7) }
                         if card.open > 1 { Text("\(card.open) calls open").font(.subheadline.bold()) }
-                        if let call { Footer(call: call, asOf: card.asOf, isOld: context.isStale) }
+                        if let call { Footer(card: card, call: call, isOld: context.isStale) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -57,18 +57,16 @@ private struct LockScreenCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let alarm = card.alarm { AlarmLine(alarm: alarm).padding(.bottom, 2) }
-            if card.open == 1, let call = card.calls.first {
-                One(call: call, asOf: card.asOf, isOld: isOld)
+            if card.isSingle, let call = card.calls.first {
+                One(card: card, call: call, isOld: isOld)
             } else {
                 ForEach(card.calls, id: \.id) { call in
                     if call.id != card.calls.first?.id { Rectangle().fill(.white.opacity(0.35)).frame(height: 1).padding(.vertical, 3) }
-                    Row(call: call, isTight: card.alarm != nil)
+                    Row(card: card, call: call)
                 }
                 HStack(alignment: .firstTextBaseline) {
-                    if card.more > 0 {
-                        Link(destination: LockedCall.listLink) {
-                            Text("+ \(card.more) more \(card.more == 1 ? "call" : "calls")").font(.subheadline.bold())
-                        }
+                    if let more = card.moreWords {
+                        Link(destination: LockedCall.listLink) { Text(more).font(.subheadline.bold()) }
                     }
                     Spacer()
                     AsOf(asOf: card.asOf, isOld: isOld)
@@ -77,19 +75,19 @@ private struct LockScreenCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, card.open == 1 ? 12 : 8)
+        .padding(.horizontal, 16).padding(.vertical, card.isSingle ? 12 : 8)
         // Black by day and by night: the same words read the same, and red on it stays red.
         .foregroundStyle(.white)
         .activityBackgroundTint(.black.opacity(0.85))
         .activitySystemActionForegroundColor(.white)
         // (more would push an address off the card)
-        .dynamicTypeSize(...(card.open == 1 ? DynamicTypeSize.xxLarge : .large))
+        .dynamicTypeSize(...(card.isSingle ? DynamicTypeSize.xxLarge : .large))
     }
 }
 
 private struct One: View {
+    let card: LockedCard
     let call: LockedCall
-    let asOf: Double
     let isOld: Bool
 
     var body: some View {
@@ -99,15 +97,17 @@ private struct One: View {
             Running(since: call.opened).font(.title3.bold())
         }
         if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6) }
-        Footer(call: call, asOf: asOf, isOld: isOld).padding(.top, 4)
+        Footer(card: card, call: call, isOld: isOld).padding(.top, 4)
     }
 }
 
 /// One of two calls. A tap on it opens it.
 private struct Row: View {
+    let card: LockedCard
     let call: LockedCall
-    /// A mayday is on the card.
-    let isTight: Bool
+
+    private var isTight: Bool { card.isTight }
+    private var answers: String { card.answers(call) }
 
     var body: some View {
         Link(destination: LockedCall.link(to: call.id) ?? LockedCall.listLink) {
@@ -124,10 +124,6 @@ private struct Row: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private var answers: String {
-        [call.answer.map { $0.isEmpty ? "Not answered" : $0 }, call.coming.map { "\($0) coming" }].compactMap(\.self).joined(separator: " · ")
     }
 }
 
@@ -146,16 +142,16 @@ private struct AlarmLine: View {
 
 /// The person's answer, how many are coming, and how old all of it is.
 private struct Footer: View {
+    let card: LockedCard
     let call: LockedCall
-    let asOf: Double
     let isOld: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text([call.answer.flatMap { $0.isEmpty ? nil : $0 }, call.coming.map { "\($0) coming" }].compactMap(\.self).joined(separator: " · "))
+            Text(card.answers(call))
                 .font(.subheadline.bold()).lineLimit(2)
             Spacer()
-            AsOf(asOf: asOf, isOld: isOld)
+            AsOf(asOf: card.asOf, isOld: isOld)
         }
     }
 }

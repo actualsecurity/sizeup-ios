@@ -67,6 +67,20 @@ public struct LockedCard: Codable, Hashable, Sendable {
 
     public var open: Int { calls.count + more }
 
+    // MARK: what the card says
+
+    /// One call is the whole card; two or more are a row each.
+    public var isSingle: Bool { open == 1 }
+    /// With a mayday over two rows, each call's answer moves up beside its type.
+    public var isTight: Bool { !isSingle && alarm != nil }
+    public var moreWords: String? { more > 0 ? "+ \(more) more \(more == 1 ? "call" : "calls")" : nil }
+
+    /// Under a call: the person's answer and how many are coming. A row of several says when there is no answer.
+    public func answers(_ call: LockedCall) -> String {
+        let mine = call.answer.flatMap { $0.isEmpty ? (isSingle ? nil : "Not answered") : $0 }
+        return [mine, call.coming.map { "\($0) coming" }].compactMap(\.self).joined(separator: " · ")
+    }
+
     /// A card from before cards named their calls, given the name it was started with.
     public func naming(_ call: String) -> LockedCard {
         var card = self
