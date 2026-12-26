@@ -256,9 +256,12 @@ private struct SitePlaceScreen: View {
                 }
                 .frame(height: 220).clipShape(.rect(cornerRadius: 12))
                 if additions.mayAdd {
-                    BigButton(title: "Add point", symbol: "mappin.and.ellipse") { start(.point) }
-                    BigButton(title: "Add photo", symbol: "camera.fill") { start(.photo) }
-                    BigButton(title: "Add plan", symbol: "doc.fill") { start(.plan) }
+                    // (only what the hub takes now: it takes no files while it has nowhere to keep them)
+                    if additions.offer?.points.isEmpty == false { BigButton(title: "Add point", symbol: "mappin.and.ellipse") { start(.point) } }
+                    if additions.offer?.documents.contains(where: { $0.code == SiteDocumentKind.photo.code }) == true {
+                        BigButton(title: "Add photo", symbol: "camera.fill") { start(.photo) }
+                    }
+                    if additions.offer?.plans.isEmpty == false { BigButton(title: "Add plan", symbol: "doc.fill") { start(.plan) } }
                 }
                 Unfinished().padding(.horizontal, -16)
                 Waiting(items: additions.waiting(at: place))
@@ -351,6 +354,17 @@ private struct Waiting: View {
     @Environment(SiteAdditions.self) private var additions
     @State private var deleting: String?
 
+    private func state(of id: String) -> LocalizedStringKey {
+        switch additions.stopped {
+        case .signIn: return "Sign in again to send"
+        case .mayNotAdd: return "You can't add site information now. Not sent."
+        case nil: break
+        }
+        if additions.held.contains(id) { return "Upload limit reached. Sends later." }
+        if additions.tried.contains(id) { return "Didn't go through. Trying again." }
+        return additions.isStuck ? "Waiting for signal" : "Sending"
+    }
+
     var body: some View {
         if !items.isEmpty || !additions.unreadable.isEmpty {
             Section(title: "Not sent yet") {
@@ -367,9 +381,15 @@ private struct Waiting: View {
                                 Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
                                 delete(item.id)
                             }
+                        } else if additions.gaveUp.contains(item.id) {
+                            Text("Didn't send. It's kept on this phone.").font(.headline)
+                            HStack {
+                                Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                delete(item.id)
+                            }
                         } else {
                             HStack {
-                                Text(additions.held.contains(item.id) ? "Upload limit reached. Sends later." : additions.isStuck ? "Waiting for signal" : "Sending")
+                                Text(state(of: item.id))
                                 Spacer()
                                 delete(item.id)
                             }

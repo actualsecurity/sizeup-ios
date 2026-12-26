@@ -95,7 +95,8 @@ private struct Root: View {
         // (no sound carries on out of sight)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
-        .onAppear { alerts.onArrival = { radio.stop() } }
+        // (an alert may be of a possible call: that is read at once, not in its turn)
+        .onAppear { alerts.onArrival = { radio.stop(); incoming.hearNews() } }
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
@@ -200,6 +201,8 @@ private struct Tabs: View {
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
+        // (a warning that ended may have ended in a call)
+        .onChange(of: incoming.isWarned) { _, isWarned in if !isWarned { live.lookAtBoard() } }
         .task(id: phase == .active) {
             guard phase == .active else { return }
             additions.wake()

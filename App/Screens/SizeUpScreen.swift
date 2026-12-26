@@ -36,10 +36,9 @@ struct SizeUpScreen: View {
                     if call.point != nil {
                         // (by the clock too: a place grows old while nothing comes in)
                         TimelineView(.periodic(from: .now, by: 10)) { time in
-                            CallMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
-                                    firehouses: crew.roster?.firehouses ?? [], photos: photos) { id in photo = photos.first { $0.id == id } }
+                            LayeredMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
+                                       firehouses: crew.roster?.firehouses ?? [], photos: photos) { id in photo = photos.first { $0.id == id } }
                         }
-                        .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                         if additions.mayAdd { SiteButton(waiting: additions.waiting(at: place(of: call)).count) { openSite(call) } }
                     }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }

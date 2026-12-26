@@ -48,7 +48,7 @@ private let place = SitePlace(Point(latitude: 41.5, longitude: -73.5), address: 
 private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.temporaryDirectory.appending(path: "site-\(UUID().uuidString)")) }
 
 @MainActor private func additions(_ hub: FakeSiteHub, _ shelf: SiteShelf, as owner: String = "d1") -> SiteAdditions {
-    let additions = SiteAdditions(hub: hub, shelf: shelf)
+    let additions = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 })
     additions.signedIn(as: owner)
     return additions
 }
@@ -188,8 +188,6 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         try additions.add(photo("big", at: 1), file: Data([1]))
         try additions.add(photo("small", at: 2), file: Data([2]))
         await additions.sendAll()
-        #expect(hub.got.isEmpty)
-        await additions.sendAll()
         #expect(hub.got.values.map(\.item.floor) == ["small"])
     }
 
@@ -240,6 +238,59 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
             await additions.sendAll()
             #expect(additions.misses.isEmpty && additions.holds.isEmpty)
         }
+    }
+
+    @Test func theHubIsAskedWhoThisIsBeforeEverySend() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        try additions.add(point("one", at: 1))
+        // The sign-in ended: nothing is uploaded, and it says why.
+        for (answer, why) in [(Result<SiteOffer?, HubFailure>.failure(.signInNeeded), SiteAdditions.Stop.signIn), (.success(nil), .mayNotAdd)] {
+            hub.offered = answer
+            await additions.sendAll()
+            #expect(hub.tries.isEmpty && additions.stopped == why && additions.waiting.count == 1 && additions.tried.isEmpty)
+        }
+        // No signal: waits, and is never given up for it.
+        hub.offered = .failure(.unreachable)
+        for _ in 0..<20 { #expect(await additions.sendAll()) }
+        #expect(hub.tries.isEmpty && additions.gaveUp.isEmpty)
+        hub.offered = .success(SiteOffer(points: [SitePointKind("fdc")], documents: []))
+        await additions.sendAll()
+        #expect(hub.got.count == 1 && additions.stopped == nil)
+    }
+
+    @Test func oneThatKeepsFailingIsLeftForThePersonAndKept() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .busy
+        let additions = additions(hub, shelf)
+        try additions.add(point("one", at: 1))
+        let id = additions.waiting[0].id
+        for turn in 1...SiteAdditions.tries {
+            #expect(await additions.sendAll() == (turn < SiteAdditions.tries))
+        }
+        #expect(additions.gaveUp == [id] && additions.waiting.count == 1)
+        hub.failure = nil
+        await additions.sendAll()
+        #expect(hub.got.isEmpty)
+        additions.retry(id)
+        await additions.sendAll()
+        #expect(hub.got.count == 1 && additions.gaveUp.isEmpty && additions.tried.isEmpty)
+    }
+
+    @Test func afterAFailureItIsLeftLongerEachTime() async throws {
+        #expect((1..<SiteAdditions.tries).map(SiteAdditions.pause) == [10, 30, 90, 270])
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .busy
+        let additions = SiteAdditions(hub: hub, shelf: shelf)
+        additions.signedIn(as: "d1")
+        try additions.add(point("one", at: 1))
+        await additions.sendAll()
+        hub.failure = nil
+        #expect(await additions.sendAll())
+        #expect(hub.tries.isEmpty && additions.holds.count == 1)
     }
 
     @Test func nobodyElsesSignInSendsIt() async throws {
