@@ -1,4 +1,4 @@
-# sizeup 0ab9da1ff75bd88541910aa67e2509927bcb6d9a api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 8bb0e7dd503370ae3d8d0e256c98c330431a8a71 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1018,9 +1018,9 @@ paths:
       operationId: listChannels
       summary: The channels the person may play
       description: 'Channels and talkgroups under the console''s rules, with a busy hint. `live`: a transmission
-        on the channel is streaming now; `live_available`: the station is connected and streams. Ask while the list
-        is on screen (every 5 to 10 seconds, with `If-None-Match`), not in the background. Served only while the
-        `media` feature is on.
+        on the channel is streaming now; `live_available`: the station is connected and streams. `hear`: how it
+        can be heard now (only while the `listen_clips` feature is on). Ask while the list is on screen (every 5
+        to 10 seconds, with `If-None-Match`), not in the background. Served only while the `media` feature is on.
 
         '
       parameters:
@@ -1539,6 +1539,10 @@ paths:
         (429 `too_many_streams`). A hub short of memory refuses new listens (503 `busy`) and drops none. A HEAD
         opens nothing. No line for 12 seconds means the connection is dead.
 
+        With `recordings=true` (and the `listen_clips` feature on), a `recording` line names each finished transmission
+        of a picked channel that was not sent whole live: fetch it at `/api/v1/clips/{id}/audio`. Without it none
+        is sent.
+
         '
       parameters:
       - name: channel
@@ -1591,6 +1595,22 @@ paths:
           items:
             type: string
             pattern: ^[A-Za-z0-9][A-Za-z0-9:._ /-]{0,79}@[0-9]{1,9}$
+      - name: recordings
+        in: query
+        required: false
+        description: 'true: send `recording` lines. Ignored while the `listen_clips` feature is off.'
+        schema:
+          type: boolean
+      - name: since
+        in: query
+        required: false
+        description: 'With `recordings`, when reopening: the server''s time (unix seconds) the last listen was last
+          heard from. Recordings of transmissions that ended after it are sent too, never ones that ended over 60
+          s ago.
+
+          '
+        schema:
+          type: number
       responses:
         '200':
           description: The listen, for as long as it lasts.
@@ -4972,7 +4992,7 @@ components:
           description: One of the department's own.
         live:
           type: boolean
-          description: 'It can be listened to live now. False: its recordings only.'
+          description: 'A transmission on it is streaming live now. Not whether it can stream: that is `hear`.'
         busy:
           type:
           - boolean
@@ -4983,6 +5003,20 @@ components:
           - number
           - 'null'
           description: Unix seconds of the last transmission.
+        hear:
+          type: string
+          description: 'How it can be heard now: `live` (from the key-up), `after` (each transmission''s recording,
+            when it ends) or `none`. An open set: a value the app does not know is read as the field left out. Left
+            out: the hub does not know, or does not offer it. It says nothing of the room for a given listen: that
+            is the listen''s `waiting`.
+
+            '
+        hear_why:
+          type: string
+          description: 'Only with `hear` `none`: `no_receiver` (nothing at the station receives it now) or `station_away`.
+            An open set: a value the app does not know is read as `none` with no reason.
+
+            '
     ChannelList:
       type: object
       required:
@@ -6247,6 +6281,44 @@ components:
                 dur_s:
                   type: number
                   exclusiveMinimum: 0
+      - title: recording
+        description: 'A finished transmission of a picked channel that this listen was not sent whole live, ended
+          at most 60 s ago. Only on a listen opened with `recordings=true`. It carries no sound: fetch /api/v1/clips/{id}/audio.
+
+          '
+        required:
+        - type
+        - channel
+        - name
+        - id
+        - at
+        - dur_s
+        - from_s
+        - emergency
+        properties:
+          type:
+            const: recording
+          channel:
+            type: string
+            description: The channel's key.
+          name:
+            type: string
+          id:
+            type: string
+            description: For /api/v1/clips/{id}/audio. Never played twice.
+          at:
+            type: number
+            description: Unix seconds it was keyed.
+          dur_s:
+            type: number
+            minimum: 0
+            description: Its length; 0 when not known.
+          from_s:
+            type: number
+            minimum: 0
+            description: 'Play from here: this much of it was already sent live.'
+          emergency:
+            type: boolean
       - title: alert
         description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
           alert.
