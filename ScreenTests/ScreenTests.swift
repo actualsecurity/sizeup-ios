@@ -47,8 +47,11 @@ final class ScreenTests: XCTestCase {
         let map = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["Map of the call", "Map of the place"])).firstMatch
         let onMap = map.exists ? map.frame : .null
         // (text sizes only in the large-text tests: Tools/test-screens.sh --large-text)
+        let keyboard = app.keyboards.firstMatch
+        // (the system's own, with the row of suggestions above the keys: not the app's to describe)
+        let onKeyboard = keyboard.exists ? keyboard.frame.union(keyboard.frame.offsetBy(dx: 0, dy: -60)) : .null
         try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting([.dynamicType, .textClipped])) { issue in
-            guard let element = issue.element, !onMap.intersects(element.frame) else { return true }
+            guard let element = issue.element, !onMap.intersects(element.frame), !onKeyboard.intersects(element.frame) else { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
             // (scrolled away under the title bar's blur)

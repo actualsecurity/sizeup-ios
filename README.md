@@ -91,6 +91,8 @@ The key needs the Admin role in App Store Connect: GitHub's Mac has no signing c
 - The hub limits how many places one person opens; past it the screen says when to try again. Calls are not affected.
 - A call that comes in meanwhile is one tap away, and a mayday is over these screens as over every other.
 
+![A looked-up address: no call](Docs/look-up.png)
+
 ## The menu on the icon
 
 Press and hold the app's icon: **Newest call**, and **On duty** or **Off duty**, whichever would change something (`QuickActions` in SizeUpKit, `App/Actions/`).
