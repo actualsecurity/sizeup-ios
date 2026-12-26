@@ -12,14 +12,24 @@ public struct CardAnswer: Hashable, Sendable {
 
     /// From what the hub has, when it was read, and an answer given on this phone and not sent yet: that one goes over
     /// the hub's. Nil when neither says anything.
-    public static func known(unsent: Statement.Answer?, isStuck: Bool, mine: Statement.Answer?, coming: Int?, isRead: Bool,
+    public static func known(unsent: Statement.Answer?, isWithdrawn: Bool = false, isStuck: Bool, mine: Statement.Answer?, coming: Int?, isRead: Bool,
                              title: (Statement.Answer) -> String) -> CardAnswer? {
+        // (taken back on this phone: no answer, whatever the hub still has)
+        if isWithdrawn { return CardAnswer(mine: nil, words: nil, coming: coming) }
         if let unsent { return CardAnswer(mine: unsent, words: "\(title(unsent)) · \(isStuck ? "not sent" : "sending")", coming: coming) }
         return isRead ? CardAnswer(mine: mine, words: mine.map(title), coming: coming) : nil
     }
 }
 
 extension LockedCard {
+    /// The card with what this phone has of one of its calls and hasn't sent, with nothing read; nil when that changes nothing.
+    public func saying(_ id: String, _ answer: CardAnswer) -> LockedCard? {
+        guard let at = calls.firstIndex(where: { $0.id == id }) else { return nil }
+        var new = self
+        (new.calls[at].answer, new.calls[at].isGoing) = (answer.words ?? "", answer.mine != nil && answer.mine != .notComing)
+        return new == self ? nil : new
+    }
+
     /// What to do with a card just made.
     public enum Step: Equatable, Sendable {
         /// Made from a list older than what is up says: nothing is to be taken from it.

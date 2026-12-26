@@ -26,6 +26,14 @@ struct MyAnswer: View {
         VStack(alignment: .leading, spacing: 8) {
             if let mine = crew.mine(call), !isChanging {
                 answered(mine)
+                if crew.isAutomatic(call) {
+                    HStack {
+                        Text("Sent by a shortcut").font(.subheadline).foregroundStyle(.quiet)
+                        Spacer()
+                        Button("Undo") { Task { await crew.undo(call) } }
+                            .font(.headline).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
+                    }
+                }
             } else {
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     if isShort {
@@ -110,7 +118,8 @@ struct MyAnswer: View {
             guard !isSettling else { return }
             let asksRig = answer == .toStation && isAskedForRig
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
-            if !(asksRig && isMine) {
+            // (the same answer from a shortcut is made the person's own)
+            if !(asksRig && isMine && !crew.isAutomatic(call)) {
                 crew.say(.answer(answer, call: call))
                 lock.answered(answer, to: call, isNotice: live.listed(call)?.isNotice == true)
             }
@@ -149,6 +158,47 @@ private struct Touched: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
             .onChange(of: configuration.isPressed) { _, isPressed in touch(isPressed) }
+    }
+}
+
+/// Says the person has seen a notice: one tap, never taken back, and never an answer. It is sent as answers are.
+struct AcknowledgeButton: View {
+    let call: SizeUp.ID
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        let isUnsent = crew.unsent(.notice(call)) != nil
+        Button { crew.say(.acknowledge(call: call)) } label: {
+            Label(!isUnsent ? "Acknowledge" : crew.isStuck ? "Not sent yet" : "Sending", systemImage: isUnsent ? "arrow.up.circle" : "checkmark")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(isUnsent ? Color.primary : .white)
+                .background(isUnsent ? Color(uiColor: .secondarySystemBackground) : .good, in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(isUnsent)
+    }
+}
+
+/// Who has seen a notice, and when. Nobody here is coming.
+struct AcknowledgedSection: View {
+    let call: SizeUp
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        if !call.acknowledged.isEmpty {
+            Section(title: "Acknowledged") {
+                ForEach(call.acknowledged) { one in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(one.person == crew.person ? "You" : one.name).font(.title3.bold())
+                        Spacer()
+                        Text(one.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 

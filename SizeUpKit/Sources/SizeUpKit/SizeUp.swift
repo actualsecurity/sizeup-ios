@@ -70,11 +70,12 @@ public struct SizeUp: Sendable, Identifiable {
     public let id: String
     public let number: String?
     public let isEmergency, isOpen: Bool
+    /// One of ours, as the phones' alerts have it (sizeup/push/sources.py): the county feed's, a page's, or an emergency.
+    public let isOurs: Bool
     /// Of a type nobody responds to (a test, a notification), by the hub's say: listed apart. Never an emergency.
     public let isNotice: Bool
-    /// A notice this person hasn't acknowledged: a row of its own under the calls. Nothing says so yet, until the
-    /// server keeps who has: every notice is in the line until then.
-    public var isNewNotice = false
+    /// Who has acknowledged this notice, the earliest first.
+    public let acknowledged: [Acknowledgement]
     public let kind, detail: String
     public let address, crossStreets, place: String
     /// The address alone: no apartment, and nothing typed beside it.
@@ -95,13 +96,17 @@ public struct SizeUp: Sendable, Identifiable {
     }
 }
 
+/// One member has seen a notice. It says nothing of coming.
+public struct Acknowledgement: Sendable, Hashable, Identifiable {
+    public let person, name: String
+    public let at: Date
+    public var id: String { person }
+}
+
 extension [SizeUp] {
     /// Those the list of calls has, and the number on it counts.
     public var calls: [SizeUp] { filter { !$0.isNotice } }
-    /// Rows of their own, under every call.
-    public var newNotices: [SizeUp] { filter { $0.isNotice && $0.isNewNotice } }
-    /// Behind the one line "Notices".
-    public var notices: [SizeUp] { filter { $0.isNotice && !$0.isNewNotice } }
+    public var notices: [SizeUp] { filter(\.isNotice) }
 }
 
 extension SizeUp {
@@ -115,7 +120,11 @@ extension SizeUp {
         number = call.number
         isEmergency = call.emergency
         isNotice = call.notice == true && !call.emergency
+        acknowledged = (call.acknowledged ?? []).map {
+            Acknowledgement(person: $0.person.id, name: $0.person.name.isEmpty ? $0.person.callsign : $0.person.name, at: Date(timeIntervalSince1970: $0.at))
+        }
         isOpen = !["closed", "dismissed"].contains(call.status)
+        isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
         kind = names.type(call._type)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
         address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -160,7 +169,7 @@ extension SizeUp {
         (id, number, isEmergency, isOpen, kind, detail) = ("place", nil, false, false, "", "")
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
-        isNotice = false
+        (isNotice, acknowledged, isOurs) = (false, [], false)
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 

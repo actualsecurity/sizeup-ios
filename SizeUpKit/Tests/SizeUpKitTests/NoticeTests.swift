@@ -23,13 +23,4 @@ struct NoticeTests {
         #expect(all.calls.map(\.id) == ["2", "1"])
         #expect(all.notices.map(\.id) == ["3"])
     }
-
-    @Test func aNewNoticeHasItsOwnRowAndIsNotInTheLine() throws {
-        var new = try event("1", changes: ["notice": true, "emergency": false])
-        new.isNewNotice = true
-        let read = try event("2", changes: ["notice": true, "emergency": false])
-        #expect([new, read].newNotices.map(\.id) == ["1"])
-        #expect([new, read].notices.map(\.id) == ["2"])
-        #expect([new, read].calls.isEmpty)
-    }
 }

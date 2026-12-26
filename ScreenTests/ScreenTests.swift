@@ -91,6 +91,9 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
             // (scrolled away under the title bar's blur)
             if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            // (scrolled away under a button held at the bottom)
+            let held = self.app.buttons["Turn on"]
+            if issue.auditType == .contrast, held.exists, element.frame.maxY > held.frame.minY - 20 { return true }
             // (a button that the bottom of the screen cuts off, further down a page that scrolls)
             if issue.auditType == .contrast, element.frame.maxY > self.app.frame.maxY { return true }
             // (black on white, measured with the edge of the bar button's glass)
@@ -373,6 +376,36 @@ final class ScreenTests: XCTestCase {
         shortcut("off", says: "Stopped: Not sent yet. It goes when you have signal.")
         shortcut("off", says: "Stopped: Not sent yet")
         XCTAssertEqual(hub.sent("/me/duty").count, 1)
+    }
+
+    /// A shortcut's "coming": sent as automatic, shown on the call as such, and taken back by Undo.
+    func testAShortcutsAnswerIsSentAsAutomaticAndUndone() throws {
+        let now = Date.now.timeIntervalSince1970
+        var call = try StubHub.example("IncidentDetail")
+        (call["created_at"], call["server_time"], call["source"]) = (now - 200, now, "CAD feed")
+        hub.answer("/incidents/1042", call)
+        try board([call])
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["auto_answers": true],
+                             "server_time": now, "epoch": NSNull()])
+        var list = try StubHub.example("ResponseList"), result = try StubHub.example("ResponseResult")
+        list["rig_choice"] = nil
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (mine["status"], mine["to"], mine["auto"], result["current"]) = ("responding", "station", true, mine)
+        result["current"] = mine
+        hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer("/incidents/1042/responders", list.merging(["mine": mine]) { $1 }, after: "/me/incidents/1042/response")
+        app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 20))
+        shortcut("coming", says: "Sent: To station")
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").first?["auto"] as? Bool, true)
+        text("100 Example Ave").tap()
+        XCTAssert(text("Sent by a shortcut").waitForExistence(timeout: 20))
+        app.buttons["Undo"].tap()
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").count < 2, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").last?["status"] as? String, "withdrawn")
     }
 
     func testTheShortcutsSaySignInFirst() {
@@ -684,6 +717,54 @@ final class ScreenTests: XCTestCase {
         try audit()
         text("200 Test Rd").tap()
         XCTAssert(app.navigationBars["26-0002001"].waitForExistence(timeout: 10), "not on the event")
+    }
+
+    /// Who has this phone, as the hub names them: with it, a notice wants acknowledging.
+    private func signInAsMember() {
+        hub.answer("/me", ["email": "alex@example.org", "name": "Alex Sample", "role": "member", "tier": "app", "device_id": "d", "person_id": "me"])
+    }
+
+    func testANewNoticeStandsUnderTheCallsUntilItIsAcknowledged() throws {
+        signInAsMember()
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        let event = try notice("2001", "200 Test Rd"), now = Date.now.timeIntervalSince1970
+        try board([event, fire])
+        var seen = event
+        seen["acknowledged"] = [["person": ["id": "me", "name": "Alex Sample", "callsign": ""], "at": now]]
+        hub.answer("/me/incidents/2001/acknowledgement", ["incident_id": "2001", "result": "applied", "at": now, "server_time": now, "last_seq": 1])
+        hub.answer("/incidents/2001", seen, after: "/me/incidents/2001/acknowledgement")
+        open()
+        let button = app.buttons["Acknowledge"]
+        XCTAssert(button.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+        XCTAssertGreaterThan(button.frame.minY, text("100 Example Ave").frame.maxY)
+        XCTAssertEqual(app.tabBars.buttons["Calls"].value as? String, "1 item")
+        try audit()
+        keep("new-notice-under-a-call")
+        button.tap()
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssertFalse(button.exists)
+        XCTAssertEqual(hub.sent("/me/incidents/2001/acknowledgement").count, 1)
+        keep("acknowledged")
+        line.tap()
+        text("200 Test Rd").tap()
+        XCTAssert(text("Acknowledged").waitForExistence(timeout: 10))
+        keep("notice-page")
+        XCTAssert(text("You").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["To station"].exists)
+        XCTAssertFalse(button.exists)
+    }
+
+    func testOnlyANewNoticeIsARowUnderNoOpenCalls() throws {
+        signInAsMember()
+        try board([try notice("2001", "200 Test Rd")])
+        open()
+        XCTAssert(app.buttons["Acknowledge"].waitForExistence(timeout: 10))
+        XCTAssert(text("No open calls").exists)
+        XCTAssertFalse(line.exists)
+        try audit()
+        keep("only-a-new-notice")
     }
 
     func testWithOnlyNoticesThereAreNoOpenCallsAndAnEmergencyIsNeverOne() throws {
@@ -1634,6 +1715,109 @@ final class ScreenTests: XCTestCase {
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)
         XCTAssertEqual(sent["on"] as? Bool, true)
         XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
+    }
+
+    func testAutomaticDutyIsTurnedOnAfterReadingAndSendsNoPlace() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
+        var mine = area["mine"] as! StubHub.JSON
+        mine["sharing"] = "off"
+        area["mine"] = mine
+        hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssert(text("Never where you are").waitForExistence(timeout: 5))
+        XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
+        try audit()
+        let on = app.buttons["Turn on"]
+        XCTAssert(on.waitForExistence(timeout: 5))
+        on.tap()
+        XCTAssert(app.buttons["Turn off"].waitForExistence(timeout: 5))
+        var start = Date.now
+        while hub.sent("/me/area").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/area/sharing").first?["sharing"] as? String, "on")
+        let sent = try XCTUnwrap(hub.sent("/me/area").first)
+        XCTAssertEqual(sent["at"] as? String, "example-engine-1")
+        XCTAssertEqual(Set(sent.keys), ["inside", "at", "for_s", "seq", "age_s"])
+        app.buttons["Turn off"].tap()
+        XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
+        start = Date.now
+        while hub.sent("/me/area/sharing").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/area/sharing").last?["sharing"] as? String, "off")
+    }
+
+    func testOffIsSaidWhileOffAndOnMakesAutomaticDutyTheirs() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        var mine = area["mine"] as! StubHub.JSON
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
+        mine["sharing"] = "off"
+        area["mine"] = mine
+        hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
+        var automatic: StubHub.JSON = ["on": true, "since": now, "until": now + 7200, "updated_at": now, "auto": true]
+        var result = try StubHub.example("DutyResult")
+        result["current"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now]
+        result["server_time"] = now
+        hub.answer("/me/duty", result)
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "0,0"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        // Automatic duty on, and off as far as anyone knows: "off" is still to be had, and is sent.
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Go off duty"].exists)
+        row.tap()
+        XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
+        app.buttons["Turn on"].tap()
+        XCTAssert(app.buttons["Turn off"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Go off duty"].waitForExistence(timeout: 5))
+        automatic["place"] = NSNull()
+        roster["mine"] = automatic
+        hub.answer("/duty", roster, after: "/me/duty")
+        app.buttons["Go off duty"].tap()
+        var start = Date.now
+        while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").first?["on"] as? Bool, false)
+        // The hub put them on by itself: it can be made theirs.
+        app.terminate()
+        hub.answer("/duty", roster)
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Set by automatic duty").waitForExistence(timeout: 5))
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        settled(hours).tap()
+        start = Date.now
+        while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").last?["on"] as? Bool, true)
     }
 
     /// With no connection iOS is asked to wake the app when there is one: by a request at the hub's door that carries
