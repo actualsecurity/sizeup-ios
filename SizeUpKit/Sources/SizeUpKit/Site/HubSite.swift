@@ -14,6 +14,8 @@ public actor HubSite: SiteHub {
 
     /// How long an upload may stand still on a weak signal.
     static let uploadTimeout: TimeInterval = 120
+    /// A change or removal has somebody waiting for it.
+    static let changeTimeout: TimeInterval = 20
     static let flagFor = Duration.seconds(60)
 
     private let client: HubClient
@@ -22,7 +24,7 @@ public actor HubSite: SiteHub {
 
     public init(_ client: HubClient) {
         let session = client.session.patient(Self.uploadTimeout)
-        self.init(client) { try await session.upload(for: $0, from: $1) }
+        self.init(client) { $1.isEmpty ? try await session.data(for: $0) : try await session.upload(for: $0, from: $1) }
     }
 
     init(_ client: HubClient, upload: @escaping Upload) { (self.client, self.upload) = (client, upload) }
@@ -137,32 +139,11 @@ public actor HubSite: SiteHub {
         request.headerFields[.contentLength] = String(data.count)
         if let header { request.headerFields[header.0] = header.1 }
         let status: Int, reply: Data, retryAfter: Double?
-        do {
-            let upload = upload
-            let (response, body) = try await BearerToken(credential: client.credential).intercept(
-                request, body: HTTPBody(data), baseURL: client.hub, operationID: "site"
-            ) { request, body, base in
-                guard let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + (request.path ?? "")),
-                      let body else { throw HubFailure.unexpected }
-                var out = URLRequest(url: url)
-                out.httpMethod = request.method.rawValue
-                for field in request.headerFields { out.setValue(field.value, forHTTPHeaderField: field.name.rawName) }
-                let (reply, response) = try await upload(out, try await Data(collecting: body, upTo: SiteLimit.bytes))
-                guard let response = response as? HTTPURLResponse else { throw HubFailure.unexpected }
-                var head = HTTPResponse(status: .init(code: response.statusCode))
-                head.headerFields[.retryAfter] = response.value(forHTTPHeaderField: "Retry-After")
-                return (head, HTTPBody(reply))
-            }
-            status = response.status.code
-            retryAfter = response.headerFields[.retryAfter].flatMap(Double.init)
-            if let body { reply = try await Data(collecting: body, upTo: 1 << 20) } else { reply = Data() }
-        } catch let failure as HubFailure {
-            if failure == .notAllowed { return .refused(.notAllowed) }
-            throw failure
-        } catch let error as URLError {
-            // (only no way there at all says so; anything cut off on its way counts as a try)
-            throw [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) ? .unreachable : .busy
-        } catch { throw .unexpected }
+        do { (status, reply, retryAfter) = try await ask(request, data) }
+        catch {
+            if error == .notAllowed { return .refused(.notAllowed) }
+            throw error
+        }
         let refusal = (try? JSONDecoder().decode(Refused.self, from: reply))?.error
         switch status {
         case 200: return .taken
@@ -176,6 +157,91 @@ public actor HubSite: SiteHub {
         case 429: return .later(seconds: max(1, refusal?.retry_after_s ?? retryAfter ?? 30))
         default: throw HubFailure(status: status)
         }
+    }
+
+    // MARK: changing and removing
+
+    public func change(_ target: SiteTarget, _ change: SiteChange) async throws(HubFailure) -> SiteChangeAnswer {
+        // (by hand: a cleared floor or direction is said as null, which the generated client leaves out)
+        var body: [String: Any] = ["version": change.version]
+        if let kind = change.kind { body["kind"] = kind.code }
+        if let title = change.title { body["title"] = title }
+        if let floor = change.floor { body[target.sort == .point ? "level" : "floor"] = floor.isEmpty ? NSNull() : floor as Any }
+        if let note = change.note { body["note"] = note }
+        if let point = change.point { (body["lat"], body["lon"]) = (point.latitude, point.longitude) }
+        if let heading = change.heading { body["heading"] = heading.map { Heading.normal($0) as Any } ?? NSNull() }
+        guard let data = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys) else { throw .unexpected }
+        var request = HTTPRequest(method: .put, scheme: nil, authority: nil, path: try path(of: target))
+        request.headerFields[.contentType] = "application/json"
+        request.headerFields[.contentLength] = String(data.count)
+        return try await settle(request, data)
+    }
+
+    public func remove(_ target: SiteTarget, version: Int) async throws(HubFailure) -> SiteChangeAnswer {
+        try await settle(HTTPRequest(method: .delete, scheme: nil, authority: nil, path: "\(try path(of: target))?version=\(version)"), Data())
+    }
+
+    private func path(of target: SiteTarget) throws(HubFailure) -> String {
+        // (the hub's ids are numbers: nothing else goes into a path)
+        guard let number = Int(target.id), number >= 0 else { throw .unexpected }
+        return "/api/v1/me/site/\(target.sort == .point ? "points" : "documents")/\(number)"
+    }
+
+    private struct Changed: Decodable { let result: String }
+
+    private func settle(_ request: HTTPRequest, _ data: Data) async throws(HubFailure) -> SiteChangeAnswer {
+        let status: Int, reply: Data
+        do { (status, reply, _) = try await ask(request, data, within: Self.changeTimeout) }
+        catch {
+            if error == .notAllowed { return .refused(.notAllowed) }
+            throw error
+        }
+        let refusal = (try? JSONDecoder().decode(Refused.self, from: reply))?.error
+        switch status {
+        case 200:
+            guard let result = (try? JSONDecoder().decode(Changed.self, from: reply))?.result else { throw .unexpected }
+            return result == "removed" ? .removed : .saved
+        case 409 where refusal?.code == "version_conflict": return .conflict
+        case 409 where refusal?.code == "site_full": return .refused(.full)
+        case 400: return .refused(refusal?.message?.hasSuffix("of the building") == true ? .tooFar : .other)
+        case 404:
+            // (no such item, or the whole feature switched off: asked anew which)
+            flag = nil
+            guard try await isOn() else { throw .notServed }
+            return .removed
+        case 408, 429: throw .busy
+        default: throw HubFailure(status: status)
+        }
+    }
+
+    /// Sent once with this sign-in: the status, what came back, and how long to wait where it says.
+    private func ask(_ request: HTTPRequest, _ data: Data, within: TimeInterval? = nil) async throws(HubFailure) -> (Int, Data, Double?) {
+        do {
+            let upload = upload
+            let (response, body) = try await BearerToken(credential: client.credential).intercept(
+                request, body: HTTPBody(data), baseURL: client.hub, operationID: "site"
+            ) { request, body, base in
+                guard let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + (request.path ?? "")),
+                      let body else { throw HubFailure.unexpected }
+                var out = URLRequest(url: url)
+                if let within { out.timeoutInterval = within }
+                out.httpMethod = request.method.rawValue
+                for field in request.headerFields { out.setValue(field.value, forHTTPHeaderField: field.name.rawName) }
+                let (reply, response) = try await upload(out, try await Data(collecting: body, upTo: SiteLimit.bytes))
+                guard let response = response as? HTTPURLResponse else { throw HubFailure.unexpected }
+                var head = HTTPResponse(status: .init(code: response.statusCode))
+                head.headerFields[.retryAfter] = response.value(forHTTPHeaderField: "Retry-After")
+                return (head, HTTPBody(reply))
+            }
+            var reply = Data()
+            if let body { reply = try await Data(collecting: body, upTo: 1 << 20) }
+            return (response.status.code, reply, response.headerFields[.retryAfter].flatMap(Double.init))
+        } catch let failure as HubFailure {
+            throw failure
+        } catch let error as URLError {
+            // (only no way there at all says so; anything cut off on its way counts as a try)
+            throw [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) ? .unreachable : .busy
+        } catch { throw .unexpected }
     }
 }
 
@@ -207,15 +273,20 @@ extension SiteRecord {
             choices: at.choices.map { SiteChoice(id: $0.id, label: $0.label, spot: $0.spot) })
         let points = (site.points ?? []).map { p in
             SitePoint(id: p.id, kind: SitePointKind(p.kind, label: site.kinds.points.first { $0.kind == p.kind }?.label), label: p.label,
-                      floor: p.level ?? "", note: p.note, point: Point(latitude: p.lat, longitude: p.lon), isNearby: p.nearby, isReviewDue: p.reviewDue)
+                      floor: p.level ?? "", note: p.note, point: Point(latitude: p.lat, longitude: p.lon), isNearby: p.nearby, isReviewDue: p.reviewDue,
+                      version: p.version, canChange: p.canChange)
         }
         var photos: [Photo] = [], plans: [Plan] = []
-        for d in (site.documents ?? []).map(\.value1) {
+        for entry in site.documents ?? [] {
+            let d = entry.value1, mine = entry.value2
+            let point = d.lat.flatMap { lat in d.lon.map { Point(latitude: lat, longitude: $0) } }
             if d.kind == SiteDocumentKind.photo.code {
-                let point = d.lat.flatMap { lat in d.lon.map { Point(latitude: lat, longitude: $0) } }
-                photos.append(Photo(id: d.id, title: d.title, floor: d.floor ?? "", note: d.note ?? "", point: point, heading: d.heading, isNearby: d.nearby))
+                photos.append(Photo(id: d.id, title: d.title, floor: d.floor ?? "", note: d.note ?? "", point: point, heading: d.heading, isNearby: d.nearby,
+                                    version: mine.version, canChange: mine.canChange))
             } else {
-                plans.append(Plan(id: d.id, title: d.title, floor: d.floor ?? "", isNearby: d.nearby))
+                plans.append(Plan(id: d.id, title: d.title, floor: d.floor ?? "", isNearby: d.nearby, note: d.note ?? "",
+                                  kindName: site.kinds.documents.first { $0.kind == d.kind }?.label ?? "Plan", point: point, heading: d.heading,
+                                  version: mine.version, canChange: mine.canChange))
             }
         }
         self.init(address: at.label, points: points, photos: photos, plans: plans, isPartial: !site.failed.isEmpty, building: building)

@@ -22,6 +22,7 @@ struct SiteSheet: View {
                             case .photo: AddPhotoScreen()
                             case .plan: AddPlanScreen()
                             case .waiting: WaitingScreen()
+                            case .edit(let target, let place): EditSiteScreen(target: target, place: place)
                             }
                         }
                         .closeButton()
@@ -202,7 +203,7 @@ private struct RemovedNote: View {
 }
 
 /// Asks first, at its own row.
-private struct DeleteButton: View {
+struct DeleteButton: View {
     let question: LocalizedStringKey
     let action: () -> Void
     @State private var isAsking = false
@@ -256,6 +257,7 @@ private struct PickPlaceScreen: View {
             SiteMap(look: look ?? first, outline: lit.flatMap { [.address, .inside].contains($0.match) ? $0.outline : nil } ?? []) { (spot, zoom) = ($0, $1) }
                 .overlay { Crosshair() }
             Unfinished()
+            Unsaved()
             Group {
                 if let lit, [.address, .inside].contains(lit.match), !lit.label.isEmpty {
                     Label(lit.label, systemImage: "building.2.fill").font(.title3.bold())
@@ -354,15 +356,31 @@ private struct SitePlaceScreen: View {
     /// Waiting for the person's yes to lose the unsaved one that is in the way.
     @State private var asking: (step: SiteSession.Step, at: SitePlace)?
 
+    /// Without what has been found gone since it was read.
+    private var shown: SiteRecord? {
+        guard var shown = record else { return nil }
+        let gone = site.changes.gone
+        shown.points.removeAll { gone.contains($0.recorded.target) }
+        shown.photos.removeAll { gone.contains($0.recorded.target) }
+        shown.plans.removeAll { gone.contains($0.recorded.target) }
+        return shown
+    }
+
     private var title: String { place.address.isEmpty ? (record?.address).flatMap { $0.isEmpty ? nil : $0 } ?? place.title : place.address }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(title).font(.title.bold())
-                SiteMap(look: .init(point: place.point), points: record?.points ?? [], photos: record?.photos ?? [],
+                if let name = site.changes.goneName {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(name) is gone. Someone removed it, or you can no longer see it.").font(.headline)
+                        Button("OK") { site.changes.acknowledgeGone() }.buttonStyle(.bordered).frame(minHeight: 44)
+                    }
+                }
+                SiteMap(look: .init(point: place.point), points: shown?.points ?? [], photos: shown?.photos ?? [],
                         outline: site.picks[place]?.spot == false ? record?.building?.outline ?? [] : [], showsAll: true) { _, _ in } tapped: { id in
-                    photo = record?.photos.first { $0.id == id }
+                    photo = shown?.photos.first { $0.id == id }
                 }
                 .frame(height: 220).clipShape(.rect(cornerRadius: 12))
                 if additions.mayAdd, let building = record?.building {
@@ -387,7 +405,7 @@ private struct SitePlaceScreen: View {
             .padding()
         }
         .navigationTitle("Site").navigationBarTitleDisplayMode(.inline)
-        .task(id: additions.sent) { await read() }
+        .task(id: [additions.sent, site.changes.done]) { await read() }
         .refreshable { await read() }
         .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
         .sheet(item: $plan) { SitePlanScreen(plan: $0) }
@@ -402,34 +420,38 @@ private struct SitePlaceScreen: View {
     }
 
     @ViewBuilder private var recorded: some View {
-        if let record {
+        if let record = shown {
             if record.isPartial { Label("Some of what's recorded couldn't be read.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
             if record.isEmpty { Text("Nothing recorded here yet").foregroundStyle(.quiet) }
             if !record.points.isEmpty {
                 Section(title: "Points") {
                     ForEach(record.points) { point in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
-                            let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
-                            if !words.isEmpty { Text(words) }
-                            if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
-                            if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+                        ItemRow(item: point.recorded, place: place) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
+                                let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
+                                if !words.isEmpty { Text(words) }
+                                if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                                if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
             if !record.photos.isEmpty {
                 Section(title: "Photos") {
                     ForEach(record.photos) { one in
-                        PhotoRow(photo: one) { photo = one }
+                        ItemRow(item: one.recorded, place: place) { PhotoRow(photo: one) { photo = one } }
                     }
                 }
             }
             if !record.plans.isEmpty {
                 Section(title: "Plans") {
                     ForEach(record.plans) { one in
-                        SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                        ItemRow(item: one.recorded, place: place) {
+                            SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                        }
                     }
                 }
             }
@@ -447,6 +469,7 @@ private struct SitePlaceScreen: View {
             guard let hub = additions.hub else { throw .notServed }
             let read = try await hub.record(at: place)
             (record, failure) = (read, nil)
+            site.changes.read(read)
             if let building = read.building {
                 // (one taken before may no longer be offered there)
                 let kept = site.picks[place].flatMap { was in building.choices.first { $0.id == was.id } }

@@ -2136,6 +2136,66 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(text("Not sent yet").exists)
     }
 
+    private func choose(_ action: String, of name: String) {
+        press("Edit or remove \(name)")
+        let item = app.buttons[action].firstMatch
+        XCTAssert(item.waitForExistence(timeout: 5))
+        item.tap()
+    }
+
+    func testSomethingRecordedIsChangedAndRemoved() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        XCTAssert(reach("Knox box · Floor 1"))
+        XCTAssert(app.buttons["Edit or remove Knox box"].waitForExistence(timeout: 5))
+        app.swipeUp(velocity: .slow)
+        attach("site-edit-offered")
+        choose("Edit", of: "Knox box")
+        press("B1")
+        press("Save")
+        XCTAssert(reach("Knox box · Floor B1"))
+        choose("Remove", of: "Knox box")
+        XCTAssert(text("An admin can restore it on the website").waitForExistence(timeout: 5))
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssert(text("Knox box · Floor B1").waitForNonExistence(timeout: 10))
+        // (the plan is somebody else's: neither is offered)
+        XCTAssert(reach("Ground floor"))
+        XCTAssertFalse(app.buttons["Edit or remove Plan: Ground floor"].exists)
+        for _ in 0..<6 { app.swipeDown() }
+        press("Add plan")
+        press("Invented plan")
+        XCTAssert(reach("Everything inside this file goes with it"))
+    }
+
+    func testAChangeSomebodyElseBeatKeepsWhatWasChosenThroughANewCall() throws {
+        openSite("changed")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        choose("Edit", of: "Knox box")
+        press("B1")
+        press("Save")
+        XCTAssert(reach("This changed since you opened it"))
+        XCTAssert(reach("Note: Moved inside the lobby"))
+        attach("site-edit-conflict")
+        var other = try StubHub.example("Incident")
+        (other["id"], other["address"]) = ("1043", "300 Example Ave")
+        try board([StubHub.example("Incident"), other])
+        let bar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New call'")).firstMatch
+        XCTAssert(bar.waitForExistence(timeout: 20))
+        var detail = try StubHub.example("IncidentDetail")
+        (detail["id"], detail["address"]) = ("1043", "300 Example Ave")
+        hub.answer("/incidents/1043", detail)
+        bar.tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        openSiteFromTheMenu()
+        press("Not saved: Knox box")
+        press("Save mine")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Knox box · Floor B1"))
+    }
+
     func testWhatIsAddedWithNoSignalOutlivesTheAppAndGoesOnce() throws {
         openSite("nosignal", call: "1042")
         show("Building")

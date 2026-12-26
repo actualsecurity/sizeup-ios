@@ -129,9 +129,14 @@ public struct SiteRecord: Sendable, Equatable {
         /// Matched by place, not by the building: it may be the neighbour's.
         public let isNearby: Bool
         public let isReviewDue: Bool
-        public init(id: String, kind: SitePointKind, label: String = "", floor: String = "", note: String = "", point: Point?, isNearby: Bool = false, isReviewDue: Bool = false) {
+        /// Goes up with every change; sent back with one.
+        public let version: Int
+        /// The hub's word that this person may change or remove it.
+        public let canChange: Bool
+        public init(id: String, kind: SitePointKind, label: String = "", floor: String = "", note: String = "", point: Point?, isNearby: Bool = false, isReviewDue: Bool = false,
+                    version: Int = 1, canChange: Bool = false) {
             (self.id, self.kind, self.label, self.floor, self.note, self.point) = (id, kind, label, floor, note, point)
-            (self.isNearby, self.isReviewDue) = (isNearby, isReviewDue)
+            (self.isNearby, self.isReviewDue, self.version, self.canChange) = (isNearby, isReviewDue, version, canChange)
         }
     }
 
@@ -141,8 +146,12 @@ public struct SiteRecord: Sendable, Equatable {
         /// Degrees from true north that the camera faced; nil when nobody said.
         public let heading: Double?
         public let isNearby: Bool
-        public init(id: String, title: String = "", floor: String = "", note: String = "", point: Point?, heading: Double? = nil, isNearby: Bool = false) {
+        public let version: Int
+        public let canChange: Bool
+        public init(id: String, title: String = "", floor: String = "", note: String = "", point: Point?, heading: Double? = nil, isNearby: Bool = false,
+                    version: Int = 1, canChange: Bool = false) {
             (self.id, self.title, self.floor, self.note, self.point, self.heading, self.isNearby) = (id, title, floor, note, point, heading, isNearby)
+            (self.version, self.canChange) = (version, canChange)
         }
 
         /// "Rear door · Floor 1 · Faces NE".
@@ -154,9 +163,19 @@ public struct SiteRecord: Sendable, Equatable {
 
     /// Any document that isn't a photo.
     public struct Plan: Sendable, Equatable, Identifiable {
-        public let id, title, floor: String
+        public let id, title, floor, note: String
         public let isNearby: Bool
-        public init(id: String, title: String, floor: String = "", isNearby: Bool = false) { (self.id, self.title, self.floor, self.isNearby) = (id, title, floor, isNearby) }
+        /// "Floor plan".
+        public let kindName: String
+        public let point: Point?
+        public let heading: Double?
+        public let version: Int
+        public let canChange: Bool
+        public init(id: String, title: String, floor: String = "", isNearby: Bool = false, note: String = "", kindName: String = "Plan", point: Point? = nil,
+                    heading: Double? = nil, version: Int = 1, canChange: Bool = false) {
+            (self.id, self.title, self.floor, self.isNearby, self.note, self.kindName) = (id, title, floor, isNearby, note, kindName)
+            (self.point, self.heading, self.version, self.canChange) = (point, heading, version, canChange)
+        }
     }
 
     /// The building's address as the hub has it; empty when it didn't say.
@@ -280,6 +299,8 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
     public internal(set) var hasFile = false
     /// It had one once: still the person's unfinished work while it is being taken again.
     public internal(set) var hadFile: Bool?
+    /// Its PDF was picked from Files, as it is: it goes with whatever is inside it.
+    public var isFromFiles: Bool?
     public internal(set) var owner = ""
 
     public init(_ sort: Sort, at place: SitePlace, id: String = UUID().uuidString.lowercased()) {
@@ -303,6 +324,9 @@ public protocol SiteHub: Sendable {
     /// Throws when it can't be told whether the hub has it: `unreachable` only when there is no way to the hub at all,
     /// `busy` for one that was cut off or took too long.
     func send(_ item: SiteItem, file: Data?) async throws(HubFailure) -> SiteAnswer
+    /// Asked once, now, never kept for later. Throws as `send` does.
+    func change(_ target: SiteTarget, _ change: SiteChange) async throws(HubFailure) -> SiteChangeAnswer
+    func remove(_ target: SiteTarget, version: Int) async throws(HubFailure) -> SiteChangeAnswer
 }
 
 public enum SiteAnswer: Sendable {

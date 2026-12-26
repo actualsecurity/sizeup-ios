@@ -24,7 +24,7 @@ private struct SaveBar: ViewModifier {
 }
 
 /// Floors by one tap, or typed.
-private struct FloorField: View {
+struct FloorField: View {
     @Binding var floor: String
 
     var body: some View {
@@ -41,16 +41,26 @@ private struct FloorField: View {
                 }
             }
             TextField("Other floor", text: $floor).textFieldStyle(.roundedBorder).font(.title3).frame(minHeight: 44)
+                .stops($floor, at: SiteLimit.floor)
         }
     }
 }
 
-private struct Words: View {
+struct Words: View {
     let title: LocalizedStringKey
     @Binding var text: String
+    let limit: Int
 
     var body: some View {
         TextField(title, text: $text, axis: .vertical).textFieldStyle(.roundedBorder).font(.title3).frame(minHeight: 44)
+            .stops($text, at: limit)
+    }
+}
+
+private extension View {
+    /// The field stops at what is kept, so that nothing is cut off afterwards without a word.
+    func stops(_ text: Binding<String>, at limit: Int) -> some View {
+        onChange(of: text.wrappedValue) { _, now in if now.count > limit { text.wrappedValue = String(now.prefix(limit)) } }
     }
 }
 
@@ -112,7 +122,7 @@ struct AddPointScreen: View {
                         Text("Move the map until the cross is on it.").font(.headline)
                         Placing(start: draft.spot, spot: binding(\.spot, draft.spot), outline: draft.outline(lookup.building)) {}
                         FloorField(floor: binding(\.floor, ""))
-                        Words(title: "Note", text: binding(\.note, ""))
+                        Words(title: "Note", text: binding(\.note, ""), limit: SiteLimit.note)
                     }
                     .padding()
                 } else {
@@ -239,9 +249,9 @@ struct AddPhotoScreen: View {
             }
         }
         Facing(heading: binding(\.heading, nil))
-        Words(title: "Title", text: binding(\.title, ""))
+        Words(title: "Title", text: binding(\.title, ""), limit: SiteLimit.title)
         FloorField(floor: binding(\.floor, ""))
-        Words(title: "Note", text: binding(\.note, ""))
+        Words(title: "Note", text: binding(\.note, ""), limit: SiteLimit.note)
     }
 
     private func binding<Value>(_ path: WritableKeyPath<SiteDraft, Value>, _ none: Value) -> Binding<Value> {
@@ -297,7 +307,7 @@ private struct FacingArrow: View {
 }
 
 /// Turns the arrow: by dragging round the dial, or a step at a time.
-private struct Facing: View {
+struct Facing: View {
     @Binding var heading: Double?
 
     var body: some View {
@@ -360,9 +370,10 @@ struct AddPlanScreen: View {
                         NotKept(id: draft.id)
                         PDFPages(data: pdf).frame(height: 300).clipShape(.rect(cornerRadius: 8))
                         Button("Choose another") { additions.attach(nil, to: draft.id) }.buttonStyle(.bordered).frame(minHeight: 44)
+                        if draft.isFromFiles == true { Text("Everything inside this file goes with it, hidden details too.").font(.headline) }
                         BuildingCheck(sort: .plan, lookup: $lookup)
                         kinds(draft.document ?? additions.offer?.plans.first)
-                        Words(title: "Title", text: binding(\.title))
+                        Words(title: "Title", text: binding(\.title), limit: SiteLimit.title)
                         FloorField(floor: binding(\.floor))
                     } else {
                         BigButton(title: "Choose a PDF", symbol: "folder.fill") { (chosenFor, isChoosing) = (draft.id, true) }
@@ -371,7 +382,7 @@ struct AddPlanScreen: View {
                         // (the simulated iPhone has no scanner, and its Files is empty)
                         if ProcessInfo.processInfo.environment["SIZEUP_SITE"] != nil {
                             BigButton(title: "Invented plan", symbol: "doc.fill", isProminent: false) {
-                                use(SitePicture.pdf([SiteStandIn.invented("Invented plan")]), for: draft.id)
+                                use(SitePicture.pdf([SiteStandIn.invented("Invented plan")]), for: draft.id, fromFiles: true)
                             }
                         }
                         #endif
@@ -386,7 +397,7 @@ struct AddPlanScreen: View {
             let isOpen = url.startAccessingSecurityScopedResource()
             defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > SiteLimit.bytes { problem = "That PDF is too big: 25 MB at most." }
-            else { use(try? Data(contentsOf: url), for: id) }
+            else { use(try? Data(contentsOf: url), for: id, fromFiles: true) }
         }
         .fullScreenCover(isPresented: $isScanning) {
             // (not closed for news: the pages scanned so far would go with it)
@@ -395,7 +406,7 @@ struct AddPlanScreen: View {
                 Scanner { pages in
                     isScanning = false
                     guard !pages.isEmpty, let id = chosenFor else { return }
-                    Task { use(await Task.detached { SitePicture.pdf(pages) }.value, for: id) }
+                    Task { use(await Task.detached { SitePicture.pdf(pages) }.value, for: id, fromFiles: false) }
                 }
                 .ignoresSafeArea(edges: .bottom)
             }
@@ -421,10 +432,10 @@ struct AddPlanScreen: View {
         }
     }
 
-    private func use(_ pdf: Data?, for id: String) {
+    private func use(_ pdf: Data?, for id: String, fromFiles: Bool) {
         guard let pdf, pdf.starts(with: Data("%PDF".utf8)) else { return problem = "Couldn't read that PDF." }
         guard pdf.count <= SiteLimit.bytes else { return problem = "That PDF is too big: 25 MB at most." }
-        if additions.attach(pdf, to: id) { problem = nil }
+        if additions.attach(pdf, to: id, { $0.isFromFiles = fromFiles }) { problem = nil }
     }
 
     private func binding(_ path: WritableKeyPath<SiteDraft, String>) -> Binding<String> {
@@ -446,7 +457,7 @@ private struct ClosedForNews: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func closedForNews(_ close: @escaping () -> Void) -> some View { modifier(ClosedForNews(close: close)) }
 }
 

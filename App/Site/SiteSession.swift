@@ -9,6 +9,7 @@ final class SiteSession {
     enum Step: Hashable {
         case place(SitePlace)
         case point, photo, plan, waiting
+        case edit(SiteTarget, SitePlace)
 
         var sort: SiteDraft.Sort? {
             switch self {
@@ -25,8 +26,13 @@ final class SiteSession {
     var picks: [SitePlace: SiteChoice] = [:]
     /// The calls that were open when these screens came up: any other is new.
     var knownCalls: Set<String> = []
+    /// What is being changed or removed. In memory: it outlives leaving for a call, and nothing of it is sent later.
+    let changes = SiteChanges()
 
-    func reset() { (path, knownCalls, picks) = ([], [], [:]) }
+    func reset() {
+        (path, knownCalls, picks) = ([], [], [:])
+        changes.reset()
+    }
 
     /// What would be lost by starting on `step` at `place`: a begun one of the same sort, of another place.
     func inTheWay(of step: Step, at place: SitePlace, _ additions: SiteAdditions) -> SitePlace? {

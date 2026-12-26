@@ -30,6 +30,8 @@ private final class FakeSiteHub: SiteHub, @unchecked Sendable {
     var person: String { get { lock.withLock { _person } } set { lock.withLock { _person = newValue } } }
     func me() async throws(HubFailure) -> SiteMe { SiteMe(person: person, offer: try offered.get()) }
     func record(at _: SitePlace) async throws(HubFailure) -> SiteRecord { SiteRecord() }
+    func change(_: SiteTarget, _: SiteChange) async throws(HubFailure) -> SiteChangeAnswer { throw .notServed }
+    func remove(_: SiteTarget, version _: Int) async throws(HubFailure) -> SiteChangeAnswer { throw .notServed }
     func picture(_: String) async throws(HubFailure) -> Data { throw .notServed }
     func document(_: String) async throws(HubFailure) -> Data { throw .notServed }
 
