@@ -7,6 +7,7 @@ import Testing
 private final class FewHub: QuickHub, CrewHub {
     struct State {
         var calls: [String] = []
+        var notices: Set<String> = []
         var isOn = false
         var until: Double = 0
         var readFailure: HubFailure?, sendFailure: HubFailure?
@@ -27,11 +28,11 @@ private final class FewHub: QuickHub, CrewHub {
 
     func board() async throws(HubFailure) -> HubClient.Board {
         await hang()
-        let (failure, ids) = state.withLock { ($0.readFailure, $0.calls) }
+        let (failure, ids, notices) = state.withLock { ($0.readFailure, $0.calls, $0.notices) }
         if let failure { throw failure }
         do {
             let call = try fixture("Incident")
-            let list: [String: Any] = ["incidents": ids.map { call.merging(["id": $0]) { $1 } }, "units": [Any](), "alarms": [Any](),
+            let list: [String: Any] = ["incidents": ids.map { call.merging(["id": $0, "notice": notices.contains($0), "emergency": false]) { $1 } }, "units": [Any](), "alarms": [Any](),
                                       "server_time": 1000.0, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"]
             return try await FakeHub(200, JSONSerialization.data(withJSONObject: list)).client().board()
         } catch { throw .unexpected }
@@ -85,6 +86,15 @@ private final class Kept: OutboxStore {
 private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.duty(isOn: false, until: nil)
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct QuickActionsTests {
+    @Test func aNoticeIsNotTheNewestCall() async {
+        let hub = FewHub(), (actions, _) = made(hub)
+        hub.set { $0.calls = ["9", "3"]; $0.notices = ["9"] }
+        guard case .newest(let call) = await actions.run(.newestCall) else { Issue.record("no call"); return }
+        #expect(call.id == "3")
+        hub.set { $0.notices = ["9", "3"] }
+        #expect(await actions.run(.newestCall) == .noOpenCalls)
+    }
+
     @Test func theNewestCallIsTheFirstOfTheList() async {
         let hub = FewHub(), (actions, _) = made(hub)
         #expect(await actions.run(.newestCall) == .noOpenCalls)
