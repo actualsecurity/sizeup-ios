@@ -114,7 +114,7 @@ Neither works after a force-quit, or with Background App Refresh off (Alerts say
 
 Small and medium: the open call (type, address as the alert shows it, how long ago), else who is on duty and your own duty; a mayday is first. It can be behind and never stands in for the alert. It always says from when it is; after 10 minutes it says Open to update and never that there are no calls, and after 2 hours it shows nothing else. `Glance.showsAddress` turns the address off.
 
-It has no sign-in and uses no network. The app leaves it a copy (`Glance`, `App/HomeWidget.swift`) in a folder the two share, while it runs and when an alert wakes it, and removes it at sign-out.
+It has no sign-in and uses no network. The app leaves it a copy (`Glance`, `App/HomeWidget.swift`) in a folder the two share, while it runs and when an alert wakes it, only while the widget is placed, and removes it at sign-out. An alert that wakes the app marks the copy old until something newer is read. While the phone is locked iOS may hide the hazard, units and names (`privacySensitive`).
 
 **Once, with Apple:** the shared folder is the app group `group.<bundle ID>`. Register it at developer.apple.com (Identifiers, App Groups) and turn App Groups on, with that group, for the app's ID and the widget's. Running on a phone from Xcode does the same. Until then TestFlight builds go out without it, with a warning, and the widget only says Open to update.
 

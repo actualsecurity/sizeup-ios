@@ -26,9 +26,10 @@ struct SizeupApp: App {
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
-        let widget = HomeWidget(client: hub.client)
+        let widget = HomeWidget(client: hub.client, crew: crew)
         self.widget = widget
         AlertAddress.woken = {
+            widget.markOld()
             async let card: Void = lock.readAgain()
             async let home: Void = widget.readAgain()
             _ = await (card, home)

@@ -37,3 +37,16 @@ extension Glance {
         return hazard.nearby == nil ? words : "Nearby: \(words)"
     }
 }
+
+extension Glance.Mine {
+    /// The person's duty for the copy. `read`: as the hub just gave it; nil when it couldn't be read, and then `last` stays.
+    /// `unsent`: a duty change said on this phone and still on its way.
+    public static func kept(read: Self?, unsent: Statement?, last: Self?) -> Self? {
+        // (one that has gone since: what stood before it may not stand now)
+        guard var mine = read ?? (unsent == nil && last?.isUnsent == true ? nil : last) else {
+            return unsent == nil ? nil : Self(isOn: false, until: nil, isUnsent: true)
+        }
+        mine.isUnsent = unsent != nil
+        return mine
+    }
+}

@@ -19,10 +19,36 @@ private func glance(asOf: Double = now, calls: [Glance.Call] = [], duty: [Glance
 }
 
 @Test func theCopyIsWrittenOverWhenItChangesOrIsAMinuteNewer() {
-    #expect(glance().isNews(after: nil))
-    #expect(!glance(asOf: now + 59).isNews(after: glance()))
-    #expect(glance(asOf: now + 60).isNews(after: glance()))
-    #expect(glance(asOf: now + 1, duty: []).isNews(after: glance()))
+    #expect(glance().replaces(nil))
+    #expect(!glance(asOf: now + 59).replaces(glance()))
+    #expect(glance(asOf: now + 60).replaces(glance()))
+    #expect(glance(asOf: now + 1, duty: []).replaces(glance()))
+    #expect(!glance(asOf: now - 1, duty: []).replaces(glance()))
+    #expect(glance(asOf: now + 1).replaces(glance(), isLeaving: true))
+}
+
+@Test func anAlertMakesTheCopyOldUntilSomethingNewerIsRead() {
+    var marked = glance()
+    marked.isOutOfDate = true
+    #expect(marked.age(at: now + 1) == .old)
+    #expect(marked.age(at: now + 7200) == .gone)
+    // (the same reading again, as the app goes off screen, doesn't make it current)
+    #expect(!glance().replaces(marked))
+    #expect(!glance(duty: []).replaces(marked, isLeaving: true))
+    #expect(glance(asOf: now + 1).replaces(marked))
+}
+
+@Test func aDutyChangeOnItsWayIsNeverShownAsSettled() {
+    let off = Glance.Mine(isOn: false, until: nil, isUnsent: false), on = Glance.Mine(isOn: true, until: nil, isUnsent: false)
+    var waiting = off
+    waiting.isUnsent = true
+    let change = Statement.duty(isOn: true, until: nil, place: nil)
+    #expect(Glance.Mine.kept(read: on, unsent: change, last: nil)?.isUnsent == true)
+    #expect(Glance.Mine.kept(read: nil, unsent: change, last: off) == waiting)
+    #expect(Glance.Mine.kept(read: nil, unsent: change, last: nil)?.isUnsent == true)
+    #expect(Glance.Mine.kept(read: nil, unsent: nil, last: on) == on)
+    #expect(Glance.Mine.kept(read: nil, unsent: nil, last: waiting) == nil)
+    #expect(Glance.Mine.kept(read: on, unsent: nil, last: waiting) == on)
 }
 
 @Test func theCopyIsKeptAndRemoved() throws {

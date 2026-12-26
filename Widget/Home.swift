@@ -85,9 +85,10 @@ private struct CallPart: View {
         if !isSmall {
             if let hazard = call.hazard {
                 Label(hazard, systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()).foregroundStyle(Color.emergency).lineLimit(1)
+                    .privacySensitive()
             }
             let coming = [call.units.joined(separator: ", "), call.coming.map { "\($0) coming" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !coming.isEmpty { Text(coming).font(.subheadline).lineLimit(1) }
+            if !coming.isEmpty { Text(coming).font(.subheadline).lineLimit(1).privacySensitive() }
             if glance.calls.count > 1, glance.alarm == nil || call.hazard == nil {
                 let next = glance.calls[1]
                 if let link = LockedCall.link(to: next.id) {
@@ -119,7 +120,7 @@ private struct DutyPart: View {
         }
         if let duty = glance.duty?.filter({ $0.until.map { $0 > now } ?? true }) {
             Text("\(duty.count) on duty").font(.subheadline)
-            if !isSmall && !duty.isEmpty { Text(duty.map(\.name).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+            if !isSmall && !duty.isEmpty { Text(duty.map(\.name).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2).privacySensitive() }
         }
     }
 }

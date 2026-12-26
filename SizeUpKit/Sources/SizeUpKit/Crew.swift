@@ -87,6 +87,12 @@ public final class Crew {
 
     // MARK: what the person said
 
+    /// A duty change still on its way, read from the keychain too: an alert may start the app with no screen.
+    public func unsentDuty() -> Statement? {
+        load()
+        return unsent(.duty)
+    }
+
     /// Said here, and not at the hub yet.
     public func unsent(_ subject: Statement.Subject) -> Statement? { outbox.unsent(subject) }
     public var allUnsent: [Statement.Subject] { outbox.changes.map(\.statement.subject) }

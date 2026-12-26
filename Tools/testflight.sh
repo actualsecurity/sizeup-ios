@@ -56,28 +56,45 @@ cat > "$work/options.plist" <<PLIST
 PLIST
 export_to() { xcodebuild -exportArchive -archivePath "$work/Sizeup.xcarchive" -exportOptionsPlist "$work/options.plist" -exportPath "$work/$1" $access }
 # A right that was lost on the way would show only on a phone: alerts that never come, a sign-in that doesn't return.
-has_rights() {  # signed bundle, the rights it was given
+has_rights() {  # signed bundle, the rights it was given; adds what it lacks to $lacking
     codesign -d --entitlements - --xml "$1" 2>/dev/null > "$work/signed"
     for right in $(plutil -convert json -o - "$2" | jq -r 'keys[]'); do
-        [[ $(plutil -convert json -o - "$work/signed" | jq -c --arg r $right '.[$r]') == $(plutil -convert json -o - "$2" | jq -c --arg r $right '.[$r]') ]] ||
-            { echo "The signed app lacks $right."; return 1 }
+        [[ $(plutil -convert json -o - "$work/signed" 2>/dev/null | jq -c --arg r $right '.[$r]') == $(plutil -convert json -o - "$2" | jq -c --arg r $right '.[$r]') ]] ||
+            lacking+=$right
     done
 }
+# 0: signed with every right. 2: only the widget's shared folder was refused. 1: anything else. Says which in $why.
 sign_and_look() {
-    codesign --force --sign - --entitlements "$work/widget-rights" "$widget" || return 1
-    codesign --force --sign - --entitlements "$work/rights" "$app" || return 1
+    codesign --force --sign - --entitlements "$work/widget-rights" "$widget" && codesign --force --sign - --entitlements "$work/rights" "$app" ||
+        { why="the app couldn't be signed here"; return 1 }
     rm -rf "$work/look"
-    export_to look || return 1
+    # (what Apple answers can name the team: it is kept off this log, which anyone can read)
+    if ! export_to look > "$work/export.log" 2>&1; then
+        why="Apple's export failed"
+        grep -qiE "(error|doesn.{1,3}t|does not|requires).*(app groups?|application-groups)" "$work/export.log" &&
+            { why="Apple's export refused the app group"; return 2 }
+        return 1
+    fi
+    why="the signed app couldn't be opened"
     ditto -x -k "$work/look/Sizeup.ipa" "$work/look" || return 1
-    has_rights "$work/look/Payload/Sizeup.app" "$work/rights" && has_rights "$work/look/Payload/Sizeup.app/PlugIns/SizeupWidget.appex" "$work/widget-rights"
+    lacking=()
+    has_rights "$work/look/Payload/Sizeup.app" "$work/rights"
+    has_rights "$work/look/Payload/Sizeup.app/PlugIns/SizeupWidget.appex" "$work/widget-rights"
+    (( $#lacking )) || return 0
+    lacking=(${(u)lacking})                  # (the app and its widget may lack the same one)
+    why="the signed app lacks ${(j:, :)lacking}"
+    [[ "$lacking" == com.apple.security.application-groups ]] && return 2
+    return 1
 }
-if ! sign_and_look; then
+kind=0; sign_and_look || kind=$?
+if (( kind == 2 )); then
     # The folder the widget reads must be set up with Apple first (README, "The Home Screen widget"). Until it is, the
     # app still goes to testers; only the widget stays empty.
-    echo "::warning::Apple didn't sign for the widget's shared folder. Sending without it: the Home Screen widget will only say Open to update."
+    echo "::warning::Sending without the widget's shared folder ($why): the Home Screen widget will only say Open to update."
     for file in "$work/rights" "$work/widget-rights"; do plutil -remove 'com\.apple\.security\.application-groups' "$file"; done
-    sign_and_look || { echo "Nothing was sent." >&2; exit 1 }
+    kind=0; sign_and_look || kind=$?
 fi
+(( kind == 0 )) || { echo "Nothing was sent: $why." >&2; exit 1 }
 plutil -replace destination -string upload "$work/options.plist"
 export_to sent
 echo "Sent: $(git log -1 --format='%h %s'). It shows in TestFlight once Apple has processed it."
