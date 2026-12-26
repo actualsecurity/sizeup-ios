@@ -1,4 +1,4 @@
-# sizeup 0a6d71b58a000dfd76c7202cbb15f0e7ac78a3bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup c89579b011e73aa19c1b93eea66bb66d48770312 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2120,6 +2120,146 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/profile:
+    get:
+      operationId: getMyProfile
+      summary: My profile and the companies
+      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
+        for every active account. Feature `profiles`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The profile.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: putMyProfile
+      summary: Set my company
+      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
+        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
+        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileWrite'
+      responses:
+        '200':
+          description: The profile as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -2469,6 +2609,123 @@ components:
                     type: string
                   distance_ft:
                     type: integer
+    AroundBuilding:
+      type: object
+      description: 'The building at the map point (the call''s, or the looked-up place''s), null when the county
+        has none there. County records: its height from aerial photos, the rest from the tax roll, for the lot the
+        point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated, and
+        not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+
+        '
+      required:
+      - at_point
+      - height_ft
+      - height_as_of
+      - year_built
+      - living_area_sqft
+      - style
+      - use_code
+      - heat
+      - fuel
+      - record_as_of
+      properties:
+        at_point:
+          type: boolean
+          description: True when that map point is inside this building; false when it is only the nearest one.
+        height_ft:
+          type:
+          - number
+          - 'null'
+        height_as_of:
+          type: string
+          description: When the height was measured, as the county words it; empty when not known.
+        year_built:
+          type:
+          - integer
+          - 'null'
+        living_area_sqft:
+          type:
+          - integer
+          - 'null'
+          description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
+        style:
+          type: string
+          description: As the tax roll words it; empty when not known, as the next three.
+        use_code:
+          type: string
+          description: 'New York State property class code (411: apartments).'
+        heat:
+          type: string
+        fuel:
+          type: string
+        record_as_of:
+          type: string
+          description: The tax roll's date, as the county words it; empty with no record.
+    AroundHistory:
+      type: object
+      description: 'The department''s calls at this building. For an incident, only those made before it (duplicate
+        cards of a call, this one''s too, are left out); for a looked-up place, every one, open ones too.
+
+        '
+      required:
+      - total
+      - recent
+      - past_year
+      properties:
+        total:
+          type: integer
+        recent:
+          type: array
+          description: The last 5, newest first.
+          items:
+            $ref: '#/components/schemas/PastCall'
+        past_year:
+          type: object
+          required:
+          - total
+          - false_alarms
+          - by_type
+          properties:
+            total:
+              type: integer
+            false_alarms:
+              type: integer
+            by_type:
+              type: array
+              description: Most frequent first.
+              items:
+                type: object
+                required:
+                - type
+                - total
+                properties:
+                  type:
+                    type: string
+                    description: The event type code (ALARM).
+                  total:
+                    type: integer
+    AroundHydrants:
+      type: object
+      description: Around the map point (the call's, or the looked-up place's), removed ones never.
+      required:
+      - near
+      - out_of_service
+      properties:
+        near:
+          type: array
+          description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay come
+            after every one that has one, by straight line. Only those within 300 m in a straight line are looked
+            at. Empty: none that close, and the data does have hydrants in the call''s town.
+
+            '
+          items:
+            $ref: '#/components/schemas/Hydrant'
+        out_of_service:
+          type: array
+          description: Every one within 300 m that gives no water (out of service or dry), in the same order; some
+            are in `near` too.
+          items:
+            $ref: '#/components/schemas/Hydrant'
     AroundRoad:
       type: object
       description: One road closure or road work near a call, or on the way to it.
@@ -2686,6 +2943,31 @@ components:
         rev:
           type: string
           description: Changes with the list, `busy` included (the ETag).
+    Company:
+      type: object
+      description: A company (or rig) from the list the admins keep.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        home:
+          $ref: '#/components/schemas/DutySite'
+    CompanyRef:
+      type: object
+      description: A person's company (or rig).
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the company is renamed.'
+        name:
+          type: string
     Delivery:
       type: object
       description: 'What the hub knows about telling members'' phones. There is deliberately no "delivered": the
@@ -3269,87 +3551,11 @@ components:
           premise:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - category
-              - priority
-              - text
-              - label
-              - review_due
-              - expires_at
-              - updated_at
-              - nearby
-              properties:
-                id:
-                  type: string
-                category:
-                  type: string
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                text:
-                  type: string
-                label:
-                  type: string
-                review_due:
-                  type: boolean
-                expires_at:
-                  type:
-                  - number
-                  - 'null'
-                updated_at:
-                  type:
-                  - number
-                  - 'null'
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PremiseNote'
           preplan:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - kind
-              - label
-              - note
-              - lat
-              - lon
-              - level
-              - priority
-              - review_due
-              - nearby
-              properties:
-                id:
-                  type: string
-                kind:
-                  type: string
-                label:
-                  type: string
-                note:
-                  type: string
-                lat:
-                  type:
-                  - number
-                  - 'null'
-                lon:
-                  type:
-                  - number
-                  - 'null'
-                level:
-                  type:
-                  - string
-                  - integer
-                  - 'null'
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                review_due:
-                  type: boolean
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PreplanPoint'
           radio:
             type: array
             items:
@@ -3700,6 +3906,17 @@ components:
         device_id:
           type: string
           description: This device's id (also `did` in the access token and `device_id` of the token response).
+        app_role:
+          type: string
+          enum:
+          - firefighter
+          - chauffeur
+          - officer
+          description: 'The person''s role in the app, set by an admin, apart from `role` (the website''s). It comes
+            with the `profiles` feature; read a missing or unknown value as firefighter. Chauffeur and officer may
+            do nothing more than firefighter yet.
+
+            '
     Meta:
       type: object
       required:
@@ -3726,7 +3943,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen), all false while the hub's mobile switch is off. A flag the app does not know
+            is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3737,6 +3955,27 @@ components:
           - string
           - 'null'
           description: The change log's epoch (opaque); null until there is one.
+    MyProfile:
+      type: object
+      description: 'The signed-in person''s own profile. `person` carries their company, rank and qualifications
+        as others see them; the home firehouse is that company''s `home` in `companies`.
+
+        '
+      required:
+      - person
+      - companies
+      - rev
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        companies:
+          type: array
+          description: The companies to choose from, in the order to show them. With none, the app leaves the choice
+            out.
+          items:
+            $ref: '#/components/schemas/Company'
+        rev:
+          $ref: '#/components/schemas/Rev'
     MyRig:
       type: object
       description: 'The unit an admin tied the signed-in person to, and whether their app should send its location
@@ -3813,7 +4052,8 @@ components:
           description: The units that were on it, by board code.
     Person:
       type: object
-      description: A member as others see them. Never an email. Later fields (qualifications) are added here.
+      description: A member as others see them. Never an email. company, rank and quals come with the `profiles`
+        feature and are left out when there is nothing to say.
       required:
       - id
       - name
@@ -3828,6 +4068,109 @@ components:
         callsign:
           type: string
           description: Empty for none.
+        company:
+          $ref: '#/components/schemas/CompanyRef'
+        rank:
+          $ref: '#/components/schemas/Title'
+        quals:
+          type: array
+          minItems: 1
+          description: Qualifications, in the admins' order. Show the short forms.
+          items:
+            $ref: '#/components/schemas/Title'
+    PremiseNote:
+      type: object
+      description: A premise note on a building (hazard, access, medical ...), as the reader's role may see it.
+      required:
+      - id
+      - category
+      - priority
+      - text
+      - label
+      - review_due
+      - expires_at
+      - updated_at
+      - nearby
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        priority:
+          type:
+          - integer
+          - 'null'
+        text:
+          type: string
+        label:
+          type: string
+        review_due:
+          type: boolean
+        expires_at:
+          type:
+          - number
+          - 'null'
+        updated_at:
+          type:
+          - number
+          - 'null'
+        nearby:
+          type: boolean
+    PreplanPoint:
+      type: object
+      description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
+      required:
+      - id
+      - kind
+      - label
+      - note
+      - lat
+      - lon
+      - level
+      - priority
+      - review_due
+      - nearby
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        note:
+          type: string
+        lat:
+          type:
+          - number
+          - 'null'
+        lon:
+          type:
+          - number
+          - 'null'
+        level:
+          type:
+          - string
+          - integer
+          - 'null'
+        priority:
+          type:
+          - integer
+          - 'null'
+        review_due:
+          type: boolean
+        nearby:
+          type: boolean
+    ProfileWrite:
+      type: object
+      description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
+        are the admins'': a body that names them changes nothing of them.
+
+        '
+      required:
+      - company
+      properties:
+        company:
+          description: A company's id from `companies`; null for none.
     PushChoices:
       type: object
       required:
@@ -3954,6 +4297,33 @@ components:
           enum:
           - critical
           - ordinary
+    QualCount:
+      type: object
+      description: 'Of those coming to a call, how many have one qualification. 0 says that nobody coming is marked
+        with it.
+
+        '
+      required:
+      - id
+      - short
+      - name
+      - coming
+      - to_station
+      properties:
+        id:
+          type: string
+        short:
+          type: string
+        name:
+          type: string
+        coming:
+          type: integer
+          minimum: 0
+          description: Items that are responding or arrived, with this qualification.
+        to_station:
+          type: integer
+          minimum: 0
+          description: Of those, the ones whose `to` is station.
     RadioRow:
       type: object
       description: 'One transmission in the radio log, on a call or on a channel. `unit` is the talker''s alias
@@ -4103,6 +4473,14 @@ components:
             not_coming:
               type: integer
               minimum: 0
+        qual_counts:
+          type: array
+          description: 'One entry for each qualification that some active member has, in the admins'' order, counted
+            over `items`. Left out without the `profiles` feature, and when no member has a qualification.
+
+            '
+          items:
+            $ref: '#/components/schemas/QualCount'
         mine:
           $ref: '#/components/schemas/Response'
         rig_choice:
@@ -4467,9 +4845,6 @@ components:
         '
       required:
       - incident_id
-      - hydrants
-      - building
-      - history
       - failed
       - server_time
       - rev
@@ -4477,129 +4852,11 @@ components:
         incident_id:
           type: string
         hydrants:
-          type:
-          - object
-          - 'null'
-          description: Around the call's map point, removed ones never.
-          required:
-          - near
-          - out_of_service
-          properties:
-            near:
-              type: array
-              description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay
-                come after every one that has one, by straight line. Only those within 300 m in a straight line
-                are looked at. Empty: none that close, and the data does have hydrants in the call''s town.
-
-                '
-              items:
-                $ref: '#/components/schemas/Hydrant'
-            out_of_service:
-              type: array
-              description: Every one within 300 m that gives no water (out of service or dry), in the same order;
-                some are in `near` too.
-              items:
-                $ref: '#/components/schemas/Hydrant'
+          $ref: '#/components/schemas/AroundHydrants'
         building:
-          type:
-          - object
-          - 'null'
-          description: 'The building at the call''s map point, null when the county has none there. County records:
-            its height from aerial photos, the rest from the tax roll, for the lot the point is in (blank when the
-            building is not on that lot, or the roll''s records there differ). Dated, and not survey-accurate: the
-            app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
-
-            '
-          required:
-          - at_point
-          - height_ft
-          - height_as_of
-          - year_built
-          - living_area_sqft
-          - style
-          - use_code
-          - heat
-          - fuel
-          - record_as_of
-          properties:
-            at_point:
-              type: boolean
-              description: True when the call's map point is inside this building; false when it is only the nearest
-                one.
-            height_ft:
-              type:
-              - number
-              - 'null'
-            height_as_of:
-              type: string
-              description: When the height was measured, as the county words it; empty when not known.
-            year_built:
-              type:
-              - integer
-              - 'null'
-            living_area_sqft:
-              type:
-              - integer
-              - 'null'
-              description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
-            style:
-              type: string
-              description: As the tax roll words it; empty when not known, as the next three.
-            use_code:
-              type: string
-              description: 'New York State property class code (411: apartments).'
-            heat:
-              type: string
-            fuel:
-              type: string
-            record_as_of:
-              type: string
-              description: The tax roll's date, as the county words it; empty with no record.
+          $ref: '#/components/schemas/AroundBuilding'
         history:
-          type:
-          - object
-          - 'null'
-          description: 'The department''s calls at this building made before this one. Duplicate cards of a call,
-            this one''s too, are left out.
-
-            '
-          required:
-          - total
-          - recent
-          - past_year
-          properties:
-            total:
-              type: integer
-            recent:
-              type: array
-              description: The last 5, newest first.
-              items:
-                $ref: '#/components/schemas/PastCall'
-            past_year:
-              type: object
-              required:
-              - total
-              - false_alarms
-              - by_type
-              properties:
-                total:
-                  type: integer
-                false_alarms:
-                  type: integer
-                by_type:
-                  type: array
-                  description: Most frequent first.
-                  items:
-                    type: object
-                    required:
-                    - type
-                    - total
-                    properties:
-                      type:
-                        type: string
-                        description: The event type code (ALARM).
-                      total:
-                        type: integer
+          $ref: '#/components/schemas/AroundHistory'
         around:
           $ref: '#/components/schemas/Around'
         failed:
@@ -4713,6 +4970,23 @@ components:
               description: Then the connection ends and the app reconnects (an unknown reason is read as stopping).
             server_time:
               type: number
+    Title:
+      type: object
+      description: A rank or a qualification, as the admins' list has it now. It gives no permission.
+      required:
+      - id
+      - short
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the title is reworded.'
+        short:
+          type: string
+          description: Shown beside a name, e.g. LT or ECC.
+        name:
+          type: string
+          description: The full name, e.g. Lieutenant.
     Unit:
       type: object
       description: A unit on the board.

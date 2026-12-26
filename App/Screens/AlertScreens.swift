@@ -10,6 +10,8 @@ struct AlertSettingsScreen: View {
     @State private var isTestSent = false
     @Environment(Account.self) private var account
     @State private var isSigningOut = false
+    /// Nil until read, and where the hub has no profiles.
+    @State private var profile: Profile?
 
     var body: some View {
         NavigationStack {
@@ -44,6 +46,7 @@ struct AlertSettingsScreen: View {
                         Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.bold()
                     }
                 }
+                CompanySection(profile: $profile)
                 if account.canSignOut {
                     SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
                 }
@@ -53,6 +56,7 @@ struct AlertSettingsScreen: View {
             } message: { Text("This phone gets no calls or alerts until you sign in again.") }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .task { await line.readRole() }
+            .task { if let read = try? await Hub.configured.client?.profile() { profile = read } }
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
             .callDestination()
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }

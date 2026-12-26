@@ -103,10 +103,16 @@ struct ComingSection: View {
     var body: some View {
         Section(title: list.isOpen ? "Members" : "Members, at the close") {
             if isOld { Text("As of \(list.asOf.clock)").font(.subheadline.bold()) }
+            // (of those coming: 0 says nobody coming has it)
+            if !list.qualCounts.isEmpty {
+                Text(list.qualCounts.map { "\($0.coming) \($0.short)" + ($0.toStation > 0 ? " (\($0.toStation) to station)" : "") }.joined(separator: " · "))
+                    .font(.headline)
+                    .accessibilityLabel("Coming: " + list.qualCounts.map { "\($0.coming) \($0.name)" + ($0.toStation > 0 ? ", \($0.toStation) to station" : "") }.joined(separator: "; "))
+            }
             ForEach(list.answers) { answer in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(answer.member.name).font(.title3.bold())
+                        MemberName(member: answer.member)
                         if !answer.member.callsign.isEmpty { Text(answer.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
                         if let rig = answer.rig { Label(rig.name, systemImage: "truck.box.fill").font(.headline) }
                         if let place = answer.firehouse { Label(place.name, systemImage: "house.fill").font(.subheadline) }
@@ -120,6 +126,16 @@ struct ComingSection: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// A member's name, with their rank and qualifications beside it.
+struct MemberName: View {
+    let member: Member
+
+    var body: some View {
+        Text("\(Text(member.name).font(.title3.bold()))  \(Text(member.titles.map(\.short).joined(separator: " · ")).font(.subheadline.bold()).foregroundStyle(.quiet))")
+            .accessibilityLabel(([member.name] + member.titles.map(\.name)).joined(separator: ", "))
     }
 }
 

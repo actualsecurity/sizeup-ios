@@ -27,7 +27,7 @@ PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incide
            "/api/v1/me/push-choices": "me-push-choices", "/api/v1/me/push-tests/{key}": "me-push-test",
            "/api/v1/rigs": "rig-places",
            "/api/v1/me/rig/position": "me-rig-position", "/api/v1/me/rig/phone": "me-rig-phone",
-           "/api/v1/clips/{id}/audio": "clip-audio"}
+           "/api/v1/clips/{id}/audio": "clip-audio", "/api/v1/me/profile": "me-profile"}
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("PushState", "environment"), ("PushTest", "state"),
@@ -86,6 +86,9 @@ def main() -> None:
             at = at.get("items", at)["properties"][step]
         at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
+    # "None" is said as null, and the generator leaves a nil out of what it sends: any value, so that null is written.
+    company = schemas["ProfileWrite"]["properties"]["company"]
+    schemas["ProfileWrite"]["properties"]["company"] = {"description": company["description"]}
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))

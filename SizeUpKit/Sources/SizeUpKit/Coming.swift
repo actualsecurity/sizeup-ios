@@ -4,11 +4,29 @@ import SizeUpAPI
 /// A member, as the others see them.
 public struct Member: Hashable, Sendable, Identifiable {
     public let id, name, callsign: String
+    /// Rank, then qualifications, as the admins have them. None without profiles.
+    public let titles: [Title]
 
     init(_ person: Components.Schemas.Person) {
+        titles = (person.rank.map { [Title($0)] } ?? []) + (person.quals ?? []).map(Title.init)
         id = person.id
         name = person.name.isEmpty ? "Name not set" : person.name
         callsign = person.callsign
+    }
+}
+
+/// A rank or a qualification: "LT", "Lieutenant".
+public struct Title: Hashable, Sendable {
+    public let short, name: String
+    init(_ title: Components.Schemas.Title) { (short, name) = (title.short, title.name) }
+}
+
+/// Of those coming to a call, how many have one qualification.
+public struct QualCount: Hashable, Sendable, Identifiable {
+    public let id, short, name: String
+    public let coming, toStation: Int
+    init(_ count: Components.Schemas.QualCount) {
+        (id, short, name, coming, toStation) = (count.id, count.short, count.name, count.coming, count.toStation)
     }
 }
 
@@ -82,6 +100,8 @@ public struct Coming: Hashable, Sendable {
     /// Those there first, then those on the way, then the rest; the earliest answer first.
     public let answers: [Answer]
     public var mine: Answer?
+    /// Empty without profiles, and when no member has a qualification.
+    public let qualCounts: [QualCount]
     /// Nil: this person isn't asked.
     public let rigChoice: RigChoice?
     public let asOf: Date
@@ -93,6 +113,7 @@ public struct Coming: Hashable, Sendable {
         let order: [Statement.Answer?] = [.arrived, .toScene, .toStation, nil, .notComing]
         answers = list.items.map(Answer.init).sorted { (order.firstIndex(of: $0.said)!, $0.at) < (order.firstIndex(of: $1.said)!, $1.at) }
         mine = list.mine.map(Answer.init)
+        qualCounts = (list.qualCounts ?? []).map(QualCount.init)
         rigChoice = list.rigChoice.map(RigChoice.init)
         asOf = Date(timeIntervalSince1970: list.serverTime)
         last = list.lastSeq
