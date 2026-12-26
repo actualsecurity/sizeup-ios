@@ -9,6 +9,34 @@ public struct CardAnswer: Hashable, Sendable {
     public let coming: Int?
 
     public init(mine: Statement.Answer?, words: String?, coming: Int?) { (self.mine, self.words, self.coming) = (mine, words, coming) }
+
+    /// From what the hub has, when it was read, and an answer given on this phone and not sent yet: that one goes over
+    /// the hub's. Nil when neither says anything.
+    public static func known(unsent: Statement.Answer?, isStuck: Bool, mine: Statement.Answer?, coming: Int?, isRead: Bool,
+                             title: (Statement.Answer) -> String) -> CardAnswer? {
+        if let unsent { return CardAnswer(mine: unsent, words: "\(title(unsent)) · \(isStuck ? "not sent" : "sending")", coming: coming) }
+        return isRead ? CardAnswer(mine: mine, words: mine.map(title), coming: coming) : nil
+    }
+}
+
+extension LockedCard {
+    /// What to do with a card just made.
+    public enum Step: Equatable, Sendable {
+        /// Made from a list older than what is up says: nothing is to be taken from it.
+        case ignore
+        case keep, takeDown, update, start, forget
+    }
+
+    /// `up`: the card on the lock screen. `last`: the one made before this. `isOn`: one is up or wanted; `isWanted`: the
+    /// person asked for it and it hasn't started.
+    public func step(over up: LockedCard?, after last: LockedCard?, isOn: Bool, isWanted: Bool, isLeaving: Bool = false) -> Step {
+        if let up, asOf < up.asOf { return .ignore }
+        if calls.isEmpty { return isOn ? .takeDown : .keep }
+        if let up { return replaces(up, isLeaving: isLeaving) ? .update : .keep }
+        // (the card went because the person isn't coming to what was open, and that is now an emergency)
+        let isBack = last.map { $0.calls.isEmpty } == true && calls.contains { last?.declined[$0.id] != nil && declined[$0.id] != nil }
+        return isWanted || isBack ? .start : .forget
+    }
 }
 
 extension LockedCard {

@@ -101,6 +101,46 @@ struct LockScreenTests {
         #expect(one.declining("1")?.calls.isEmpty == true && one.declining("9") == nil)
     }
 
+    @Test func anOlderListNeverChangesOrTakesDownANewerCard() throws {
+        let up = try card([try incident("1"), try incident("2")])
+        // The app's list is behind the wake that put the second call on.
+        var older = try card([try incident("1")], ["1": .notComing])
+        older.asOf = up.asOf - 10
+        #expect(older.calls.isEmpty)
+        #expect(older.step(over: up, after: up, isOn: true, isWanted: false) == .ignore)
+        var listed = try card([try incident("1")])
+        listed.asOf = up.asOf - 10
+        #expect(listed.step(over: up, after: up, isOn: true, isWanted: true) == .ignore)
+        var newer = try card([], ["1": .notComing])
+        newer.asOf = up.asOf
+        #expect(newer.step(over: up, after: up, isOn: true, isWanted: false) == .takeDown)
+    }
+
+    @Test func anAnswerNotSentYetGoesOverTheHubs() throws {
+        func row(unsent: Statement.Answer?, hub: Statement.Answer?, previous: LockedCard? = nil) throws -> LockedCard {
+            let known: CardAnswer? = CardAnswer.known(unsent: unsent, isStuck: true, mine: hub, coming: 2, isRead: true) { "\($0)" }
+            let answer: CardAnswer = try #require(known)
+            return try #require(LockedCard.of([try incident("1")], asOf: Date(timeIntervalSince1970: 1000),
+                                              answers: ["1": answer], alarms: [], previous: previous))
+        }
+        let off = try row(unsent: .notComing, hub: .toScene)
+        #expect(off.calls.isEmpty && off.declined == ["1": false])
+        #expect(try row(unsent: .notComing, hub: nil).calls.isEmpty)
+        let back = try row(unsent: .toScene, hub: .notComing, previous: off)
+        #expect(back.calls.first?.answer == "toScene · not sent" && back.declined.isEmpty)
+        let unread: CardAnswer? = CardAnswer.known(unsent: nil, isStuck: false, mine: nil, coming: nil, isRead: false) { "\($0)" }
+        #expect(unread == nil)
+    }
+
+    @Test func aDeclinedOnlyCallComesBackWhenItIsUpgraded() throws {
+        let off = try card([try incident("1")], ["1": .notComing])
+        #expect(off.step(over: off, after: nil, isOn: true, isWanted: false) == .takeDown)
+        let back = try card([try incident("1", ["emergency": true])], previous: off)
+        #expect(back.step(over: nil, after: off, isOn: false, isWanted: false) == .start)
+        // Once: swiped away after that, it stays away.
+        #expect(back.step(over: nil, after: back, isOn: true, isWanted: false) == .forget)
+    }
+
     @Test func aNoticeIsNeverOnItAndAnEmergencyAlwaysIs() throws {
         let calls = [try incident("1", ["notice": true]), try incident("2", ["emergency": true, "notice": true])]
         #expect(try card(calls).calls.map(\.id) == ["2"])

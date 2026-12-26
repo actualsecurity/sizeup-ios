@@ -30,7 +30,7 @@ struct SizeupApp: App {
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
-        let lock = LockScreen(client: hub.client), listener = Listener(hub: hub.client)
+        let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
         _lock = State(initialValue: lock)
         // (an alert that wakes the app turns the live radio down too)
         AlertAddress.woken = {

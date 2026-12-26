@@ -24,6 +24,7 @@ final class LockScreen {
     private var last: LockedCard?
 
     private let client: HubClient?
+    private let crew: Crew
 
     /// After this long with nothing new from the hub it is marked old.
     private static let fresh: TimeInterval = 90
@@ -31,8 +32,8 @@ final class LockScreen {
     /// The most calls whose answers are read for the card.
     static let answersRead = 6
 
-    init(client: HubClient?) {
-        self.client = client
+    init(client: HubClient?, crew: Crew) {
+        (self.client, self.crew) = (client, crew)
         // (left from before iOS ended the app, or by the version before)
         isOn = running() != nil
     }
@@ -77,27 +78,32 @@ final class LockScreen {
 
     /// The newest of what is to be shown. `isLeaving`: the app is going off screen, so the age is brought up to date.
     func show(_ card: LockedCard, isLeaving: Bool = false) {
+        let activity = running()
+        let step = card.step(over: activity?.content.state, after: last, isOn: isOn, isWanted: isWanted, isLeaving: isLeaving)
+        // (the app's list can be behind what a wake in the background has read)
+        guard step != .ignore else { return }
         last = card
         declining = []
-        guard let first = card.calls.first else {
-            // (every one closed, or not for this person)
-            if isOn { takeDown() }
-            return
-        }
-        if let activity = running() {
+        if let activity, !card.calls.isEmpty {
             isWanted = false
             end(Set(Activity<CallAttributes>.activities.map(\.id)).subtracting([activity.id]))
-            guard card.replaces(activity.content.state, isLeaving: isLeaving) else { return }
+        }
+        switch step {
+        case .ignore, .keep: break
+        // (every one closed, or not for this person)
+        case .takeDown: takeDown()
+        case .update:
+            guard let activity else { return }
             let (id, content) = (activity.id, Self.content(card))
             Task { await Self.update(id, content) }
-        } else if isWanted {
-            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        case .start:
+            (isOn, isWanted) = (true, true)
+            guard let first = card.calls.first, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             end(Set(Activity<CallAttributes>.activities.map(\.id)))
             // (refused when the app isn't on screen: asked for again with the next news)
             if (try? Activity.request(attributes: CallAttributes(call: first.id), content: Self.content(card))) != nil { isWanted = false }
-        } else {
-            // Swiped away. It comes back when the person opens or answers a call.
-            isOn = false
+        // Swiped away. It comes back when the person opens or answers a call.
+        case .forget: isOn = false
         }
     }
 
@@ -147,20 +153,21 @@ final class LockScreen {
         askToBeWoken()
         do throws(HubFailure) {
             let board = try await client.board()
-            var answers: [SizeUp.ID: CardAnswer] = [:]
-            let before = previous
+            var read: [SizeUp.ID: Coming] = [:]
             for call in board.calls.filter(\.isOpen).sorted(by: { $0.created > $1.created }).prefix(Self.answersRead) {
-                guard let coming = try? await client.coming(to: call.id) else { continue }
-                // (an answer given on this phone and not sent yet isn't in the hub's)
-                if before?.calls.first(where: { $0.id == call.id })?.answer?.contains("·") == true { continue }
-                let mine = coming.mine?.said
-                answers[call.id] = CardAnswer(mine: mine, words: mine?.title, coming: coming.onTheWay)
+                read[call.id] = try? await client.coming(to: call.id)
+            }
+            // (an answer given on this phone and not sent yet isn't in the hub's)
+            crew.readKept()
+            var answers: [SizeUp.ID: CardAnswer] = [:]
+            for call in board.calls {
+                let coming = read[call.id]
+                answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id), isStuck: crew.isStuck,
+                                                    mine: coming?.mine?.said, coming: coming?.onTheWay, isRead: coming != nil) { $0.title }
             }
             guard running() != nil,
                   let card = LockedCard.of(board.calls, asOf: board.asOf, answers: answers, alarms: board.alarms, previous: previous, declining: declining)
             else { return }
-            // (two alerts close together, or the app opened meanwhile: the newer one stays)
-            if let up = running()?.content.state, card.asOf < up.asOf { return }
             show(card)
         } catch {
             if error == .signInNeeded || error == .accountInactive { end() }
@@ -183,10 +190,9 @@ struct LockScreenUpkeep: ViewModifier {
         var answers: [SizeUp.ID: CardAnswer] = [:]
         for call in open {
             let mine = crew.mine(call.id)
-            guard mine != nil || crew.coming[call.id] != nil else { continue }
-            var words = mine?.title
-            if crew.unsent(.call(call.id)) != nil, let said = words { words = "\(said) · \(crew.isStuck ? "not sent" : "sending")" }
-            answers[call.id] = CardAnswer(mine: mine, words: words, coming: crew.comingFailure[call.id] == nil ? crew.coming[call.id]?.onTheWay : nil)
+            answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id), isStuck: crew.isStuck, mine: mine,
+                                                coming: crew.comingFailure[call.id] == nil ? crew.coming[call.id]?.onTheWay : nil,
+                                                isRead: mine != nil || crew.coming[call.id] != nil) { $0.title }
         }
         return LockedCard.of(open, asOf: live.boardAsOf, answers: answers, alarms: live.alarms, previous: lock.previous, declining: lock.declining)
     }
