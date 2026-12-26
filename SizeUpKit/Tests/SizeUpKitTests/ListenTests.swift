@@ -1,0 +1,473 @@
+import Foundation
+import Testing
+@testable import SizeUpKit
+
+/// Every wait a hundred times shorter.
+private struct Quick: Clock {
+    struct Instant: InstantProtocol {
+        let real: ContinuousClock.Instant
+        func advanced(by duration: Duration) -> Instant { Instant(real: real.advanced(by: duration / 100)) }
+        func duration(to other: Instant) -> Duration { real.duration(to: other.real) * 100 }
+        static func < (a: Instant, b: Instant) -> Bool { a.real < b.real }
+    }
+    var now: Instant { Instant(real: .now) }
+    var minimumResolution: Duration { .zero }
+    func sleep(until deadline: Instant, tolerance _: Duration?) async throws { try await ContinuousClock().sleep(until: deadline.real) }
+}
+
+private extension Listener.Timing {
+    static let quick = Listener.Timing(tick: .milliseconds(5), warnAfter: .milliseconds(50), warnEvery: .milliseconds(300),
+                                       steady: .milliseconds(100), giveUp: .seconds(60), longest: .seconds(60))
+}
+
+/// Makes no sound: it writes down what it was told.
+@MainActor private final class Silent: LiveSpeaker {
+    var onInterrupted, onResumable, onOutputLost, onStopAsked, onFailed: (@MainActor () -> Void)?
+    var onPath: (@MainActor (Bool) -> Void)?
+    /// False: nothing is heard to its end until the test says so.
+    var isPrompt = true
+    var unheard: [@MainActor () -> Void] = [], told: [String] = []
+    func tell(_ title: String, _ body: String, after seconds: TimeInterval) { told.append("\(title) | \(body) | \(Int(seconds))") }
+    func untell() { told.append("untell") }
+    func finishOne() { if !unheard.isEmpty { unheard.removeFirst()() } }
+    var did: [String] = [], shown: [String] = [], cannot = false
+    func begin() throws {
+        if cannot { throw CocoaError(.featureUnsupported) }
+        did.append("begin")
+    }
+    func end(isToned: Bool) { did.append(isToned ? "end toned" : "end") }
+    func play(_ sound: ListenLine.Sound, done: @escaping @MainActor () -> Void) {
+        did.append("play \(sound.samples.count)")
+        if isPrompt { Task { done() } } else { unheard.append(done) }
+    }
+    func hush() { did.append("hush") }
+    func setLow(_ isLow: Bool) { did.append(isLow ? "low" : "full") }
+    func warn() { did.append("warn") }
+    func show(_ title: String, _ detail: String) { shown.append("\(title) | \(detail)") }
+    /// The sizes of what has been played: each test's sounds differ in length.
+    var played: [Int] { did.compactMap { $0.hasPrefix("play ") ? Int($0.dropFirst(5)) : nil } }
+}
+
+@MainActor private final class Line: LiveRadio {
+    var offered = true, count = 2
+    var asked: [(channels: [String], first: [String], have: [String])] = []
+    var ended: [String] = [], kept = 0, isKept = true
+    var out: AsyncThrowingStream<ListenLine, any Error>.Continuation?
+
+    func listeningServed() async throws(HubFailure) -> Bool { offered }
+    func liveChannels() async throws(HubFailure) -> [LiveChannel] {
+        [LiveChannel(id: "a", name: "Example Fire", group: "Ours", isOurs: true, isFirst: true),
+         LiveChannel(id: "b", name: "Example Police", group: "Town", isOurs: false, isFirst: false)]
+            + (2..<max(count, 2)).map { LiveChannel(id: "c\($0)", name: "Example \($0)", group: "Town", isOurs: false, isFirst: false) }
+    }
+    nonisolated func listen(to channels: [String], first: [String], have: [String]) -> AsyncThrowingStream<ListenLine, any Error> {
+        MainActor.assumeIsolated {
+            asked.append((channels, first, have))
+            let (stream, out) = AsyncThrowingStream<ListenLine, any Error>.makeStream()
+            self.out = out
+            return stream
+        }
+    }
+    var channelsKept = ["a", "b"]
+    func keep(_: String) async throws(HubFailure) -> [String]? {
+        kept += 1
+        defer { isKept = true }
+        return isKept ? channelsKept : nil
+    }
+    func end(_ listen: String) async { ended.append(listen) }
+
+    func say(_ lines: ListenLine...) { lines.forEach { out?.yield($0) } }
+    func open(_ id: String = "one") {
+        say(.opened(.init(id: id, keepEvery: 4, isLive: true, channels: ["a", "b"], refused: [], waiting: [])))
+    }
+}
+
+private func talk(_ sid: String, _ channel: String, at: Double = 100, emergency: Bool = false) -> ListenLine {
+    .stream(.init(sid: sid, channel: channel, name: channel == "a" ? "Example Fire" : "Example Police",
+                  at: Date(timeIntervalSince1970: at), isEmergency: emergency))
+}
+
+/// Silence of so many samples.
+private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
+    .audio(sid: sid, seq: seq, sound: .init(muLaw: Data(repeating: 0xFF, count: count)))
+}
+
+@MainActor private func until(_ done: () -> Bool, at: SourceLocation = #_sourceLocation) async {
+    for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    #expect(done(), sourceLocation: at)
+}
+
+@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick) async -> (Listener, Line, Silent) {
+    let store = UserDefaults(suiteName: UUID().uuidString)!
+    let (line, speaker) = (Line(), Silent())
+    let listener = Listener(radio: line, speaker: speaker, store: store, clock: Quick(), random: { 0 }, timing: timing)
+    await listener.look()
+    picked.forEach { listener.pick($0, true) }
+    listener.start()
+    await until { line.asked.count == 1 }
+    line.open()
+    await until { listener.state == .on }
+    return (listener, line, speaker)
+}
+
+@Test func aLineIsReadAndAnUnknownOneIsNothing() {
+    #expect(ListenLine("") == nil)
+    #expect(ListenLine(#"{"type":"something new"}"#) == nil)
+    #expect(ListenLine(#"{"type":"close","reason":"handover"}"#) == .close(reason: "handover"))
+    #expect(ListenLine(#"{"type":"status","live_available":false,"waiting":["a"]}"#) == .status(isLive: false, waiting: ["a"]))
+    let audio = ListenLine(#"{"type":"audio","sid":"s","seq":2,"t0":1,"ms":1,"codec":"mulaw8k","data":"//8="}"#)
+    #expect(audio == .audio(sid: "s", seq: 2, sound: .init(muLaw: Data([0xFF, 0xFF]))))
+}
+
+@Test func muLawAndPCMAreRead() {
+    // (G.711's zero, its loudest each way)
+    #expect(ListenLine.Sound(muLaw: Data([0xFF, 0x80, 0x00])).samples == [0, 32124.0 / 32768, -32124.0 / 32768])
+    #expect(ListenLine.Sound(pcm16: Data([0x00, 0x40, 0x00, 0xC0, 0x07])).samples == [0.5, -0.5])
+}
+
+@Test @MainActor func nothingIsOfferedUntilTheHubSaysSo() async {
+    let line = Line()
+    line.offered = false
+    let listener = Listener(radio: line, speaker: Silent(), store: UserDefaults(suiteName: UUID().uuidString)!)
+    await listener.look()
+    #expect(!listener.isOffered && listener.channels.isEmpty)
+}
+
+@Test @MainActor func oneTransmissionAtATimeAndOursFirst() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    #expect(line.asked[0].channels == ["a", "b"] && line.asked[0].first == ["a"])
+    line.say(talk("police", "b"), sound("police", 0, 1))
+    await until { speaker.played == [1] }
+    #expect(listener.speaking?.name == "Example Police")
+    // (ours comes over it: heard at once, and the other afterwards from where it was)
+    line.say(talk("fire", "a", at: 101), sound("fire", 0, 10))
+    await until { speaker.played == [1, 10] }
+    #expect(listener.speaking?.name == "Example Fire")
+    line.say(sound("police", 1, 2), .end(sid: "police"))
+    line.say(sound("fire", 0, 10), sound("fire", 1, 11), .end(sid: "fire"))     // (one heard before comes again)
+    await until { speaker.played == [1, 10, 11, 1, 2] }
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(listener.speaking == nil)
+}
+
+/// Nothing of a transmission is lost for having had to wait, and ours is heard first, from its beginning.
+@Test @MainActor func soundThatWaitedItsTurnIsAllHeard() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    // (the police on the air; ours comes over it and is heard at once, the police after)
+    line.say(talk("police", "b"), sound("police", 0, 701))
+    await until { speaker.played == [701] }
+    speaker.did = []
+    line.say(talk("fire", "a", at: 101), sound("fire", 0, 801))
+    await until { speaker.played == [801] }
+    speaker.finishOne()
+    line.say(.end(sid: "fire"))
+    await until { speaker.played == [801, 701] }
+    // (fifteen seconds that waited behind ours, handed over at once: all of it)
+    speaker.finishOne()
+    line.say(.end(sid: "police"), talk("fire2", "a", at: 102), sound("fire2", 0, 802), talk("police2", "b", at: 103))
+    await until { speaker.played.contains(802) }
+    speaker.did = []
+    for n in 0..<15 { line.say(sound("police2", n, 8000)) }
+    line.say(.end(sid: "fire2"), .end(sid: "police2"))
+    await until { speaker.played.filter { $0 == 8000 }.count == 15 }
+    #expect(!speaker.did.contains("hush"))
+}
+
+@Test @MainActor func whatGaveWayAndRunsLateSaysHowFarBehindItIs() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.say(talk("fire", "a"), sound("fire", 0, 800), talk("police", "b", at: 101))
+    for n in 0..<22 { line.say(sound("police", n, 8000)) }
+    line.say(.end(sid: "fire"), .end(sid: "police"))
+    await until { speaker.played.filter { $0 == 8000 }.count == 22 }
+    #expect(listener.behind == nil, "ours is on: it is not late")
+    speaker.finishOne()
+    #expect(listener.behind == 20)
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(listener.behind == nil)
+}
+
+@Test @MainActor func anEmergencysSoundIsNeverSkippedNorCutByAnother() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.say(talk("mayday", "b", emergency: true))
+    for n in 0..<12 { line.say(sound("mayday", n, 8000)) }
+    await until { speaker.played.count == 12 }
+    speaker.did = []
+    line.say(.end(sid: "mayday"), talk("fire", "a"), sound("fire", 0, 5), talk("second", "a", at: 105, emergency: true), sound("second", 0, 6), .end(sid: "second"))
+    // (the first one is heard out before the second, and both before the rest)
+    await until { speaker.played.suffix(14) == Array(repeating: 8000, count: 12) + [6, 5] }
+    #expect(!listener.hasSkipped)
+}
+
+@Test @MainActor func aSoundThatCantStartDuringACallEndsNothing() async {
+    let (listener, _, speaker) = await listening()
+    speaker.onInterrupted?()
+    speaker.onFailed?()
+    #expect(listener.state == .interrupted)
+}
+
+@Test @MainActor func anEmergencyCutsInAndIsNeverTurnedDown() async {
+    let (listener, line, speaker) = await listening()
+    var stopped = 0
+    listener.onEmergency = { stopped += 1 }
+    line.say(talk("fire", "a"), sound("fire", 0, 1), talk("mayday", "b", emergency: true), sound("mayday", 0, 5))
+    await until { speaker.played == [1, 5] }
+    #expect(stopped == 1 && listener.speaking?.isEmergency == true)
+    speaker.did = []
+    listener.makeWay(for: 1)
+    line.say(.alert, sound("mayday", 1, 6))
+    await until { speaker.played == [6] }
+    #expect(!speaker.did.contains("low"))
+}
+
+@Test @MainActor func anAlertTurnsItDownAndItComesBack() async {
+    let (listener, line, speaker) = await listening()
+    speaker.did = []
+    line.say(.alert)
+    await until { speaker.did == ["low", "full"] }
+    #expect(listener.state == .on)
+}
+
+@Test @MainActor func aLostConnectionIsSaidAndOnlyWhatWasMissedIsAskedFor() async {
+    let (listener, line, speaker) = await listening()
+    line.say(talk("fire", "a"), sound("fire", 0, 1), sound("fire", 1, 2))
+    await until { speaker.played == [1, 2] }
+    line.out?.finish(throwing: HubFailure.unreachable)
+    await until { listener.state == .lost }
+    #expect(speaker.shown.last == "No connection | Trying again")
+    await until { line.asked.count == 2 }
+    #expect(line.asked[1].have == ["fire@2"])
+    await until { speaker.did.contains("warn") }
+    line.open("two")
+    await until { listener.state == .on }
+    speaker.did = []
+    try? await Task.sleep(for: .milliseconds(450))
+    #expect(!speaker.did.contains("warn"), "back: no more tones")
+}
+
+@Test @MainActor func aStationThatIsAwayIsNotPassedOffAsQuiet() async {
+    let (listener, line, speaker) = await listening()
+    speaker.did = []                                            // (a slow machine may have warned while connecting)
+    line.say(.status(isLive: false, waiting: ["b"]))
+    await until { !listener.isLive && speaker.did.contains("warn") }
+    #expect(listener.waiting == ["b"])
+    #expect(speaker.shown.last?.hasPrefix("Live radio unavailable") == true)
+}
+
+@Test @MainActor func theLeaseIsKeptAndALapsedOneIsReplaced() async {
+    let (listener, line, _) = await listening()
+    await until { line.kept >= 2 }
+    line.isKept = false
+    await until { line.asked.count == 2 }
+    #expect(line.ended.isEmpty && listener.isOn)
+}
+
+@Test @MainActor func stoppingEndsItAtTheHub() async {
+    let (listener, line, speaker) = await listening()
+    speaker.did = []                                            // (a slow machine may have warned while connecting)
+    speaker.onStopAsked?()                                      // (from the lock screen)
+    #expect(listener.state == .off && speaker.did.last == "end")
+    await until { line.ended == ["one"] }
+    try? await Task.sleep(for: .milliseconds(150))
+    #expect(line.asked.count == 1 && !speaker.did.contains("warn"))
+}
+
+@Test @MainActor func itStopsWhereTheHubSaysToAndSaysWhy() async {
+    for (reason, why) in [("superseded", Listener.Stopped.elsewhere), ("expired", .tooLong)] {
+        let (listener, line, _) = await listening()
+        line.say(.close(reason: reason))
+        await until { listener.state == .off }
+        #expect(listener.stopped == why)
+    }
+    for reason in ["revoked", "ended"] {
+        let (listener, line, speaker) = await listening()
+        line.say(.close(reason: reason))
+        await until { listener.state == .off }
+        #expect(listener.stopped == .ended && speaker.did.last == "end toned")
+        #expect(speaker.told.last == "Live radio stopped | It was ended for this phone. | 0")
+    }
+    let (listener, line, _) = await listening()
+    line.say(.close(reason: "handover"))
+    await until { line.asked.count == 2 }
+    #expect(listener.isOn)
+}
+
+@Test @MainActor func aPhoneCallStopsTheListeningUntilItIsOver() async {
+    let (listener, line, speaker) = await listening()
+    speaker.onInterrupted?()
+    #expect(listener.state == .interrupted)
+    await until { line.ended == ["one"] }
+    speaker.cannot = true
+    listener.resume()
+    #expect(listener.state == .interrupted, "the call isn't over")
+    speaker.cannot = false
+    speaker.onResumable?()
+    await until { line.asked.count == 2 }
+}
+
+@Test @MainActor func headphonesPulledOutStopsIt() async {
+    let (listener, _, speaker) = await listening()
+    speaker.onOutputLost?()
+    #expect(listener.state == .off && listener.stopped == .outputLost)
+    // (a notification, and nothing out loud)
+    #expect(speaker.did.last == "end" && speaker.told.last?.contains("Headphones") == true)
+}
+
+@Test @MainActor func aRecordingAndTheLiveRadioNeverSoundTogether() async {
+    let (listener, line, speaker) = await listening()
+    line.say(talk("fire", "a"), sound("fire", 0, 1))
+    await until { speaker.played == [1] }
+    listener.hold(true)
+    #expect(speaker.did.last == "hush" && listener.speaking == nil)
+    line.say(sound("fire", 1, 2), .end(sid: "fire"), talk("police", "b"), sound("police", 0, 3), .status(isLive: true, waiting: ["x"]))
+    await until { listener.waiting == ["x"] }
+    #expect(speaker.played == [1])
+    listener.hold(false)
+    line.say(sound("police", 1, 4))
+    await until { speaker.played == [1, 4] }
+}
+
+@Test @MainActor func changingChannelsTakesEffectAtOnceAndNoneLeftStopsIt() async {
+    let (listener, line, _) = await listening()
+    listener.pick("b", false)
+    await until { line.asked.count == 2 }
+    #expect(line.asked[1].channels == ["a"])
+    listener.pick("a", false)
+    #expect(listener.state == .off)
+}
+
+@Test @MainActor func aTransmissionWhoseEndNeverComesHoldsNothingUp() async {
+    let store = UserDefaults(suiteName: UUID().uuidString)!
+    let (line, speaker) = (Line(), Silent())
+    let listener = Listener(radio: line, speaker: speaker, store: store, clock: Quick(), random: { 0 },
+                            timing: .init(stall: .milliseconds(50)))
+    await listener.look()
+    ["a", "b"].forEach { listener.pick($0, true) }
+    listener.start()
+    await until { line.asked.count == 1 }
+    line.open()
+    line.say(talk("fire", "a"), sound("fire", 0, 1), talk("police", "b"))
+    await until { speaker.played == [1] }
+    try? await Task.sleep(for: .milliseconds(100))
+    line.say(sound("police", 0, 2))
+    await until { speaker.played == [1, 2] }
+}
+
+@Test @MainActor func oneEndedWhileTheConnectionWasLostHoldsNothingUp() async {
+    let (listener, line, speaker) = await listening()
+    line.say(talk("fire", "a"), sound("fire", 0, 1))
+    await until { speaker.played == [1] }
+    line.out?.finish()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    line.say(talk("police", "b"), sound("police", 0, 2))
+    await until { speaker.played == [1, 2] }
+    #expect(listener.isOn)
+}
+
+@Test @MainActor func aForcedSignOutIsSaidAndOneAskedForIsNot() async {
+    for isForced in [true, false] {
+        let (listener, _, speaker) = await listening()
+        listener.forget(isForced: isForced)
+        #expect(speaker.did.last == (isForced ? "end toned" : "end") && listener.picked.isEmpty)
+        #expect(speaker.told.last == (isForced ? "Live radio stopped | You're signed out. | 0" : "untell"))
+    }
+}
+
+@Test @MainActor func aChannelThatIsntStreamingDoesntPassForAQuietOne() async {
+    let (listener, line, speaker) = await listening()
+    line.say(.status(isLive: true, waiting: ["b"]))
+    await until { listener.unheard.map(\.id) == ["b"] }
+    #expect(speaker.shown.last == "Listening | Not heard: Example Police")
+    line.channelsKept = ["b"]                                   // (taken off the list by the hub: seen at the next keep)
+    await until { listener.refused == ["a"] }
+    #expect(listener.unheard.count == 2)
+    #expect(speaker.shown.last?.hasPrefix("Not hearing the radio") == true)
+    speaker.did = []
+    await until { speaker.did.contains("warn") }
+}
+
+@Test @MainActor func theLabelFollowsWhatIsHeardAndALongBacklogIsSkipped() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.say(talk("fire", "a"), sound("fire", 0, 800), .end(sid: "fire"), talk("police", "b"), sound("police", 0, 801))
+    await until { speaker.played == [800, 801] }
+    #expect(listener.speaking?.name == "Example Fire", "the second has only arrived")
+    speaker.finishOne()
+    #expect(listener.speaking?.name == "Example Police")
+    // (eleven seconds of it at once, with nothing waiting before it)
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    speaker.did = []
+    for n in 1...11 { line.say(sound("police", n, 8000)) }
+    await until { listener.hasSkipped }
+    await until { speaker.played.count == 11 }
+    #expect(speaker.did.contains("hush"))
+}
+
+@Test @MainActor func aLineThatComesAndGoesIsStillToldOf() async {
+    var timing = Listener.Timing.quick
+    timing.warnAfter = .milliseconds(150)
+    timing.steady = .seconds(5)
+    let (listener, line, speaker) = await listening(timing: timing)
+    speaker.did = []
+    for n in 0..<6 {
+        line.say(.status(isLive: false, waiting: []))
+        try? await Task.sleep(for: .milliseconds(50))
+        line.say(.status(isLive: true, waiting: []))
+        try? await Task.sleep(for: .milliseconds(20))
+        if n == 0 { #expect(listener.isOn) }
+    }
+    #expect(speaker.did.contains("warn"))
+}
+
+@Test @MainActor func itEndsAfterTooLongUnheardOrTooLongAltogether() async {
+    var timing = Listener.Timing.quick
+    timing.giveUp = .milliseconds(100)
+    let (first, line, speaker) = await listening(timing: timing)
+    line.say(.status(isLive: false, waiting: []))
+    await until { first.state == .off }
+    #expect(first.stopped == .unheard && speaker.did.last == "end toned")
+    timing = .quick
+    timing.longest = .milliseconds(200)
+    let (second, _, _) = await listening(timing: timing)
+    await until { second.state == .off }
+    #expect(second.stopped == .tooLong)
+}
+
+@Test @MainActor func aChangedNetworkOpensANewOneAndNoNetworkIsSaidAtOnce() async {
+    let (listener, line, speaker) = await listening()
+    speaker.onPath?(false)
+    #expect(listener.state == .lost)
+    speaker.onPath?(true)
+    await until { line.asked.count == 2 }
+}
+
+@Test @MainActor func aPausedOneLeavesANotificationForWhenIOSNeverSaysItIsOver() async {
+    let (listener, line, speaker) = await listening()
+    speaker.onInterrupted?()
+    #expect(speaker.told.last == "Live radio is paused | Open Sizeup to go on. | 60")
+    listener.resume()
+    await until { line.asked.count == 2 }
+    #expect(speaker.told.last == "untell")
+    speaker.onFailed?()
+    #expect(listener.state == .off && listener.stopped == .noSound)
+}
+
+@Test @MainActor func noMoreThanTheHubTakesCanBePicked() async {
+    let line = Line()
+    line.count = 40
+    let listener = Listener(radio: line, speaker: Silent(), store: UserDefaults(suiteName: UUID().uuidString)!)
+    await listener.look()
+    listener.channels.forEach { listener.pick($0.id, true) }
+    #expect(listener.listened.count == 32)
+}
+
+@Test func theListenAsksWithTheDevicesToken() async throws {
+    let request = try await FakeHub().client().listenRequest(to: ["fm:Example Fire", "p25:a+b"], first: ["p25:a+b"], have: ["Example Fire-1@2"])
+    #expect(request.url?.absoluteString == "https://hub.example.org/api/v1/listen?channel=fm:Example%20Fire&channel=p25:a%2Bb&priority=p25:a%2Bb&have=Example%20Fire-1@2")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a-token")
+    #expect(request.timeoutInterval == 12)
+}

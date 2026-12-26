@@ -8,6 +8,7 @@ struct SizeUpScreen: View {
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
     @Environment(RadioPlayer.self) private var radio
+    @Environment(Listener.self) private var listener
     @Environment(LockScreen.self) private var lock
     @Environment(Route.self) private var route
     @Environment(\.scenePhase) private var phase
@@ -246,6 +247,7 @@ struct SizeUpScreen: View {
                 if !call.units.isEmpty { Units(units: call.units) }
                 if call.units.isEmpty, crew.coming[id].map({ $0.answers.isEmpty && !$0.isOpen }) ?? true { nothing("No units or answers yet") }
             case .radio:
+                if listener.isOffered { Section(title: "Live radio") { LiveRadioView(isBrief: true) } }
                 if isLoading { loading }
                 if !call.radio.isEmpty { RadioSection(lines: call.radio) }
                 else if !isLoading { nothing("Nothing on the radio about this call yet") }

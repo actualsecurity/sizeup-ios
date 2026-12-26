@@ -572,6 +572,48 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(play.exists)
     }
 
+    func testListeningGoesOnAwayFromTheAppAndSaysWhenItIsLost() throws {
+        let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/channels", try StubHub.example("ChannelList"))
+        hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": ["fm:Example Fire"]])
+        // (a transmission with no sound in it, and the app plays none under test)
+        hub.onAir([
+            #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":["fm:Example Fire"],"refused":[],"waiting":[],"server_time":1}"#,
+            #"{"type":"stream","sid":"s","channel":"fm:Example Fire","name":"Example Fire","at":1,"emergency":false,"provisional":false}"#,
+            #"{"type":"audio","sid":"s","seq":0,"t0":1,"ms":1,"codec":"mulaw8k","data":"//////////8="}"#,
+        ])
+        app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        open()
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 10))
+        app.buttons["Listen"].tap()
+        let channel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Example Fire")).firstMatch
+        XCTAssert(channel.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(channel.frame.height, 44)
+        channel.tap()
+        app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 10))
+        XCTAssert(text("Talking").waitForExistence(timeout: 10))
+        try audit()
+        keep("listen")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5), "no bar over the calls")
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
+        XCTAssertEqual(hub.listens, 1, "it was not left open")
+        try audit()
+        keep("listening")
+        hub.goDown()
+        hub.stopTelling()
+        XCTAssert(text("You're not hearing the radio").waitForExistence(timeout: 20))
+        try audit()
+        keep("listen-lost")
+        app.buttons["Stop listening"].tap()
+        XCTAssertFalse(app.buttons["Stop listening"].waitForExistence(timeout: 2))
+    }
+
     /// An invented event of a type nobody responds to.
     private func notice(_ id: String, _ address: String, emergency: Bool = false) throws -> StubHub.JSON {
         var event = try StubHub.example("IncidentDetail")
