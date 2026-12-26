@@ -53,10 +53,9 @@ actor SiteStandIn: SiteHub {
 
     func record(at place: SitePlace) throws(HubFailure) -> SiteRecord {
         guard isSignal else { throw .unreachable }
-        // (next door: east of about 30 m from the invented spot stands another building, where it always stands)
+        // (next door: east of about 30 m from the invented spot it is another building)
         let isNext = place.longitude > -73.49965
-        let centre = isNext ? Point(latitude: 41.5, longitude: -73.4993) : place.point
-        func near(_ north: Double, _ east: Double) -> Point { Point(latitude: centre.latitude + north, longitude: centre.longitude + east) }
+        func near(_ north: Double, _ east: Double) -> Point { Point(latitude: place.latitude + north, longitude: place.longitude + east) }
         let address = place.address.isEmpty ? (isNext ? "200 Example Ave" : "100 Example Ave") : place.address
         var record = SiteRecord(
             address: address,
