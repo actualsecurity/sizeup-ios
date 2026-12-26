@@ -200,7 +200,7 @@ public struct HubClient: Sendable {
                 return Reply(outcome: .taken(at: Date(timeIntervalSince1970: said.at)), last: said.lastSeq, standing: nil)
             case .conflict(let conflict):
                 let why = try reading { try conflict.body.json.error.code }
-                return Reply(outcome: why == "not_notice" ? .notANotice : .refused, last: nil, standing: nil)
+                return Reply(outcome: why == "not_notice" ? .notANotice : why == "call_closed" ? .closed : .refused, last: nil, standing: nil)
             case .badRequest, .notFound: return Reply(outcome: .refused, last: nil, standing: nil)
             case .unauthorized: throw .signInNeeded
             case .forbidden: throw .notAllowed

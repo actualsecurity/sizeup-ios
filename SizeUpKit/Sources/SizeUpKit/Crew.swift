@@ -172,11 +172,7 @@ public final class Crew {
     /// What an earlier run kept, without what is too old to go: for whoever looks before `deliver` has run.
     public func readKept() {
         load()
-        let old = outbox.dropOld()
-        if !old.isEmpty {
-            save()
-            if old.contains(where: { !$0.subject.isNotice }) { phone.tellUnsent() }
-        }
+        if dropOld() { phone.tellUnsent() }
     }
 
     /// What the hub has of the person's own duty: what the others see.
@@ -259,11 +255,7 @@ public final class Crew {
     @discardableResult
     public func sendWaiting() async -> Duration? {
         load()
-        let old = outbox.dropOld()
-        if !old.isEmpty {
-            save()
-            if old.contains(where: { !$0.subject.isNotice }) { tellLost() }
-        }
+        if dropOld() { tellLost() }
         for subject in outbox.changes.map(\.statement.subject) { _ = await send(subject) }
         save()
         // (not while what was kept can't be read: the word that it hasn't gone stands)
@@ -295,6 +287,16 @@ public final class Crew {
 
     public func wasClosed(_ subject: Statement.Subject) -> Bool { outbox.isClosed(subject) }
 
+    /// Drops what is too old to go. True: an answer or duty change among it, which is worth a word.
+    private func dropOld() -> Bool {
+        let old = outbox.dropOld()
+        guard !old.isEmpty else { return false }
+        save()
+        // (an acknowledgement goes without one, and takes the word that it waits with it)
+        if old.contains(where: \.subject.isNotice), !outbox.changes.contains(where: \.statement.subject.isNotice) { phone.tellAcknowledgement(.sent) }
+        return old.contains { !$0.subject.isNotice }
+    }
+
     private func tellLost() {
         isToldLost = true
         phone.tellUnsent()
@@ -323,10 +325,8 @@ public final class Crew {
             save()
         }
         // (all gone: no need to stay awake for it, or to say any more that something didn't go)
-        if outbox.changes.isEmpty, lost.isEmpty {
-            phone.takeBack()
-            phone.rest()
-        }
+        if isAllTold { phone.takeBack() }
+        if outbox.changes.isEmpty, lost.isEmpty { phone.rest() }
         if lost.contains(subject) { return .refused }
         return unsent(subject) == nil ? .sent : .notSent
     }
@@ -417,11 +417,7 @@ public final class Crew {
         while !Task.isCancelled {
             let heard = tapped.rings
             load()
-            let old = outbox.dropOld()
-            if !old.isEmpty {
-                save()
-                if old.contains(where: { !$0.subject.isNotice }) { tellLost() }
-            }
+            if dropOld() { tellLost() }
             var failure: HubFailure?
             for change in outbox.changes {
                 // (changed while the one before it was on its way)

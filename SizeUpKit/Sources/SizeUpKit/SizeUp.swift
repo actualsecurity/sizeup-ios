@@ -166,7 +166,7 @@ extension SizeUp {
         (id, number, isEmergency, isOpen, kind, detail) = ("place", nil, false, false, "", "")
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
-        isNotice = false
+        (isNotice, acknowledged) = (false, [])
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 

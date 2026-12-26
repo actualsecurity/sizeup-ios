@@ -6,7 +6,7 @@ import Testing
 
 /// Keeps what was sent and answers as told.
 private final class NoticeHub: CrewHub {
-    struct State { var outcome: Outbox.Outcome = .taken(at: .now), isDown = false, sent: [Statement] = [], person = "me" }
+    struct State { var outcome: Outbox.Outcome = .taken(at: .now), isDown = false, isAckDown = false, sent: [Statement] = [], person = "me" }
     let state = Mutex(State())
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
     var sent: [Statement] { state.withLock { $0.sent } }
@@ -21,6 +21,7 @@ private final class NoticeHub: CrewHub {
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply {
         let (outcome, isDown) = state.withLock { state in
             state.sent.append(change.statement)
+            if case .acknowledge = change.statement, state.isAckDown { return (state.outcome, true) }
             return (state.outcome, state.isDown)
         }
         if isDown { throw .unreachable }
@@ -136,6 +137,14 @@ private let seen = Statement.acknowledge(call: "7")
         #expect(said.takenBack == 1)
     }
 
+    @Test func anAnswerSentWhileAnAcknowledgementWaitsTakesItsWordBack() async {
+        let hub = NoticeHub(), said = Said(), crew = crew(hub, said)
+        hub.set { $0.isAckDown = true }
+        crew.say(seen)
+        #expect(await crew.tell(.answer(.toScene, call: "8")) == .sent)
+        #expect(said.takenBack == 1)
+    }
+
     @Test func oneTooOldIsNeverToldAsAnAnswerThatWasLost() async {
         let hub = NoticeHub(), said = Said(), store = Kept()
         var old = Outbox()
@@ -146,6 +155,8 @@ private let seen = Statement.acknowledge(call: "7")
         try? store.write(old)
         await crew(hub, said, store).sendWaiting()
         #expect(said.unsent == 0 && hub.sent.isEmpty)
+        // (the word that it waits goes with it)
+        #expect(said.words == [.sent, .sent])
     }
 
     @Test func theWordThatItIsACallGoesOnceItIsAnswered() async {
@@ -171,7 +182,7 @@ private let seen = Statement.acknowledge(call: "7")
     }
 
     @Test func theHubsWordsForANoticeThatIsACallNow() async throws {
-        for (code, expected) in [("not_notice", Outbox.Outcome.notANotice), ("call_closed", .refused)] {
+        for (code, expected) in [("not_notice", Outbox.Outcome.notANotice), ("call_closed", .closed)] {
             var outbox = Outbox()
             outbox.say(seen)
             let hub = try FakeHub(409, JSONSerialization.data(withJSONObject: ["error": ["code": code, "message": "x"]])).client()
