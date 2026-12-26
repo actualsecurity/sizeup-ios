@@ -241,8 +241,9 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
         open()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
-        shortcut("open?", says: "[true] Yes.")
-        shortcut("open?", says: "100 Example Ave")
+        shortcut("open?", says: "[true] Yes")
+        // (it answers on a locked phone, so it says neither the kind nor the address)
+        XCTAssertFalse(app.staticTexts["shortcut-said"].label.contains("100 Example Ave"))
         shortcut("on", says: "You're on duty. Until")
         shortcut("on", says: "You're already on duty")
         XCTAssertEqual(hub.sent("/me/duty").count, 1)

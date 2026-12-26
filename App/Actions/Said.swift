@@ -20,7 +20,10 @@ struct Said: Equatable {
         case .onDuty(let until, let already):
             self.init(already ? "You're already on duty" : "You're on duty", until.map { "Until \($0.day(from: .now))" } ?? "")
         case .offDuty(let already): self.init(already ? "You're already off duty" : "You're off duty")
-        case .dutyNotSent(let on): self.init("Not sent yet", "\(on ? "On" : "Off") duty is saved on this iPhone. Sizeup sends it when it's open.")
+        case .dutyNotSent(let on, let why):
+            let what = why.map { $0 == .unreachable ? "" : "\($0.title). " } ?? ""
+            self.init("Not sent yet", "\(what)\(on ? "On" : "Off") duty is saved on this iPhone. Sizeup sends it when it's open.")
+        case .tooSlow: self.init("Taking too long", "Nothing was changed.")
         case .dutyNotRecorded: self.init("Not recorded", "Set your duty on the Duty tab.")
         case .noDuty: self.init("Duty isn't available")
         case .notAllowed: self.init("Your account can't set duty")

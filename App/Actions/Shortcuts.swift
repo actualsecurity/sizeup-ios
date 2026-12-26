@@ -15,6 +15,8 @@ struct NewestCallIntent: AppIntent {
     static let title: LocalizedStringResource = "Newest call"
     static let description = IntentDescription("Opens the newest open call.")
     static let openAppWhenRun = true
+    // (it shows the call)
+    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let done = await InApp.actions.run(.newestCall)
@@ -38,7 +40,8 @@ struct IsThereAnOpenCallIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
         let done = await InApp.actions.run(.newestCall)
         switch done {
-        case .newest(let call): return .result(value: true, dialog: "Yes. \(call.spoken)")
+        // (no kind or address: this answers on a locked phone, and iOS can't be relied on to say whether it is)
+        case .newest: return .result(value: true, dialog: "Yes")
         case .noOpenCalls: return .result(value: false, dialog: "No open calls")
         default: throw CouldNot(done)
         }
@@ -99,7 +102,9 @@ private extension QuickActions {
         switch done {
         case .onDuty, .offDuty: return "\(Said(done)?.sentence ?? "")"
         // (with the app closed nothing sends it: this mustn't sound as if it would go by itself)
-        case .dutyNotSent: throw CouldNot(sentence: "Not sent yet. Open Sizeup when you have signal.")
+        case .dutyNotSent(_, let why):
+            guard let why, why != .unreachable else { throw CouldNot(sentence: "Not sent yet. Open Sizeup when you have signal.") }
+            throw CouldNot(sentence: "Not sent yet. \(why.title). Open Sizeup to send it.")
         default: throw CouldNot(done)
         }
     }
