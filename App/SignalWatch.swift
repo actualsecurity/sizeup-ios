@@ -15,6 +15,8 @@ import UIKit
     private let page: URL?
     /// Sends what waits. While something still does, how long from now to try again (`Crew.sendWaiting`).
     var send: (@MainActor () async -> Duration?)?
+    /// Something else than what `wait` was told of waits too, so the waiting isn't called off.
+    var alsoWaiting: @MainActor () -> Bool = { false }
     private var work: Task<Void, Never>?
     /// iOS's, for when what it woke the app for is done.
     private var done: (@MainActor () -> Void)?
@@ -38,6 +40,7 @@ import UIKit
 
     func wait(_ isWaiting: Bool) {
         guard let page else { return }
+        let isWaiting = isWaiting || alsoWaiting()
         session.getAllTasks { [session] tasks in
             let waiting = tasks.filter { $0.state == .running || $0.state == .suspended }
             if !isWaiting { waiting.forEach { $0.cancel() } }

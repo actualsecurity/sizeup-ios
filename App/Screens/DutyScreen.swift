@@ -12,24 +12,27 @@ struct DutyScreen: View {
             TimelineView(.periodic(from: .now, by: 15)) { time in
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
-                    MyDutyRow(now: now).listRowSeparator(.hidden)
+                    if crew.roster != nil { MyDutyRow(now: now).listRowSeparator(.hidden) }
                     AutoDutyRow()
-                    SwiftUI.Section {
-                        if crew.rosterFailure != nil, let asOf = crew.roster?.asOf { Text("As of \(asOf.clock)").font(.subheadline.bold()) }
-                        if onDuty.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
-                        ForEach(onDuty) { entry in
-                            HStack(alignment: .firstTextBaseline) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    MemberName(member: entry.member)
-                                    if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
-                                    if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
+                    // (no list where the hub keeps no duty: only the way to turn automatic duty off)
+                    if crew.roster != nil {
+                        SwiftUI.Section {
+                            if crew.rosterFailure != nil, let asOf = crew.roster?.asOf { Text("As of \(asOf.clock)").font(.subheadline.bold()) }
+                            if onDuty.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
+                            ForEach(onDuty) { entry in
+                                HStack(alignment: .firstTextBaseline) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        MemberName(member: entry.member)
+                                        if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
+                                        if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
+                                    }
+                                    Spacer()
+                                    if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit() }
                                 }
-                                Spacer()
-                                if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit() }
+                                .accessibilityElement(children: .combine)
                             }
-                            .accessibilityElement(children: .combine)
-                        }
-                    } header: { ListHeading(title: "On duty") }
+                        } header: { ListHeading(title: "On duty") }
+                    }
                 }
                 .listStyle(.plain)
             }

@@ -14,17 +14,37 @@ private actor Hub: AreaHub {
     /// The write gets there and its answer doesn't come back.
     var isAnswerLost = false
     var answer: AreaAnswer?
+    /// Turned away as busy this many more times, saying to wait 2 s.
+    var busy = 0
+    var failure: HubFailure?
+    /// Sharing "on" doesn't answer until `release`.
+    var isHeld = false
+    private var held: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { held != nil }
+    func release() { isHeld = false; held?.resume(); held = nil }
+
+    private func turnedAway() throws(HubFailure) {
+        if let failure { throw failure }
+        if busy > 0 {
+            busy -= 1
+            RetryNote.current?.seconds = 2
+            throw .busy
+        }
+    }
 
     func set(_ change: @Sendable (isolated Hub) -> Void) { change(self) }
 
     func area() throws(HubFailure) -> AreaState {
+        if let failure { throw failure }
         guard isServed else { throw .notServed }
         guard isReachable else { throw .unreachable }
         return state
     }
 
-    func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) throws(HubFailure) -> AreaAnswer {
+    func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer {
         shared.append((sharing, seq))
+        if isHeld, sharing == .on { await withCheckedContinuation { held = $0 } }
+        try turnedAway()
         guard isReachable else { throw .unreachable }
         guard isServed else { throw .notServed }
         if let answer { return answer }
@@ -35,6 +55,7 @@ private actor Hub: AreaHub {
 
     func reportArea(_ report: Presence.Report, seq: Int) throws(HubFailure) -> AreaAnswer {
         reports.append((report.at, seq))
+        try turnedAway()
         guard isReachable else { throw .unreachable }
         guard isServed else { throw .notServed }
         return answer ?? .taken(sharing: "on", isThisPhone: true, lastSeq: seq)
@@ -44,11 +65,19 @@ private actor Hub: AreaHub {
 @MainActor private final class Watch: RegionWatching {
     var isWatching = false
     var found = Presence.Report(inside: true, at: "example-1", forSeconds: 0, ageSeconds: 0)
-    func start(_ regions: [Presence.Region], home: String?) { isWatching = true }
+    /// Like the phone's: stopped, it forgets what it found until it looks again.
+    private var isFound = true
+    var sees = true
+    var starts = 0, isAsking = false
+    private var asked: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { asked != nil }
+    func answer() { isAsking = false; asked?.resume(); asked = nil }
+    func answered() async { if isAsking { await withCheckedContinuation { asked = $0 } } }
+    func start(_ regions: [Presence.Region], home: String?) { (isWatching, starts) = (true, starts + 1) }
     func resume() { isWatching = true }
-    func check() {}
-    func stop() { isWatching = false }
-    func report() -> Presence.Report? { isWatching ? found : nil }
+    func check() { if sees { isFound = true } }
+    func stop() { (isWatching, isFound) = (false, false) }
+    func report() -> Presence.Report? { isWatching && isFound ? found : nil }
 }
 
 private final class Shelf: AreaStore {
@@ -58,10 +87,17 @@ private final class Shelf: AreaStore {
     func write(_ kept: AreaSession.Kept) throws { try state.withLock { if $0.isLocked { throw CocoaError(.fileReadNoPermission) }; $0.kept = kept } }
 }
 
+/// What was slept, none of it really.
+private final class Waits: Sendable {
+    let all = Mutex<[Duration]>([])
+    func add(_ wait: Duration) { all.withLock { $0.append(wait) } }
+    var slept: [Duration] { all.withLock { $0 } }
+}
+
 @MainActor private final class Told { var notices: [AreaSession.Notice] = [] }
 
-@MainActor private func session(_ hub: Hub, _ watch: Watch, _ shelf: Shelf = Shelf(), _ told: Told = Told()) async -> AreaSession {
-    let session = AreaSession(hub: hub, watch: watch, store: shelf) { told.notices.append($0) }
+@MainActor private func session(_ hub: Hub, _ watch: Watch, _ shelf: Shelf = Shelf(), _ told: Told = Told(), _ waits: Waits = Waits()) async -> AreaSession {
+    let session = AreaSession(hub: hub, watch: watch, store: shelf, tell: { told.notices.append($0) }, sleep: { waits.add($0) }, random: { 0.5 })
     await session.refresh()
     return session
 }
@@ -233,4 +269,112 @@ private final class Shelf: AreaStore {
     _ = try await fake.client().reportArea(Presence.Report(inside: true, at: "example-1", forSeconds: 12, ageSeconds: 1), seq: 7)
     let body = try #require(try JSONSerialization.jsonObject(with: await fake.sent) as? [String: Any])
     #expect(Set(body.keys) == ["inside", "at", "for_s", "seq", "age_s"])
+}
+
+@Test(arguments: [HubFailure.signInNeeded, .accountInactive]) @MainActor func aSignInEndedByTheHubStopsItAndSaysSoOnce(why: HubFailure) async {
+    let (hub, watch, told) = (Hub(), Watch(), Told())
+    let session = await session(hub, watch, Shelf(), told)
+    await session.turnOn()
+    await hub.set { $0.failure = why }
+    await session.send()
+    await session.resume()
+    await session.refresh()
+    await session.forget(isForced: true)
+    #expect(!session.isOn && !session.isUnsent && !watch.isWatching && told.notices == [.signedOut])
+}
+
+@Test @MainActor func pausedNothingIsWatchedAndAfterwardsNothingOldIsSaid() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    await session.turnOn()
+    await session.location(isLacking: true, isAllowed: true)
+    await session.resume()
+    await session.refresh()
+    #expect(!watch.isWatching)
+    // Watched afresh, and nothing found yet: nothing is said.
+    watch.sees = false
+    let starts = watch.starts
+    await session.location(isLacking: false, isAllowed: true)
+    #expect(watch.isWatching && watch.starts == starts + 1)
+    #expect(await hub.reports.count == 1)
+}
+
+@Test @MainActor func nothingIsJudgedWhileIOSIsStillAsking() async {
+    let (hub, watch, told) = (Hub(), Watch(), Told())
+    let session = await session(hub, watch, Shelf(), told)
+    watch.isAsking = true
+    let turning = Task { await session.turnOn() }
+    while !watch.isWaiting { await Task.yield() }
+    // (what there is while the question is up: "While Using" at most)
+    await session.location(isLacking: true, isAllowed: true)
+    #expect(!session.isPaused && told.notices.isEmpty)
+    #expect(await hub.shared.map(\.sharing) == [.on])
+    #expect(await hub.reports.isEmpty)
+    watch.answer()
+    await turning.value
+    #expect(session.isOn && !session.isPaused)
+}
+
+@Test(arguments: [false, true]) @MainActor func offOrASignOutWhileOnIsOnItsWayLeavesItOff(isSignOut: Bool) async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    await hub.set { $0.isHeld = true }
+    let turning = Task { await session.turnOn() }
+    while await !hub.isWaiting { await Task.yield() }
+    if isSignOut { await session.forget() } else { await session.turnOff() }
+    await hub.release()
+    await turning.value
+    #expect(!session.isOn && !watch.isWatching && !session.isUnsent)
+    if !isSignOut { #expect(await hub.shared.last?.sharing == .off) }
+}
+
+@Test @MainActor func offTappedWhileAPauseIsBeingUndoneStands() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    await session.turnOn()
+    await session.location(isLacking: true, isAllowed: true)
+    await hub.set { $0.isHeld = true }
+    let back = Task { await session.location(isLacking: false, isAllowed: true) }
+    while await !hub.isWaiting { await Task.yield() }
+    await hub.set { $0.isReachable = false }
+    await session.turnOff()
+    await hub.set { $0.isReachable = true }
+    await hub.release()
+    await back.value
+    #expect(!session.isOn && !watch.isWatching && session.isOffUnsent && session.mayBeWaiting)
+}
+
+@Test @MainActor func aFeatureTurnedOffAtTheHubIsSaid() async {
+    let (hub, watch, told) = (Hub(), Watch(), Told())
+    let session = await session(hub, watch, Shelf(), told)
+    await session.turnOn()
+    await hub.set { $0.isServed = false }
+    await session.refresh()
+    #expect(!session.isOn && told.notices == [.unserved])
+}
+
+@Test @MainActor func turnedAwayTwiceAsBusyItIsSentWithinTheSameWake() async {
+    let (hub, watch, waits) = (Hub(), Watch(), Waits())
+    let session = await session(hub, watch, Shelf(), Told(), waits)
+    await session.turnOn()
+    await hub.set { $0.busy = 2 }
+    watch.found = Presence.Report(inside: false, at: "", forSeconds: 0, ageSeconds: 0)
+    await session.send()
+    #expect(!session.isUnsent)
+    #expect(waits.slept == [.seconds(3), .seconds(3)])
+    #expect(await hub.reports.map(\.seq) == [2, 3, 3, 3])
+    // The same for "off".
+    await hub.set { $0.busy = 2 }
+    await session.turnOff()
+    #expect(!session.isOffUnsent)
+}
+
+@Test @MainActor func busyOverAndOverItStaysToBeSent() async {
+    let (hub, watch, waits) = (Hub(), Watch(), Waits())
+    let session = await session(hub, watch, Shelf(), Told(), waits)
+    await session.turnOn()
+    await hub.set { $0.busy = 100 }
+    watch.found = Presence.Report(inside: false, at: "", forSeconds: 0, ageSeconds: 0)
+    await session.send()
+    #expect(session.isUnsent && waits.slept.count == AreaSession.retries)
 }

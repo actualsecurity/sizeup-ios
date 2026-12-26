@@ -13,6 +13,10 @@ final class AutoDuty {
     @ObservationIgnored private let watch: any RegionWatching
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private let changes = Changes()
+    /// Asks to be woken when there is a signal (`SignalWatch`).
+    @ObservationIgnored var wake: () -> Void = {}
+    /// What waited when last looked: the wake is asked for when something starts to wait, not at every try.
+    @ObservationIgnored private var waited = false
 
     init(client: HubClient?) {
         let folder = URL.applicationSupportDirectory
@@ -24,6 +28,7 @@ final class AutoDuty {
         let real = watch == nil ? RegionWatch(file: folder.appending(path: "presence.json")) : nil
         self.watch = watch ?? real!
         session = AreaSession(hub: client, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
+        waited = session.isUnsent
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
         // (turned off or narrowed in Settings, also while the app is closed)
         changes.changed = { [weak self] in Task { await self?.look() } }
@@ -44,11 +49,13 @@ final class AutoDuty {
     func refresh() async {
         await look()
         await session.refresh()
+        noteWaiting()
     }
 
     /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then.
     func turnOn() async {
         await session.turnOn()
+        noteWaiting()
         await look()
     }
 
@@ -57,9 +64,9 @@ final class AutoDuty {
         await look()
     }
 
-    func forget() async {
+    func forget(isForced: Bool = false) async {
         need = nil
-        await session.forget()
+        await session.forget(isForced: isForced)
     }
 
     func look() async {
@@ -69,7 +76,8 @@ final class AutoDuty {
         // ("not asked" again after it was allowed: "Allow Once" has run out)
         let lacks = LocationNeed(isAsked: status != .notDetermined || session.kept.hadLocation, isAllowed: isAllowed,
                                  isAlways: status == .authorizedAlways, isPrecise: manager.accuracyAuthorization == .fullAccuracy)
-        need = session.isOn ? lacks : nil
+        // (not while "Turn on" waits for the person's answer to iOS)
+        need = session.isOn && !session.isBusy ? lacks : nil
         await inTime { await session.location(isLacking: lacks != nil, isAllowed: isAllowed) }
     }
 
@@ -79,6 +87,12 @@ final class AutoDuty {
         case .location:
             content.title = "Automatic duty is paused"
             content.body = "Location is no longer set to Always with Precise Location. Open Sizeup."
+        case .signedOut:
+            content.title = "Automatic duty is off"
+            content.body = "This iPhone was signed out. Open Sizeup to sign in."
+        case .unserved:
+            content.title = "Automatic duty is off"
+            content.body = "The hub no longer does it. Set your duty yourself."
         case .stopped:
             content.title = "Automatic duty is off"
             content.body = "It was turned off, or another of your phones does it now. Open Sizeup."
@@ -95,7 +109,14 @@ final class AutoDuty {
         }
         background = UIApplication.shared.beginBackgroundTask { end() }
         await work()
+        noteWaiting()
         end()
+    }
+
+    private func noteWaiting() {
+        let waits = session.isUnsent
+        if waits, !waited { wake() }
+        waited = waits
     }
 
     // (called where the manager was made: the main thread)
@@ -118,6 +139,7 @@ final class AutoDuty {
     }
 
     func start(_ regions: [Presence.Region], home: String?) async { presence.watch(regions) }
+    func answered() async {}
     func resume() async {}
     func check() async { presence.saw(here) }
     func stop() async { presence.forget() }
