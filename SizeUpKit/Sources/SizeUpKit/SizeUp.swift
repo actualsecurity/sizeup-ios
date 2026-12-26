@@ -68,6 +68,8 @@ public struct SizeUp: Sendable, Identifiable {
     public let id: String
     public let number: String?
     public let isEmergency, isOpen: Bool
+    /// Of a type nobody responds to (a test, a notification), by the hub's say: listed apart. Never an emergency.
+    public let isNotice: Bool
     public let kind, detail: String
     public let address, crossStreets, place: String
     /// The address alone: no apartment, and nothing typed beside it.
@@ -88,6 +90,12 @@ public struct SizeUp: Sendable, Identifiable {
     }
 }
 
+extension [SizeUp] {
+    /// Those the list of calls has, and the number on it counts.
+    public var calls: [SizeUp] { filter { !$0.isNotice } }
+    public var notices: [SizeUp] { filter(\.isNotice) }
+}
+
 extension SizeUp {
     /// A call as a list shows it: everything but what is known about its building.
     public init(_ call: Components.Schemas.Incident, asOf: Double, names: Names = .bundled) {
@@ -98,6 +106,7 @@ extension SizeUp {
         id = call.id
         number = call.number
         isEmergency = call.emergency
+        isNotice = call.notice == true && !call.emergency
         isOpen = !["closed", "dismissed"].contains(call.status)
         kind = names.type(call._type)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)

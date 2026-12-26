@@ -17,16 +17,30 @@ struct BoardScreen: View {
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
-                ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+                ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
                 // (below the calls: it can wait for them)
                 SignInAgainRow()
+                let notices = live.calls.notices
+                if !notices.isEmpty {
+                    // (with no calls, it still says so, above the line)
+                    if isEmpty { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                    NavigationLink(value: NoticesScreen.path) {
+                        HStack {
+                            Text("Notices")
+                            Spacer()
+                            Text("\(notices.count)").monospacedDigit()
+                        }
+                        .font(.subheadline).foregroundStyle(.quiet).frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
             .listStyle(.plain)
-            .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, live.calls.notices.isEmpty { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -64,6 +78,9 @@ struct BoardScreen: View {
             }
         }
     }
+
+    /// No call to list, and nothing else in the list's place.
+    private var isEmpty: Bool { live.calls.calls.isEmpty && live.alarms.allSatisfy(\.isUrgent) }
 
     private func look() {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
@@ -125,6 +142,25 @@ private struct SignInAgainRow: View {
             }
             .padding(.vertical, 8)
         }
+    }
+}
+
+/// The open events of types nobody responds to.
+struct NoticesScreen: View {
+    /// Its place on a path of calls: no call has such an id.
+    static let path = ":notices"
+    @Environment(LiveHub.self) private var live
+
+    var body: some View {
+        List {
+            ForEach(live.calls.notices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+        }
+        .listStyle(.plain)
+        .overlay { if live.calls.notices.isEmpty { ContentUnavailableView("No notices", systemImage: "checkmark.circle") } }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+        .navigationTitle("Notices")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await live.readBoard() }
     }
 }
 

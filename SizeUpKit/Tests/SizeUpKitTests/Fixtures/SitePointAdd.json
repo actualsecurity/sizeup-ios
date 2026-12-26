@@ -1,0 +1,11 @@
+{
+ "kind": "stairs",
+ "lat": 41.5,
+ "lon": -73.5,
+ "site": {
+  "lat": 41.5,
+  "lon": -73.5
+ },
+ "label": "Rear stairs",
+ "level": "1"
+}
