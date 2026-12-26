@@ -70,11 +70,44 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    func testAPossibleCallIsSeenByEveryoneUntilItsCallTakesItsPlace() throws {
+        let now = Date.now.timeIntervalSince1970
+        var page = try XCTUnwrap(try StubHub.example("IncomingPageResult")["page"] as? StubHub.JSON)
+        (page["status"], page["at"], page["expires_at"], page["my_key"], page["incident_id"]) = ("open", now - 40, now + 260, NSNull(), NSNull())
+        page["sources"] = [["kind": "phone", "at": now - 40, "by": NSNull(), "cancelled_at": NSNull()],
+                           ["kind": "button", "at": now - 30, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
+        page["details"] = ["type": "structure", "type_name": "Structure fire", "note": "Smoke seen from the road"]
+        var list: StubHub.JSON = ["items": [page], "can_raise": false, "cooldown_until": NSNull(), "server_time": now, "rev": "0a1b2c3d4e5f6a7b"]
+        hub.answer("/incoming-page", list)
+        let other = try StubHub.example("Incident").merging(["id": "1041", "address": "7 Sample Rd", "created_at": now - 600]) { $1 }
+        try board([other])
+        open()
+        XCTAssert(text("possible call").waitForExistence(timeout: 10))
+        XCTAssert(text("Station phone and page from Casey Example").exists)
+        XCTAssert(text("Structure fire · possible call").exists && text("Smoke seen from the road").exists)
+        XCTAssert(text("7 Sample Rd").exists)
+        // (all of it on screen, the title not under the navigation bar)
+        XCTAssert(text("possible call").isHittable)
+        XCTAssertGreaterThanOrEqual(text("possible call").frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        // Nothing to press, and nothing of the messages to phones.
+        XCTAssertFalse(app.buttons["Cancel"].exists || text("Sent to").exists)
+        attach("possible-call")
+        try audit()
+        // The call comes in.
+        (page["status"], page["incident_id"]) = ("matched", "1042")
+        list["items"] = [page]
+        hub.answer("/incoming-page", list)
+        try board([try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave"]) { $1 }, other])
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
+        XCTAssertFalse(text("possible call").exists)
+    }
+
     func testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap() throws {
         let now = Date.now.timeIntervalSince1970
         var sent = try StubHub.example("IncomingPageResult"), page = try XCTUnwrap(sent["page"] as? StubHub.JSON)
         page["sources"] = [["kind": "button", "at": now, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
         page["delivery"] = ["state": "handed_off", "phones": 24]
+        (page["at"], page["expires_at"]) = (now, now + 300)
         sent["page"] = page
         var list: StubHub.JSON = ["items": [StubHub.JSON](), "can_raise": true, "cooldown_until": NSNull(), "server_time": now, "rev": "0a1b2c3d4e5f6a7b"]
         hub.answer("/incoming-page", list)
@@ -105,10 +138,13 @@ final class ScreenTests: XCTestCase {
         attach("incoming-sent")
         app.buttons["Done"].tap()
         XCTAssert(app.buttons["Cancel"].waitForExistence(timeout: 5))
+        // One thing, one place: their own is in the bar, not also a row.
+        XCTAssertFalse(text("ossible call").waitForExistence(timeout: 2))
         attach("incoming-open")
         app.buttons["Cancel"].tap()
         XCTAssert(text("Canceled").waitForExistence(timeout: 10))
         XCTAssertEqual(hub.sent("/me/incoming-pages/*/cancellation").count, 1)
+        XCTAssertFalse(text("ossible call").exists)
         attach("incoming-canceled")
         // Who may not send has no menu.
         app.terminate()
