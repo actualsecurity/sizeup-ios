@@ -100,6 +100,33 @@ struct BigButton: View {
     }
 }
 
+/// Something recorded that opens: the whole line is the button.
+private struct SiteRow: View {
+    let words: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Label(words, systemImage: symbol).multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .font(.title3).frame(maxWidth: .infinity, minHeight: 56).contentShape(.rect)
+        }
+        .tint(.primary)
+    }
+}
+
+/// A photo of a place, on its page and on a call's Building tab.
+struct PhotoRow: View {
+    let photo: SiteRecord.Photo
+    let open: () -> Void
+
+    var body: some View { SiteRow(words: photo.facts.isEmpty ? "Photo" : photo.facts, symbol: "photo", action: open) }
+}
+
 /// On a call's screen.
 struct SiteButton: View {
     let waiting: Int
@@ -305,32 +332,20 @@ private struct SitePlaceScreen: View {
             if !record.photos.isEmpty {
                 Section(title: "Photos") {
                     ForEach(record.photos) { one in
-                        row(one.facts.isEmpty ? "Photo" : one.facts, symbol: "photo") { photo = one }
+                        PhotoRow(photo: one) { photo = one }
                     }
                 }
             }
             if !record.plans.isEmpty {
                 Section(title: "Plans") {
                     ForEach(record.plans) { one in
-                        row([one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                        SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                     }
                 }
             }
         }
         if let failure { Label("Can't read what's recorded. \(failure == .unreachable ? "No connection." : failure.title)", systemImage: "wifi.exclamationmark").font(.headline) }
         else if record == nil { ProgressView().frame(maxWidth: .infinity) }
-    }
-
-    private func row(_ words: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Label(words, systemImage: symbol).multilineTextAlignment(.leading)
-                Spacer()
-                Image(systemName: "chevron.right").accessibilityHidden(true)
-            }
-            .font(.title3).frame(maxWidth: .infinity, minHeight: 56).contentShape(.rect)
-        }
-        .tint(.primary)
     }
 
     private func start(_ step: SiteSession.Step) {

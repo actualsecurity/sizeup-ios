@@ -236,9 +236,75 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("OUT OF SERVICE"))
         try audit()
         XCTAssert(reach("Two family"))
+        show("Building")
         XCTAssert(reach("Knox box at the side door"))
         XCTAssert(reach("2 in all"))
         try audit()
+        show("Crew")
+        XCTAssert(text("E60").waitForExistence(timeout: 5))
+        try audit()
+    }
+
+    /// One of the tabs at the bottom of a call.
+    private func show(_ tab: String, line: UInt = #line) {
+        XCTAssert(app.buttons[tab].waitForExistence(timeout: 10), line: line)
+        app.buttons[tab].tap()
+    }
+
+    /// The call with `facts` marked as critical.
+    private func hazards(_ facts: [String]) throws {
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        let note = (call["premise"] as! [StubHub.JSON])[0]
+        call["premise"] = [note] + facts.enumerated().map { note.merging(["id": "h\($0.offset)", "category": "hazard", "priority": 1, "text": $0.element]) { $1 } }
+        hub.answer("/incidents/1042", call)
+    }
+
+    func testManyHazardsAreNamedAndReadWithOneTap() throws {
+        try hazards(["Oxygen cylinders in the basement", "Roof is lightweight truss", "Large dog at the rear door", "Solar panels, live when lit", "Open shaft behind the stairs"])
+        open("1042")
+        XCTAssert(text("3 more").waitForExistence(timeout: 10))
+        XCTAssert(text("Oxygen cylinders").exists && app.buttons["Size-up"].isHittable)
+        show("Radio")
+        XCTAssert(text("Oxygen cylinders").isHittable)          // (on top of every tab)
+        try audit()
+        text("3 more").tap()
+        XCTAssert(text("Open shaft behind the stairs").waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+    }
+
+    func testTheCallsTabsKeepTheirPlaceAndAnAlertStartsOver() throws {
+        try alertOnScreen(["incident": "1042", "after": 12.0], call: "1042") {
+            XCTAssert(app.buttons["Size-up"].waitForExistence(timeout: 10))
+            XCTAssert(app.buttons["Size-up"].isSelected)
+            show("Building")
+            XCTAssert(text("Knox box at the side door").waitForExistence(timeout: 5))
+            app.swipeUp()
+            let top = text("Earlier calls here").frame.minY
+            show("Crew")
+            XCTAssertFalse(text("Knox box at the side door").exists)
+            show("Building")
+            XCTAssertEqual(text("Earlier calls here").frame.minY, top, accuracy: 2)
+        }.tap()
+        XCTAssert(app.buttons["Size-up"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+    }
+
+    func testAPriorityMessageMarksTheRadioTabUntilItIsSeen() throws {
+        var call = try StubHub.example("IncidentDetail")
+        call["server_time"] = Date.now.timeIntervalSince1970
+        var line = (call["radio"] as! [StubHub.JSON])[0]
+        line["emergency"] = true
+        call["radio"] = [line]
+        hub.answer("/incidents/1042", call)
+        open("1042")
+        let tab = app.buttons["Radio"]
+        XCTAssert(tab.waitForExistence(timeout: 10))
+        let marked = NSPredicate(format: "value CONTAINS 'priority'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: marked, evaluatedWith: tab)], timeout: 10), .completed)
+        show("Radio")
+        show("Size-up")
+        XCTAssertFalse((tab.value as? String ?? "").contains("priority"))
     }
 
     /// Two transmissions of the call with their recordings; `served`: the hub hands those out.
@@ -262,6 +328,7 @@ final class ScreenTests: XCTestCase {
         func button(_ verb: String, _ who: String) -> XCUIElement {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(verb) recording, \(who)")).firstMatch
         }
+        show("Radio")
         for _ in 0..<12 where !button("Play", "E60").isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertGreaterThanOrEqual(button("Play", "E60").frame.height, 44)
         button("Play", "E60").tap()
@@ -283,6 +350,7 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play recording")).firstMatch
+        show("Radio")
         for _ in 0..<12 where !play.isHittable { app.swipeUp(velocity: .slow) }
         play.tap()
         XCTAssert(text("Recording no longer available").waitForExistence(timeout: 10))
@@ -290,6 +358,7 @@ final class ScreenTests: XCTestCase {
         try radio(served: false)
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        show("Radio")
         XCTAssert(reach("Water on the fire"))
         XCTAssertFalse(play.exists)
     }
@@ -299,6 +368,8 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         try audit(textSizes: true)
         XCTAssert(reach("Hydrant EX-1"))
+        try audit(textSizes: true)
+        show("Building")
         try audit(textSizes: true)
     }
 
@@ -864,22 +935,55 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
     }
 
+    /// Taps an answer once it takes taps: one that has just moved doesn't yet.
+    private func answer(_ name: String, line: UInt = #line) {
+        XCTAssert(app.buttons[name].wait(for: \.isEnabled, toEqual: true, timeout: 15), line: line)
+        app.buttons[name].tap()
+    }
+
+    func testATapJustAfterTheButtonsMoveDoesntCount() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "8"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        // Another tab leaves them where they are.
+        let place = app.buttons["To station"].frame
+        show("Radio")
+        show("Crew")
+        XCTAssertEqual(app.buttons["To station"].frame, place)
+        XCTAssert(app.buttons["To station"].isEnabled)
+        // A mayday pushes them down.
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        try board([call], alarms: [alarm("1", ["incident_id": "1042"])])
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+        XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place.minY + 8)
+        app.buttons["To station"].tap()
+        sleep(1)
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+        answer("To station")
+        XCTAssert(text("Your answer: To station").waitForExistence(timeout: 5))
+    }
+
     func testOneTapSaysImComing() throws {
         try openAnswering()
-        XCTAssert(text("1 to station · 1 not coming").exists)
         XCTAssertFalse(app.buttons["To station"].isSelected)
-        app.buttons["To station"].tap()
+        show("Crew")
+        XCTAssert(text("1 to station · 1 not coming").waitForExistence(timeout: 5))
+        answer("To station")
         let start = Date.now
         while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
         sleep(4)                                                 // (nothing it reads after that takes it back)
-        XCTAssert(app.buttons["To station"].isSelected)
+        XCTAssert(text("Your answer: To station").exists)
+        XCTAssertFalse(app.buttons["To scene"].exists)
         try audit()
         let sent = hub.sent("/me/incidents/1042/response")
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?["status"] as? String, "responding")
         XCTAssertEqual(sent.first?["to"] as? String, "station")
         XCTAssert(reach("Casey Example"))
+        app.buttons["Change"].tap()
+        XCTAssert(app.buttons["To station"].isSelected)
     }
 
     func testADriverSaysWhichRig() throws {
@@ -897,7 +1001,7 @@ final class ScreenTests: XCTestCase {
         }
         try has([:])
         XCTAssertFalse(app.buttons["Choose a rig"].exists)
-        app.buttons["To station"].tap()
+        answer("To station")
         XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
         let start = Date.now
         while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
@@ -922,14 +1026,14 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(last?["rig"] as? String, "5")
         XCTAssert(app.buttons["Your rig: L99 · Example Ladder Co. 2"].waitForExistence(timeout: 5))
         XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
-        XCTAssert(app.buttons["To station"].isSelected)
+        XCTAssert(text("Your answer: To station").exists)
         attach("rig-picked")
     }
 
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
         try openAnswering()
         hub.goDown()
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
         // Wherever they go in the app.
         app.navigationBars.buttons.firstMatch.tap()
@@ -950,7 +1054,7 @@ final class ScreenTests: XCTestCase {
         app.terminate()
         try openAnswering()
         hub.goDown()
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
         hub.revoke()
         hub.comeBack()
@@ -967,7 +1071,7 @@ final class ScreenTests: XCTestCase {
         app.terminate()
         try openAnswering()
         hub.goDown()
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
         app.terminate()
         hub.comeBack()
@@ -983,7 +1087,7 @@ final class ScreenTests: XCTestCase {
     func testAnAnswerToAClosedCallIsSaidToBeLost() throws {
         try openAnswering()
         hub.refuse("/me/incidents/1042/response")
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer wasn't recorded").waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["To scene"].isSelected)
         text("Your answer wasn't recorded").tap()

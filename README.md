@@ -4,7 +4,7 @@ Gives a responder the critical information about a call before they get on scene
 
 **Private repo.** It will hold the hub's address, the app's IDs and its push setup. The API it reads, and that API's design, are in the public [sizeup](https://github.com/actualsecurity/sizeup) repo (`docs/mobile-api.md`). Nothing real goes in tests or fixtures here either: invented addresses only.
 
-![The size-up at night, with the hub out of reach, and its lower half](Docs/size-up.png)
+<img src="Docs/call-tabs-size-up-not-answered.png" width="200" alt="A call not yet answered: address, hazards, the answer buttons, the map and hydrants, four tabs"> <img src="Docs/call-tabs-size-up-answered.png" width="200" alt="The same, answered in one line"> <img src="Docs/call-tabs-building.png" width="200" alt="The Building tab"> <img src="Docs/call-tabs-radio.png" width="200" alt="The Radio tab">
 
 *Invented call, address and units.*
 
@@ -14,7 +14,7 @@ Gives a responder the critical information about a call before they get on scene
 
 | Path | What |
 |---|---|
-| `App` | The app: the open calls, one call's size-up, and the units |
+| `App` | The app: the open calls, one call's size-up in tabs (`SizeUpScreen.content`), and the units |
 | `Widget` | The call on the lock screen and in the Dynamic Island |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
 | `SizeUpKit/Sources/SizeUpLock` | What the app and the widget share |

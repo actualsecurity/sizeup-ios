@@ -4,6 +4,8 @@ import SwiftUI
 /// The person's own answer for a call: one tap, and one tap to change it.
 struct MyAnswer: View {
     let call: SizeUp.ID
+    /// Answered, and asking for the buttons again.
+    @Binding var isChanging: Bool
     @Environment(Crew.self) private var crew
     @Environment(LockScreen.self) private var lock
     @Environment(Route.self) private var route
@@ -12,16 +14,66 @@ struct MyAnswer: View {
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
+    /// Short of room: the four in one row.
+    let isShort: Bool
+    /// They have just moved, or a finger is on one: see `SizeUpScreen`.
+    let isSettling: Bool
+    let settle: () -> Void
+    let touch: (Bool) -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow { choice(.toStation); choice(.toScene) }
-                GridRow { choice(.arrived); choice(.notComing) }
+            if let mine = crew.mine(call), !isChanging {
+                answered(mine)
+            } else {
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    if isShort {
+                        GridRow { choice(.toStation); choice(.toScene); choice(.arrived); choice(.notComing) }
+                    } else {
+                        GridRow { choice(.toStation); choice(.toScene) }
+                        GridRow { choice(.arrived); choice(.notComing) }
+                    }
+                }
+                // (back to the one line, with nothing sent)
+                if isChanging, let mine = crew.mine(call) {
+                    Button { isChanging = false } label: {
+                        Text("Keep \(mine.title)").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                // (the banner says what to do about it)
+                if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             }
             if isAskedForRig, crew.mine(call) == .toStation { rigButton }
-            // (the banner says what to do about it)
-            if isUnsent { Text(crew.isStuck ? "Not sent yet" : "Sending").font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
-            if let list = crew.coming[call] { Counts(list: list, hasFailed: crew.comingFailure[call] != nil) }
+        }
+        .disabled(isSettling)
+        .onDisappear { touch(false) }
+        // (the buttons come back where the one line was: its answer was not taken, or "Change" was tapped)
+        .onChange(of: crew.mine(call) == nil) { _, isGone in if isGone { settle() } }
+        .onChange(of: isChanging) { _, isChanging in if isChanging { settle() } }
+    }
+
+    private var sending: String { crew.isStuck ? String(localized: "Not sent yet") : String(localized: "Sending") }
+
+    /// Once answered, one line.
+    private func answered(_ answer: Statement.Answer) -> some View {
+        let isSent = !isUnsent
+        return HStack(spacing: 8) {
+            Label(isSent ? answer.title : "\(answer.title) · \(sending)", systemImage: isSent ? "checkmark.circle.fill" : "arrow.up.circle")
+                .font(.headline)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .foregroundStyle(isSent ? .white : .primary)
+                .background(isSent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) }
+                .accessibilityLabel(isSent ? "Your answer: \(answer.title)" : "Your answer: \(answer.title). \(sending)")
+            Button { isChanging = true } label: {
+                Text("Change").font(.headline).padding(.horizontal, 16).frame(minHeight: 52)
+                    .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the answers again")
         }
     }
 
@@ -46,6 +98,7 @@ struct MyAnswer: View {
     private func choice(_ answer: Statement.Answer) -> some View {
         let isMine = crew.mine(call) == answer
         return Button {
+            guard !isSettling else { return }
             let asksRig = answer == .toStation && isAskedForRig
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
             if !(asksRig && isMine) {
@@ -53,18 +106,40 @@ struct MyAnswer: View {
                 lock.answered(answer, to: call)
             }
             if asksRig { route.sheet = .rigs(call) }
+            isChanging = false
         } label: {
             // (filled only once the hub has it)
             Label(answer.title, systemImage: isMine ? (isUnsent ? "arrow.up.circle" : "checkmark.circle.fill") : answer.symbol)
-                .font(.headline)
+                .labelStyle(AnswerLabel(isStacked: isShort))
+                .font(isShort ? .footnote.bold() : .headline)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(isMine && !isUnsent ? .white : .primary)
                 .background(isMine && !isUnsent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                 .overlay { if isMine { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) } }
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Touched(touch: touch))
         .accessibilityAddTraits(isMine ? .isSelected : [])
+    }
+}
+
+/// Beside its symbol, or under it where four share a row.
+private struct AnswerLabel: LabelStyle {
+    let isStacked: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let layout = isStacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        layout { configuration.icon; configuration.title.lineLimit(1).minimumScaleFactor(0.8) }
+    }
+}
+
+/// Says when a finger is on the button.
+private struct Touched: ButtonStyle {
+    let touch: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+            .onChange(of: configuration.isPressed) { _, isPressed in touch(isPressed) }
     }
 }
 
@@ -77,7 +152,8 @@ struct Warning: View {
     }
 }
 
-private struct Counts: View {
+/// How many are coming, in a line.
+struct ComingCounts: View {
     let list: Coming
     let hasFailed: Bool
     @Environment(LiveHub.self) private var live
