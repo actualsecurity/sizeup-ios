@@ -3650,6 +3650,146 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/profile:
+    get:
+      operationId: getMyProfile
+      summary: My profile and the companies
+      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
+        for every active account. Feature `profiles`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The profile.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: putMyProfile
+      summary: Set my company
+      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
+        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
+        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileWrite'
+      responses:
+        '200':
+          description: The profile as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -4410,6 +4550,19 @@ components:
         rev:
           type: string
           description: Changes with the list, `busy` included (the ETag).
+    Company:
+      type: object
+      description: A company (or rig) from the list the admins keep.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        home:
+          $ref: '#/components/schemas/DutySite'
     CompanyRef:
       type: object
       description: A person's company (or rig).
@@ -5797,6 +5950,27 @@ components:
           - string
           - 'null'
           description: The change log's epoch (opaque); null until there is one.
+    MyProfile:
+      type: object
+      description: 'The signed-in person''s own profile. `person` carries their company, rank and qualifications
+        as others see them; the home firehouse is that company''s `home` in `companies`.
+
+        '
+      required:
+      - person
+      - companies
+      - rev
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        companies:
+          type: array
+          description: The companies to choose from, in the order to show them. With none, the app leaves the choice
+            out.
+          items:
+            $ref: '#/components/schemas/Company'
+        rev:
+          $ref: '#/components/schemas/Rev'
     MyRig:
       type: object
       description: 'The unit an admin tied the signed-in person to, and whether their app should send its location
@@ -6097,6 +6271,17 @@ components:
           type: boolean
         nearby:
           type: boolean
+    ProfileWrite:
+      type: object
+      description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
+        are the admins'': a body that names them changes nothing of them.
+
+        '
+      required:
+      - company
+      properties:
+        company:
+          description: A company's id from `companies`; null for none.
     PushChoices:
       type: object
       required:
