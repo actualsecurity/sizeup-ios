@@ -178,6 +178,11 @@ public final class Crew {
             do throws(HubFailure) { try await deliver(change) } catch { break }
             save()
         }
+        // (all gone: no need to stay awake for it, or to say any more that something didn't go)
+        if outbox.changes.isEmpty, lost.isEmpty {
+            phone.takeBack()
+            phone.rest()
+        }
         if lost.contains(subject) { return .refused }
         return unsent(subject) == nil ? .sent : .notSent
     }

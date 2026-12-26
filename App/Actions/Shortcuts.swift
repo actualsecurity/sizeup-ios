@@ -1,0 +1,110 @@
+import AppIntents
+import SizeUpKit
+
+// The same actions for Apple's Shortcuts app and Siri. Each says what it did, and fails with a plain sentence rather
+// than answer what it can't tell. There is none for the incoming call: that stays a button held in the app.
+
+/// Shortcuts and Siri run in this same app, on screen or not, and use what it uses. Set as the app is made.
+/// (Not `@Dependency`: that stops the app when a test runs a `perform()` itself.)
+@MainActor enum InApp {
+    static var actions: QuickActions!
+    static var route: Route!
+}
+
+struct NewestCallIntent: AppIntent {
+    static let title: LocalizedStringResource = "Newest call"
+    static let description = IntentDescription("Opens the newest open call.")
+    static let openAppWhenRun = true
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let done = await InApp.actions.run(.newestCall)
+        switch done {
+        case .newest(let call):
+            InApp.route.linked = call.id
+            return .result(dialog: "\(call.spoken)")
+        case .noOpenCalls: return .result(dialog: "No open calls")
+        default: throw CouldNot(done)
+        }
+    }
+}
+
+struct IsThereAnOpenCallIntent: AppIntent {
+    static let title: LocalizedStringResource = "Is there an open call?"
+    static let description = IntentDescription("Yes or no, for a shortcut that does something only during a call.")
+    static let openAppWhenRun = false
+    // (also from a locked phone: the sign-in can be read once it has been unlocked since its restart)
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        let done = await InApp.actions.run(.newestCall)
+        switch done {
+        case .newest(let call): return .result(value: true, dialog: "Yes. \(call.spoken)")
+        case .noOpenCalls: return .result(value: false, dialog: "No open calls")
+        default: throw CouldNot(done)
+        }
+    }
+}
+
+struct OnDutyIntent: AppIntent {
+    static let title: LocalizedStringResource = "Go on duty"
+    static let description = IntentDescription("Puts you on duty for 24 hours.")
+    static let openAppWhenRun = false
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await .result(dialog: InApp.actions.duty(.onDuty))
+    }
+}
+
+struct OffDutyIntent: AppIntent {
+    static let title: LocalizedStringResource = "Go off duty"
+    static let description = IntentDescription("Takes you off duty.")
+    static let openAppWhenRun = false
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await .result(dialog: InApp.actions.duty(.offDuty))
+    }
+}
+
+/// Ready without setting anything up: in the Shortcuts app, for Siri and on the Action button.
+struct SizeupShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: NewestCallIntent(), phrases: ["Newest call in \(.applicationName)", "Show the newest \(.applicationName) call"],
+                    shortTitle: "Newest call", systemImageName: "flame.fill")
+        AppShortcut(intent: IsThereAnOpenCallIntent(), phrases: ["Is there an open call in \(.applicationName)", "Any \(.applicationName) calls"],
+                    shortTitle: "Open call?", systemImageName: "questionmark.circle")
+        AppShortcut(intent: OnDutyIntent(), phrases: ["Go on duty in \(.applicationName)", "\(.applicationName) on duty"],
+                    shortTitle: "Go on duty", systemImageName: "person.fill.checkmark")
+        AppShortcut(intent: OffDutyIntent(), phrases: ["Go off duty in \(.applicationName)", "\(.applicationName) off duty"],
+                    shortTitle: "Go off duty", systemImageName: "person.fill.xmark")
+    }
+}
+
+/// Why it wasn't done, as Shortcuts and Siri show it. A shortcut stops here.
+private struct CouldNot: Error, CustomLocalizedStringResourceConvertible {
+    let localizedStringResource: LocalizedStringResource
+
+    init(sentence: String) { localizedStringResource = "\(sentence)" }
+
+    init(_ done: QuickActions.Done) {
+        localizedStringResource = "\(Said(done)?.sentence ?? "Couldn't do that")"
+    }
+}
+
+private extension QuickActions {
+    /// What was done to the duty. Thrown when it wasn't, so that a shortcut doesn't go on as if it were.
+    func duty(_ action: QuickAction) async throws -> IntentDialog {
+        let done = await run(action)
+        switch done {
+        case .onDuty, .offDuty: return "\(Said(done)?.sentence ?? "")"
+        // (with the app closed nothing sends it: this mustn't sound as if it would go by itself)
+        case .dutyNotSent: throw CouldNot(sentence: "Not sent yet. Open Sizeup when you have signal.")
+        default: throw CouldNot(done)
+        }
+    }
+}
+
+private extension QuickActions.Call {
+    var spoken: String { "\(detail.isEmpty ? kind : "\(kind), \(detail)"), \(address)" }
+}

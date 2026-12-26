@@ -220,6 +220,49 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.alerts.firstMatch.waitForExistence(timeout: 30) || app.buttons["Directions"].exists)
     }
 
+    /// Runs a shortcut's `perform()` in the app (`ShortcutCheck`) and waits for what it said.
+    private func shortcut(_ name: String, says words: String, line: UInt = #line) {
+        app.buttons["run \(name)"].tap()
+        let said = app.staticTexts.matching(identifier: "shortcut-said").matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        XCTAssert(said.waitForExistence(timeout: 30), "\(name) said “\(app.staticTexts["shortcut-said"].label)”, not “\(words)”", line: line)
+    }
+
+    func testTheShortcutsSayWhatTheyDid() throws {
+        let now = Date.now.timeIntervalSince1970
+        var off = try StubHub.example("DutyRoster"), result = try StubHub.example("DutyResult")
+        off["server_time"] = now
+        off["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": NSNull()]
+        var on = off
+        on["mine"] = ["on": true, "since": now, "until": now + 86400, "updated_at": now]
+        (result["current"], result["server_time"]) = (on["mine"], now)
+        hub.answer("/duty", off)
+        hub.answer("/me/duty", result)
+        hub.answer("/duty", on, after: "/me/duty")
+        app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
+        open()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        shortcut("open?", says: "[true] Yes.")
+        shortcut("open?", says: "100 Example Ave")
+        shortcut("on", says: "You're on duty. Until")
+        shortcut("on", says: "You're already on duty")
+        XCTAssertEqual(hub.sent("/me/duty").count, 1)
+        shortcut("newest", says: "100 Example Ave")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        // No signal: nothing is guessed, and what wasn't sent is said to be so, both times.
+        hub.goDown()
+        shortcut("open?", says: "Stopped: Can't get the calls")
+        shortcut("off", says: "Stopped: Not sent yet. Open Sizeup when you have signal.")
+        shortcut("off", says: "Stopped: Not sent yet")
+        XCTAssertEqual(hub.sent("/me/duty").count, 1)
+    }
+
+    func testTheShortcutsSaySignInFirst() {
+        app.launchEnvironment["SIZEUP_SHORTCUT_CHECK"] = "1"
+        openSignedOut()
+        for name in ["newest", "open?", "on", "off"] { shortcut(name, says: "Stopped: Sign in first") }
+        XCTAssert(hub.sent("/me/duty").isEmpty)
+    }
+
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = (name, .keepAlways)

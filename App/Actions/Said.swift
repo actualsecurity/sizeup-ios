@@ -6,6 +6,9 @@ struct Said: Equatable {
     let title: String
     var detail = ""
 
+    /// The two as one, for Siri.
+    var sentence: String { detail.isEmpty ? title : "\(title). \(detail)" }
+
     /// Nil: the screen it leads to says it.
     init?(_ done: QuickActions.Done) {
         switch done {

@@ -145,6 +145,20 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
         delivery.cancel()
     }
 
+    /// Asked by a shortcut, nothing else of the app may be running: the phone is let rest once it is at the hub, and only then.
+    @Test func thePhoneStaysAwakeOnlyForWhatHasntGone() async {
+        let hub = FewHub()
+        var rests = 0
+        let crew = Crew(hub: hub, store: nil, phone: .init(stayAwake: { _ in }, rest: { rests += 1 }, tellUnsent: {}, takeBack: {}), settling: .zero, spacing: .zero)
+        let actions = QuickActions(hub: hub, crew: crew) { true }
+        hub.set { $0.sendFailure = .unreachable }
+        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true))
+        #expect(rests == 0)
+        hub.set { $0.sendFailure = nil }
+        #expect(await actions.run(.onDuty) == .onDuty(until: Date(timeIntervalSince1970: 90_000), already: false))
+        #expect(rests == 1)
+    }
+
     @Test func whatTheHubWontTakeIsSaid() async {
         let hub = FewHub(), (actions, _) = made(hub)
         hub.set { $0.isClosed = true }
