@@ -310,11 +310,10 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(pressed["note"])
         // Nothing new to say yet.
         XCTAssertFalse(app.buttons["Update everyone"].isEnabled)
-        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Rough details' AND (elementType == %d OR elementType == %d)",
-                                                                        XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.textView.rawValue)).firstMatch
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Rough details'")).firstMatch
+        XCTAssert(note.waitForExistence(timeout: 5))
         note.tap()
         note.typeText("Smoke showing")
-        app.swipeUp()
         attach("details-after")
         app.buttons["Update everyone"].tap()
         XCTAssert(app.buttons["Update everyone"].waitForExistence(timeout: 10))

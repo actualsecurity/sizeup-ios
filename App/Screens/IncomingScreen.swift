@@ -161,6 +161,7 @@ private struct DetailsFields: View {
                 .lineLimit(1...4)
                 .padding(.horizontal, 12).padding(.vertical, 12)
                 .overlay { RoundedRectangle(cornerRadius: 12).stroke(.quiet) }
+                .accessibilityLabel("Rough details")
         }
     }
 
@@ -168,7 +169,7 @@ private struct DetailsFields: View {
         Text(name).font(.headline).multilineTextAlignment(.center)
             .foregroundStyle(isPicked ? Color(.systemBackground) : .primary)
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .frame(maxWidth: .infinity, minHeight: 56)
             .background { RoundedRectangle(cornerRadius: 12).fill(isPicked ? Color.primary : .clear) }
             .overlay { RoundedRectangle(cornerRadius: 12).stroke(.quiet) }
             .contentShape(.rect)
