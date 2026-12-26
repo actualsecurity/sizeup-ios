@@ -84,6 +84,8 @@ public final class Crew {
     @ObservationIgnored private var isLoaded = false
     /// The person has been told that it is gone.
     @ObservationIgnored private var isToldLost = false
+    /// The longest to wait to hear what is said already, before an answer from an alert goes.
+    @ObservationIgnored var patience = Duration.seconds(4)
     @ObservationIgnored private var saved: Outbox?
     /// On their way to the hub now.
     @ObservationIgnored private var sending: [Outbox.Change: Task<HubFailure?, Never>] = [:]
@@ -159,9 +161,11 @@ public final class Crew {
         return failure != .notServed && isServed != false
     }
 
-    public func say(_ statement: Statement) {
+    public func say(_ statement: Statement) { say(statement, isUncompared: false) }
+
+    private func say(_ statement: Statement, isUncompared: Bool) {
         load()
-        outbox.say(statement)
+        outbox.say(statement, isUncompared: isUncompared)
         isToldLost = false
         save()
         stayAwake()
@@ -206,31 +210,16 @@ public final class Crew {
     // MARK: answering from an alert
 
     /// An answer tapped on an alert, maybe with no screen up and nothing else of the app running. Returns once the hub has
-    /// it, or the person has been told that it doesn't. `patience`: the longest to wait to hear what is already said.
-    public func answerFromAlert(_ answer: Statement.Answer, call: String, patience: Duration = .seconds(4)) async {
+    /// it, or the person has been told that it doesn't.
+    public func answerFromAlert(_ answer: Statement.Answer, call: String) async {
         let subject = Statement.Subject.call(call)
         load()
         // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
         if answer == .toStation, case .answer(.toStation, _, _) = unsent(subject) {
             stayAwake()
         } else {
-            let mayBeSaid = answer == .toStation && unsent(subject) == nil
             // (the tap is kept, and time asked for, before anything is waited for)
-            say(.answer(answer, call: call))
-            // (in place of its sending, so that nothing else sends it while the hub is asked)
-            if mayBeSaid, let change = outbox.changes.first(where: { $0.statement.subject == subject }) {
-                sending[change] = Task { () -> HubFailure? in
-                    defer { sending[change] = nil }
-                    if await isSaid(answer, call: call, within: patience) {
-                        outbox.withdraw(change)
-                        save()
-                        return nil
-                    }
-                    guard outbox.changes.contains(change) else { return nil }
-                    do throws(HubFailure) { try await put(change) } catch { return error }
-                    return nil
-                }
-            }
+            say(.answer(answer, call: call), isUncompared: answer == .toStation && unsent(subject) == nil)
         }
         // (twice at most: the hub may have it sent again under a higher count)
         for _ in 0..<2 {
@@ -252,20 +241,19 @@ public final class Crew {
         phone.rest()
     }
 
-    /// Whether the hub has this as the person's answer for a call that is still open. False when it can't be told in time.
-    private func isSaid(_ answer: Statement.Answer, call: String, within patience: Duration) async -> Bool {
-        guard let hub else { return false }
+    /// The person's answer as the hub has it, if it is this one. Nil too when that can't be told within `patience`.
+    private func said(_ answer: Statement.Answer, call: String) async -> Answer? {
+        guard let hub else { return nil }
         // (not a task group: that would wait for a request that doesn't give up)
         let heard = Bell()
-        var isSaid: Bool?
+        var there: Answer?
         let asking = Task {
-            let list = try? await hub.coming(to: call)
-            isSaid = list.map { $0.isOpen && $0.mine?.said == answer } ?? false
+            there = (try? await hub.coming(to: call))?.mine
             heard.ring()
         }
         _ = await heard.wait(since: Bell.Rings(), upTo: patience)
         asking.cancel()
-        return isSaid ?? false
+        return there?.said == answer ? there : nil
     }
 
     /// Sends what was said until the hub has it. Runs whenever the app does, not only on screen.
@@ -314,6 +302,19 @@ public final class Crew {
 
     private func put(_ change: Outbox.Change) async throws(HubFailure) {
         guard let hub else { throw .signInNeeded }
+        // (here, so that it is compared also when it goes later, after the app was ended)
+        if change.isUncompared == true, case .answer(let answer, let call, _) = change.statement {
+            let there = await said(answer, call: call)
+            // (something said by hand meanwhile wins)
+            guard !Task.isCancelled, outbox.changes.contains(change) else { return }
+            if let there {
+                outbox.withdraw(change)
+                answers[call] = there
+                save()
+                ring(.call(call))
+                return
+            }
+        }
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
         let subject = change.statement.subject

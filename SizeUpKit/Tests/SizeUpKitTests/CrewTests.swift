@@ -379,12 +379,55 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         let hub = TinyHub(), store = Shelf(), told = Told()
         hub.set { $0.isHung = true }
         let crew = crew(hub, store, phone: told.phone), started = ContinuousClock.now
-        let answering = Task { await crew.answerFromAlert(.toStation, call: "1", patience: .milliseconds(300)) }
+        crew.patience = .milliseconds(300)
+        let answering = Task { await crew.answerFromAlert(.toStation, call: "1") }
         #expect(await until { told.awake == 1 })
         #expect(store.state.withLock { $0.kept?.unsent(.call("1")) } == toStation && hub.sent.isEmpty)
         await answering.value
         // (not held by the request that doesn't give up)
         #expect(started.duration(to: .now) < .seconds(1.5) && hub.sent == [toStation])
+    }
+
+    /// Ended while the hub was being asked: what was kept is compared when it goes, and the rig stays.
+    @Test func toStationKeptByAnAppThatWasEndedDoesNotDropTheRig() async throws {
+        let hub = TinyHub(), store = Shelf(), picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        let app = crew(hub), delivery = Task { await app.deliver() }
+        app.say(picked)
+        #expect(await until { hub.sent == [picked] })
+        delivery.cancel()
+        hub.set { $0.isHung = true }
+        let ended = crew(hub, store), answering = Task { await ended.answerFromAlert(.toStation, call: "1") }
+        #expect(await until { store.state.withLock { $0.kept?.unsent(.call("1")) } != nil })
+        // (what the keychain holds as the app is ended; it is read back as written there)
+        let left = Shelf(), kept = try JSONEncoder().encode(store.state.withLock { $0.kept })
+        try left.write(JSONDecoder().decode(Outbox.self, from: kept))
+        answering.cancel()
+        hub.set { $0.isHung = false }
+        let next = crew(hub, left), later = Task { await next.deliver() }
+        #expect(await until { next.mine("1") == .toStation && next.unsent(.call("1")) == nil })
+        #expect(hub.sent == [picked] && next.getting("1") != nil)
+        later.cancel()
+    }
+
+    @Test func whatIsSaidByHandWinsOverATapNotYetCompared() async {
+        let hub = TinyHub(), crew = crew(hub)
+        hub.set { $0.isHung = true }
+        crew.patience = .milliseconds(300)
+        let answering = Task { await crew.answerFromAlert(.toStation, call: "1") }
+        try? await Task.sleep(for: .milliseconds(50))
+        crew.say(standDown)
+        await answering.value
+        #expect(hub.sent == [standDown])
+    }
+
+    /// Kept before the keychain could be read, and merged when it can.
+    @Test func aTapOnAnAlertDoesNotTakeThePlaceOfTheSameAnswerWaiting() {
+        var kept = Outbox(), tapped = Outbox()
+        let picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        kept.say(picked)
+        tapped.say(toStation, isUncompared: true)
+        #expect(kept.adding(tapped).unsent(.call("1")) == picked)
+        #expect(Outbox().adding(tapped).changes.first?.isUncompared == true)
     }
 
     @Test func aWordAboutASignInThatEndedStays() async {
@@ -443,7 +486,9 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
     @Test func anAnswerGoesWhenWhatIsSaidCannotBeRead() async {
         let hub = TinyHub()
         hub.set { $0.isBehind = true }
-        await crew(hub).answerFromAlert(.toStation, call: "1", patience: .milliseconds(1))
+        let crew = crew(hub)
+        crew.patience = .milliseconds(1)
+        await crew.answerFromAlert(.toStation, call: "1")
         #expect(hub.sent == [toStation])
     }
 }

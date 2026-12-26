@@ -54,6 +54,9 @@ public struct Outbox: Codable, Equatable, Sendable {
         public let tap: Tap
         /// Sent anew under a new count, or after the hub lost it. Once is enough.
         var isAgain = false
+        /// Tapped on an alert, and not yet compared with what the hub has: a "To station" that is there already isn't sent
+        /// again, or the rig picked for it would be lost. Optional: what an older app kept doesn't say.
+        var isUncompared: Bool?
     }
 
     /// The hub has it, as of its own time.
@@ -80,12 +83,12 @@ public struct Outbox: Codable, Equatable, Sendable {
     public var changes: [Change] { waiting }
     var next: Change? { waiting.first }
 
-    public mutating func say(_ statement: Statement, at tap: Tap = .now) {
+    public mutating func say(_ statement: Statement, at tap: Tap = .now, isUncompared: Bool = false) {
         count += 1
         lost.remove(statement.subject)
         waiting.removeAll { $0.statement.subject == statement.subject }
         taken.removeAll { $0.change.statement.subject == statement.subject }
-        waiting.append(Change(statement: statement, count: count, tap: tap))
+        waiting.append(Change(statement: statement, count: count, tap: tap, isUncompared: isUncompared ? true : nil))
     }
 
     /// It turns out not to need saying: the hub has it already.
@@ -185,7 +188,12 @@ public struct Outbox: Codable, Equatable, Sendable {
     /// This one was kept from an earlier run, and `later` was said before it could be read.
     func adding(_ later: Outbox) -> Outbox {
         var both = self
-        for change in later.waiting { both.say(change.statement, at: change.tap) }
+        for change in later.waiting {
+            let isUncompared = change.isUncompared == true
+            // (the same answer from before, maybe with its rig, goes instead of a tap on an alert)
+            if isUncompared, case .answer(let answer, _, _) = change.statement, case .answer(answer, _, _)? = both.unsent(change.statement.subject) { continue }
+            both.say(change.statement, at: change.tap, isUncompared: isUncompared)
+        }
         both.lost.formUnion(later.lost)
         return both
     }
