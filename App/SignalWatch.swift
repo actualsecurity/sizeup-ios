@@ -1,5 +1,7 @@
+import ActivityKit
 import BackgroundTasks
 import SizeUpKit
+import SizeUpLock
 import UIKit
 
 /// Wakes the app once there is a signal again, so that what waits in the outbox goes with no screen up.
@@ -44,8 +46,11 @@ import UIKit
         if isWaiting { askForRefresh(in: .seconds(5 * 60)) }
     }
 
-    /// The same request as the lock screen's (iOS keeps one refresh per app), so neither puts the other off.
+    /// The same request as the lock screen's: iOS keeps one refresh per app, and the last asked for counts. So with a
+    /// card up it is never later than the card's own 5 minutes.
     private func askForRefresh(in pause: Duration) {
+        let isCardUp = Activity<CallAttributes>.activities.contains { $0.activityState == .active || $0.activityState == .stale }
+        let pause = isCardUp ? min(pause, .seconds(5 * 60)) : pause
         let request = BGAppRefreshTaskRequest(identifier: LockScreen.refresh)
         request.earliestBeginDate = Date(timeIntervalSinceNow: Double(pause.components.seconds))
         try? BGTaskScheduler.shared.submit(request)

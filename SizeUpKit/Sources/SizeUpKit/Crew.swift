@@ -127,6 +127,12 @@ public final class Crew {
     public func unsent(_ subject: Statement.Subject) -> Statement? { outbox.unsent(subject) }
     public var allUnsent: [Statement.Subject] { outbox.changes.map(\.statement.subject) }
 
+    /// What the person said for a call that the hub doesn't have yet.
+    public func unsentAnswer(_ call: String) -> Statement.Answer? {
+        if case .answer(let answer, _, _) = unsent(.call(call)) { return answer }
+        return nil
+    }
+
     /// What the person last said for a call, whether the hub has it or not.
     public func mine(_ call: String) -> Statement.Answer? {
         if case .answer(let answer, _, _) = unsent(.call(call)) { return answer }
