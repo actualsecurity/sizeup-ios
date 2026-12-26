@@ -15,48 +15,59 @@ struct SizeUpScreen: View {
     @Environment(\.verticalSizeClass) private var heightClass
 
     @State private var tab = CallTab.sizeUp
-    /// The priority messages that have been in front of the person.
+    /// What has been in front of the person, to tell what is new: priority messages, remarks, notes.
     @State private var seen: Set<String> = []
+    @State private var seenRemarks: String?
+    @State private var seenNotes: Set<String>?
     @State private var isChanging = false
     @State private var isReadingHazards = false
-    @State private var hasWaited = false
-    /// The answer buttons have just moved, or come to where they are: a tap already on its way doesn't count.
+    /// The answer buttons have just moved: a tap already on its way doesn't count.
     @State private var isSettling = false
     @State private var moves = 0
-    /// The height the tabs have.
+    /// A finger is on an answer: the hazards over it stay as they were until it is lifted.
+    @State private var held: [Fact]?
+    @State private var isTouching = false
+    /// The heights of the page, of what is on top of it, and of the tab under that.
+    @State private var pageHeight: CGFloat = 0
+    @State private var topHeight: CGFloat = 0
     @State private var room: CGFloat = 0
+    /// How far what is on top has given way to leave the tabs room: 1, a line to a hazard; 2, the answers in a row too.
+    @State private var squeeze = 0
 
     private var call: SizeUp? { live.call(id) }
     /// What is around the call where it is now: never what was around a place it was moved from.
     private var known: LiveHub.Around? { live.surroundings[id].flatMap { $0.place == call?.whereabouts ? $0 : nil } }
     private var around: Surroundings? { known?.around }
     private var isLoading: Bool { live.opened[id] == nil }
-    /// With very large text, or the phone on its side, what is on top would leave the tabs no room: it scrolls with them.
-    private var isAllScrolled: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+    /// With very large text, or the phone on its side, the hazards are all written out and the top scrolls with the tabs.
+    private var isLarge: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
 
     var body: some View {
         Group {
-            if let call {
-                page(call)
-            } else if let alert = alerts.about[id] {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        AlertCard(alert: alert)
-                        if let failure = live.callFailure[id] { Text("\(failure.title). \(failure == .noSuchCall ? failure.advice : "This may be out of date.")").font(.headline) } else { ProgressView() }
-                    }
-                    .padding()
-                }
+            if call != nil || alerts.about[id] != nil {
+                page
             } else {
-                Color.clear
+                ScrollView {
+                    if let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)).containerRelativeFrame(.vertical) }
+                }
+                .refreshable { await read() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { if call == nil, alerts.about[id] == nil, let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if let call { CallTabBar(tab: $tab, news: news(call)) } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if call != nil || alerts.about[id] != nil {
+                VStack(spacing: 0) {
+                    // (what is playing can be stopped from any tab)
+                    if tab != .radio, let playing = radio.current, playing.phase != .paused { PauseBar { radio.tap(playing.id, in: call?.radio ?? []) } }
+                    CallTabBar(tab: $tab, news: news)
+                }
+            }
+        }
         .task(id: moves) {
             guard isSettling else { return }
             try? await Task.sleep(for: Self.settling)
+            while isTouching, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             if !Task.isCancelled { isSettling = false }
         }
         .navigationTitle(call?.number ?? "Call")
@@ -70,13 +81,9 @@ struct SizeUpScreen: View {
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { isReadingHazards = false } }
         // (an alert or a link to this very call, already on screen, starts over at the size-up)
         .onChange(of: route.arrivals) { (tab, isChanging, isReadingHazards) = (.sizeUp, false, false) }
-        .onChange(of: urgent, initial: true) { if tab == .radio { seen.formUnion(urgent) } }
-        .onChange(of: tab) { if tab == .radio { seen.formUnion(urgent) } }
-        // (the answer buttons wait for the hazards over them, but not for long)
-        .task {
-            try? await Task.sleep(for: .seconds(2))
-            hasWaited = true
-        }
+        .onChange(of: Looked(tab: tab, urgent: urgent, remarks: isLoading ? nil : call?.remarks, notes: isLoading ? nil : notes), initial: true) { look() }
+        // (on its side each tab has the buttons where it was scrolled to)
+        .onChange(of: tab) { if isLarge { settle() } }
         // (on the lock screen too, from the moment the call is known to be open)
         .onChange(of: call?.isOpen == true, initial: true) { _, isOpen in if isOpen { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
@@ -89,27 +96,44 @@ struct SizeUpScreen: View {
         }
     }
 
+    private func read() async {
+        await live.readCall(id)
+        await live.readSurroundings(id, at: call?.whereabouts)
+    }
+
     /// What is always in sight, and under it the tabs: all of them are there, one in front, so that each keeps its place.
-    private func page(_ call: SizeUp) -> some View {
+    private var page: some View {
+        // The room there is, whatever is put in it: what doesn't fit must not be able to look like more room.
+        Color.clear
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
+            .overlay(alignment: .top) { pageContent }
+        // (a banner over the page pushes all of it down)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { shifted(from: $0, to: $1) }
+        .onChange(of: topHeight) { fit() }
+        .onChange(of: Needs(page: pageHeight, hazards: call?.critical.count ?? 0, isAnswered: crew.mine(id) != nil && !isChanging)) {
+            if squeeze == 0 { fit() } else { squeeze = 0 }
+        }
+    }
+
+    private var pageContent: some View {
         VStack(spacing: 0) {
-            if !isAllScrolled {
-                top(call).padding(.horizontal).padding(.vertical, 8)
+            if !isLarge {
+                measuredTop.padding(.horizontal).padding(.vertical, 8)
                 Divider()
             }
             ZStack {
                 ForEach(CallTab.allCases, id: \.self) { one in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            if isAllScrolled { top(call) }
-                            content(one, call)
+                            if isLarge { measuredTop }
+                            content(one)
                         }
                         .padding(.horizontal)
                         .padding(.vertical, 10)
                     }
-                    .refreshable {
-                        await live.readCall(id)
-                        await live.readSurroundings(id, at: call.whereabouts)
-                    }
+                    // (an alert starts the size-up at its top again)
+                    .id(one == .sizeUp ? route.arrivals : 0)
+                    .refreshable { await read() }
                     .opacity(tab == one ? 1 : 0)
                     .allowsHitTesting(tab == one)
                     .accessibilityHidden(tab != one)
@@ -117,22 +141,46 @@ struct SizeUpScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         }
-        // (a banner over the page pushes all of it down)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { shifted(from: $0, to: $1) }
     }
 
-    private func top(_ call: SizeUp) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// Gives way, a step at a time, while the tabs have too little left. The type, the address, Directions and the banners never do.
+    private func fit() {
+        guard !isLarge, pageHeight > 0, topHeight > 0, pageHeight - topHeight < 150, squeeze < 2 else { return }
+        squeeze = call?.critical.isEmpty ?? true ? 2 : squeeze + 1
+    }
+
+    private var measuredTop: some View {
+        // (with its padding: what it takes where it is fixed)
+        top.onGeometryChange(for: CGFloat.self) { $0.size.height + 16 } action: { topHeight = $0 }
+    }
+
+    private var top: some View {
+        let alert = alerts.about[id]
+        let facts = held ?? call?.critical ?? []
+        return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
-                CallHeading(call: call)
+                CallHeading(call: call, alert: alert)
+                // (the call can't be read, or was read before the alert came: its words may be newer)
+                if let alert, let call, live.callFailure[id] != nil || alert.at > call.asOf { NewerAlert(alert: alert) }
                 // (a mayday takes room of its own: one hazard is written out then, the rest named)
-                if !call.critical.isEmpty { Hazards(facts: call.critical, limit: isAllScrolled ? nil : urgentAlarms ? 1 : 2, isAll: $isReadingHazards) }
+                if !facts.isEmpty { Hazards(facts: facts, limit: isLarge ? nil : urgentAlarms && squeeze == 0 ? 1 : 2, isOneLine: squeeze > 0, isAll: $isReadingHazards) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shifted(from: $0, to: $1) }
-            if call.isOpen, crew.mayAnswer(call.id), !isLoading || hasWaited || live.callFailure[id] != nil {
-                MyAnswer(call: id, isChanging: $isChanging, isSettling: isSettling, settle: settle)
+            if mayAnswer {
+                MyAnswer(call: id, isChanging: $isChanging, isShort: squeeze > 1, isSettling: isSettling, settle: settle, touch: touch)
             }
         }
+    }
+
+    /// Before the call is read, by what the alert says: the buttons are there at once, where they stay.
+    private var mayAnswer: Bool {
+        let isOpen = call?.isOpen ?? alerts.about[id].map { $0.kind == .dispatch && $0.phase != .ended } ?? false
+        return isOpen && crew.mayAnswer(id)
+    }
+
+    private func touch(_ isDown: Bool) {
+        isTouching = isDown
+        held = isDown ? call?.critical ?? [] : nil
     }
 
     private func settle() { (isSettling, moves) = (true, moves + 1) }
@@ -144,34 +192,41 @@ struct SizeUpScreen: View {
         // `SIZEUP_SETTLE`: for the tests, long enough to tap within.
         if let seconds = ProcessInfo.processInfo.environment["SIZEUP_SETTLE"].flatMap(Double.init) { return .seconds(seconds) }
         #endif
-        return .milliseconds(700)
+        return .milliseconds(500)
     }
 
     // One line for each thing on a tab.
-    @ViewBuilder private func content(_ tab: CallTab, _ call: SizeUp) -> some View {
-        switch tab {
-        case .sizeUp:
-            // (the call can't be read, and the alert may be newer than what is known of it)
-            if live.callFailure[id] != nil, let alert = alerts.about[id] { AlertCard(alert: alert); Divider() }
-            if isLoading { loading }
-            map(call)
-            if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
-            if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
-            if case .known(let building)? = around?.building { BuildingBrief(building: building) { self.tab = .building } }
-        case .building:
-            if isLoading { loading }
-            facts(call)
-            if let around { BuildingSection(building: around.building) }
-            if let around { HistorySection(history: around.history) }
-        case .crew:
-            if let list = crew.coming[id], list.isOpen { ComingCounts(list: list, hasFailed: crew.comingFailure[id] != nil) }
-            if let list = crew.coming[id], !list.answers.isEmpty { ComingSection(list: list, isOld: crew.comingFailure[id] != nil) }
-            if !call.units.isEmpty { Units(units: call.units) }
-            if call.units.isEmpty, crew.coming[id].map({ $0.answers.isEmpty && !$0.isOpen }) ?? true { nothing("No units or answers yet") }
-        case .radio:
-            if isLoading { loading }
-            if !call.radio.isEmpty { RadioSection(lines: call.radio) }
-            else if !isLoading { nothing("Nothing on the radio about this call yet") }
+    @ViewBuilder private func content(_ tab: CallTab) -> some View {
+        if let call {
+            switch tab {
+            case .sizeUp:
+                if isLoading { loading }
+                map(call)
+                if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
+                if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
+                if case .known(let building)? = around?.building { BuildingBrief(building: building) { self.tab = .building } }
+            case .building:
+                if isLoading { loading }
+                if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
+                facts(call)
+                if let around { BuildingSection(building: around.building) }
+                if let around { HistorySection(history: around.history) }
+            case .crew:
+                if crew.comingFailure[id].map({ $0 != .notServed }) == true { Label("Couldn't read who is coming. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
+                else if let list = crew.coming[id], list.isOpen { ComingCounts(list: list, hasFailed: false) }
+                if let list = crew.coming[id], !list.answers.isEmpty { ComingSection(list: list, isOld: crew.comingFailure[id] != nil) }
+                if !call.units.isEmpty { Units(units: call.units) }
+                if call.units.isEmpty, crew.coming[id].map({ $0.answers.isEmpty && !$0.isOpen }) ?? true { nothing("No units or answers yet") }
+            case .radio:
+                if isLoading { loading }
+                if !call.radio.isEmpty { RadioSection(lines: call.radio) }
+                else if !isLoading { nothing("Nothing on the radio about this call yet") }
+            }
+        } else if tab == .sizeUp, let alert = alerts.about[id] {
+            AlertCard(alert: alert)
+            if let failure = live.callFailure[id] { Text("\(failure.title). \(failure == .noSuchCall ? failure.advice : "This may be out of date.")").font(.headline) } else { loading }
+        } else {
+            loading
         }
     }
 
@@ -186,11 +241,13 @@ struct SizeUpScreen: View {
                 LayeredMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
                            firehouses: crew.roster?.firehouses ?? [], height: mapHeight)
             }
+            // (on a short page, a strip beside it to scroll by)
+            .padding(.trailing, !isLarge && room < 260 ? 44 : 0)
         }
     }
 
-    /// As tall as leaves the nearest hydrant in sight under it.
-    private var mapHeight: CGFloat { isAllScrolled || room == 0 ? 300 : min(340, max(160, room - 135)) }
+    /// As tall as leaves the nearest hydrant in sight under it, and never all of the page.
+    private var mapHeight: CGFloat { isLarge || room == 0 ? 300 : min(340, max(100, room - 135)) }
 
     @ViewBuilder private func facts(_ call: SizeUp) -> some View {
         ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
@@ -207,16 +264,46 @@ struct SizeUpScreen: View {
         Set((call?.radio.filter(\.isEmergency).map(\.id) ?? []) + live.alarms.filter { $0.callID == id && $0.isUrgent }.map { "alarm \($0.id)" })
     }
 
-    private func news(_ call: SizeUp) -> [CallTab: TabNews] {
+    /// The notes on the Building tab, each as it reads.
+    private var notes: Set<String> { Set(call?.facts.values.joined().filter { !$0.isHighPriority }.map { "\($0.id) \($0.text)" } ?? []) }
+
+    private func look() {
+        if tab == .radio { seen.formUnion(urgent) }
+        guard !isLoading, let call else { return }
+        if seenRemarks == nil || tab == .sizeUp { seenRemarks = call.remarks }
+        if seenNotes == nil || tab == .building { seenNotes = notes }
+    }
+
+    private var news: [CallTab: TabNews] {
+        guard let call else { return [:] }
         let notes = call.facts.values.joined().count { !$0.isHighPriority }
-        let coming = crew.coming[id].map { $0.count(.arrived) + $0.count(.toScene) + $0.count(.toStation) } ?? 0
+        let cantRead = crew.comingFailure[id].map { $0 != .notServed } == true
+        let coming = cantRead ? 0 : crew.coming[id].map { $0.count(.arrived) + $0.count(.toScene) + $0.count(.toStation) } ?? 0
+        let isNewRemark = tab != .sizeUp && !call.remarks.isEmpty && seenRemarks.map { $0 != call.remarks } == true
+        let isNewNote = tab != .building && seenNotes.map { !self.notes.isSubset(of: $0) } == true
         return [
-            .building: TabNews(count: notes, spoken: notes == 0 ? "" : String(localized: "\(notes) notes")),
-            .crew: TabNews(count: coming, spoken: coming == 0 ? "" : String(localized: "\(coming) coming")),
+            .sizeUp: TabNews(mark: isNewRemark ? .new : nil),
+            .building: TabNews(count: notes, spoken: notes == 0 ? "" : String(localized: "\(notes) notes"), mark: isNewNote ? .new : nil),
+            .crew: TabNews(count: coming, spoken: coming == 0 ? "" : String(localized: "\(coming) coming"), mark: cantRead ? .unread : nil),
             .radio: TabNews(count: call.radio.count, spoken: call.radio.isEmpty ? "" : String(localized: "\(call.radio.count) messages"),
-                            isUrgent: tab != .radio && !urgent.isSubset(of: seen)),
+                            mark: tab != .radio && !urgent.isSubset(of: seen) ? .urgent : nil),
         ]
     }
+}
+
+/// What the person has in front of them: when any of it changes, it has been seen.
+private struct Looked: Equatable {
+    let tab: CallTab
+    let urgent: Set<String>
+    let remarks: String?
+    let notes: Set<String>?
+}
+
+/// What the room on top depends on.
+private struct Needs: Equatable {
+    let page: CGFloat
+    let hazards: Int
+    let isAnswered: Bool
 }
 
 extension View {

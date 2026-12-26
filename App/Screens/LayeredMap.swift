@@ -28,7 +28,7 @@ struct LayeredMap: View {
             }
             CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty)
-                .frame(height: max(160, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
+                .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }
         }
         .task(id: call.point) { await look() }
