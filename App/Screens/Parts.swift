@@ -109,14 +109,14 @@ extension SizeUp {
 }
 
 extension SizeUp.Topic {
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
-        case .hazards: "Hazards"
-        case .access: "Access"
-        case .protection: "Fire protection"
-        case .shutoffs: "Shutoffs"
-        case .occupants: "Occupants"
-        case .other: "Other"
+        case .hazards: String(localized: "Hazards")
+        case .access: String(localized: "Access")
+        case .protection: String(localized: "Fire protection")
+        case .shutoffs: String(localized: "Shutoffs")
+        case .occupants: String(localized: "Occupants")
+        case .other: String(localized: "Other")
         }
     }
 }

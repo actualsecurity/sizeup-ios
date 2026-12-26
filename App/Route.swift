@@ -19,6 +19,8 @@ final class Route {
     var sheet: Sheet?
     /// A call tapped on the lock screen, until the screens are there to show it.
     var linked: SizeUp.ID?
+    /// Goes up when an alert or a link brings the person to a call, so that its screen starts over even when already there.
+    private(set) var arrivals = 0
 
     /// A document is over the whole screen: nothing else can be shown until it has gone.
     var isViewing = false
@@ -58,6 +60,7 @@ final class Route {
             sheet = nil
             place = .calls
             calls = [id]
+            arrivals += 1
         }
     }
 

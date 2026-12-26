@@ -9,6 +9,7 @@ final class StubHub: @unchecked Sendable {
     private let queue = DispatchQueue(label: "stub hub")
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
+    private var delays: [String: Double] = [:]
     private var recordings: [String: Data] = [:]
     private var pictures: [String: Data] = [:]
     private var isDown = false
@@ -36,6 +37,9 @@ final class StubHub: @unchecked Sendable {
     var address: String { "http://127.0.0.1:\(listener.port!.rawValue)" }
 
     func answer(_ path: String, _ json: JSON) { queue.sync { answers["/api/v1" + path] = json } }
+
+    /// From now on `path` is answered that much later.
+    func delay(_ path: String, seconds: Double) { queue.sync { delays["/api/v1" + path] = seconds } }
 
     /// A recording of nothing but silence: the Simulator plays through this Mac.
     func recording(_ id: String, seconds: Int) {
@@ -147,7 +151,9 @@ final class StubHub: @unchecked Sendable {
             }
             let json = answers[path] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
-            send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)
+            let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
+            guard let delay = delays[path] else { return send(answer, on: connection) }
+            queue.asyncAfter(deadline: .now() + delay) { [self] in send(answer, on: connection) }
         }
     }
 
