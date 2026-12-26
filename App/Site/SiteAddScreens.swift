@@ -81,13 +81,13 @@ struct AddPointScreen: View {
 
     var body: some View {
         ScrollView {
-            if let draft = site.point {
+            if let draft = additions.drafts[.point] {
                 if let kind = draft.kind {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack {
                             Text(kind.name).font(.title2.bold())
                             Spacer()
-                            Button("Change") { site.point?.kind = nil }.buttonStyle(.bordered).frame(minHeight: 44)
+                            Button("Change") { additions.edit(.point) { $0.kind = nil } }.buttonStyle(.bordered).frame(minHeight: 44)
                         }
                         Text("Move the map until the cross is on it.").font(.headline)
                         Placing(start: draft.spot, spot: binding(\.spot, draft.spot)) {}
@@ -98,7 +98,7 @@ struct AddPointScreen: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                         ForEach(additions.offer?.points ?? []) { kind in
-                            Button { site.point?.kind = kind } label: {
+                            Button { additions.edit(.point) { $0.kind = kind } } label: {
                                 Text(kind.name).font(.title3.bold()).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 64)
                             }
                             .buttonStyle(.bordered)
@@ -110,16 +110,15 @@ struct AddPointScreen: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .modifier(SaveBar(isReady: site.point?.kind != nil) {
-            guard let draft = site.point, let kind = draft.kind else { return }
-            try additions.add(SiteItem(.point(kind), at: draft.place, spot: draft.spot, floor: draft.floor, note: draft.note))
+        .modifier(SaveBar(isReady: additions.drafts[.point]?.kind != nil && additions.mayAdd) {
+            try additions.save(.point)
             site.done(.point)
         })
         .navigationTitle("Add point").navigationBarTitleDisplayMode(.inline)
     }
 
-    private func binding<Value>(_ path: WritableKeyPath<SiteSession.PointDraft, Value>, _ none: Value) -> Binding<Value> {
-        .init { site.point?[keyPath: path] ?? none } set: { site.point?[keyPath: path] = $0 }
+    private func binding<Value>(_ path: WritableKeyPath<SiteDraft, Value>, _ none: Value) -> Binding<Value> {
+        .init { additions.drafts[.point]?[keyPath: path] ?? none } set: { value in additions.edit(.point) { $0[keyPath: path] = value } }
     }
 }
 
@@ -129,27 +128,32 @@ struct AddPhotoScreen: View {
     @Environment(SiteSession.self) private var site
     @Environment(SiteAdditions.self) private var additions
     @State private var isTaking = false
+    @State private var isPicking = false
     @State private var picked: PhotosPickerItem?
+    /// The draft the library was opened for: what it gives back goes there or nowhere.
+    @State private var pickedFor: String?
+    /// The draft whose picture was taken just now, so that where the phone is may be where it was taken.
+    @State private var takenFor: String?
     @State private var whereabouts = Whereabouts()
     @State private var compass = Compass()
     @State private var isBusy = false
     @State private var problem: String?
-    /// Moves the map anew: the phone found where it is after the picture was taken.
+    /// Moves the map anew: the person put the pin where they stood.
     @State private var turn = 0
 
     var body: some View {
         ScrollView {
-            if let draft = site.photo {
+            if let draft = additions.drafts[.photo] {
                 VStack(alignment: .leading, spacing: 16) {
                     if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
-                    if let jpeg = draft.jpeg {
+                    if let jpeg = additions.file(of: draft) {
                         fields(draft, jpeg)
                     } else {
-                        BigButton(title: "Take photo", symbol: "camera.fill") { take() }
-                        PhotosPicker(selection: $picked, matching: .images) {
-                            Label("From library", systemImage: "photo.on.rectangle").font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                        BigButton(title: "Take photo", symbol: "camera.fill") { take(draft.id) }
+                        BigButton(title: "From library", symbol: "photo.on.rectangle", isProminent: false) {
+                            pickedFor = draft.id
+                            isPicking = true
                         }
-                        .buttonStyle(.bordered).controlSize(.large)
                         if isBusy { ProgressView().frame(maxWidth: .infinity) }
                     }
                 }
@@ -158,41 +162,58 @@ struct AddPhotoScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .fullScreenCover(isPresented: $isTaking, onDismiss: { compass.stop() }) {
-            Camera { picture in
-                let heading = compass.heading
-                isTaking = false
-                if let picture { Task { await use(picture, heading: heading, isNew: true) } }
+            // (beside the camera and not over it, where it would cover one of its buttons)
+            VStack(spacing: 0) {
+                NewCallBar()
+                Camera { picture in
+                    let heading = compass.heading
+                    isTaking = false
+                    if let picture, let id = takenFor { Task { await use(picture, heading: heading, for: id) } }
+                }
+                .ignoresSafeArea(edges: .bottom)
             }
-            .ignoresSafeArea()
+            .background(.black)
         }
+        .photosPicker(isPresented: $isPicking, selection: $picked, matching: .images)
         .onChange(of: picked) { _, item in
-            guard let item else { return }
+            guard let item, let id = pickedFor else { return }
             picked = nil
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self) else { return problem = "Couldn't read that picture." }
-                await use(data, heading: nil, isNew: false)
+                await use(data, heading: nil, for: id)
             }
         }
-        .modifier(SaveBar(isReady: site.photo?.jpeg != nil) {
-            guard let draft = site.photo, let jpeg = draft.jpeg else { return }
-            let item = SiteItem(.photo(title: draft.title, heading: draft.heading), at: draft.place, spot: draft.spot, floor: draft.floor, note: draft.note)
-            try additions.add(item, file: jpeg)
+        // (the camera stays: it has the bar, and may hold a picture not yet taken up)
+        .closedForNews { isPicking = false }
+        .modifier(SaveBar(isReady: additions.drafts[.photo]?.hasFile == true && additions.mayAdd) {
+            try additions.save(.photo)
             site.done(.photo)
         })
         .navigationTitle("Add photo").navigationBarTitleDisplayMode(.inline)
     }
 
-    @ViewBuilder private func fields(_ draft: SiteSession.PhotoDraft, _ jpeg: Data) -> some View {
+    @ViewBuilder private func fields(_ draft: SiteDraft, _ jpeg: Data) -> some View {
         HStack(alignment: .top) {
             if let picture = UIImage(data: jpeg) {
                 Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 96).clipShape(.rect(cornerRadius: 8)).accessibilityLabel("Your picture")
             }
             Spacer()
-            Button("Retake") { site.photo?.jpeg = nil }.buttonStyle(.bordered).frame(minHeight: 44)
+            Button("Retake") {
+                takenFor = nil
+                additions.attach(nil, to: draft.id)
+            }
+            .buttonStyle(.bordered).frame(minHeight: 44)
         }
         Text("Move the map to where you stood.").font(.headline)
         Placing(start: draft.spot, turn: turn, spot: binding(\.spot, draft.spot)) {
             if let heading = draft.heading { FacingArrow(heading: heading) }
+        }
+        // (offered, never put there by itself: indoors a phone can be a street out)
+        if takenFor == draft.id, let here = near(draft.place), here != draft.spot {
+            BigButton(title: "Put the pin where I am", symbol: "location.fill", isProminent: false) {
+                additions.edit(.photo) { $0.spot = here }
+                turn += 1
+            }
         }
         Facing(heading: binding(\.heading, nil))
         Words(title: "Title", text: binding(\.title, ""))
@@ -200,17 +221,25 @@ struct AddPhotoScreen: View {
         Words(title: "Note", text: binding(\.note, ""))
     }
 
-    private func binding<Value>(_ path: WritableKeyPath<SiteSession.PhotoDraft, Value>, _ none: Value) -> Binding<Value> {
-        .init { site.photo?[keyPath: path] ?? none } set: { site.photo?[keyPath: path] = $0 }
+    private func binding<Value>(_ path: WritableKeyPath<SiteDraft, Value>, _ none: Value) -> Binding<Value> {
+        .init { additions.drafts[.photo]?[keyPath: path] ?? none } set: { value in additions.edit(.photo) { $0[keyPath: path] = value } }
+    }
+
+    /// Where the phone is, when it knows well enough and that is at this building.
+    private func near(_ place: SitePlace) -> Point? {
+        guard let here = whereabouts.here, here.accuracy <= 50, abs(here.point.latitude - place.latitude) < 0.002,
+              abs(here.point.longitude - place.longitude) < 0.0026 else { return nil }
+        return here.point
     }
 
     /// Where the phone is and where it faces are asked for now, as the picture is taken.
-    private func take() {
+    private func take(_ id: String) {
         problem = nil
+        takenFor = id
         #if DEBUG
         // (the simulated iPhone has no camera)
         if !Camera.isAvailable, ProcessInfo.processInfo.environment["SIZEUP_SITE"] != nil {
-            Task { await use(SiteStandIn.invented("Invented photo"), heading: 45, isNew: true) }
+            Task { await use(SiteStandIn.invented("Invented photo"), heading: 45, for: id) }
             return
         }
         #endif
@@ -220,19 +249,11 @@ struct AddPhotoScreen: View {
         isTaking = true
     }
 
-    private func use(_ original: Data, heading: Double?, isNew: Bool) async {
+    private func use(_ original: Data, heading: Double?, for id: String) async {
         isBusy = true
         defer { isBusy = false }
         guard let jpeg = await Task.detached(operation: { SitePicture.jpeg(original) }).value else { return problem = "Couldn't read that picture." }
-        guard var draft = site.photo else { return }
-        (draft.jpeg, draft.heading, problem) = (jpeg, heading, nil)
-        // Where it was taken, when the phone knows well enough and it is this building; else the place's own spot.
-        if isNew, let here = whereabouts.here, here.accuracy <= 50, abs(here.point.latitude - draft.place.latitude) < 0.002,
-           abs(here.point.longitude - draft.place.longitude) < 0.0026 {
-            draft.spot = here.point
-            turn += 1
-        }
-        site.photo = draft
+        if additions.attach(jpeg, to: id, { $0.heading = heading }) { problem = nil }
     }
 }
 
@@ -302,27 +323,29 @@ struct AddPlanScreen: View {
     @Environment(SiteAdditions.self) private var additions
     @State private var isChoosing = false
     @State private var isScanning = false
+    /// The draft the files or the scanner were opened for.
+    @State private var chosenFor: String?
     @State private var problem: String?
 
     var body: some View {
         ScrollView {
-            if let draft = site.plan {
+            if let draft = additions.drafts[.plan] {
                 VStack(alignment: .leading, spacing: 16) {
                     if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
-                    if let pdf = draft.pdf {
+                    if let pdf = additions.file(of: draft) {
                         PDFPages(data: pdf).frame(height: 300).clipShape(.rect(cornerRadius: 8))
-                        Button("Choose another") { site.plan?.pdf = nil }.buttonStyle(.bordered).frame(minHeight: 44)
-                        kinds(draft.kind ?? additions.offer?.plans.first)
+                        Button("Choose another") { additions.attach(nil, to: draft.id) }.buttonStyle(.bordered).frame(minHeight: 44)
+                        kinds(draft.document ?? additions.offer?.plans.first)
                         Words(title: "Title", text: binding(\.title))
                         FloorField(floor: binding(\.floor))
                     } else {
-                        BigButton(title: "Choose a PDF", symbol: "folder.fill") { isChoosing = true }
-                        if Scanner.isAvailable { BigButton(title: "Scan with camera", symbol: "doc.viewfinder", isProminent: false) { isScanning = true } }
+                        BigButton(title: "Choose a PDF", symbol: "folder.fill") { (chosenFor, isChoosing) = (draft.id, true) }
+                        if Scanner.isAvailable { BigButton(title: "Scan with camera", symbol: "doc.viewfinder", isProminent: false) { (chosenFor, isScanning) = (draft.id, true) } }
                         #if DEBUG
                         // (the simulated iPhone has no scanner, and its Files is empty)
                         if ProcessInfo.processInfo.environment["SIZEUP_SITE"] != nil {
                             BigButton(title: "Invented plan", symbol: "doc.fill", isProminent: false) {
-                                use(SitePicture.pdf([SiteStandIn.invented("Invented plan")]))
+                                use(SitePicture.pdf([SiteStandIn.invented("Invented plan")]), for: draft.id)
                             }
                         }
                         #endif
@@ -333,24 +356,28 @@ struct AddPlanScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.pdf]) { chosen in
-            guard case .success(let url) = chosen else { return }
+            guard case .success(let url) = chosen, let id = chosenFor else { return }
             let isOpen = url.startAccessingSecurityScopedResource()
             defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > SiteLimit.bytes { problem = "That PDF is too big: 25 MB at most." }
-            else { use(try? Data(contentsOf: url)) }
+            else { use(try? Data(contentsOf: url), for: id) }
         }
         .fullScreenCover(isPresented: $isScanning) {
-            Scanner { pages in
-                isScanning = false
-                guard !pages.isEmpty else { return }
-                Task { use(await Task.detached { SitePicture.pdf(pages) }.value) }
+            // (not closed for news: the pages scanned so far would go with it)
+            VStack(spacing: 0) {
+                NewCallBar()
+                Scanner { pages in
+                    isScanning = false
+                    guard !pages.isEmpty, let id = chosenFor else { return }
+                    Task { use(await Task.detached { SitePicture.pdf(pages) }.value, for: id) }
+                }
+                .ignoresSafeArea(edges: .bottom)
             }
-            .ignoresSafeArea()
+            .background(.black)
         }
-        .modifier(SaveBar(isReady: site.plan?.pdf != nil) {
-            guard let draft = site.plan, let pdf = draft.pdf else { return }
-            guard let kind = draft.kind ?? additions.offer?.plans.first else { throw HubFailure.notAllowed }
-            try additions.add(SiteItem(.plan(kind, title: draft.title), at: draft.place, floor: draft.floor), file: pdf)
+        .closedForNews { isChoosing = false }
+        .modifier(SaveBar(isReady: additions.drafts[.plan]?.hasFile == true && additions.mayAdd) {
+            try additions.save(.plan)
             site.done(.plan)
         })
         .navigationTitle("Add plan").navigationBarTitleDisplayMode(.inline)
@@ -359,7 +386,7 @@ struct AddPlanScreen: View {
     private func kinds(_ picked: SiteDocumentKind?) -> some View {
         Section(title: "What it is") {
             ForEach(additions.offer?.plans ?? []) { kind in
-                Button { site.plan?.kind = kind } label: {
+                Button { additions.edit(.plan) { $0.document = kind } } label: {
                     Label(kind.name, systemImage: kind == picked ? "largecircle.fill.circle" : "circle").font(.title3).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .tint(.primary)
@@ -368,16 +395,33 @@ struct AddPlanScreen: View {
         }
     }
 
-    private func use(_ pdf: Data?) {
+    private func use(_ pdf: Data?, for id: String) {
         guard let pdf, pdf.starts(with: Data("%PDF".utf8)) else { return problem = "Couldn't read that PDF." }
         guard pdf.count <= SiteLimit.bytes else { return problem = "That PDF is too big: 25 MB at most." }
-        site.plan?.pdf = pdf
-        problem = nil
+        if additions.attach(pdf, to: id) { problem = nil }
     }
 
-    private func binding(_ path: WritableKeyPath<SiteSession.PlanDraft, String>) -> Binding<String> {
-        .init { site.plan?[keyPath: path] ?? "" } set: { site.plan?[keyPath: path] = $0 }
+    private func binding(_ path: WritableKeyPath<SiteDraft, String>) -> Binding<String> {
+        .init { additions.drafts[.plan]?[keyPath: path] ?? "" } set: { value in additions.edit(.plan) { $0[keyPath: path] = value } }
     }
+}
+
+/// A system picker hides the bar that tells of a call, so it closes when there is one to tell of.
+private struct ClosedForNews: ViewModifier {
+    let close: () -> Void
+    @Environment(LiveHub.self) private var live
+    @Environment(Route.self) private var route
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: route.arrivals) { close() }
+            .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { close() } }
+            .onChange(of: Set(live.calls.map(\.id))) { old, new in if !new.isSubset(of: old) { close() } }
+    }
+}
+
+private extension View {
+    func closedForNews(_ close: @escaping () -> Void) -> some View { modifier(ClosedForNews(close: close)) }
 }
 
 // MARK: looking at what is recorded
@@ -434,6 +478,7 @@ private struct Fetched<Content: View>: View {
     @ViewBuilder let content: (Data) -> Content
     @Environment(SiteAdditions.self) private var additions
     @Environment(\.dismiss) private var dismiss
+    @Environment(Route.self) private var route
     @State private var data: Data?
     @State private var failure: HubFailure?
 
@@ -447,6 +492,9 @@ private struct Fetched<Content: View>: View {
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { NewCallBar() }
+        // (an alert or the bar brought the person somewhere else)
+        .onChange(of: route.arrivals) { dismiss() }
         .task {
             guard let hub = additions.hub else { return failure = .notServed }
             do throws(HubFailure) { data = try await read(hub) } catch { failure = error }

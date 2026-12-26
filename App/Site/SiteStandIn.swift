@@ -28,16 +28,16 @@ actor SiteStandIn: SiteHub {
     /// As the hub's spec has them (sizeup#1345).
     private static let floorPlan = SiteDocumentKind("floor_plan", name: "Floor plan")
 
-    /// The hub's `site_info` in `/me`: nil stands for `add` false.
-    func offer() throws(HubFailure) -> SiteOffer? {
-        guard mayAdd else { return nil }
+    /// The hub's `/me`: an invented person, and `site_info`, where no offer stands for `add` false.
+    func me() throws(HubFailure) -> SiteMe {
+        guard mayAdd else { return SiteMe(person: "invented", offer: nil) }
         // (with no signal it still says what may be added, until something waits to be sent)
         if !isSignal, (try? SiteShelf.onThisPhone.contents().items.isEmpty) == false { throw .unreachable }
-        return SiteOffer(points: ["knox_box", "fdc", "standpipe_riser", "standpipe_connection", "sprinkler_valve", "alarm_panel", "gas_shutoff",
+        return SiteMe(person: "invented", offer: SiteOffer(points: ["knox_box", "fdc", "standpipe_riser", "standpipe_connection", "sprinkler_valve", "alarm_panel", "gas_shutoff",
                            "electric_shutoff", "water_shutoff", "elevator", "stairs", "entrance", "electrical_room", "utility_room",
                            "roof_access", "gate_access", "hazmat_storage", "solar_disconnect", "hazard", "other"].map { SitePointKind($0) },
                   documents: [.photo, Self.floorPlan, SiteDocumentKind("site_plan", name: "Site plan"), SiteDocumentKind("preplan", name: "Pre-plan sheet"),
-                              SiteDocumentKind("other", name: "Other")])
+                              SiteDocumentKind("other", name: "Other")]))
     }
 
     func record(at place: SitePlace) throws(HubFailure) -> SiteRecord {

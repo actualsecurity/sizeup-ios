@@ -8,68 +8,127 @@ struct SizeupWidgets: WidgetBundle {
     var body: some Widget { CallActivity() }
 }
 
-/// A call on the lock screen and in the Dynamic Island. It reads nothing itself: the app hands it everything.
+/// The open calls on the lock screen and in the Dynamic Island. It reads nothing itself: the app hands it everything.
 struct CallActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CallAttributes.self) { context in
-            LockScreenCard(call: context.state, isOld: context.isStale)
-                .widgetURL(LockedCall.link(to: context.attributes.call))
+            let card = context.state.naming(context.attributes.call)
+            LockScreenCard(card: card, isOld: context.isStale)
+                .widgetURL(LockedCall.link(to: card.calls.first?.id ?? ""))
         } dynamicIsland: { context in
-            let call = context.state
+            let card = context.state.naming(context.attributes.call)
+            let call = card.calls.first
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Text(call.type).font(.headline).foregroundStyle(call.isEmergency ? Color.emergency : .white).lineLimit(2)
+                    Text(call?.type ?? "").font(.headline).foregroundStyle(call?.isEmergency == true ? Color.emergency : .white).lineLimit(2)
                 }
-                DynamicIslandExpandedRegion(.trailing) { Running(since: call.opened).font(.headline) }
+                DynamicIslandExpandedRegion(.trailing) { if let call { Running(since: call.opened).font(.headline) } }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        if let alarm = call.alarm { AlarmLine(alarm: alarm) }
-                        if !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7) }
-                        Footer(call: call, isOld: context.isStale)
+                        if let alarm = card.alarm { AlarmLine(alarm: alarm) }
+                        if let call, !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7) }
+                        if card.open > 1 { Text("\(card.open) calls open").font(.subheadline.bold()) }
+                        if let call { Footer(card: card, call: call, isOld: context.isStale) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
-                Sign(call: call, isOld: context.isStale)
+                HStack(spacing: 4) {
+                    Sign(card: card, isOld: context.isStale)
+                    if card.open > 1 { Text("\(card.open)").font(.headline).accessibilityLabel("\(card.open) calls open") }
+                }
             } compactTrailing: {
-                Running(since: call.opened).frame(maxWidth: 52)
+                if let call { Running(since: call.opened).frame(maxWidth: 52) }
             } minimal: {
-                Sign(call: call, isOld: context.isStale)
+                Sign(card: card, isOld: context.isStale)
             }
-            .widgetURL(LockedCall.link(to: context.attributes.call))
+            .widgetURL(LockedCall.link(to: call?.id ?? ""))
         }
     }
 }
 
-/// At most 160 points high: a mayday, the type and running time, the address, the answers and the age.
+/// At most 160 points high. One call: its type and running time, address, answers and age. More: the first two, each
+/// with its own, how many more, and one age. A mayday is over them all; to make room for it, each call's answer moves up
+/// beside its type, which is cut short before an address ever is.
 private struct LockScreenCard: View {
-    let call: LockedCall
+    let card: LockedCard
     let isOld: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let alarm = call.alarm { AlarmLine(alarm: alarm).padding(.bottom, 2) }
-            HStack(alignment: .firstTextBaseline) {
-                Text(call.type).font(.headline).foregroundStyle(call.isEmergency ? Color.emergency : .white).lineLimit(1)
-                Spacer()
-                Running(since: call.opened).font(.title3.bold())
+            if let alarm = card.alarm { AlarmLine(alarm: alarm).padding(.bottom, 2) }
+            if card.isSingle, let call = card.calls.first {
+                One(card: card, call: call, isOld: isOld)
+            } else {
+                ForEach(card.calls, id: \.id) { call in
+                    if call.id != card.calls.first?.id { Rectangle().fill(.white.opacity(0.35)).frame(height: 1).padding(.vertical, 3) }
+                    Row(card: card, call: call)
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    if let more = card.moreWords {
+                        Link(destination: LockedCall.listLink) { Text(more).font(.subheadline.bold()) }
+                    }
+                    Spacer()
+                    AsOf(asOf: card.asOf, isOld: isOld)
+                }
+                .padding(.top, 2)
             }
-            if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6) }
-            Footer(call: call, isOld: isOld).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, card.isSingle ? 12 : 8)
         // Black by day and by night: the same words read the same, and red on it stays red.
         .foregroundStyle(.white)
         .activityBackgroundTint(.black.opacity(0.85))
         .activitySystemActionForegroundColor(.white)
-        // (more would push the address off the card)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        // (more would push an address off the card)
+        .dynamicTypeSize(...(card.isSingle ? DynamicTypeSize.xxLarge : .large))
+    }
+}
+
+private struct One: View {
+    let card: LockedCard
+    let call: LockedCall
+    let isOld: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(call.type).font(.headline).foregroundStyle(call.isEmergency ? Color.emergency : .white).lineLimit(1)
+            Spacer()
+            Running(since: call.opened).font(.title3.bold())
+        }
+        if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6) }
+        Footer(card: card, call: call, isOld: isOld).padding(.top, 4)
+    }
+}
+
+/// One of two calls. A tap on it opens it.
+private struct Row: View {
+    let card: LockedCard
+    let call: LockedCall
+
+    private var isTight: Bool { card.isTight }
+    private var answers: String { card.answers(call) }
+
+    var body: some View {
+        Link(destination: LockedCall.link(to: call.id) ?? LockedCall.listLink) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(call.type).foregroundStyle(call.isEmergency ? Color.emergency : .white)
+                        .font(.subheadline.bold()).lineLimit(1)
+                    if isTight, !answers.isEmpty { Text(answers).font(.subheadline).lineLimit(1).layoutPriority(1) }
+                    Spacer(minLength: 0)
+                    Running(since: call.opened).font(.subheadline.bold()).frame(width: 64, alignment: .trailing)
+                }
+                if !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.6) }
+                if !isTight, !answers.isEmpty { Text(answers).font(.subheadline).lineLimit(1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
 private struct AlarmLine: View {
-    let alarm: LockedCall.Alarm
+    let alarm: LockedCard.Alarm
 
     var body: some View {
         Label(alarm.isDrill ? "DRILL · \(alarm.words)" : alarm.words, systemImage: "exclamationmark.triangle.fill")
@@ -83,27 +142,37 @@ private struct AlarmLine: View {
 
 /// The person's answer, how many are coming, and how old all of it is.
 private struct Footer: View {
+    let card: LockedCard
     let call: LockedCall
     let isOld: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text([call.answer, call.coming.map { "\($0) coming" }].compactMap(\.self).joined(separator: " · "))
+            Text(card.answers(call))
                 .font(.subheadline.bold()).lineLimit(2)
             Spacer()
-            // (the app isn't reading the hub: a mayday or the close of the call would not show here)
-            Text(isOld ? "Tap to update · as of \(clock)" : "as of \(clock)")
-                .font(.subheadline.bold()).monospacedDigit().lineLimit(1)
-                .foregroundStyle(isOld ? .black : .white.opacity(0.75))
-                .padding(.horizontal, isOld ? 6 : 0)
-                .background(isOld ? Color.stale : .clear, in: .rect(cornerRadius: 4))
-                .layoutPriority(1)
+            AsOf(asOf: card.asOf, isOld: isOld)
         }
+    }
+}
+
+private struct AsOf: View {
+    let asOf: Double
+    let isOld: Bool
+
+    var body: some View {
+        // (the app isn't reading the hub: a mayday, a new call or a close would not show here)
+        Text(isOld ? "Tap to update · as of \(clock)" : "as of \(clock)")
+            .font(.subheadline.bold()).monospacedDigit().lineLimit(1)
+            .foregroundStyle(isOld ? .black : .white.opacity(0.75))
+            .padding(.horizontal, isOld ? 6 : 0)
+            .background(isOld ? Color.stale : .clear, in: .rect(cornerRadius: 4))
+            .layoutPriority(1)
     }
 
     /// 24-hour, as it is said on the radio.
     private var clock: String {
-        Date(timeIntervalSince1970: call.asOf).formatted(Date.VerbatimFormatStyle(
+        Date(timeIntervalSince1970: asOf).formatted(Date.VerbatimFormatStyle(
             format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
             timeZone: .current, calendar: .init(identifier: .gregorian)))
     }
@@ -121,19 +190,20 @@ private struct Running: View {
     }
 }
 
-/// The least the island shows: a mayday, else the call, and whether it is old.
+/// The least the island shows: a mayday, else the first call, and whether it is old.
 private struct Sign: View {
-    let call: LockedCall
+    let card: LockedCard
     let isOld: Bool
 
     var body: some View {
-        if let alarm = call.alarm {
+        if let alarm = card.alarm {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(alarm.isDrill ? Color.drill : .emergency)
                 .accessibilityLabel(alarm.words)
         } else {
+            let call = card.calls.first
             Image(systemName: isOld ? "clock.badge.exclamationmark" : "flame.fill")
-                .foregroundStyle(isOld ? Color.stale : call.isEmergency ? .emergency : .white)
-                .accessibilityLabel(isOld ? "\(call.type), old" : call.type)
+                .foregroundStyle(isOld ? Color.stale : call?.isEmergency == true ? .emergency : .white)
+                .accessibilityLabel(isOld ? "\(call?.type ?? ""), old" : call?.type ?? "")
         }
     }
 }

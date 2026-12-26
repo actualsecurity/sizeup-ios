@@ -17,7 +17,9 @@ struct SizeUpScreen: View {
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
     /// Photos of the place, on its map.
-    @State private var photos: [SiteRecord.Photo] = []
+    @State private var recorded: (place: CallPlace?, photos: [SiteRecord.Photo]) = (nil, [])
+    /// Only those of where the call is now.
+    private var photos: [SiteRecord.Photo] { recorded.place == call?.whereabouts ? recorded.photos : [] }
     @State private var photo: SiteRecord.Photo?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
@@ -93,13 +95,15 @@ struct SizeUpScreen: View {
         // (again when something was sent: it may be a photo of this place)
         .task(id: SiteRead(place: call?.whereabouts, sent: additions.sent, isActive: phase == .active)) {
             guard phase == .active, let call, call.point != nil, let hub = additions.hub else { return }
-            if let record = try? await hub.record(at: place(of: call)) { photos = record.photos }
+            let place = call.whereabouts
+            if let record = try? await hub.record(at: self.place(of: call)) { recorded = (place, record.photos) }
         }
         .sheet(isPresented: $isReadingHazards) { if let call { AllHazards(facts: call.critical, address: call.address) } }
         // (a mayday is over the page, never behind a sheet of it)
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { isReadingHazards = false } }
         // (an alert or a link to this very call, already on screen, starts over at the size-up)
-        .onChange(of: route.arrivals) { (tab, isChanging, isReadingHazards) = (.sizeUp, false, false) }
+        .onChange(of: route.arrivals) { (tab, isChanging, isReadingHazards, photo) = (.sizeUp, false, false, nil) }
+        .onChange(of: call?.whereabouts) { photo = nil }
         .onChange(of: Looked(tab: tab, urgent: urgent, remarks: isLoading ? nil : call?.remarks, notes: isLoading ? nil : notes), initial: true) { look() }
         // (on its side each tab has the buttons where it was scrolled to)
         .onChange(of: tab) { if isLarge { settle() } }
@@ -186,11 +190,16 @@ struct SizeUpScreen: View {
                 if !facts.isEmpty { Hazards(facts: facts, limit: isLarge ? nil : urgentAlarms && squeeze == 0 ? 1 : 2, isOneLine: squeeze > 0, isAll: $isReadingHazards) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shifted(from: $0, to: $1) }
-            if mayAnswer {
+            // (a notice is acknowledged, not answered, where the server keeps who has; the alert says so before it is read)
+            if asks == .acknowledge {
+                AcknowledgeButton(call: id)
+            } else if asks == .answers, mayAnswer {
                 MyAnswer(call: id, isChanging: $isChanging, isShort: squeeze > 1, isSettling: isSettling, settle: settle, touch: touch)
             }
         }
     }
+
+    private var asks: Crew.Ask { crew.asks(id, read: call, alertSaysNotice: alerts.about[id]?.isNotice == true) }
 
     /// Before the call is read, by what the alert says: the buttons are there at once, where they stay.
     private var mayAnswer: Bool {
@@ -221,8 +230,11 @@ struct SizeUpScreen: View {
             switch tab {
             case .sizeUp:
                 if isLoading { loading }
+                if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
                 map(call)
+                if call.isOpen { OutsideSection(outside: around == .unread ? nil : around?.outside) }
                 if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
+                if call.isOpen { QuietLine(outside: around?.outside) }
                 if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                 if case .known(let building)? = around?.building { BuildingBrief(building: building) { self.tab = .building } }
             case .building:
@@ -280,10 +292,7 @@ struct SizeUpScreen: View {
     private var mapHeight: CGFloat { isLarge || room == 0 ? 300 : min(340, max(100, room - 135)) }
 
     @ViewBuilder private func facts(_ call: SizeUp) -> some View {
-        ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
-            let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
-            if !facts.isEmpty { Section(title: LocalizedStringKey(topic.title)) { ForEach(facts) { FactRow(fact: $0, under: topic.title) } } }
-        }
+        FactSections(call: call)
         if !isLoading, call.facts.isEmpty { nothing("No notes or pre-plan for this address") }
     }
 
@@ -366,6 +375,18 @@ private struct SiteRead: Equatable {
 private struct Shown: Equatable {
     let isActive: Bool
     let place: CallPlace?
+}
+
+/// What is known there that isn't urgent, by topic.
+struct FactSections: View {
+    let call: SizeUp
+
+    var body: some View {
+        ForEach(SizeUp.Topic.allCases, id: \.self) { topic in
+            let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
+            if !facts.isEmpty { Section(title: LocalizedStringKey(topic.title)) { ForEach(facts) { FactRow(fact: $0, under: topic.title) } } }
+        }
+    }
 }
 
 private struct Units: View {
