@@ -53,16 +53,20 @@ actor SiteStandIn: SiteHub {
 
     func record(at place: SitePlace) throws(HubFailure) -> SiteRecord {
         guard isSignal else { throw .unreachable }
-        func near(_ north: Double, _ east: Double) -> Point { Point(latitude: place.latitude + north, longitude: place.longitude + east) }
+        // (next door: east of about 30 m from the invented spot stands another building, where it always stands)
+        let isNext = place.longitude > -73.49965
+        let centre = isNext ? Point(latitude: 41.5, longitude: -73.4993) : place.point
+        func near(_ north: Double, _ east: Double) -> Point { Point(latitude: centre.latitude + north, longitude: centre.longitude + east) }
+        let address = place.address.isEmpty ? (isNext ? "200 Example Ave" : "100 Example Ave") : place.address
         var record = SiteRecord(
-            address: place.address.isEmpty ? "100 Example Ave" : place.address,
+            address: address,
             points: [.init(id: "1", kind: SitePointKind("knox_box"), label: "Front door", floor: "1", note: "Left of the front door", point: near(0.0001, -0.0001), canChange: mayAdd)],
             photos: [.init(id: "photo-1", title: "Rear door", floor: "1", point: near(-0.0002, 0.0002), heading: 0, canChange: mayAdd)],
             plans: [.init(id: "plan-1", title: "Ground floor", floor: "1")])
         record.building = SiteBuilding(
             label: record.address, match: isNear ? .nearest : .inside,
             outline: [[near(-0.00012, -0.00016), near(-0.00012, 0.00016), near(0.00012, 0.00016), near(0.00012, -0.00016)]],
-            choices: [SiteChoice(id: "building", label: record.address), SiteChoice(id: "point", label: "Not on the map", spot: true)])
+            choices: [SiteChoice(id: isNext ? "next" : "building", label: record.address), SiteChoice(id: "point", label: "Not on the map", spot: true)])
         for item in taken where abs(item.place.latitude - place.latitude) < 0.002 && abs(item.place.longitude - place.longitude) < 0.002 {
             switch item.what {
             case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot, canChange: mayAdd))
