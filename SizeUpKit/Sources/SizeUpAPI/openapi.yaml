@@ -1,4 +1,4 @@
-# sizeup 0a1a49c834cd55a0178b09329e514d342a6ab9f1 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup b6ef3321eb6485a26d2db9c1399ef3333f580fa4 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2114,6 +2114,146 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/profile:
+    get:
+      operationId: getMyProfile
+      summary: My profile and the companies
+      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
+        for every active account. Feature `profiles`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The profile.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: putMyProfile
+      summary: Set my company
+      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
+        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
+        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileWrite'
+      responses:
+        '200':
+          description: The profile as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/incoming-page:
     get:
       operationId: getIncomingPages
@@ -2555,6 +2695,87 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/incidents/{id}/acknowledgement:
+    put:
+      operationId: putMyAcknowledgement
+      summary: Acknowledge a notice
+      description: 'The signed-in person has seen a notice (#1349). Never taken back; sending it again, from any
+        phone, changes nothing but the time, which is the earliest tap''s. A kind of its own: it is not an answer,
+        is never listed or counted among the responders, and changes nothing of the incident''s status or its units.
+        Served behind the `responders` feature.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The incident's id.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcknowledgementWrite'
+      responses:
+        '200':
+          description: It is recorded, now or before.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcknowledgementResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such incident, or mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'The event is closed or dismissed (call_closed), or is not a notice now (not_notice): drop
+            it, nothing was recorded. A retry of one already recorded answers 200.'
           content:
             application/json:
               schema:
@@ -3572,146 +3793,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/me/profile:
-    get:
-      operationId: getMyProfile
-      summary: My profile and the companies
-      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
-        for every active account. Feature `profiles`.
-
-        '
-      parameters:
-      - name: If-None-Match
-        in: header
-        required: false
-        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
-          no body.
-        schema:
-          type: string
-      responses:
-        '200':
-          description: The profile.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MyProfile'
-        '304':
-          description: Not modified. No body.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    put:
-      operationId: putMyProfile
-      summary: Set my company
-      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
-        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
-        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileWrite'
-      responses:
-        '200':
-          description: The profile as it now is.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MyProfile'
-        '400':
-          description: A body that is not the schema's (bad_request).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -3719,6 +3800,70 @@ components:
       scheme: bearer
       description: A device's access token (#558).
   schemas:
+    Acknowledgement:
+      type: object
+      description: One member has acknowledged a notice. It says nothing of coming; it is never one of the call's
+        answers.
+      required:
+      - person
+      - at
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        at:
+          type: number
+          description: 'When the person tapped, hub clock: the earliest tap, if they tapped more than once.'
+    AcknowledgementResult:
+      type: object
+      required:
+      - incident_id
+      - result
+      - at
+      - server_time
+      - last_seq
+      properties:
+        incident_id:
+          type: string
+        result:
+          type: string
+          enum:
+          - applied
+          - unchanged
+          description: 'applied: recorded now. unchanged: it already was (a retry, another phone, a second press).
+            Read an unknown value as unchanged.
+
+            '
+        at:
+          type: number
+          description: When this person acknowledged, hub clock.
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: As ResponseResult.last_seq.
+        server_time:
+          type: number
+    AcknowledgementWrite:
+      type: object
+      description: 'The signed-in person''s acknowledgement of one notice (#1349). Who it is comes from the token,
+        never from the body; the notice from the path.
+
+        '
+      required:
+      - seq
+      - age_s
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          description: This phone's own counter, the one its answers use (ResponseWrite.seq). A retry sends the
+            same seq.
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds from the person''s tap to this send, worked out again for every retry (as ResponseWrite.age_s).
+            Over 24 h is refused: the app drops it.'
     Alarm:
       type: object
       description: 'An emergency alarm or notice (an emergency button, a mayday heard, an aircraft emergency). `who`
@@ -4679,13 +4824,14 @@ components:
                 (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer, or the change
                 log is not ready, with Retry-After). Change log (#561): bad_limit (400), epoch_changed (409, with
                 `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap on all streams).
-                With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). With in-the-area
-                (not served yet): area_off and other_device (409). Site information (#1327): version_conflict (409,
-                with `version`), site_full (409), bad_file (422), incomplete_body (408), daily_limit (429: a person''s
-                uploads for the day are used up, with `retry_after_s` until one more is taken). Radio audio (#564):
-                no_channel (404); live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558),
-                all 401: token_expired (refresh silently), device_revoked and user_inactive (wipe local data, sign
-                in again). /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
+                With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). Acknowledging
+                a notice (#1349): call_closed and not_notice (409). With in-the-area (not served yet): area_off
+                and other_device (409). Site information (#1327): version_conflict (409, with `version`), site_full
+                (409), bad_file (422), incomplete_body (408), daily_limit (429: a person''s uploads for the day
+                are used up, with `retry_after_s` until one more is taken). Radio audio (#564): no_channel (404);
+                live listening adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401: token_expired
+                (refresh silently), device_revoked and user_inactive (wipe local data, sign in again). /auth/v1/token''s
+                own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
 
                 '
             message:
@@ -4886,6 +5032,16 @@ components:
             count: the chronology keeps its last 300 events.
 
             '
+        acknowledged:
+          type: array
+          minItems: 1
+          description: 'Who has acknowledged this notice, earliest first, the reader included (match `person.id`
+            with `Me.person_id`). Only on a notice, left out when nobody has, and without the `responders` feature.
+            Nobody here is counted as coming.
+
+            '
+          items:
+            $ref: '#/components/schemas/Acknowledgement'
         units:
           type: array
           items:
@@ -5714,6 +5870,12 @@ components:
         tier:
           type: string
           description: The highest level the role reaches.
+        person_id:
+          type: string
+          description: 'This person''s id as others see them (`Person.id`), to find themselves in a list such as
+            `Incident.acknowledged`. With the `responders` feature.
+
+            '
         device_id:
           type: string
           description: This device's id (also `did` in the access token and `device_id` of the token response).
@@ -5779,8 +5941,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers), all false while the hub's
-            mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles), all false while
+            the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:

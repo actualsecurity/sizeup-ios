@@ -41,7 +41,7 @@ Gives a responder the critical information about a call before they get on scene
 - **The hub's map layers** (pole numbers, mileposts) are read after sign-in and kept on the phone until sign-out (`HubLayers`); none of them is in this repo.
 - **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
 - **Live radio is heard from Listen until Stop, locked phone included** (`Listener`, `App/LivePlayer.swift`), and offered only when the hub says so (`listen`). Silence never passes for a quiet radio: a lost connection, a full hub, a station that is away or a channel that isn't streaming is said on screen and on the lock screen, with two tones. A stop nobody asked for is said too, with a notification, and nothing out loud where the headphones have gone; after 20 minutes unheard, or 4 hours, it ends. Whatever falls more than 10 s behind is skipped. An alert turns it down for a few seconds; an emergency transmission is never turned down and stops a recording; a recording and the live radio never sound together. Nothing of it is kept.
-- **A notice is not a call** (an event of a type nobody responds to, by the hub's `notice`; never an emergency). It stands apart in a quiet line under the calls, outside the number on Calls, the newest call of the icon's menu and the lock screen card.
+- **A notice is not a call** (an event of a type nobody responds to, by the hub's `notice`; never an emergency). Until the person has acknowledged it (one button on its row, its page or its alert; kept and sent as answers are, never an answer) it is a row of its own under every call; then it stands apart in a quiet line under the calls, outside the number on Calls, the newest call of the icon's menu and the lock screen card.
 - **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
 - **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
@@ -87,6 +87,17 @@ gh secret set SIZEUP_KEY < ~/.appstoreconnect/private_keys/AuthKey_$(sed -nE 's/
 ```
 
 The key needs the Admin role in App Store Connect: GitHub's Mac has no signing certificate, and Apple signs for it only with such a key.
+
+## Looking up an address
+
+"Look up an address" in the "…" menu on Calls, shown only when the hub's `meta` says `lookup` (`App/Screens/LookUpScreen.swift`).
+
+- Search as you type: asked after a pause, from 3 characters, and only the answer to what is typed now is shown (`PlaceFinder`). `PlaceSearch` is the search alone, for any screen that needs a place picked.
+- What is known there is laid out as a call's page, in its Size-up and Building tabs (`PlaceScreen`), and marked as no call: nothing to answer, no time running, no crew or radio.
+- The hub limits how many places one person opens; past it the screen says when to try again. Calls are not affected.
+- A call that comes in meanwhile is one tap away, and a mayday is over these screens as over every other.
+
+![A looked-up address: no call](Docs/look-up.png)
 
 ## The menu on the icon
 

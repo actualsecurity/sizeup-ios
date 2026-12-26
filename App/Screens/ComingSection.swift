@@ -161,6 +161,47 @@ private struct Touched: ButtonStyle {
     }
 }
 
+/// Says the person has seen a notice: one tap, never taken back, and never an answer. It is sent as answers are.
+struct AcknowledgeButton: View {
+    let call: SizeUp.ID
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        let isUnsent = crew.unsent(.notice(call)) != nil
+        Button { crew.say(.acknowledge(call: call)) } label: {
+            Label(!isUnsent ? "Acknowledge" : crew.isStuck ? "Not sent yet" : "Sending", systemImage: isUnsent ? "arrow.up.circle" : "checkmark")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(isUnsent ? Color.primary : .white)
+                .background(isUnsent ? Color(uiColor: .secondarySystemBackground) : .good, in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(isUnsent)
+    }
+}
+
+/// Who has seen a notice, and when. Nobody here is coming.
+struct AcknowledgedSection: View {
+    let call: SizeUp
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        if !call.acknowledged.isEmpty {
+            Section(title: "Acknowledged") {
+                ForEach(call.acknowledged) { one in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(one.person == crew.person ? "You" : one.name).font(.title3.bold())
+                        Spacer()
+                        Text(one.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+}
+
 struct Warning: View {
     let text: LocalizedStringKey
     var body: some View {

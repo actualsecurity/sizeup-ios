@@ -62,6 +62,8 @@ struct SizeupApp: App {
             await crew.undo($0)
             await lock.readAgain()
         }
+        // (not sent now: it is kept, and the row and the call's page say so)
+        alerts.onAcknowledge = { call in await crew.acknowledgeFromAlert(call) }
         _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
@@ -281,6 +283,7 @@ private struct Tabs: View {
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
             case .incoming: IncomingScreen()
+            case .lookUp: LookUpScreen()
             case .listen: ListenScreen()
             case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
@@ -294,6 +297,7 @@ private struct Tabs: View {
             await live.followBoard()
         }
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
+        .task(id: phase == .active) { if phase == .active { await live.followLookUp() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task(id: phase == .active) { if phase == .active { await listener.look() } }
         .task { await crew.deliver() }

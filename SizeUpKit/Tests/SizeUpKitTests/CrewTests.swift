@@ -50,6 +50,8 @@ private final class TinyHub: CrewHub {
         } catch { throw .unexpected }
     }
 
+    func person() async throws(HubFailure) -> String? { nil }
+
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply {
         let (isDown, isClosed, isSlow) = state.withLock { state in
             state.sent.append(change)

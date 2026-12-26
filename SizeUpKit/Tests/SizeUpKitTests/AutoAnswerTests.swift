@@ -66,6 +66,8 @@ private final class AutoHub: QuickHub, CrewHub {
 
     func roster() async throws(HubFailure) -> Roster { throw .notServed }
 
+    func person() async throws(HubFailure) -> String? { nil }
+
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply {
         try up()
         if state.withLock({ $0.isSendDown }) { throw .busy }
