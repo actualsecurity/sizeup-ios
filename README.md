@@ -4,7 +4,7 @@ Gives a responder the critical information about a call before they get on scene
 
 **Private repo.** It will hold the hub's address, the app's IDs and its push setup. The API it reads, and that API's design, are in the public [sizeup](https://github.com/actualsecurity/sizeup) repo (`docs/mobile-api.md`). Nothing real goes in tests or fixtures here either: invented addresses only.
 
-![The size-up at night, with the hub out of reach, and its lower half](Docs/size-up.png)
+<img src="Docs/call-tabs-size-up-not-answered.png" width="200" alt="A call not yet answered: address, hazards, the answer buttons, the map and hydrants, four tabs"> <img src="Docs/call-tabs-size-up-answered.png" width="200" alt="The same, answered in one line"> <img src="Docs/call-tabs-building.png" width="200" alt="The Building tab"> <img src="Docs/call-tabs-radio.png" width="200" alt="The Radio tab">
 
 *Invented call, address and units.*
 
@@ -14,7 +14,7 @@ Gives a responder the critical information about a call before they get on scene
 
 | Path | What |
 |---|---|
-| `App` | The app: the open calls, one call's size-up, and the units |
+| `App` | The app: the open calls, one call's size-up in tabs (`SizeUpScreen.content`), and the units |
 | `Widget` | The call on the lock screen and in the Dynamic Island |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
 | `SizeUpKit/Sources/SizeUpLock` | What the app and the widget share |
@@ -35,7 +35,9 @@ Gives a responder the critical information about a call before they get on scene
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.
 - **What a person adds about a place is kept on the phone until the hub has it** (`SiteAdditions`), in files that stay out of backups. Each has one key, so it is never added twice; only the place the person set is sent, and a picture goes with nothing of the camera's own. Signing out removes what wasn't sent, after asking.
 - **Live updates only say that something changed** (`HubClient.news`). The app then reads it again as always, so when they fail it is just slower: every 3 seconds.
+- **The hub's map layers** (pole numbers, mileposts) are read after sign-in and kept on the phone until sign-out (`HubLayers`); none of them is in this repo.
 - **A recording is only ever in memory.** It plays when tapped (with the ringer off too), goes on to the later ones, and stops for an alert, a mayday, a phone call, leaving the call or the app, and sign-out. Lines offer one only when the hub says it hands them out (`RadioPlayer`, `App/ClipSpeaker.swift`).
+- **A notice is not a call** (an event of a type nobody responds to, by the hub's `notice`; never an emergency). It stands apart in a quiet line under the calls, outside the number on Calls, the newest call of the icon's menu and the lock screen card.
 - **Phones turned away together don't come back together** (`Retries`). After a busy or dropped answer a screen's read waits the hub's `Retry-After` (10 s at most) or 0.5 s growing to 4 s, plus up to a second. A live alarm or a new call ends the wait within a second; under an open alarm on the call on screen it is 3 s at most. What a person asks for is read at once.
 - **What the person says of themselves, and a warning that a call is coming, are all the app writes** (`Outbox`, `Crew`). It waits in the keychain until the hub has it, shows as not sent until then, and is never shown to have arrived when it hasn't.
 
@@ -90,6 +92,18 @@ Press and hold the app's icon: **Newest call**, and **On duty** or **Off duty**,
 - On duty from here has no firehouse, and ends by itself as the hub ends a duty with no end (24 hours). A duty that is on already keeps its end.
 - Without a connection the duty waits on the phone, as one set on the Duty tab does.
 
+## Shortcuts and Siri
+
+**Newest call**, **Is there an open call?**, **Go on duty** and **Go off duty** (`App/Actions/Shortcuts.swift`), with the same rules as the menu. **Go off duty** is always sent, so that duty set by itself on arriving somewhere doesn't undo it; **Go on duty** leaves alone an end you set, and makes automatic duty yours. What can't be done or told stops the shortcut with a plain sentence.
+
+![Sizeup's actions found by the iPhone's search](Docs/shortcuts.png)
+
+Only Newest call opens the app, and only once the phone is unlocked. **Is there an open call?** says yes or no and nothing about the call, as it answers on a locked phone. The others work from Siri, the Shortcuts app, the Action button or a Home Screen shortcut with the app closed, and on a locked phone once it has been unlocked since its restart.
+
+With no signal a duty is kept on the phone and said to be not sent. **Nothing sends it with the app closed yet:** it goes when Sizeup is opened with signal, and is dropped after 24 hours.
+
+Answering a call comes once the hub can tell an automation's answer from one given by hand, and take it back (actualsecurity/sizeup#1335). There is none for the incoming call, on purpose.
+
 ## Which rig
 
 A driver or an officer who taps To station is then asked which station and which rig (`RigChoiceScreen`), and everyone sees who has what under Members.
@@ -105,6 +119,8 @@ The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.sw
 ```json
 {"id": "dispatch:1", "kind": "dispatch", "phase": "new", "incident": "1", "at": 1767225600, "expires_at": 1767226200}
 ```
+
+**Answering from the alert** (`aps.category` `"call"`, sizeup#1268). Press and hold the alert, on the lock screen or an Apple Watch: To station, To scene, Not coming. The phone doesn't have to be unlocked, and the app doesn't come up for it (`Crew.answerFromAlert`); the sign-in and what waits to be sent are in the keychain as "after first unlock", so right after a restart, before the first unlock, nothing can be sent and the phone says so. A notification of its own says when an answer isn't at the hub: "Not sent yet" while it waits (it goes when the app next runs), "Call is closed", or "Not recorded"; signing out leaves it. On the lock screen, the card that is up stays until the answered call's has started, which iOS allows only with the app on screen (`CardChoice`). To station already said is not sent again, so a rig picked in the app stays. To see it in a debug build, add `"category": "call"` to `SIZEUP_ALERT`.
 
 **Critical alerts** (sound on a muted phone) need Apple's approval for this app. Once it's given: add `com.apple.developer.usernotifications.critical-alerts` to `Config/Sizeup.entitlements`, set `SizeupCriticalAlerts` to true in `Config/Info.plist`, and ship a new version. Until then alerts are time-sensitive: through a Focus, silent on a muted phone.
 

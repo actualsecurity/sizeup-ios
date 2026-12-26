@@ -245,7 +245,7 @@ final class HydrantMark: MLNAnnotationView {
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 }
 
-/// A mark of the built-in layers: an exit on green, a milepost on white, a track's number on grey.
+/// A mark of the map layers: an exit on green, a milepost on white, a track's number on grey, a pole's on yellow.
 final class LayerMark: MLNAnnotationView {
     init(_ mark: MapLayers.Mark) {
         super.init(reuseIdentifier: nil)
@@ -255,6 +255,7 @@ final class LayerMark: MLNAnnotationView {
         case .highwayMilepost: (String(localized: "MP \(mark.label)"), .white, green, green)
         case .railMilepost: (String(localized: "MP \(mark.label)"), .white, .black, grey)
         case .track: (mark.label, grey, .white, .white)
+        case .pole: (mark.label, UIColor(red: 0.98, green: 0.84, blue: 0.25, alpha: 1), .black, grey)
         }
         let label = UILabel()
         label.font = .systemFont(ofSize: 12, weight: .bold)
@@ -280,11 +281,18 @@ extension MapLayers.Mark {
     var title: String {
         switch kind {
         case .exit: route.isEmpty ? String(localized: "Exit \(label)") : String(localized: "Exit \(label) (\(route))")
-        case .highwayMilepost: String(localized: "Highway milepost \(label)")
+        case .highwayMilepost: route.isEmpty ? String(localized: "Highway milepost \(label)") : String(localized: "Highway milepost \(label) (\(route))")
         case .railMilepost: String(localized: "Railroad milepost \(label)")
         case .track: String(localized: "Track \(label)")
+        case .pole: String(localized: "Pole \(label)")
         }
     }
+}
+
+extension MapLayers.Mark {
+    /// Farther out than this, marks like it would crowd. The lower rank goes first when two would cover each other.
+    var fromZoom: Double { isTenth ? max(kind.fromZoom, 15.5) : kind.fromZoom }
+    var rank: Int { isTenth ? 2 : kind.rank }
 }
 
 extension MapLayers.Kind {
@@ -293,7 +301,7 @@ extension MapLayers.Kind {
         switch self {
         case .exit: 13
         case .highwayMilepost, .railMilepost: 14
-        case .track: 15.5
+        case .track, .pole: 15.5
         }
     }
 
@@ -302,7 +310,8 @@ extension MapLayers.Kind {
         switch self {
         case .exit: 0
         case .highwayMilepost, .railMilepost: 1
-        case .track: 2
+        case .pole: 2
+        case .track: 3
         }
     }
 }

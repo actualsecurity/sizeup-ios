@@ -120,9 +120,9 @@ public struct MyDuty: Hashable, Sendable {
     public let until: Date?
     /// The firehouse they are at; nil for none.
     public let place: Place?
-    /// The hub set it, from where the person's phone is.
-    public let isAutomatic: Bool
     let changed: Date?
+    /// Set by the phone's arriving at a firehouse, not by hand. An older hub doesn't say.
+    public let isAutomatic: Bool
 
     init(_ duty: Components.Schemas.Duty) {
         isAutomatic = duty.auto ?? false
