@@ -1,4 +1,4 @@
-# sizeup b6ef3321eb6485a26d2db9c1399ef3333f580fa4 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup ac0cd0a23a4bf41711f0c13b58953ed2c7664398 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1412,19 +1412,19 @@ paths:
       summary: Live changes (Server-Sent Events)
       description: 'The change log as `text/event-stream`, for an app in the foreground. Events: `hello` (epoch,
         head, server_time; its SSE `id` is `<epoch>-<seq>`, the cursor the stream starts from), `change` (a Change
-        with `server_time`; its SSE `id` is `<epoch>-<seq>`), `heartbeat` (every 15 s when idle, no id) and `close`
-        (reason: stopping, handover, slow, epoch_changed, revoked, superseded, max_age; then the connection ends
-        and the app reconnects). Resume with `Last-Event-ID` (EventSource sends it itself) or `after` and `epoch`
-        (a seq without its epoch is a 400 `bad_cursor`); with neither the stream starts at the head. The epoch is
-        new at every start of the hub. A cursor of another epoch is a 409 and one older than the log a 410, before
-        the stream opens, as for `/api/v1/changes`. At most 2 streams per device: a third replaces the device''s
-        oldest, which ends with reason `superseded` (a phone that changed networks leaves a stale stream open).
-        The global cap is a 429 `too_many_streams`. A client that cannot keep up is closed and resumes by its id.
-        Every stream ends with `max_age` within 30 minutes of opening: the app reconnects within 5 s, with a fresh
-        access token, and resumes by its id. Kinds: incident, unit, alarm (an item of GET /api/v1/alarms; an empty
-        rev: no longer listed). After `close` stopping, handover, epoch_changed or max_age, a 409 or a 503, wait
-        a random 0 to 5 s before reconnecting (every phone got it at once). Served only while the `stream` feature
-        is on.
+        with `server_time`; its SSE `id` is `<epoch>-<seq>`), `heartbeat` (every 15 s when idle, no id), `area`
+        (empty, no id: refetch GET /api/v1/area) and `close` (reason: stopping, handover, slow, epoch_changed, revoked,
+        superseded, max_age; then the connection ends and the app reconnects). Resume with `Last-Event-ID` (EventSource
+        sends it itself) or `after` and `epoch` (a seq without its epoch is a 400 `bad_cursor`); with neither the
+        stream starts at the head. The epoch is new at every start of the hub. A cursor of another epoch is a 409
+        and one older than the log a 410, before the stream opens, as for `/api/v1/changes`. At most 2 streams per
+        device: a third replaces the device''s oldest, which ends with reason `superseded` (a phone that changed
+        networks leaves a stale stream open). The global cap is a 429 `too_many_streams`. A client that cannot keep
+        up is closed and resumes by its id. Every stream ends with `max_age` within 30 minutes of opening: the app
+        reconnects within 5 s, with a fresh access token, and resumes by its id. Kinds: incident, unit, alarm (an
+        item of GET /api/v1/alarms; an empty rev: no longer listed). After `close` stopping, handover, epoch_changed
+        or max_age, a 409 or a 503, wait a random 0 to 5 s before reconnecting (every phone got it at once). Served
+        only while the `stream` feature is on.
 
         '
       parameters:
@@ -2944,6 +2944,228 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/area:
+    get:
+      operationId: getArea
+      summary: Who is in the area
+      description: 'The members in the area now, the signed-in person''s own sharing the boundary and the regions
+        to watch, for everyone signed in. While the app is open it refetches on an `area` stream event.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Area'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/area/sharing:
+    put:
+      operationId: putMyAreaSharing
+      summary: Turn my in-the-area sharing on, pause it or off
+      description: 'The only way sharing starts, so a late or repeated report can never turn it back on. Safe to
+        send again (`seq`).
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AreaSharingWrite'
+      responses:
+        '200':
+          description: What became of it, and the value as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AreaResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/area:
+    put:
+      operationId: putMyArea
+      summary: Report in or out, and at which firehouse
+      description: 'Sent by the phone when it crosses the edge of a region, and again whenever it gets to run and
+        can check, so the value does not expire while the phone is working. It expires 12 h after `age_s` says it
+        was found. A report already that old changes nothing (superseded). No history of it is kept. With `at`,
+        the hub also sets automatic duty (on after 5 minutes there, off 30 minutes after leaving); duty set by hand
+        is not touched.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AreaReport'
+      responses:
+        '200':
+          description: What became of it, and the value as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AreaResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'Sharing is off or paused (area_off), or another of the person''s phones reports (other_device):
+            stop sending until the person turns it on here.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/rig/position:
     put:
       operationId: putMyRigPosition
@@ -3975,6 +4197,212 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    Area:
+      type: object
+      description: 'Who is in the area now. Only members inside, with a report that has not expired, are listed:
+        outside, paused, off and gone quiet all look the same to others (not listed). No paging.
+
+        '
+      required:
+      - items
+      - mine
+      - server_time
+      - rev
+      - last_seq
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required:
+            - person
+            properties:
+              person:
+                $ref: '#/components/schemas/Person'
+              reported_at:
+                type: number
+                description: Only on the asking person's own row.
+              expires_at:
+                type: number
+                description: Only on the asking person's own row; others go by the next fetch.
+        mine:
+          $ref: '#/components/schemas/AreaMine'
+        boundary:
+          $ref: '#/components/schemas/Boundary'
+        regions:
+          type: array
+          maxItems: 20
+          description: 'What the phone watches. Not required: a hub without it has only `boundary`. Area circles
+            may be several (in any of them is in the area). Firehouses are listed only where the hub does automatic
+            duty.
+
+            '
+          items:
+            $ref: '#/components/schemas/Region'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    AreaMine:
+      type: object
+      description: The signed-in person's own sharing. Off until they turn it on.
+      required:
+      - sharing
+      - this_device
+      - inside
+      - reported_at
+      - expires_at
+      - updated_at
+      properties:
+        sharing:
+          type: string
+        this_device:
+          type: boolean
+          description: This phone is the one that reports. One phone at a time.
+        inside:
+          type:
+          - boolean
+          - 'null'
+          description: 'Null: not known (not on, nothing reported yet, or expired).'
+        reported_at:
+          type:
+          - number
+          - 'null'
+          description: When the phone last found this, hub clock.
+        expires_at:
+          type:
+          - number
+          - 'null'
+          description: When the hub forgets it unless reported again.
+        updated_at:
+          type:
+          - number
+          - 'null'
+          description: The last change of the switch, from any phone; null if never.
+    AreaReport:
+      type: object
+      description: 'In or out, optionally which firehouse, and nothing else. The hub refuses any other field (400),
+        so a position can never be accepted, stored or logged. This is an exception to "unknown fields are ignored".
+
+        '
+      required:
+      - inside
+      - seq
+      - age_s
+      dependentRequired:
+        at:
+        - for_s
+        for_s:
+        - at
+      additionalProperties: false
+      properties:
+        inside:
+          type: boolean
+        at:
+          type: string
+          maxLength: 64
+          description: 'Optional: the id of the firehouse the phone is at; empty for none (or for two it cannot
+            tell apart). Left out: the phone says nothing about firehouses and its report never changes duty. An
+            id the hub does not know is taken as none.
+
+            '
+        for_s:
+          type: number
+          minimum: 0
+          maximum: 604800
+          description: 'With `at`: seconds from when that became so (arrived there, or left) to this send, worked
+            out again for every retry. A return within 10 minutes is the same stay, so its arrival does not move.
+
+            '
+        seq:
+          type: integer
+          minimum: 1
+          description: 'This phone''s own counter: one higher for every change the person makes on it and every
+            new finding it sends, never reused. A retry sends the same seq (only age_s and for_s differ). It orders
+            one phone''s changes and makes a retry harmless. One counter for all of a phone''s writes will do. Keep
+            it with the device''s tokens, and count on from the `last_seq` the hub''s answers give.
+
+            '
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds since the phone actually found itself in or out (not since it last sent it), worked
+            out again for every retry. A remembered answer is never sent as a new one.
+
+            '
+    AreaResult:
+      type: object
+      required:
+      - result
+      - current
+      - server_time
+      - last_seq
+      properties:
+        result:
+          type: string
+          description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
+            a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
+            Read an unknown value as superseded.
+
+            '
+        current:
+          $ref: '#/components/schemas/AreaMine'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+    AreaSharingWrite:
+      type: object
+      required:
+      - sharing
+      - seq
+      - age_s
+      additionalProperties: false
+      properties:
+        sharing:
+          type: string
+          enum:
+          - 'on'
+          - paused
+          - 'off'
+          description: 'on: opt in (or resume), and make this phone the one that reports. paused and off (from any
+            of the person''s phones) make the hub forget inside or outside at once.
+
+            '
+        seq:
+          type: integer
+          minimum: 1
+          description: 'This phone''s own counter: one higher for every change the person makes on it, never reused.
+            A retry sends the same seq. It orders one phone''s changes and makes a retry harmless. One counter for
+            all of a phone''s writes will do. Keep it with the device''s tokens, and count on from the `last_seq`
+            the hub''s answers give.
+
+            '
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds from the person''s tap to this send, worked out again for every retry, on a clock
+            that keeps running while the phone sleeps and that changing the phone''s time does not move. The hub
+            dates the change at its own receive time less this, so the phone''s wall clock is never compared with
+            the hub''s.
+
+            '
     Around:
       type:
       - object
@@ -4420,6 +4848,25 @@ components:
             status.
 
             '
+    Boundary:
+      type: object
+      description: The one circle around the district the phone watches, set by an admin.
+      required:
+      - lat
+      - lon
+      - radius_m
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        radius_m:
+          type: number
+          exclusiveMinimum: 0
     Change:
       type: object
       required:
@@ -4651,7 +5098,7 @@ components:
           type:
           - number
           - 'null'
-          description: 'Hub clock. Null: no end set.'
+          description: 'Hub clock. Null: no end set, or an automatic duty, whose end is the person''s own.'
         place:
           $ref: '#/components/schemas/DutyPlace'
     DutyPlace:
@@ -6501,6 +6948,36 @@ components:
           type: number
         rev:
           type: string
+    Region:
+      type: object
+      description: 'A circle for the phone to watch (iOS region monitoring). The phone keeps what it finds to itself
+        but for what AreaReport carries.
+
+        '
+      required:
+      - id
+      - kind
+      - lat
+      - lon
+      - radius_m
+      properties:
+        id:
+          type: string
+          description: Stable. For kind firehouse it is the firehouse's id, the one `at` takes.
+        kind:
+          type: string
+          description: firehouse | area. A client does not watch a kind it does not know.
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        radius_m:
+          type: number
+          exclusiveMinimum: 0
     Response:
       type: object
       description: One member's current answer for one call.
@@ -7545,6 +8022,10 @@ components:
           properties:
             server_time:
               type: number
+        area:
+          type: object
+          description: Who is in the area changed (served with the `area` feature). Empty, and no id; refetch GET
+            /api/v1/area.
         close:
           type: object
           required:
