@@ -175,7 +175,7 @@ final class Alerts: NSObject {
 
 extension Crew.Phone {
     /// This phone's own: a moment more after the app leaves the screen, and a word when that wasn't enough.
-    static let this: Crew.Phone = {
+    static func this(waking signal: SignalWatch) -> Crew.Phone {
         let awake = Awake()
         return Crew.Phone(stayAwake: { awake.stay(until: $0) }, rest: { awake.rest() }, tellUnsent: {
             tell(Crew.Phone.notice, title: "Not recorded", body: "Your last answer or duty change wasn't recorded. Tell them another way.")
@@ -185,8 +185,8 @@ extension Crew.Phone {
             tell(Crew.Phone.notice, title: "Not sent yet", body: "Your last answer or duty change is waiting. Open Sizeup to send it, or tell them another way.")
         }, tellClosed: {
             tell(Crew.Phone.notice, title: "Call is closed", body: "Your answer wasn't recorded.")
-        })
-    }()
+        }, wake: { signal.wait($0) })
+    }
 }
 
 extension IncomingButton.Phone {

@@ -18,7 +18,10 @@ struct SizeupApp: App {
     private let actions: QuickActions
 
     init() {
-        let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
+        let hub = Hub.configured, signal = SignalWatch(hub: hub.url)
+        let crew = Crew(hub: hub.client, store: hub.outbox, phone: .this(waking: signal))
+        signal.send = { await crew.sendWaiting() }
+        AlertAddress.signal = signal
         _crew = State(initialValue: crew)
         let account = Account(hub: hub)
         _account = State(initialValue: account)
@@ -62,7 +65,10 @@ struct SizeupApp: App {
                 .environment(sharer)
                 .tint(.accentColor)
         }
-        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in
+            await AlertAddress.signal?.refresh()
+            await lock.readAgain()
+        }
     }
 }
 
