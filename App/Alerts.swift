@@ -201,7 +201,7 @@ extension Crew.Phone {
             tell(Crew.Phone.notice, title: "Not sent yet", body: "Your last answer or duty change is waiting. Open Sizeup to send it, or tell them another way.")
         }, tellClosed: {
             tell(Crew.Phone.notice, title: "Call is closed", body: "Your answer wasn't recorded.")
-        }, tellCallNow: {
+        }, wake: { signal.wait($0) }, tellCallNow: {
             tell("call-now", title: "Not acknowledged", body: "It is a call now. Open Sizeup to answer.")
         }, tellAcknowledgement: { word in
             switch word {
@@ -209,7 +209,7 @@ extension Crew.Phone {
             case .waiting: tell("ack-waiting", title: "Not sent yet", body: "Your acknowledgement is waiting. Open Sizeup to send it.")
             case .sent: UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["ack-waiting"])
             }
-        }, wake: { signal.wait($0) })
+        })
     }
 }
 
