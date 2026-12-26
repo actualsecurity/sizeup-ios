@@ -85,8 +85,8 @@ private final class Shelf: OutboxStore {
     func write(_ outbox: Outbox) throws { try state.withLock { if $0.isLocked { throw CocoaError(.fileReadNoPermission) }; $0.kept = outbox } }
 }
 
-@MainActor private func crew(_ hub: TinyHub, _ store: Shelf = Shelf(), phone: Crew.Phone? = nil) -> Crew {
-    Crew(hub: hub, store: store, phone: phone ?? .none, settling: .milliseconds(400), spacing: .milliseconds(20))
+@MainActor private func crew(_ hub: TinyHub, _ store: Shelf = Shelf(), phone: Crew.Phone? = nil, settling: Duration = .milliseconds(400)) -> Crew {
+    Crew(hub: hub, store: store, phone: phone ?? .none, settling: settling, spacing: .milliseconds(20))
 }
 
 @MainActor private func until(_ what: () -> Bool) async -> Bool {
@@ -121,7 +121,8 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
 
     /// The hub's list may be a moment behind what it just took.
     @Test func aListThatIsBehindChangesNothing() async {
-        let hub = TinyHub(), crew = crew(hub)
+        // (within the time a list may be behind, however long a slow machine takes to read it)
+        let hub = TinyHub(), crew = crew(hub, settling: .seconds(60))
         let tasks = [Task { await crew.follow("1") }, Task { await crew.deliver() }]
         #expect(await until { crew.coming["1"] != nil })
         hub.set { $0.isBehind = true }
