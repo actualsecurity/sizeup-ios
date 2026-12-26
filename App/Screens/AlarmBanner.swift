@@ -20,6 +20,7 @@ struct Banners: View {
                 }
                 .buttonStyle(.plain)
             }
+            ListenBar()
             RigBanner()
             StaleBanner(call: call)
             UnsentBanner(call: call)

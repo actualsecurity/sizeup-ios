@@ -25,6 +25,8 @@
 	     (LockScreen.refresh), and an alert that wakes the app (AlertAddress.woken). -->
 	<key>UIBackgroundModes</key>
 	<array>
+		<!-- Live radio goes on with the screen locked, from Listen until Stop (LivePlayer). -->
+		<string>audio</string>
 		<string>fetch</string>
 		<!-- A rig's phone goes on sending while the screen is locked, only while its rig is on a call or returning
 		     (RigSharer). "While Using" is enough: it starts with the app on screen. -->
