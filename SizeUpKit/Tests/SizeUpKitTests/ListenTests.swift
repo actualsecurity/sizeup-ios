@@ -179,15 +179,16 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 }
 
 @Test @MainActor func theLeaseIsKeptAndALapsedOneIsReplaced() async {
-    let (_, line, _) = await listening()
+    let (listener, line, _) = await listening()
     await until { line.kept >= 2 }
     line.isKept = false
     await until { line.asked.count == 2 }
-    #expect(line.ended.isEmpty)
+    #expect(line.ended.isEmpty && listener.isOn)
 }
 
 @Test @MainActor func stoppingEndsItAtTheHub() async {
     let (listener, line, speaker) = await listening()
+    speaker.did = []                                            // (a slow machine may have warned while connecting)
     speaker.onStopAsked?()                                      // (from the lock screen)
     #expect(listener.state == .off && speaker.did.last == "end")
     await until { line.ended == ["one"] }
@@ -267,7 +268,7 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 }
 
 @Test @MainActor func oneEndedWhileTheConnectionWasLostHoldsNothingUp() async {
-    let (_, line, speaker) = await listening()
+    let (listener, line, speaker) = await listening()
     line.say(talk("fire", "a"), sound("fire", 0, 1))
     await until { speaker.played == [1] }
     line.out?.finish()
@@ -275,6 +276,7 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     line.open("two")
     line.say(talk("police", "b"), sound("police", 0, 2))
     await until { speaker.played == [1, 2] }
+    #expect(listener.isOn)
 }
 
 @Test func theListenAsksWithTheDevicesToken() async throws {
