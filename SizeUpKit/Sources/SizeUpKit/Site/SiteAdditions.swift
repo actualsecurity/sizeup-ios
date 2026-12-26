@@ -234,18 +234,19 @@ public final class SiteAdditions {
     }
 
     /// Asks who this is and what they may add. Without an answer, what was said last stands: a basement has no signal.
-    public func look() async {
-        guard let hub, let device else { return }
+    @discardableResult
+    public func look() async -> Bool {
+        guard let hub, let device else { return true }
         do throws(HubFailure) {
             let me = try await hub.me()
-            guard self.device == device else { return }
+            guard self.device == device else { return true }
             adopt(me)
             if me.offer != nil, stopped != .signIn {
                 if stopped == .off { added.ring() }
                 stopped = nil
             }
         } catch {
-            guard self.device == device, [.notServed, .notAllowed].contains(error) else { return }
+            guard self.device == device, [.notServed, .notAllowed].contains(error) else { return false }
             // (not offered at all, which takes nothing from anyone: what waits stays)
             offer = nil
             if error == .notServed { stopped = .off }
@@ -254,6 +255,7 @@ public final class SiteAdditions {
                 shelf.keep(who)
             }
         }
+        return true
     }
 
     private func adopt(_ me: SiteMe) {
