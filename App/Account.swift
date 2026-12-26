@@ -24,6 +24,12 @@ final class Account {
         state = hub.client == nil ? .noHub : hub.signIn == nil ? .signedIn : .unknown
     }
 
+    /// What the hub calls this phone; a local hub's made-up device has one name.
+    func device() async -> String? {
+        guard let signIn else { return "local" }
+        return await signIn.device
+    }
+
     /// Not for a local hub that takes a made-up device.
     var canSignOut: Bool { signIn != nil }
 
@@ -96,6 +102,8 @@ struct Hub {
     var outbox: KeychainOutbox?
     /// A press of the incoming-page button that has no answer yet.
     var press: KeychainPress?
+    /// Site information. No hub serves it yet: only a debug build's stand-in.
+    var site: (any SiteHub)?
 
     private static let app = Bundle.main.bundleIdentifier!
     private static let returnPath = "/app/signed-in"
@@ -119,8 +127,11 @@ struct Hub {
         // asks for the real sign-in there, not the made-up device.
         let facts = ProcessInfo.processInfo.environment
         guard let hub = URL(string: facts["SIZEUP_HUB"] ?? "http://127.0.0.1:8090"), ["127.0.0.1", "localhost"].contains(hub.host()) else { return Hub() }
-        guard facts["SIZEUP_SIGN_IN"] != nil else { return Hub(url: hub, client: HubClient(hub: hub, credential: FixedToken("dev-local"))) }
-        return through(hub, returningTo: "\(app):/callback", keptAs: "\(app).local")
+        var made = facts["SIZEUP_SIGN_IN"] == nil ? Hub(url: hub, client: HubClient(hub: hub, credential: FixedToken("dev-local")))
+            : through(hub, returningTo: "\(app):/callback", keptAs: "\(app).local")
+        // `SIZEUP_SITE` in the scheme: invented site information, until the hub serves it.
+        made.site = SiteStandIn(facts["SIZEUP_SITE"])
+        return made
         #else
         return Hub()
         #endif

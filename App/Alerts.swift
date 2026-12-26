@@ -88,6 +88,7 @@ final class Alerts: NSObject {
     func forget(keepingTapped: Bool) {
         tapped = keepingTapped ? opened.flatMap { $0.expires > .now ? $0 : nil } : nil
         (opened, about) = (nil, [:])
+        // (the live radio's own word that it stopped stays too: it is said as the sign-in ends)
         Self.removeForSignOut()
     }
 
@@ -95,7 +96,7 @@ final class Alerts: NSObject {
     private nonisolated static func removeForSignOut() {
         Task {
             let delivered = await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.identifier)
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Crew.Phone.goingAtSignOut(delivered))
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Crew.Phone.goingAtSignOut(delivered).filter { $0 != LivePlayer.notice })
         }
     }
 

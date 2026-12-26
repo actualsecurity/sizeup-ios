@@ -9,6 +9,7 @@ final class StubHub: @unchecked Sendable {
     private let queue = DispatchQueue(label: "stub hub")
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
+    private var delays: [String: Double] = [:]
     private var recordings: [String: Data] = [:]
     private var isDown = false
     private var heads: [String] = []
@@ -19,6 +20,7 @@ final class StubHub: @unchecked Sendable {
     private var changes: [String: (path: String, json: JSON)] = [:]
     private var hasDesk = false, isRevoked = false
     private var ends: Date?, person = "d"
+    private var radioLines: [String] = [], opened = 0
 
     init() throws {
         let parameters = NWParameters.tcp
@@ -37,6 +39,9 @@ final class StubHub: @unchecked Sendable {
 
     func answer(_ path: String, _ json: JSON) { queue.sync { answers["/api/v1" + path] = json } }
 
+    /// From now on `path` is answered that much later.
+    func delay(_ path: String, seconds: Double) { queue.sync { delays["/api/v1" + path] = seconds } }
+
     /// A recording of nothing but silence: the Simulator plays through this Mac.
     func recording(_ id: String, seconds: Int) {
         func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
@@ -46,6 +51,20 @@ final class StubHub: @unchecked Sendable {
         wav += Data("data".utf8) + bytes(UInt32(samples.count)) + samples
         queue.sync { recordings["/api/v1/clips/\(id)/audio?format=mulaw"] = wav }
     }
+
+    /// The empty lines that keep a listen's line alive, as the hub's do: without them the app takes it for dead.
+    private func beat(_ connection: NWConnection) {
+        queue.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, listeners.contains(where: { $0 === connection }) else { return }
+            connection.send(content: Data("\n".utf8), completion: .idempotent)
+            beat(connection)
+        }
+    }
+
+    /// What a listen is sent. The line stays open, as the hub's does.
+    func onAir(_ lines: [String]) { queue.sync { radioLines = lines } }
+    /// How many listens the app has opened.
+    var listens: Int { queue.sync { opened } }
 
     /// From now on it wants a sign-in. Its page sends the app straight back.
     func askForSignIn() { queue.sync { hasDesk = true } }
@@ -126,6 +145,13 @@ final class StubHub: @unchecked Sendable {
                 let start = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 3000\n\nevent: hello\ndata: {}\n\n"
                 return connection.send(content: Data(start.utf8), completion: .idempotent)
             }
+            if path.hasPrefix("/api/v1/listen?"), !radioLines.isEmpty {
+                opened += 1
+                listeners.append(connection)
+                let start = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\n\r\n"
+                beat(connection)
+                return connection.send(content: Data((start + radioLines.map { $0 + "\n" }.joined()).utf8), completion: .idempotent)
+            }
             // (some paths have a key the app made up in them)
             let shape = path.replacing(/[0-9a-f]{8}-[0-9a-f-]{27}/, with: "*")
             if isPut {
@@ -141,7 +167,9 @@ final class StubHub: @unchecked Sendable {
             }
             let json = answers[path] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
-            send((json == nil ? "404 Not Found" : "200 OK", json ?? error, nil), on: connection)
+            let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
+            guard let delay = delays[path] else { return send(answer, on: connection) }
+            queue.asyncAfter(deadline: .now() + delay) { [self] in send(answer, on: connection) }
         }
     }
 
