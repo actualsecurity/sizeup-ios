@@ -27,7 +27,8 @@ struct BoardScreen: View {
                 // (under every call, never above one)
                 ForEach(live.calls.notices.filter(crew.isNew)) { call in
                     NavigationLink(value: call.id) { CallRow(call: call) }.listRowSeparator(.hidden, edges: .bottom)
-                    AcknowledgeButton(call: call.id).padding(.bottom, 8)
+                    // (the line under it as wide as the others, not from where the button's word starts)
+                    AcknowledgeButton(call: call.id).padding(.bottom, 8).alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {

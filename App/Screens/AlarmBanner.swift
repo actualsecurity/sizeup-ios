@@ -5,6 +5,8 @@ import SwiftUI
 struct Banners: View {
     /// The call on screen; nil for the list.
     var call: SizeUp.ID?
+    /// Over a document that fills the screen: what leads somewhere first puts it away.
+    var isOverDocument = false
     @Environment(LiveHub.self) private var live
 
     @Environment(Route.self) private var route
@@ -12,9 +14,9 @@ struct Banners: View {
     var body: some View {
         let urgent = live.alarms.filter(\.isUrgent)
         VStack(spacing: 0) {
-            ForEach(urgent.prefix(2)) { AlarmBanner(alarm: $0, isOnItsCall: $0.callID == call) }
+            ForEach(urgent.prefix(2)) { AlarmBanner(alarm: $0, isOnItsCall: $0.callID == call, isOverDocument: isOverDocument) }
             if urgent.count > 2 {
-                Button { route.sheet = .emergencies } label: {
+                Button { route.out { route.sheet = .emergencies } } label: {
                     Label("\(urgent.count - 2) more", systemImage: "chevron.down").font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 44).background(Color.critical, ignoresSafeAreaEdges: [])
                 }
@@ -100,10 +102,14 @@ struct EmergenciesScreen: View {
 private struct AlarmBanner: View {
     let alarm: Alarm
     let isOnItsCall: Bool
+    let isOverDocument: Bool
+    @Environment(Route.self) private var route
 
     var body: some View {
         Group {
-            if let call = alarm.callID, !isOnItsCall {
+            if let call = alarm.callID, isOverDocument {
+                Button { route.go(toCall: call) } label: { HStack { facts; Image(systemName: "chevron.right").accessibilityHidden(true) }.padded }.buttonStyle(.plain)
+            } else if let call = alarm.callID, !isOnItsCall {
                 NavigationLink(value: call) { HStack { facts; Image(systemName: "chevron.right").accessibilityHidden(true) }.padded }.buttonStyle(.plain)
             } else {
                 facts.padded
