@@ -116,7 +116,7 @@ private struct MyDutyRow: View {
     }
 }
 
-private extension Date {
+extension Date {
     /// "18:00", and with the day when that isn't today.
     func day(from now: Date) -> String {
         Calendar.current.isDate(self, inSameDayAs: now) ? clock : "\(formatted(.dateTime.weekday(.abbreviated))) \(clock)"
