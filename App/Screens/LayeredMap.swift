@@ -1,13 +1,13 @@
 import SizeUpKit
 import SwiftUI
 
-/// The call's map with the layers built into the app: the nearest milepost or exit written over it, and the Layers button
-/// on it.
+/// The call's map with the map layers: the nearest pole, milepost or exit written over it, and the Layers button on it.
 struct LayeredMap: View {
     let call: SizeUp
     let water: Known<Water>?
     let rigs: [RigMark]
     let firehouses: [Firehouse]
+    @Environment(HubLayers.self) private var hub
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
     @AppStorage("map.railroad") private var railroad: Choice = .whenItMatters
@@ -29,15 +29,21 @@ struct LayeredMap: View {
                 .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }
         }
-        .task(id: call.point) { await look() }
+        .task(id: Looked(point: call.point, versions: hub.layers.map { $0.version + $0.credit })) { await look() }
+    }
+
+    private struct Looked: Equatable {
+        let point: Point?
+        let versions: [String]
     }
 
     private func button(_ shown: Set<MapLayers.Group>) -> some View {
         Menu {
             // (the credit the data asks for, over what it is about)
-            SwiftUI.Section(credit) {
+            SwiftUI.Section(([credit] + around.credits).joined(separator: "\n")) {
                 ForEach(around.offered, id: \.self) { group in
-                    Toggle(group == .railroad ? "Railroad mileposts and tracks" : "Highway exits and mileposts",
+                    Toggle(group == .highway ? "Highway exits and mileposts"
+                           : around.marks.contains { $0.kind == .pole } ? "Railroad poles, mileposts and tracks" : "Railroad mileposts and tracks",
                            isOn: Binding(get: { shown.contains(group) }, set: { choice(group).wrappedValue = $0 ? .on : .off }))
                 }
             }
@@ -61,7 +67,8 @@ struct LayeredMap: View {
     /// Off the main thread, both the reading and the looking.
     private func look() async {
         guard let point = call.point, let layers = await Self.layers.value else { return }
-        let found = await Task.detached(priority: .userInitiated) { layers.around(point) }.value
+        let theirs = hub.layers
+        let found = await Task.detached(priority: .userInitiated) { layers.around(point, hub: theirs) }.value
         guard !Task.isCancelled else { return }
         around = found
         credit = String(localized: "Data © OpenStreetMap contributors (ODbL), \(layers.date)")

@@ -15,6 +15,7 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    @State private var layers: HubLayers
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
@@ -27,6 +28,8 @@ struct SizeupApp: App {
         _lock = State(initialValue: lock)
         AlertAddress.woken = { await lock.readAgain() }
         _sharer = State(initialValue: RigSharer(client: hub.client))
+        // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
+        _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
 
@@ -44,6 +47,7 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(layers)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -62,6 +66,7 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(HubLayers.self) private var layers
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -104,6 +109,7 @@ private struct Root: View {
             incoming.forget()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            layers.forget()
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
@@ -116,6 +122,7 @@ private struct Root: View {
     private func forget(keepingTapped: Bool) {
         address.drop()
         lock.end()
+        layers.forget()
         sharer.forget()
         live.forget()
         radio.forget()
@@ -153,6 +160,7 @@ private struct Tabs: View {
     @Environment(\.scenePhase) private var phase
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
+    @Environment(HubLayers.self) private var layers
 
     var body: some View {
         @Bindable var route = route
@@ -182,6 +190,7 @@ private struct Tabs: View {
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
+        .task(id: phase == .active) { if phase == .active { await layers.follow() } }
         // (a warning that ended may have ended in a call)
         .onChange(of: incoming.isWarned) { _, isWarned in if !isWarned { live.lookAtBoard() } }
         .modifier(LockScreenUpkeep())
