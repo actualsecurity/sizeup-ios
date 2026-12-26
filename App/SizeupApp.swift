@@ -15,6 +15,7 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    private let widget: HomeWidget
 
     init() {
         let hub = Hub.configured, crew = Crew(hub: hub.client, store: hub.outbox, phone: .this)
@@ -25,7 +26,13 @@ struct SizeupApp: App {
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
-        AlertAddress.woken = { await lock.readAgain() }
+        let widget = HomeWidget(client: hub.client)
+        self.widget = widget
+        AlertAddress.woken = {
+            async let card: Void = lock.readAgain()
+            async let home: Void = widget.readAgain()
+            _ = await (card, home)
+        }
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
     }
@@ -44,6 +51,7 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(\.homeWidget, widget)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
@@ -62,6 +70,7 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(\.homeWidget) private var widget
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -103,6 +112,7 @@ private struct Root: View {
             incoming.forget()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            widget?.clear()
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
@@ -115,6 +125,7 @@ private struct Root: View {
     private func forget(keepingTapped: Bool) {
         address.drop()
         lock.end()
+        widget?.clear()
         sharer.forget()
         live.forget()
         radio.forget()
@@ -182,6 +193,7 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
         .modifier(LockScreenUpkeep())
+        .modifier(HomeWidgetUpkeep())
         .task { await line.keep() }
         .onChange(of: phone, initial: true) { if let phone { line.set(phone) } }
         .onChange(of: address.isRefused, initial: true) { if address.isRefused { line.noAddress() } }

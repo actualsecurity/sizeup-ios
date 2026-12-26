@@ -21,7 +21,7 @@ final class LiveHub {
     /// The hub's clock when it last answered with the list; nil until it has.
     private(set) var boardAsOf: Date?
     /// The same by the phone's clock.
-    private var boardReadAt: Date?
+    private(set) var boardReadAt: Date?
     /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
     private(set) var boardFailure: HubFailure?
     private(set) var callFailure: [SizeUp.ID: HubFailure] = [:]

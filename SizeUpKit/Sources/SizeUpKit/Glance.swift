@@ -1,0 +1,39 @@
+import Foundation
+import SizeUpLock
+
+extension Glance {
+    /// Whether the Home Screen says where a call is. It does, as the alert on a locked phone does.
+    static let showsAddress = true
+    private static let shown = 2
+
+    /// From what the app knows. `last`: what was written before, whose hazard and count stay where nothing newer is known.
+    /// `clockAhead`: how far the hub's clock is ahead of this phone's.
+    public init(calls: [SizeUp], opened: [SizeUp.ID: SizeUp], coming: [SizeUp.ID: Coming], alarms: [SizeUpKit.Alarm],
+                roster: Roster?, mine: Mine?, asOf: Date, clockAhead: TimeInterval, last: Glance?) {
+        let open = calls.filter(\.isOpen).sorted { ($0.isEmergency ? 0 : 1, $1.created) < ($1.isEmergency ? 0 : 1, $0.created) }
+        let first = open.prefix(Self.shown).map { call in
+            let before = last?.calls.first { $0.id == call.id }
+            let hazard = opened[call.id].map { $0.facts[.hazards]?.first.map(Self.words) }
+            return Call(
+                id: call.id, type: call.kind,
+                // (as on the lock screen: never the apartment, and words for an address only where they are on the map)
+                address: Self.showsAddress && call.point != nil ? call.street : "",
+                opened: call.created.timeIntervalSince1970 - clockAhead, isEmergency: call.isEmergency,
+                hazard: hazard ?? before?.hazard,
+                units: call.units.filter { $0.progress == .responding || $0.progress == .onScene }.map(\.name),
+                coming: coming[call.id]?.onTheWay ?? before?.coming)
+        }
+        let now = asOf.timeIntervalSince1970
+        self.init(asOf: now, calls: first, more: open.count - first.count, alarm: alarms.first(where: \.isUrgent).map(LockedCall.Alarm.init),
+                  duty: roster?.onDuty(at: asOf.addingTimeInterval(clockAhead)).map {
+                      Member(name: $0.member.name, until: $0.until.map { $0.timeIntervalSince1970 - clockAhead })
+                  },
+                  mine: mine)
+    }
+
+    private static func words(_ hazard: Fact) -> String {
+        let words = hazard.text.isEmpty ? hazard.title : "\(hazard.title): \(hazard.text)"
+        // (found by the map, not the address: it may be next door's)
+        return hazard.nearby == nil ? words : "Nearby: \(words)"
+    }
+}

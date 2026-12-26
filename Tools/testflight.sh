@@ -36,10 +36,12 @@ git fetch -q origin main && on_main || { echo "This isn't what is on main." >&2;
 access=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$(set_to SIZEUP_KEY_ID)" -authenticationKeyIssuerID "$(set_to SIZEUP_KEY_ISSUER)")
 archive
 # (Xcode signs an archive for development, which takes a phone registered with Apple. So it is built unsigned, given the
-# app's rights here, and signed once, for TestFlight.)
-sed "s/\$(SIZEUP_HUB_HOST)/$(set_to SIZEUP_HUB_HOST)/" Config/Sizeup.entitlements > "$work/rights"
+# app's rights here, and signed once, for TestFlight. The widget first: it is inside the app.)
+widget="$app/PlugIns/SizeupWidget.appex"
+rights() { sed -e "s/\$(SIZEUP_HUB_HOST)/$(set_to SIZEUP_HUB_HOST)/" -e "s/\$(SIZEUP_BUNDLE_ID)/$(set_to SIZEUP_BUNDLE_ID)/" "$1" > "$2" }
+rights Config/Sizeup.entitlements "$work/rights"
+rights Config/Widget.entitlements "$work/widget-rights"
 plutil -replace aps-environment -string production "$work/rights"
-codesign --force --sign - --entitlements "$work/rights" "$app"
 # (App Store Connect gives each build its number)
 cat > "$work/options.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -53,14 +55,29 @@ cat > "$work/options.plist" <<PLIST
 </dict></plist>
 PLIST
 export_to() { xcodebuild -exportArchive -archivePath "$work/Sizeup.xcarchive" -exportOptionsPlist "$work/options.plist" -exportPath "$work/$1" $access }
-export_to look
 # A right that was lost on the way would show only on a phone: alerts that never come, a sign-in that doesn't return.
-ditto -x -k "$work/look/Sizeup.ipa" "$work/look"
-codesign -d --entitlements - --xml "$work/look/Payload/Sizeup.app" 2>/dev/null > "$work/signed"
-for right in $(plutil -convert json -o - "$work/rights" | jq -r 'keys[]'); do
-    [[ $(plutil -convert json -o - "$work/signed" | jq -c --arg r $right '.[$r]') == $(plutil -convert json -o - "$work/rights" | jq -c --arg r $right '.[$r]') ]] ||
-        { echo "The signed app lacks $right. Nothing was sent." >&2; exit 1 }
-done
+has_rights() {  # signed bundle, the rights it was given
+    codesign -d --entitlements - --xml "$1" 2>/dev/null > "$work/signed"
+    for right in $(plutil -convert json -o - "$2" | jq -r 'keys[]'); do
+        [[ $(plutil -convert json -o - "$work/signed" | jq -c --arg r $right '.[$r]') == $(plutil -convert json -o - "$2" | jq -c --arg r $right '.[$r]') ]] ||
+            { echo "The signed app lacks $right."; return 1 }
+    done
+}
+sign_and_look() {
+    codesign --force --sign - --entitlements "$work/widget-rights" "$widget" || return 1
+    codesign --force --sign - --entitlements "$work/rights" "$app" || return 1
+    rm -rf "$work/look"
+    export_to look || return 1
+    ditto -x -k "$work/look/Sizeup.ipa" "$work/look" || return 1
+    has_rights "$work/look/Payload/Sizeup.app" "$work/rights" && has_rights "$work/look/Payload/Sizeup.app/PlugIns/SizeupWidget.appex" "$work/widget-rights"
+}
+if ! sign_and_look; then
+    # The folder the widget reads must be set up with Apple first (README, "The Home Screen widget"). Until it is, the
+    # app still goes to testers; only the widget stays empty.
+    echo "::warning::Apple didn't sign for the widget's shared folder. Sending without it: the Home Screen widget will only say Open to update."
+    for file in "$work/rights" "$work/widget-rights"; do plutil -remove 'com\.apple\.security\.application-groups' "$file"; done
+    sign_and_look || { echo "Nothing was sent." >&2; exit 1 }
+fi
 plutil -replace destination -string upload "$work/options.plist"
 export_to sent
 echo "Sent: $(git log -1 --format='%h %s'). It shows in TestFlight once Apple has processed it."

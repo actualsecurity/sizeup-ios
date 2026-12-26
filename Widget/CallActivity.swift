@@ -5,7 +5,10 @@ import WidgetKit
 
 @main
 struct SizeupWidgets: WidgetBundle {
-    var body: some Widget { CallActivity() }
+    var body: some Widget {
+        CallActivity()
+        HomeCalls()
+    }
 }
 
 /// A call on the lock screen and in the Dynamic Island. It reads nothing itself: the app hands it everything.
@@ -139,7 +142,7 @@ private struct Sign: View {
 }
 
 /// The app's colours (App/Screens/Parts.swift), as on its dark screens.
-private extension Color {
+extension Color {
     static let emergency = Color(red: 0.93, green: 0.39, blue: 0.46)
     static let critical = Color(red: 0.72, green: 0.05, blue: 0.16)
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
