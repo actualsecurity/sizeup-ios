@@ -25,6 +25,8 @@ final class LockScreen {
 
     private let client: HubClient?
     private let crew: Crew
+    /// The background refresh is also for what waits to be sent (`SignalWatch`): not to be cancelled then.
+    var isRefreshWanted: () -> Bool = { false }
 
     /// After this long with nothing new from the hub it is marked old.
     private static let fresh: TimeInterval = 90
@@ -116,7 +118,7 @@ final class LockScreen {
     private func takeDown() {
         (isOn, isWanted) = (false, false)
         end(Set(Activity<CallAttributes>.activities.map(\.id)))
-        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refresh)
+        if !isRefreshWanted() { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refresh) }
     }
 
     private func end(_ ids: Set<String>) {
