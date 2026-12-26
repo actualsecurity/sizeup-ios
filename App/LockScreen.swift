@@ -155,6 +155,10 @@ final class LockScreen {
         askToBeWoken()
         do throws(HubFailure) {
             let board = try await client.board()
+            // (noted before the reads too: one delivered meanwhile is in neither what was read nor what still waits)
+            crew.readKept()
+            var waiting: [SizeUp.ID: Statement.Answer] = [:]
+            for call in board.calls { waiting[call.id] = crew.unsentAnswer(call.id) }
             var read: [SizeUp.ID: Coming] = [:]
             for call in board.calls.filter(\.isOpen).sorted(by: { $0.created > $1.created }).prefix(Self.answersRead) {
                 read[call.id] = try? await client.coming(to: call.id)
@@ -164,7 +168,7 @@ final class LockScreen {
             var answers: [SizeUp.ID: CardAnswer] = [:]
             for call in board.calls {
                 let coming = read[call.id]
-                answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id), isStuck: crew.isStuck,
+                answers[call.id] = CardAnswer.known(unsent: crew.unsentAnswer(call.id) ?? waiting[call.id], isStuck: crew.isStuck,
                                                     mine: coming?.mine?.said, coming: coming?.onTheWay, isRead: coming != nil) { $0.title }
             }
             guard running() != nil,

@@ -30,7 +30,8 @@ extension LockedCard {
     /// `up`: the card on the lock screen. `last`: the one made before this. `isOn`: one is up or wanted; `isWanted`: the
     /// person asked for it and it hasn't started.
     public func step(over up: LockedCard?, after last: LockedCard?, isOn: Bool, isWanted: Bool, isLeaving: Bool = false) -> Step {
-        if let up, asOf < up.asOf { return .ignore }
+        // (`up` is updated a moment after `last` is made: the newer of the two counts)
+        if let up, asOf < max(up.asOf, last?.asOf ?? 0) { return .ignore }
         if calls.isEmpty { return isOn ? .takeDown : .keep }
         if let up { return replaces(up, isLeaving: isLeaving) ? .update : .keep }
         // (the card went because the person isn't coming to what was open, and that is now an emergency)

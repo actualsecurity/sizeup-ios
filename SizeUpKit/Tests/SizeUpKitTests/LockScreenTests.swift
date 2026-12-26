@@ -111,6 +111,11 @@ struct LockScreenTests {
         var listed = try card([try incident("1")])
         listed.asOf = up.asOf - 10
         #expect(listed.step(over: up, after: up, isOn: true, isWanted: true) == .ignore)
+        // Read, and not on the lock screen yet.
+        var made = up, between = listed
+        made.asOf += 20
+        between.asOf = up.asOf + 10
+        #expect(between.step(over: up, after: made, isOn: true, isWanted: false) == .ignore)
         var newer = try card([], ["1": .notComing])
         newer.asOf = up.asOf
         #expect(newer.step(over: up, after: up, isOn: true, isWanted: false) == .takeDown)
