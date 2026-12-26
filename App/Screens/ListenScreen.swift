@@ -1,45 +1,53 @@
 import SizeUpKit
 import SwiftUI
 
-/// The channels to hear live, and whether they are being heard.
+/// Live radio as a sheet of its own.
 struct ListenScreen: View {
-    @Environment(Listener.self) private var listener
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                SwiftUI.Section {
-                    Button { if listener.isOn { listener.stop() } else { listener.start() } } label: {
-                        Label(listener.isOn ? "Stop listening" : "Listen", systemImage: listener.isOn ? "stop.fill" : "play.fill")
-                            .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!listener.isOn && listener.listened.isEmpty)
-                    .accessibilityAddTraits(.startsMediaSession)
-                    if listener.isOn {
-                        ListenState().font(.headline)
-                    } else if let stopped = listener.stopped {
-                        Label(stopped.words, systemImage: "exclamationmark.triangle.fill").font(.headline)
-                    } else if listener.listened.isEmpty, !listener.channels.isEmpty {
-                        Text("Pick the channels to hear.").foregroundStyle(.quiet)
-                    }
+            LiveRadioView()
+                .navigationTitle("Live radio").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() }.tint(.primary) }
+        }
+    }
+}
+
+/// The channels to hear live, and whether they are being heard. One view, to stand wherever the radio is shown.
+struct LiveRadioView: View {
+    @Environment(Listener.self) private var listener
+
+    var body: some View {
+        List {
+            SwiftUI.Section {
+                Button { if listener.isOn { listener.stop() } else { listener.start() } } label: {
+                    Label(listener.isOn ? "Stop listening" : "Listen", systemImage: listener.isOn ? "stop.fill" : "play.fill")
+                        .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44)
                 }
-                ForEach(groups, id: \.name) { group in
-                    SwiftUI.Section {
-                        ForEach(group.channels) { row($0) }
-                    } header: {
-                        ListHeading(title: LocalizedStringKey(group.name))
-                    }
+                .buttonStyle(.borderedProminent)
+                .disabled(!listener.isOn && listener.listened.isEmpty)
+                .accessibilityAddTraits(.startsMediaSession)
+                if listener.isOn {
+                    ListenState().font(.headline)
+                } else if let stopped = listener.stopped {
+                    Label(stopped.words, systemImage: "exclamationmark.triangle.fill").font(.headline)
+                } else if listener.listened.isEmpty, !listener.channels.isEmpty {
+                    Text("Pick the channels to hear.").foregroundStyle(.quiet)
                 }
             }
-            .navigationTitle("Live radio").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() }.tint(.primary) }
-            .task {
-                while !Task.isCancelled {
-                    await listener.look()
-                    try? await Task.sleep(for: .seconds(10))
+            ForEach(groups, id: \.name) { group in
+                SwiftUI.Section {
+                    ForEach(group.channels) { row($0) }
+                } header: {
+                    ListHeading(title: LocalizedStringKey(group.name))
                 }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                await listener.look()
+                try? await Task.sleep(for: .seconds(10))
             }
         }
     }
