@@ -88,6 +88,9 @@ public struct Outbox: Codable, Equatable, Sendable {
         waiting.append(Change(statement: statement, count: count, tap: tap))
     }
 
+    /// It turns out not to need saying: the hub has it already.
+    public mutating func withdraw(_ change: Change) { waiting.removeAll { $0 == change } }
+
     /// What became of a change.
     public enum Outcome: Equatable, Sendable {
         /// The hub's value now is this one, of that time; nil when it has run out since.
@@ -98,6 +101,8 @@ public struct Outbox: Codable, Equatable, Sendable {
         case countUsed
         /// It won't ever take it: the call is closed, or it's too late.
         case refused
+        /// Refused because the call is closed.
+        case closed
     }
 
     /// Whether that was the end of a change.
@@ -121,7 +126,7 @@ public struct Outbox: Codable, Equatable, Sendable {
             waiting.remove(at: place)
             if let time { taken.append(Taken(change: change, at: time)) }
             return .settled
-        case .refused:
+        case .refused, .closed:
             waiting.remove(at: place)
             lost.insert(change.statement.subject)
             return .lost

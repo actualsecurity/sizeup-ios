@@ -52,6 +52,37 @@ public struct LockedCall: Codable, Hashable, Sendable {
     }
 }
 
+/// Which call's card is up or about to be, and which is wanted in its place. One that is up stays until the other's has
+/// really started: iOS refuses to start one while the app is off screen.
+public struct CardChoice: Equatable, Sendable {
+    public private(set) var call: String?
+    public private(set) var next: String?
+    /// `call` was asked for and isn't up yet.
+    public private(set) var isWanted = false
+
+    public init(up call: String? = nil) { self.call = call }
+
+    /// `isCallUp`: whether `call`'s card is on the lock screen now.
+    public mutating func ask(for id: String, isCallUp: Bool) {
+        if isCallUp, let call, call != id { next = id }
+        else { (call, next, isWanted) = (id, nil, true) }
+    }
+
+    /// Starts the card of `id`, if it is the wanted one. `endOthers` only once it has started.
+    public mutating func start(_ id: String, request: () -> Bool, endOthers: () -> Void) {
+        guard id == next || (id == call && isWanted), request() else { return }
+        endOthers()
+        (call, next, isWanted) = (id, nil, false)
+    }
+
+    /// `call`'s card is up.
+    public mutating func isUp(_ id: String) { if id == call { isWanted = false } }
+    /// `call`'s card is gone, or it is no longer wanted: `next` stays wanted.
+    public mutating func leave() { (call, next, isWanted) = (next, nil, next != nil) }
+    /// The person isn't going to `next`, or it closed.
+    public mutating func forgetNext() { next = nil }
+}
+
 #if os(iOS)
 /// One call's Live Activity.
 public struct CallAttributes: ActivityAttributes {

@@ -31,13 +31,23 @@ public final class Crew {
         /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
         var stayAwake: @MainActor (@escaping @MainActor () -> Void) -> Void
         var rest: @MainActor () -> Void
-        /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
+        /// Tells the person, when the app isn't on screen to show it, that something they said was not recorded; that it still
+        /// waits to be sent; or that the call they answered is closed. And takes that back.
         var tellUnsent: @MainActor () -> Void
+        var tellWaiting: @MainActor () -> Void
+        var tellClosed: @MainActor () -> Void
         var takeBack: @MainActor () -> Void
+        /// The notification that says so. Signing out leaves it.
+        public nonisolated static let notice = "unsent"
+
+        /// Of the notifications on the phone, those that go when it is signed out.
+        public nonisolated static func goingAtSignOut(_ delivered: [String]) -> [String] { delivered.filter { $0 != notice } }
 
         public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
-                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void) {
+                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void,
+                    tellWaiting: (@MainActor () -> Void)? = nil, tellClosed: (@MainActor () -> Void)? = nil) {
             (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
+            (self.tellWaiting, self.tellClosed) = (tellWaiting ?? tellUnsent, tellClosed ?? tellUnsent)
         }
 
         static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: {})
@@ -72,11 +82,12 @@ public final class Crew {
     @ObservationIgnored private let spacing: Duration
     @ObservationIgnored private var takenAt: [Statement.Subject: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var isLoaded = false
+    /// The person has been told that it is gone.
+    @ObservationIgnored private var isToldLost = false
     @ObservationIgnored private var saved: Outbox?
+    /// On their way to the hub now.
+    @ObservationIgnored private var sending: [Outbox.Change: Task<HubFailure?, Never>] = [:]
     @ObservationIgnored private let tapped = Bell()
-    /// The counts of what is on its way to the hub, and the bell that says one of them is back.
-    @ObservationIgnored private var sending: Set<Int> = []
-    @ObservationIgnored private let back = Bell()
     @ObservationIgnored private let rosterBell = Bell()
     @ObservationIgnored private var comingBells: [String: Bell] = [:]
 
@@ -151,56 +162,24 @@ public final class Crew {
     public func say(_ statement: Statement) {
         load()
         outbox.say(statement)
+        isToldLost = false
         save()
-        // (the phone goes back into the pocket right after the tap)
-        phone.stayAwake { [weak self] in
-            guard let self else { return }
-            if !outbox.changes.isEmpty { phone.tellUnsent() }
-            phone.rest()
-        }
+        stayAwake()
         tapped.ring()
     }
 
-    /// An answer tapped on an alert, maybe with no screen up and nothing else of the app running. Returns once the hub has
-    /// it, or the person has been told that it doesn't. `patience`: the longest to wait to hear what is already said.
-    public func answerFromAlert(_ answer: Statement.Answer, call: String, patience: Duration = .seconds(4)) async {
-        let subject = Statement.Subject.call(call)
-        load()
-        // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
-        if answer == .toStation, unsent(subject) == nil, await isSaid(answer, call: call, within: patience) { return }
-        say(.answer(answer, call: call))
-        // (twice at most: the hub may have it sent again under a higher count)
-        for _ in 0..<2 {
-            guard !Task.isCancelled, let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
-            do throws(HubFailure) { try await deliver(change) } catch {
-                save()
-                // (it waits here, and goes when the app next runs)
-                phone.tellUnsent()
-                tapped.ring()
-                return
-            }
-            save()
+    /// (the phone goes back into the pocket right after the tap)
+    private func stayAwake() {
+        phone.stayAwake { [weak self] in
+            guard let self else { return }
+            if !outbox.changes.isEmpty { phone.tellWaiting() }
+            phone.rest()
         }
-        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
-        phone.rest()
     }
 
-    /// Whether the hub has this as the person's answer for a call that is still open. False when it can't be told in time.
-    private func isSaid(_ answer: Statement.Answer, call: String, within patience: Duration) async -> Bool {
-        guard let hub else { return false }
-        return await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                guard let list = try? await hub.coming(to: call) else { return false }
-                return list.isOpen && list.mine?.said == answer
-            }
-            group.addTask {
-                try? await Task.sleep(for: patience)
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
+    private func tellLost() {
+        isToldLost = true
+        phone.tellUnsent()
     }
 
     /// The person has seen that it wasn't recorded.
@@ -219,8 +198,74 @@ public final class Crew {
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
         isStuck = false
-        phone.takeBack()
+        // (signed out with something still waiting: it is gone, and the person is left with that word)
+        if !leftUnsent { phone.takeBack() } else if !isToldLost { tellLost() }
         phone.rest()
+    }
+
+    // MARK: answering from an alert
+
+    /// An answer tapped on an alert, maybe with no screen up and nothing else of the app running. Returns once the hub has
+    /// it, or the person has been told that it doesn't. `patience`: the longest to wait to hear what is already said.
+    public func answerFromAlert(_ answer: Statement.Answer, call: String, patience: Duration = .seconds(4)) async {
+        let subject = Statement.Subject.call(call)
+        load()
+        // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
+        if answer == .toStation, case .answer(.toStation, _, _) = unsent(subject) {
+            stayAwake()
+        } else {
+            let mayBeSaid = answer == .toStation && unsent(subject) == nil
+            // (the tap is kept, and time asked for, before anything is waited for)
+            say(.answer(answer, call: call))
+            // (in place of its sending, so that nothing else sends it while the hub is asked)
+            if mayBeSaid, let change = outbox.changes.first(where: { $0.statement.subject == subject }) {
+                sending[change] = Task { () -> HubFailure? in
+                    defer { sending[change] = nil }
+                    if await isSaid(answer, call: call, within: patience) {
+                        outbox.withdraw(change)
+                        save()
+                        return nil
+                    }
+                    guard outbox.changes.contains(change) else { return nil }
+                    do throws(HubFailure) { try await put(change) } catch { return error }
+                    return nil
+                }
+            }
+        }
+        // (twice at most: the hub may have it sent again under a higher count)
+        for _ in 0..<2 {
+            guard !Task.isCancelled, let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
+            do throws(HubFailure) { try await deliver(change) } catch {
+                save()
+                if unsent(subject) != nil {
+                    // (kept, it goes when the app next runs; not with the sign-in ended, nor when the phone couldn't keep it)
+                    let isKept = store == nil || saved == outbox
+                    if error == .signInNeeded || error == .accountInactive || !isKept { tellLost() } else { phone.tellWaiting() }
+                }
+                phone.rest()
+                tapped.ring()
+                return
+            }
+            save()
+        }
+        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+        phone.rest()
+    }
+
+    /// Whether the hub has this as the person's answer for a call that is still open. False when it can't be told in time.
+    private func isSaid(_ answer: Statement.Answer, call: String, within patience: Duration) async -> Bool {
+        guard let hub else { return false }
+        // (not a task group: that would wait for a request that doesn't give up)
+        let heard = Bell()
+        var isSaid: Bool?
+        let asking = Task {
+            let list = try? await hub.coming(to: call)
+            isSaid = list.map { $0.isOpen && $0.mine?.said == answer } ?? false
+            heard.ring()
+        }
+        _ = await heard.wait(since: Bell.Rings(), upTo: patience)
+        asking.cancel()
+        return isSaid ?? false
     }
 
     /// Sends what was said until the hub has it. Runs whenever the app does, not only on screen.
@@ -231,7 +276,7 @@ public final class Crew {
             load()
             if !outbox.dropOld().isEmpty {
                 save()
-                phone.tellUnsent()
+                tellLost()
             }
             var failure: HubFailure?
             for change in outbox.changes {
@@ -255,22 +300,26 @@ public final class Crew {
         }
     }
 
+    /// Once at a time for one change: `deliver` and `send` can both have it in hand.
     private func deliver(_ change: Outbox.Change) async throws(HubFailure) {
-        guard let hub else { throw .signInNeeded }
-        // (an answer from an alert and the app's own sending may both have it: once is enough)
-        while sending.contains(change.count), !Task.isCancelled { _ = await back.wait(since: back.rings, upTo: .seconds(1)) }
-        guard !Task.isCancelled, outbox.changes.contains(change) else { return }
-        sending.insert(change.count)
-        defer {
-            sending.remove(change.count)
-            back.ring()
+        let going = sending[change] ?? Task { () -> HubFailure? in
+            defer { sending[change] = nil }
+            do throws(HubFailure) { try await put(change) } catch { return error }
+            return nil
         }
+        sending[change] = going
+        let failure = await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
+        if let failure { throw failure }
+    }
+
+    private func put(_ change: Outbox.Change) async throws(HubFailure) {
+        guard let hub else { throw .signInNeeded }
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
-        if end == .lost { phone.tellUnsent() }
+        if end == .lost { if reply.outcome == .closed { phone.tellClosed() } else { tellLost() } }
         switch (reply.standing, subject) {
         case (.answer(let answer), .call(let call)): answers[call] = answer
         case (.duty(let new), .duty): duty = new
