@@ -131,6 +131,18 @@ public final class Crew {
         return words.isEmpty ? nil : words.joined(separator: " · ")
     }
 
+    /// Why the last `send` didn't get it there.
+    public private(set) var sendFailure: HubFailure?
+
+    /// What an earlier run kept, without what is too old to go: for whoever looks before `deliver` has run.
+    public func readKept() {
+        load()
+        if !outbox.dropOld().isEmpty {
+            save()
+            phone.tellUnsent()
+        }
+    }
+
     /// What the hub has of the person's own duty: what the others see.
     public var knownDuty: MyDuty? { duty }
 
@@ -198,11 +210,20 @@ public final class Crew {
     /// Sends what still waits on `subject` now.
     public func send(_ subject: Statement.Subject) async -> Told {
         load()
+        sendFailure = nil
         // (twice: once more when this phone's count was behind the hub's)
         for _ in 0..<2 {
             guard let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
-            do throws(HubFailure) { try await deliver(change) } catch { break }
+            do throws(HubFailure) { try await deliver(change) } catch {
+                sendFailure = error
+                break
+            }
             save()
+        }
+        // (all gone: no need to stay awake for it, or to say any more that something didn't go)
+        if outbox.changes.isEmpty, lost.isEmpty {
+            phone.takeBack()
+            phone.rest()
         }
         if lost.contains(subject) { return .refused }
         return unsent(subject) == nil ? .sent : .notSent

@@ -10,7 +10,7 @@ struct SizeupApp: App {
     @State private var crew: Crew
     @State private var line: AlertLine
     @State private var alerts: Alerts
-    @State private var route = Route()
+    @State private var route: Route
     @State private var radio: RadioPlayer
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
@@ -40,16 +40,23 @@ struct SizeupApp: App {
         _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
-        actions = QuickActions(hub: hub.client, crew: crew) {
+        let actions = QuickActions(hub: hub.client, crew: crew) {
             await account.read()
             return account.state == .unknown ? nil : account.state == .signedIn
         }
+        self.actions = actions
+        let route = Route()
+        _route = State(initialValue: route)
+        (InApp.actions, InApp.route) = (actions, route)
     }
 
     var body: some Scene {
         WindowGroup {
             Root()
                 .modifier(IconMenuPicks(actions: actions))
+                #if DEBUG
+                .modifier(ShortcutCheck())
+                #endif
                 .environment(account)
                 .environment(live)
                 .environment(crew)
