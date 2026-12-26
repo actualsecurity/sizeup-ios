@@ -29,12 +29,16 @@ struct SizeupApp: App {
         _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
         let lock = LockScreen(client: hub.client)
         _lock = State(initialValue: lock)
-        AlertAddress.woken = { await lock.readAgain() }
         _sharer = State(initialValue: RigSharer(client: hub.client))
         let auto = AutoDuty(client: hub.client)
         _auto = State(initialValue: auto)
         // (at once: iOS may have started the app for a circle, and what it saw waits for the watching)
         Task { await auto.resume() }
+        // (an alert wakes the app: also a chance to send what didn't go)
+        AlertAddress.woken = {
+            await lock.readAgain()
+            await auto.resume()
+        }
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
         actions = QuickActions(hub: hub.client, crew: crew) {
             await account.read()
@@ -60,7 +64,10 @@ struct SizeupApp: App {
                 .environment(auto)
                 .tint(.accentColor)
         }
-        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock] in await lock.readAgain() }
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock, auto] in
+            await lock.readAgain()
+            await auto.resume()
+        }
     }
 }
 
@@ -100,7 +107,7 @@ private struct Root: View {
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (an alert must be heard, and so must what VoiceOver says of a mayday)
         // (an alert may be of a possible call: that is read at once, not in its turn)
-        .onAppear { alerts.onArrival = { radio.stop(); incoming.hearNews() } }
+        .onAppear { alerts.onArrival = { radio.stop(); incoming.hearNews(); Task { await auto.resume() } } }
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { radio.stop() } }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }

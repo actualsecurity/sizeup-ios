@@ -1068,9 +1068,15 @@ final class ScreenTests: XCTestCase {
         hub.answer("/duty", roster)
         var area = try StubHub.example("Area")
         var mine = area["mine"] as! StubHub.JSON
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
         mine["sharing"] = "off"
         area["mine"] = mine
         hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
         var automatic: StubHub.JSON = ["on": true, "since": now, "until": now + 7200, "updated_at": now, "auto": true]
         var result = try StubHub.example("DutyResult")
         result["current"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now]
@@ -1081,7 +1087,15 @@ final class ScreenTests: XCTestCase {
         open()
         XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Duty"].tap()
-        // Off, as far as anyone knows: "off" is still to be had, and is sent.
+        // Automatic duty on, and off as far as anyone knows: "off" is still to be had, and is sent.
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Go off duty"].exists)
+        row.tap()
+        XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
+        app.buttons["Turn on"].tap()
+        XCTAssert(app.buttons["Turn off"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
         XCTAssert(app.buttons["Go off duty"].waitForExistence(timeout: 5))
         automatic["place"] = NSNull()
         roster["mine"] = automatic

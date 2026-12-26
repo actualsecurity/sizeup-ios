@@ -114,6 +114,12 @@ public struct Presence: Codable, Equatable, Sendable {
             else if distance - fix.accuracy > region.radius { (isInside[region.key], sure) = (false, true) }
         }
         guard sure else { return }
+        // Only a look that settles the stay counted makes it newly found: else an old one would be sent as new.
+        if let stay {
+            guard let house = regions.first(where: { $0.kind == .firehouse && $0.id == stay.firehouse }) else { return }
+            let distance = fix.distance(to: house)
+            guard distance + fix.accuracy <= house.radius || distance - fix.accuracy > house.radius else { return }
+        }
         found = now
         settle(fix: fix, at: now)
     }
@@ -123,7 +129,13 @@ public struct Presence: Codable, Equatable, Sendable {
 
     private var candidates: [Region] { regions.filter { $0.kind == .firehouse && isInside[$0.key] == true } }
 
+    /// Where they were before is forgotten as soon as a return would be a new stay.
+    public mutating func drop(at now: Tap = .now) {
+        if let left, left.at.age(at: now) >= Self.sameStay { self.left = nil }
+    }
+
     private mutating func settle(fix: Fix?, at now: Tap) {
+        drop(at: now)
         let near = candidates
         if let here = choose(among: near, fix: fix, at: now) {
             arrive(here, at: now)

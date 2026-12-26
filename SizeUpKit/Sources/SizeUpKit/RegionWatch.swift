@@ -9,7 +9,8 @@ import Foundation
 /// monitor of the same name. It needs "Always" and precise location, and both usage strings in Info.plist.
 @MainActor
 public final class RegionWatch: RegionWatching {
-    private let file: URL
+    private let file: KeptFile<Presence>
+    private var isLoaded = false
     /// There is something new to say (`report`). It has seconds: iOS gives about ten when it wakes the app.
     public var news: @MainActor () async -> Void = {}
     private var presence: Presence
@@ -18,12 +19,26 @@ public final class RegionWatch: RegionWatching {
     private var events: Task<Void, Never>?
 
     public init(file: URL) {
-        self.file = file
-        presence = (try? JSONDecoder().decode(Presence.self, from: Data(contentsOf: file))) ?? Presence()
+        self.file = KeptFile(file)
+        presence = Presence()
+        load()
+    }
+
+    /// False before the first unlock: nothing is saved over what can't be read.
+    @discardableResult private func load() -> Bool {
+        if !isLoaded {
+            do {
+                presence = try file.read() ?? Presence()
+                isLoaded = true
+                presence.drop()
+            } catch {}
+        }
+        return isLoaded
     }
 
     /// The person said yes and the hub listed these.
     public func start(_ regions: [Presence.Region], home: String?) async {
+        guard load() else { return }
         presence.watch(regions)
         presence.home = home
         save()
@@ -32,7 +47,7 @@ public final class RegionWatch: RegionWatching {
 
     /// Watches what was kept. Does nothing when the person never said yes.
     public func resume() async {
-        guard !presence.regions.isEmpty else { return }
+        guard load(), !presence.regions.isEmpty else { return }
         // (asks for "Always" when the app is in front and iOS still may)
         if session == nil { session = CLServiceSession(authorization: .always) }
         let monitor = await opened()
@@ -63,7 +78,7 @@ public final class RegionWatch: RegionWatching {
 
     /// A look while the app runs anyway, so that what was said doesn't run out.
     public func check() async {
-        guard !presence.regions.isEmpty, let fix = await Self.fix() else { return }
+        guard load(), !presence.regions.isEmpty, let fix = await Self.fix() else { return }
         presence.saw(fix)
         // (the one who asked for the look sends it)
         save()
@@ -79,7 +94,7 @@ public final class RegionWatch: RegionWatching {
             for key in await monitor.identifiers { await monitor.remove(key) }
         }
         presence.forget()
-        try? FileManager.default.removeItem(at: file)
+        file.remove()
     }
 
     /// Only one monitor of a name may be open.
@@ -93,6 +108,7 @@ public final class RegionWatch: RegionWatching {
     }
 
     private func heard(_ event: CLMonitor.Event) async {
+        guard load() else { return }
         let inside: Bool? = switch event.state {
         case .satisfied: true
         case .unsatisfied: false
@@ -115,8 +131,9 @@ public final class RegionWatch: RegionWatching {
     public func report() -> Presence.Report? { presence.report() }
 
     private func save() {
-        // (readable while the phone is locked, after the first unlock: that is when iOS wakes the app)
-        try? JSONEncoder().encode(presence).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard isLoaded else { return }
+        presence.drop()
+        try? file.write(presence)
     }
 
     /// One fix good enough to tell firehouses apart, or none within a few seconds.

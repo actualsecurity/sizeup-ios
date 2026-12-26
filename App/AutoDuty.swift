@@ -2,50 +2,59 @@ import CoreLocation
 import Observation
 import SizeUpKit
 import UIKit
+import UserNotifications
 
-/// The iOS side of `AreaSession`: the circles iOS watches, what of location it has allowed, and time to send in the
-/// background.
+/// The iOS side of `AreaSession`: the circles iOS watches, what of location it has allowed, the notices, and time to
+/// send in the background.
 @Observable @MainActor
 final class AutoDuty {
     let session: AreaSession
     private(set) var need: LocationNeed?
     @ObservationIgnored private let watch: any RegionWatching
     @ObservationIgnored private let manager = CLLocationManager()
-    private static let key = "autoDuty"
+    @ObservationIgnored private let changes = Changes()
 
     init(client: HubClient?) {
         let folder = URL.applicationSupportDirectory
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let kept = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(AreaSession.Kept.self, from: $0) }
         var watch: (any RegionWatching)?
         #if DEBUG
         watch = MadeWatch()
         #endif
         let real = watch == nil ? RegionWatch(file: folder.appending(path: "presence.json")) : nil
         self.watch = watch ?? real!
-        session = AreaSession(hub: client, watch: self.watch, kept: kept ?? AreaSession.Kept()) {
-            UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: Self.key)
-        }
+        session = AreaSession(hub: client, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
+        // (turned off or narrowed in Settings, also while the app is closed)
+        changes.changed = { [weak self] in Task { await self?.look() } }
+        manager.delegate = changes
+        // (started before the first unlock: everything waits for it)
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.resume() }
+        }
     }
 
-    func resume() async { await inTime { await session.resume() } }
+    /// At every launch and every wake: what is still unsent goes.
+    func resume() async {
+        await inTime { await session.resume() }
+        await look()
+    }
 
     /// When the app comes to the front: the person may have been in Settings.
     func refresh() async {
-        look()
+        await look()
         await session.refresh()
     }
 
     /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then.
     func turnOn() async {
         await session.turnOn()
-        look()
+        await look()
     }
 
     func turnOff() async {
         await inTime { await session.turnOff() }
-        look()
+        await look()
     }
 
     func forget() async {
@@ -53,11 +62,28 @@ final class AutoDuty {
         await session.forget()
     }
 
-    func look() {
+    func look() async {
+        guard watch is RegionWatch else { return need = nil }
         let status = manager.authorizationStatus
-        need = !session.isOn || watch is RegionWatch == false ? nil
-            : LocationNeed(isAsked: status != .notDetermined, isAllowed: status == .authorizedAlways || status == .authorizedWhenInUse,
-                           isAlways: status == .authorizedAlways, isPrecise: manager.accuracyAuthorization == .fullAccuracy)
+        let isAllowed = status == .authorizedAlways || status == .authorizedWhenInUse
+        // ("not asked" again after it was allowed: "Allow Once" has run out)
+        let lacks = LocationNeed(isAsked: status != .notDetermined || session.kept.hadLocation, isAllowed: isAllowed,
+                                 isAlways: status == .authorizedAlways, isPrecise: manager.accuracyAuthorization == .fullAccuracy)
+        need = session.isOn ? lacks : nil
+        await inTime { await session.location(isLacking: lacks != nil, isAllowed: isAllowed) }
+    }
+
+    private static func tell(_ notice: AreaSession.Notice) {
+        let content = UNMutableNotificationContent()
+        switch notice {
+        case .location:
+            content.title = "Automatic duty is paused"
+            content.body = "Location is no longer set to Always with Precise Location. Open Sizeup."
+        case .stopped:
+            content.title = "Automatic duty is off"
+            content.body = "It was turned off, or another of your phones does it now. Open Sizeup."
+        }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "autoduty", content: content, trigger: nil))
     }
 
     /// Asks iOS not to stop the app in the middle: the phone may be in a pocket.
@@ -70,6 +96,14 @@ final class AutoDuty {
         background = UIApplication.shared.beginBackgroundTask { end() }
         await work()
         end()
+    }
+
+    private final class Changes: NSObject, CLLocationManagerDelegate {
+        @MainActor var changed: () -> Void = {}
+
+        nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+            Task { @MainActor in changed() }
+        }
     }
 }
 

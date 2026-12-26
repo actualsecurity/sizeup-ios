@@ -57,12 +57,12 @@ struct AutoDutyScreen: View {
     }
 
     private var trouble: LocalizedStringKey? {
-        if auto.session.isOffUnsent { return "Off on this iPhone. Not sent yet: others may still see you until it is." }
-        return switch auto.session.trouble {
-        case .notTurnedOn: "Not turned on. Check the connection and try again."
-        case .stoppedElsewhere: "Turned off: another of your phones does this now, or it was turned off."
-        case nil: nil
-        }
+        let session = auto.session
+        if session.isOffUnsent { return "Off on this iPhone. Not sent yet: others may still see you until it is." }
+        if session.isUnsent { return "Not sent yet. It goes when you have signal and the app gets to run." }
+        if session.turnOnFailed { return "Not turned on. Check the connection and try again." }
+        if session.wasStopped { return "Turned off: another of your phones does this now, or it was turned off." }
+        return nil
     }
 
     private func missing(_ need: LocationNeed) -> some View {

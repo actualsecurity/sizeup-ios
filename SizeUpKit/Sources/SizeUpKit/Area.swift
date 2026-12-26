@@ -14,6 +14,9 @@ public struct AreaState: Equatable, Sendable {
     }
 }
 
+/// What the person wants of their sharing.
+public enum AreaSharing: String, Codable, Sendable { case on, paused, off }
+
 /// What the hub made of a write.
 public enum AreaAnswer: Equatable, Sendable {
     case taken(sharing: String, isThisPhone: Bool, lastSeq: Int?)
@@ -26,7 +29,7 @@ public enum AreaAnswer: Equatable, Sendable {
 
 public protocol AreaHub: Sendable {
     func area() async throws(HubFailure) -> AreaState
-    func shareArea(_ on: Bool, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer
+    func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer
     func reportArea(_ report: Presence.Report, seq: Int) async throws(HubFailure) -> AreaAnswer
 }
 
@@ -49,8 +52,8 @@ extension HubClient: AreaHub {
         }
     }
 
-    public func shareArea(_ on: Bool, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer {
-        let body = Components.Schemas.AreaSharingWrite(sharing: on ? .on : .off, seq: seq, ageS: min(age, 86400))
+    public func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer {
+        let body = Components.Schemas.AreaSharingWrite(sharing: sharing == .on ? .on : sharing == .paused ? .paused : .off, seq: seq, ageS: min(age, 86400))
         switch try await reaching({ try await api.putMyAreaSharing(body: .json(body)) }) {
         case .ok(let ok):
             let said = try reading { try ok.body.json }

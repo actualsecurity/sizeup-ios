@@ -98,7 +98,8 @@ private func outside(home: String? = nil) -> Presence {
     presence.saw(.init(latitude: 10.0218, longitude: 20, accuracy: 100), at: tap(30))
     #expect(presence.report(at: tap(30))?.at == "example-3")
     presence.saw(.init(latitude: 10.020, longitude: 20, accuracy: 5000), at: tap(40))
-    #expect(presence.report(at: tap(40))?.ageSeconds == 600.0)
+    // (nor is the stay newly found by the look that couldn't tell of it)
+    #expect(presence.report(at: tap(40))?.ageSeconds == 2100.0)
 }
 
 @Test func itOutlastsTheAppAndARestart() throws {
@@ -130,4 +131,23 @@ private func outside(home: String? = nil) -> Presence {
     presence.heard(far.key, inside: true, at: tap(1))
     let body = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(presence.report(at: tap(2)))) as? [String: Any])
     #expect(Set(body.keys) == ["inside", "at", "for_s", "age_s"])
+}
+
+@Test func aLookThatCannotTellAboutTheStayDoesNotMakeItNew() {
+    var presence = Presence()
+    presence.watch([one, area], at: tap(0))
+    presence.heard(one.key, inside: true, at: tap(0))
+    // Deep in the area, and too coarse to say anything of the firehouse's circle.
+    presence.saw(.init(latitude: 10.0017, longitude: 20, accuracy: 100), at: tap(600))
+    #expect(presence.report(at: tap(600))?.ageSeconds == 36_000)
+}
+
+@Test func whereTheyWereIsDroppedAfterTenMinutes() throws {
+    var presence = Presence()
+    presence.watch([one, area], at: tap(0))
+    presence.heard(one.key, inside: true, at: tap(0))
+    presence.heard(one.key, inside: false, at: tap(30))
+    #expect(String(decoding: try JSONEncoder().encode(presence), as: UTF8.self).contains("\"left\""))
+    presence.drop(at: tap(40))
+    #expect(!String(decoding: try JSONEncoder().encode(presence), as: UTF8.self).contains("\"left\""))
 }

@@ -45,13 +45,13 @@ private struct AutoDutyRow: View {
     @State private var isShown = false
 
     var body: some View {
-        if auto.session.isOffered || auto.session.isOn || auto.session.isOffUnsent {
+        if auto.session.isOffered || auto.session.isOn || auto.session.isUnsent || auto.session.wasStopped {
             Button { isShown = true } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Automatic duty").font(.headline)
                         if auto.need != nil { Text("Not working: check location").font(.subheadline.bold()).foregroundStyle(Color.critical) }
-                        if auto.session.isOffUnsent { Text("Off not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
+                        if auto.session.isUnsent { Text("Not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                     }
                     Spacer()
                     Text(auto.session.isOn ? "On" : "Off").foregroundStyle(.quiet)
@@ -85,7 +85,7 @@ private struct MyDutyRow: View {
     private var isAutomatic: Bool { isOn && crew.knownDuty?.isAutomatic == true && crew.unsent(.duty) == nil }
 
     /// Also while off where the hub may yet put them on: "off" said then keeps it from doing so.
-    private var mayGoOff: Bool { isOn || crew.unsent(.duty) != nil || auto.session.isOffered || auto.session.isOn }
+    private var mayGoOff: Bool { isOn || crew.unsent(.duty) != nil || auto.session.isOn }
 
     /// What was said last, else what the hub has, else where the phone is. Nil when the hub doesn't ask.
     private var place: String? {
