@@ -90,6 +90,10 @@ A driver or an officer who taps To station is then asked which station and which
 - To station is sent at the first tap, and again with each thing picked. Closing the question leaves the answer.
 - A rig someone has can still be picked: a driver and an officer ride together. Their names are on it.
 
+## Site information
+
+Adding points, photos and plans to a building, call or no call ("…" on Calls, or on a call). The hub doesn't serve it yet (sizeup#1329), so no release build shows it: the client is generated once that spec is merged, behind `SiteHub`. To try the screens with invented things, set `SIZEUP_SITE` in the scheme to `on` or `nosignal`.
+
 ## Alerts
 
 The app shows the hub's alerts and opens their call (`PushAlert`, `App/Alerts.swift`). **The hub doesn't send any yet** (sizeup#1243). The app is ready for it: at each start, and when anything changed, it tells the hub the phone's address and what iOS lets it do (`AlertLine`, `App/AlertAddress.swift`). `SIZEUP_ALERT_ADDRESS` in the scheme stands in for Apple's address. To see an alert in a debug build, put the `sizeup` part of a push in `SIZEUP_ALERT` in the scheme:
