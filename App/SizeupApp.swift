@@ -19,6 +19,7 @@ struct SizeupApp: App {
     @State private var additions: SiteAdditions
     @State private var site = SiteSession()
     @State private var layers: HubLayers
+    @State private var own: OwnProfile
     private let actions: QuickActions
 
     init() {
@@ -50,6 +51,7 @@ struct SizeupApp: App {
         _sharer = State(initialValue: RigSharer(client: hub.client))
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
+        _own = State(initialValue: OwnProfile(hub: hub.client))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
         _listener = State(initialValue: listener)
         let actions = QuickActions(hub: hub.client, crew: crew) {
@@ -70,6 +72,7 @@ struct SizeupApp: App {
                 .modifier(ShortcutCheck())
                 #endif
                 .environment(account)
+                .environment(own)
                 .environment(live)
                 .environment(crew)
                 .environment(line)
@@ -106,6 +109,7 @@ private struct Root: View {
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
     @Environment(HubLayers.self) private var layers
+    @Environment(OwnProfile.self) private var own
     @Environment(\.scenePhase) private var phase
 
     /// (in two parts: one is more than the compiler takes)
@@ -163,6 +167,7 @@ private struct Root: View {
             incoming.forget()
             // (their additions stay: it may be the same person, on a sign-in the hub named anew)
             additions.signedOut()
+            own.forget()
             site.reset()
             forget(keepingTapped: false)
         } }
@@ -175,6 +180,7 @@ private struct Root: View {
             // (also what was kept when the app was ended before it could forget)
             crew.forget()
             incoming.forget()
+            own.forget()
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
