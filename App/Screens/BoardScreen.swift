@@ -9,6 +9,8 @@ struct BoardScreen: View {
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
     @Environment(Listener.self) private var listener
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
 
     @State private var possible: [PossibleCall] = []
 
@@ -28,6 +30,7 @@ struct BoardScreen: View {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
                 // (below the calls: it can wait for them)
+                NotSentRow()
                 SignInAgainRow()
                 let notices = live.calls.notices
                 if !notices.isEmpty {
@@ -77,10 +80,16 @@ struct BoardScreen: View {
             }
             .toolbar {
                 // (no menu with nothing in it)
-                if incoming.canSend {
+                if incoming.canSend || additions.mayAdd {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("More", systemImage: "ellipsis.circle") {
-                            Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming }
+                            if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
+                            if additions.mayAdd {
+                                Button("Site information", systemImage: "building.2") {
+                                    site.path = []
+                                    route.sheet = .site
+                                }
+                            }
                         }
                         .tint(.primary)
                     }

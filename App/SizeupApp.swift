@@ -16,6 +16,8 @@ struct SizeupApp: App {
     @State private var incoming: IncomingButton
     @State private var lock: LockScreen
     @State private var sharer: RigSharer
+    @State private var additions: SiteAdditions
+    @State private var site = SiteSession()
     @State private var layers: HubLayers
     private let actions: QuickActions
 
@@ -35,6 +37,7 @@ struct SizeupApp: App {
             listener.makeWay()
             await lock.readAgain()
         }
+        _additions = State(initialValue: SiteAdditions(hub: hub.site, shelf: .onThisPhone))
         // (made here: a tap that starts the app is told to it right away, with no screen at all)
         let alerts = Alerts()
         alerts.onAnswer = { answer, call in
@@ -78,6 +81,8 @@ struct SizeupApp: App {
                 .environment(incoming)
                 .environment(lock)
                 .environment(sharer)
+                .environment(additions)
+                .environment(site)
                 .environment(layers)
                 .tint(.accentColor)
         }
@@ -98,10 +103,13 @@ private struct Root: View {
     @Environment(IncomingButton.self) private var incoming
     @Environment(LockScreen.self) private var lock
     @Environment(RigSharer.self) private var sharer
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
     @Environment(HubLayers.self) private var layers
     @Environment(\.scenePhase) private var phase
 
-    var body: some View {
+    /// (in two parts: one is more than the compiler takes)
+    private var screens: some View {
         Group {
             switch account.state {
             case .unknown: Waiting()
@@ -112,11 +120,20 @@ private struct Root: View {
         }
         .task(id: phase == .active) { if phase == .active { await account.read() } }
         .task { await account.follow() }
+        .task(id: account.state == .signedIn ? account.person : -1) {
+            guard account.state == .signedIn, let device = await account.device() else { return }
+            additions.signedIn(as: device)
+            await additions.look()
+        }
         .task { await account.followEnds() }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
         .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, asOf: asOf) } }
         // (the person may have been in Settings)
         .onChange(of: phase) { if phase == .active { sharer.look() } }
+    }
+
+    var body: some View {
+        screens
         // (no recording carries on out of sight; the live radio does: it was asked to)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (the system doesn't always say that a phone call is over)
@@ -144,6 +161,8 @@ private struct Root: View {
         .onAppear { account.makeWay = {
             crew.forget()
             incoming.forget()
+            additions.forget()
+            site.reset()
             forget(keepingTapped: false)
         } }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
@@ -162,6 +181,9 @@ private struct Root: View {
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
+            // (what waits to be sent stays for the same person, when the sign-in only ran out)
+            if account.failure == .accountInactive { additions.forget() } else { additions.signedOut() }
+            site.reset()
             guard old == .signedIn else { return }
             forget(keepingTapped: account.failure == .signInNeeded)
         }
@@ -212,6 +234,7 @@ private struct Tabs: View {
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
     @Environment(Listener.self) private var listener
+    @Environment(SiteAdditions.self) private var additions
     @Environment(HubLayers.self) private var layers
 
     var body: some View {
@@ -228,6 +251,7 @@ private struct Tabs: View {
             case .alert(let alert): AlertScreen(alert: alert)
             case .incoming: IncomingScreen()
             case .listen: ListenScreen()
+            case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
             }
         }
@@ -247,6 +271,12 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await layers.follow() } }
         // (a warning that ended may have ended in a call)
         .onChange(of: incoming.isWarned) { _, isWarned in if !isWarned { live.lookAtBoard() } }
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
+            additions.wake()
+            await additions.look()
+        }
+        .task { await additions.deliver() }
         .modifier(LockScreenUpkeep())
         // (the menu on the icon offers the one that would change something; also as the app goes, for a duty that ran out)
         .onChange(of: onDuty, initial: true) { offerInMenu() }
