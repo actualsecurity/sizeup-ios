@@ -144,7 +144,7 @@ final class StubHub: @unchecked Sendable {
             let length = parts[0].firstMatch(of: /(?i)content-length: (\d+)/).flatMap { Int($0.1) } ?? 0
             guard parts.count == 2, parts[1].utf8.count >= length else { return receive(data, on: connection) }
             guard let line = parts[0].split(separator: "\r\n").first else { return connection.cancel() }
-            let isPut = line.hasPrefix("PUT ")
+            let isPut = line.hasPrefix("PUT ") || line.hasPrefix("DELETE ")
             let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             if path.hasPrefix("/auth/v1/") { return send(sign(path), on: connection) }
             // (once there is a desk, only its token opens anything)

@@ -8,7 +8,17 @@ struct RigBanner: View {
 
     var body: some View {
         let unsure = sharer.share.isUnsure && sharer.share.rig?.isShared == true && sharer.share.rig?.isThisPhone == true
-        if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
+        if let rig = sharer.share.rig, sharer.share.removing != nil {
+            // (until Sizeup has it: the person is told it hasn't yet)
+            VStack(alignment: .leading, spacing: 2) {
+                Label("\(rig.unit) is not being shared", systemImage: "location.slash.fill").font(.headline)
+                Text("No connection yet. The phone is still set for \(rig.unit) until it gets through.").font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal).padding(.vertical, 8)
+            .foregroundStyle(.white)
+            .background(Color.drill, ignoresSafeAreaEdges: [])
+        } else if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Label(sharer.share.isReading ? "Sharing \(rig.unit)'s location" : "\(rig.unit) is not being shared",
@@ -43,12 +53,49 @@ struct RigBanner: View {
     }
 }
 
+/// In Settings, for a person set to a rig: which phone stands in for it, and the way to take that back.
+struct RigSettingsSection: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        if let rig = sharer.share.rig {
+            SwiftUI.Section("Rig") {
+                Text(rig.unit).font(.headline)
+                if sharer.share.removing != nil {
+                    Text("Waiting for a connection to take the phone off.")
+                } else {
+                    switch rig.isThisPhone {
+                    case true?: Label("This phone stands in for it", systemImage: "location")
+                    case false?: Text("Another phone stands in for it")
+                    case nil: Text("No phone stands in for it")
+                    }
+                }
+                if rig.isThisPhone != true || sharer.share.removing != nil {
+                    Button("Use this phone") { Task { await sharer.say(inRig: true) } }.bold().frame(minHeight: 44)
+                }
+                if rig.isThisPhone != nil, sharer.share.removing == nil {
+                    Button(rig.isThisPhone == true ? "Stop using this phone" : "Stop using the other phone", role: .destructive) {
+                        Task { await sharer.remove() }
+                    }
+                    .frame(minHeight: 44)
+                }
+                if sharer.session.cantRemove {
+                    Label("This can't be done yet. Ask a Sizeup admin to clear the phone.", systemImage: "exclamationmark.triangle.fill")
+                } else if let failure = sharer.session.failure {
+                    Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical)
+                }
+            }
+            .disabled(sharer.session.isBusy)
+        }
+    }
+}
+
 /// On the list of calls, for a person set to a rig: the one tap that sets this phone for it.
 struct RigRow: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
+        if let rig = sharer.share.rig, sharer.share.removing == nil, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
             VStack(alignment: .leading, spacing: 8) {
                 if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
                     Text("You're not in \(rig.unit)").font(.headline)

@@ -138,6 +138,21 @@ public struct HubClient: Sendable {
         }
     }
 
+    /// The person's tap: no phone of theirs stands in for their rig (the one that did, whichever it was).
+    public func removeRigPhone() async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        let answer = try await reaching { try await api.deleteMyRigPhone() }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.myRig.map(MyRig.init), Date(timeIntervalSince1970: said.serverTime))
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw status == 405 ? .notServed : HubFailure(status: status)
+        }
+    }
+
     /// Where each unit is now. Nil when nothing has moved since the answer marked `since`.
     public func rigs(since: String?) async throws(HubFailure) -> (places: [RigPlace], mark: String?)? {
         let answer = try await reaching { try await api.getRigPlaces(headers: .init(ifNoneMatch: since)) }

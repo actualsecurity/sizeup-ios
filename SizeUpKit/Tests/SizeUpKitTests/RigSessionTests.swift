@@ -199,3 +199,56 @@ private func on(_ calls: Set<SizeUp.ID>) -> MyRig {
 }
 
 private extension Hub { func set(_ new: MyRig) { reading = new } }
+
+@Test @MainActor func aPhoneTakenOffStopsReadingAtTheTapAndIsSaidUntilTheHubHasIt() async {
+    actor Remover {
+        var failure: HubFailure? = .unreachable
+        var calls = 0
+        func set(_ to: HubFailure?) { failure = to }
+        func remove() throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+            calls += 1
+            if let failure { throw failure }
+            return (rig(false, phone: nil), start)
+        }
+    }
+    let (hub, clock, remover) = (Hub(), Clock(), Remover())
+    let session = RigSession(hub: .init(tell: { inRig throws(HubFailure) in try await hub.tell(inRig) },
+                                        send: { _, _ throws(HubFailure) in try await hub.send() },
+                                        read: { () throws(HubFailure) in try await hub.read() },
+                                        remove: { () throws(HubFailure) in try await remover.remove() }),
+                             now: { clock.now })
+    session.location = .granted
+    session.heard(rig(), asOf: start)
+    #expect(session.share.isReading)
+    await session.remove()
+    #expect(!session.share.isReading && session.share.removing == .own)
+    // (the hub, not having heard, still wants places: none are sent)
+    session.heard(rig(), asOf: start)
+    #expect(!session.share.isSending)
+    // (off the calls it is still owed)
+    session.heard(rig(false, reason: "not_on_call"), asOf: start)
+    #expect(session.share.removing == .own)
+    await remover.set(nil)
+    session.heard(rig(), asOf: start)
+    await until { session.share.removing == nil }
+    #expect(session.share.removing == nil && session.share.rig?.isThisPhone == nil)
+}
+
+@Test @MainActor func aHubThatCannotTakeThePhoneOffSaysSoAndSharingGoesOn() async {
+    let (hub, clock) = (Hub(), Clock())
+    let session = session(hub, clock)
+    session.location = .granted
+    session.heard(rig(), asOf: start)
+    await session.remove()
+    #expect(session.cantRemove && session.share.removing == nil && session.share.isReading)
+}
+
+@Test func anotherPhoneTakenOffIsOwedUntilNoneIsSet() {
+    var share = RigShare()
+    share.heard(rig(phone: false), at: start)
+    share.removed(at: start)
+    share.heard(rig(phone: false), at: start)
+    #expect(share.removing == .other)
+    share.heard(rig(phone: nil), at: start)
+    #expect(share.removing == nil)
+}
