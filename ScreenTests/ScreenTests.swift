@@ -44,11 +44,45 @@ final class ScreenTests: XCTestCase {
 
     /// Everything but the map, whose street names and attribution button are not ours to draw.
     private func audit(textSizes: Bool = false, line: UInt = #line) throws {
+        // A call's tabs are at the bottom: what is under them is looked at once scrolled clear of them, half a page at a
+        // time to the end, and at the end nothing may still be under them.
+        let tabs = app.buttons["Size-up"]
+        guard tabs.exists else { return try look(textSizes: textSizes, line: line) }
+        let page = app.scrollViews.firstMatch
+        func places() -> [CGRect] { page.staticTexts.allElementsBoundByIndex.map(\.frame) }
+        var before = places(), turns = 0
+        while turns < 20 {
+            try look(textSizes: textSizes, above: tabs.frame.minY, from: page.frame.minY, line: line)
+            drag(up: (tabs.frame.minY - page.frame.minY) / 2)
+            let now = places()
+            if now == before { break }
+            (before, turns) = (now, turns + 1)
+        }
+        XCTAssertLessThan(turns, 20, "never reached the end", line: line)
+        try look(textSizes: textSizes, from: page.frame.minY, line: line)
+        for _ in 0...turns { drag(up: -(tabs.frame.minY - page.frame.minY)) }
+    }
+
+    /// A slow drag in the left margin, where it can't move the map.
+    private func drag(up distance: CGFloat) {
+        let tabs = app.buttons["Size-up"].frame, page = app.scrollViews.firstMatch.frame
+        let start = distance > 0 ? tabs.minY - 12 : page.minY + 12
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: start))
+        let by = max(-(tabs.minY - page.minY - 24), min(tabs.minY - page.minY - 24, distance))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -by)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// `above`: where the call's tabs begin, while there is more to scroll. `from`: where its page begins.
+    private func look(textSizes: Bool, above: CGFloat? = nil, from top: CGFloat? = nil, line: UInt) throws {
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
         let onMap = map.exists ? map.frame : .null
         // (text sizes only in the large-text tests: Tools/test-screens.sh --large-text)
         try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting([.dynamicType, .textClipped])) { issue in
             guard let element = issue.element, !onMap.intersects(element.frame) else { return true }
+            // (partly under the tabs for now, or cut off at the top of the page: another turn looks at it whole)
+            if issue.auditType == .contrast, let above, element.frame.maxY > above, element.frame.minY > (top ?? 0),
+               !["Size-up", "Building", "Crew", "Radio"].contains(element.label) { return true }
+            if issue.auditType == .contrast, let top, element.frame.minY < top, element.frame.maxY > top { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
             // (scrolled away under the title bar's blur)
@@ -234,9 +268,127 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("OUT OF SERVICE"))
         try audit()
         XCTAssert(reach("Two family"))
+        show("Building")
         XCTAssert(reach("Knox box at the side door"))
         XCTAssert(reach("2 in all"))
         try audit()
+        show("Crew")
+        XCTAssert(text("E60").waitForExistence(timeout: 5))
+        try audit()
+    }
+
+    /// One of the tabs at the bottom of a call.
+    private func show(_ tab: String, line: UInt = #line) {
+        XCTAssert(app.buttons[tab].waitForExistence(timeout: 10), line: line)
+        app.buttons[tab].tap()
+    }
+
+    /// The call with `facts` marked as critical.
+    private func hazards(_ facts: [String]) throws {
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        let note = (call["premise"] as! [StubHub.JSON])[0]
+        call["premise"] = [note] + facts.enumerated().map { note.merging(["id": "h\($0.offset)", "category": "hazard", "priority": 1, "text": $0.element]) { $1 } }
+        hub.answer("/incidents/1042", call)
+    }
+
+    /// However the words fall on this phone, what is cut can be read: lines broken by whoever wrote it too.
+    func testAHazardThatDoesntFitCanBeReadAndIsOnTheBuildingTab() throws {
+        try hazards(["Basement\nrear stairs are gone\nno railing\nOil tank behind the wall"])
+        open("1042")
+        XCTAssert(text("Read it all").waitForExistence(timeout: 10))
+        text("Read it all").tap()
+        XCTAssert(app.buttons["Done"].waitForExistence(timeout: 5))
+        XCTAssert(text("Oil tank behind the wall").exists)
+        app.buttons["Done"].tap()
+        show("Building")
+        XCTAssert(text("Critical").waitForExistence(timeout: 5))
+        try audit()
+    }
+
+    func testAnAnswerCountsAtOnceHoweverSlowTheCall() throws {
+        try openAnsweringSetUp()
+        hub.delay("/incidents/1042", seconds: 20)
+        hub.delay("/incidents/1042/size-up", seconds: 20)
+        let started = Date.now
+        open("1042")
+        XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
+        let shown = Date.now
+        app.buttons["To station"].tap()
+        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(shown) < 10 { usleep(50_000) }
+        let taken = Date.now
+        XCTAssertLessThan(taken.timeIntervalSince(shown), 3)
+        print("ANSWER TIMES: buttons \(shown.timeIntervalSince(started)) s after launch, counted \(taken.timeIntervalSince(started)) s after launch")
+    }
+
+    func testAnAlertGoesBackToItsCallFromAnotherOnesScreen() throws {
+        var other = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (other["id"], other["address"], other["remarks"], other["server_time"]) = ("1043", "300 Example Ave", "Second call", now)
+        hub.answer("/incidents/1043", other)
+        var mine = try StubHub.example("Incident")
+        mine["id"] = "1042"
+        try alertOnScreen(["incident": "1042", "after": 25.0], call: "1042") {
+            show("Radio")
+            // A mayday on another call, and to it.
+            var there = mine
+            (there["id"], there["address"]) = ("1043", "300 Example Ave")
+            try? board([mine, there], alarms: [try alarm("1", ["incident_id": "1043"])])
+            XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+            text("Mayday · E60 P1").tap()
+            XCTAssert(text("300 Example Ave").waitForExistence(timeout: 10))
+        }.tap()
+        XCTAssert(app.buttons["Size-up"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssert(text("100 Example Ave").exists)
+        XCTAssertFalse(text("300 Example Ave").exists)
+        XCTAssert(reach("Smoke from the second floor"))
+    }
+
+    func testManyHazardsAreNamedAndReadWithOneTap() throws {
+        try hazards(["Oxygen cylinders in the basement", "Roof is lightweight truss", "Large dog at the rear door", "Solar panels, live when lit", "Open shaft behind the stairs"])
+        open("1042")
+        XCTAssert(text("3 more").waitForExistence(timeout: 10))
+        XCTAssert(text("Oxygen cylinders").exists && app.buttons["Size-up"].isHittable)
+        show("Radio")
+        XCTAssert(text("Oxygen cylinders").isHittable)          // (on top of every tab)
+        try audit()
+        text("3 more").tap()
+        XCTAssert(text("Open shaft behind the stairs").waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+    }
+
+    func testTheCallsTabsKeepTheirPlaceAndAnAlertStartsOver() throws {
+        try alertOnScreen(["incident": "1042", "after": 12.0], call: "1042") {
+            XCTAssert(app.buttons["Size-up"].waitForExistence(timeout: 10))
+            XCTAssert(app.buttons["Size-up"].isSelected)
+            show("Building")
+            XCTAssert(text("Knox box at the side door").waitForExistence(timeout: 5))
+            app.swipeUp()
+            let top = text("Earlier calls here").frame.minY
+            show("Crew")
+            XCTAssertFalse(text("Knox box at the side door").exists)
+            show("Building")
+            XCTAssertEqual(text("Earlier calls here").frame.minY, top, accuracy: 2)
+        }.tap()
+        XCTAssert(app.buttons["Size-up"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+    }
+
+    func testAPriorityMessageMarksTheRadioTabUntilItIsSeen() throws {
+        var call = try StubHub.example("IncidentDetail")
+        call["server_time"] = Date.now.timeIntervalSince1970
+        var line = (call["radio"] as! [StubHub.JSON])[0]
+        line["emergency"] = true
+        call["radio"] = [line]
+        hub.answer("/incidents/1042", call)
+        open("1042")
+        let tab = app.buttons["Radio"]
+        XCTAssert(tab.waitForExistence(timeout: 10))
+        let marked = NSPredicate(format: "value CONTAINS 'priority'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: marked, evaluatedWith: tab)], timeout: 10), .completed)
+        show("Radio")
+        show("Size-up")
+        XCTAssertFalse((tab.value as? String ?? "").contains("priority"))
     }
 
     /// Two transmissions of the call with their recordings; `served`: the hub hands those out.
@@ -260,6 +412,7 @@ final class ScreenTests: XCTestCase {
         func button(_ verb: String, _ who: String) -> XCUIElement {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(verb) recording, \(who)")).firstMatch
         }
+        show("Radio")
         for _ in 0..<12 where !button("Play", "E60").isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertGreaterThanOrEqual(button("Play", "E60").frame.height, 44)
         button("Play", "E60").tap()
@@ -281,6 +434,7 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play recording")).firstMatch
+        show("Radio")
         for _ in 0..<12 where !play.isHittable { app.swipeUp(velocity: .slow) }
         play.tap()
         XCTAssert(text("Recording no longer available").waitForExistence(timeout: 10))
@@ -288,6 +442,7 @@ final class ScreenTests: XCTestCase {
         try radio(served: false)
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        show("Radio")
         XCTAssert(reach("Water on the fire"))
         XCTAssertFalse(play.exists)
     }
@@ -353,6 +508,8 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         try audit(textSizes: true)
         XCTAssert(reach("Hydrant EX-1"))
+        try audit(textSizes: true)
+        show("Building")
         try audit(textSizes: true)
     }
 
@@ -915,6 +1072,12 @@ final class ScreenTests: XCTestCase {
 
     /// The hub takes answers for the open call, and has a roster.
     private func openAnswering(asksRig: Bool = false) throws {
+        try openAnsweringSetUp(asksRig: asksRig)
+        open("1042")
+        XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
+    }
+
+    private func openAnsweringSetUp(asksRig: Bool = false) throws {
         // (the call is setUp's, of now: an old one has the "Updating" bar come and go)
         var list = try StubHub.example("ResponseList")
         if !asksRig { list["rig_choice"] = nil }
@@ -922,26 +1085,57 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
         hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
         hub.answer("/duty", try StubHub.example("DutyRoster"))
-        open("1042")
-        XCTAssert(app.buttons["To station"].waitForExistence(timeout: 10))
+    }
+
+    /// Taps an answer once it takes taps: one that has just moved doesn't yet.
+    private func answer(_ name: String, line: UInt = #line) {
+        XCTAssert(app.buttons[name].wait(for: \.isEnabled, toEqual: true, timeout: 15), line: line)
+        app.buttons[name].tap()
+    }
+
+    func testATapJustAfterTheButtonsMoveDoesntCount() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "8"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        // Another tab leaves them where they are.
+        let place = app.buttons["To station"].frame
+        show("Radio")
+        show("Crew")
+        XCTAssertEqual(app.buttons["To station"].frame, place)
+        XCTAssert(app.buttons["To station"].isEnabled)
+        // A mayday pushes them down.
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        try board([call], alarms: [alarm("1", ["incident_id": "1042"])])
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+        XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place.minY + 8)
+        app.buttons["To station"].tap()
+        sleep(1)
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+        answer("To station")
+        XCTAssert(text("Your answer: To station").waitForExistence(timeout: 5))
     }
 
     func testOneTapSaysImComing() throws {
         try openAnswering()
-        XCTAssert(text("1 to station · 1 not coming").exists)
         XCTAssertFalse(app.buttons["To station"].isSelected)
-        app.buttons["To station"].tap()
+        show("Crew")
+        XCTAssert(text("1 to station · 1 not coming").waitForExistence(timeout: 5))
+        answer("To station")
         let start = Date.now
         while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
         sleep(4)                                                 // (nothing it reads after that takes it back)
-        XCTAssert(app.buttons["To station"].isSelected)
+        XCTAssert(text("Your answer: To station").exists)
+        XCTAssertFalse(app.buttons["To scene"].exists)
         try audit()
         let sent = hub.sent("/me/incidents/1042/response")
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?["status"] as? String, "responding")
         XCTAssertEqual(sent.first?["to"] as? String, "station")
         XCTAssert(reach("Casey Example"))
+        app.buttons["Change"].tap()
+        XCTAssert(app.buttons["To station"].isSelected)
     }
 
     func testADriverSaysWhichRig() throws {
@@ -959,7 +1153,7 @@ final class ScreenTests: XCTestCase {
         }
         try has([:])
         XCTAssertFalse(app.buttons["Choose a rig"].exists)
-        app.buttons["To station"].tap()
+        answer("To station")
         XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
         let start = Date.now
         while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
@@ -984,14 +1178,14 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(last?["rig"] as? String, "5")
         XCTAssert(app.buttons["Your rig: L99 · Example Ladder Co. 2"].waitForExistence(timeout: 5))
         XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
-        XCTAssert(app.buttons["To station"].isSelected)
+        XCTAssert(text("Your answer: To station").exists)
         attach("rig-picked")
     }
 
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
         try openAnswering()
         hub.goDown()
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
         // Wherever they go in the app.
         app.navigationBars.buttons.firstMatch.tap()
@@ -1012,7 +1206,7 @@ final class ScreenTests: XCTestCase {
         app.terminate()
         try openAnswering()
         hub.goDown()
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
         hub.revoke()
         hub.comeBack()
@@ -1029,7 +1223,7 @@ final class ScreenTests: XCTestCase {
         app.terminate()
         try openAnswering()
         hub.goDown()
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer not sent yet").waitForExistence(timeout: 15))
         app.terminate()
         hub.comeBack()
@@ -1045,7 +1239,7 @@ final class ScreenTests: XCTestCase {
     func testAnAnswerToAClosedCallIsSaidToBeLost() throws {
         try openAnswering()
         hub.refuse("/me/incidents/1042/response")
-        app.buttons["To scene"].tap()
+        answer("To scene")
         XCTAssert(text("Your answer wasn't recorded").waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["To scene"].isSelected)
         text("Your answer wasn't recorded").tap()
