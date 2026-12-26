@@ -96,8 +96,13 @@ struct DocumentViewer: View {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                // (another page is being drawn: most often over in a moment)
-                if error == .busy, busy < 3 {
+                // (no picture of this page is to be had: the file itself may still open)
+                if error == .notServed, !wanted.isFull {
+                    isFull = true
+                    return
+                }
+                // (another page is being drawn, which can take 20 seconds)
+                if error == .busy, busy < 12 {
                     busy += 1
                     try? await Task.sleep(for: .seconds(2))
                     continue
