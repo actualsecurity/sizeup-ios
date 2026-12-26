@@ -55,6 +55,9 @@ final class Route {
         go?()
     }
 
+    /// To the list of calls.
+    func goToCalls() { (sheet, place, calls) = (nil, .calls, []) }
+
     func go(toCall id: SizeUp.ID) {
         out { [self] in
             sheet = nil

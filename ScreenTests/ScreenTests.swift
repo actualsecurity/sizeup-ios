@@ -370,7 +370,7 @@ final class ScreenTests: XCTestCase {
         // No signal: nothing is guessed, and what wasn't sent is said to be so, both times.
         hub.goDown()
         shortcut("open?", says: "Stopped: Can't get the calls")
-        shortcut("off", says: "Stopped: Not sent yet. Open Sizeup when you have signal.")
+        shortcut("off", says: "Stopped: Not sent yet. It goes when you have signal.")
         shortcut("off", says: "Stopped: Not sent yet")
         XCTAssertEqual(hub.sent("/me/duty").count, 1)
     }
@@ -1081,6 +1081,56 @@ final class ScreenTests: XCTestCase {
         XCTFail("still on the call")
     }
 
+    /// The lock screen itself, locked and woken.
+    private func pictureOfTheLockScreen(_ name: String) {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        if phone.buttons["Allow"].exists { phone.buttons["Allow"].tap(); sleep(1) }
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (picture.name, picture.lifetime) = (name, .keepAlways)
+        add(picture)
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        app.activate()
+    }
+
+    func testEveryOpenCallIsOnOneCardOnTheLockScreen() throws {
+        let now = Date.now.timeIntervalSince1970
+        func call(_ id: String, _ address: String, ago: Double, emergency: Bool = false) throws -> StubHub.JSON {
+            try StubHub.example("Incident").merging(["id": id, "address": address, "created_at": now - ago, "emergency": emergency]) { $1 }
+        }
+        var list = try StubHub.example("ResponseList")
+        list["rig_choice"] = nil
+        for id in ["1042", "1043", "1044", "1045"] {
+            hub.answer("/incidents/\(id)/responders", list.merging(["incident_id": id, "mine": id == "1042" ? list["mine"]! : NSNull()]) { $1 })
+        }
+        let first = try call("1042", "100 Example Ave", ago: 600)
+        let second = try call("1043", "200 Sample Street", ago: 120)
+        try board([first, second])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
+        sleep(4)
+        XCTAssert(isOnLockScreen("200 Sample Street", expecting: true))
+        pictureOfTheLockScreen("lock-two")
+        let third = try call("1044", "300 Test Road", ago: 60, emergency: true)
+        let fourth = try call("1045", "12345 Example Boulevard of Invented Names Extension", ago: 30)
+        try board([first, second, third, fourth])
+        sleep(8)
+        pictureOfTheLockScreen("lock-four")
+        // (with a mayday over it: what must still fit)
+        try board([first, second, third, fourth], alarms: [alarm("1", ["drill": false])])
+        sleep(8)
+        pictureOfTheLockScreen("lock-four-mayday")
+        XCTAssert(isOnLockScreen("+ 2 more calls", expecting: true))
+        try board([])
+        // (read with the app on screen: from the lock screen it reads nothing)
+        sleep(10)
+        XCTAssertFalse(isOnLockScreen("100 Example Ave", expecting: false))
+    }
+
     func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
         hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
         try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
@@ -1549,6 +1599,31 @@ final class ScreenTests: XCTestCase {
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)
         XCTAssertEqual(sent["on"] as? Bool, true)
         XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
+    }
+
+    /// With no connection iOS is asked to wake the app when there is one: by a request at the hub's door that carries
+    /// neither a key nor the sign-in.
+    func testWhatCantBeSentAsksToBeWokenWithNoSignIn() throws {
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = Date.now.timeIntervalSince1970
+        hub.answer("/duty", roster)
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "0,0"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(app.buttons["Go on duty"].waitForExistence(timeout: 5))
+        hub.goDown()
+        app.buttons["Go on duty"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
+        XCTAssert(hours.waitForExistence(timeout: 5))
+        settled(hours).tap()
+        // (the app's own requests all carry its sign-in)
+        var bare: [String] { hub.asked("/meta").filter { !$0.contains("Authorization") } }
+        let start = Date.now
+        while bare.isEmpty, Date.now.timeIntervalSince(start) < 60 { usleep(200_000) }
+        let head = try XCTUnwrap(bare.first, "nothing asked for /meta without a sign-in")
+        XCTAssertFalse(head.contains("Cookie") || head.contains("CF-Access"))
     }
 
     func testDutySaysAtWhichFirehouse() throws {

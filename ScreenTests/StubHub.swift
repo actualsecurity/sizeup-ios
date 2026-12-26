@@ -13,6 +13,7 @@ final class StubHub: @unchecked Sendable {
     private var recordings: [String: Data] = [:]
     private var pictures: [String: Data] = [:]
     private var isDown = false
+    private var heads: [String] = []
     private var tells = false
     private var listeners: [NWConnection] = []
     private var bodies: [String: [JSON]] = [:]
@@ -109,6 +110,8 @@ final class StubHub: @unchecked Sendable {
 
     /// From now on `path` is over its limit, for `seconds`.
     func limit(_ path: String, seconds: Int) { queue.sync { limits["/api/v1" + path] = seconds } }
+    /// The head of every request for `path`, also of those cut off.
+    func asked(_ path: String) -> [String] { queue.sync { heads.filter { $0.hasPrefix("GET /api/v1\(path) ") } } }
 
     func comeBack() { queue.sync { isDown = false } }
 
@@ -135,6 +138,7 @@ final class StubHub: @unchecked Sendable {
     /// (a body can come after its head)
     private func receive(_ soFar: Data, on connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] more, _, _, _ in
+            if let self, let more { let head = String(decoding: soFar + more, as: UTF8.self); if head.contains("\r\n\r\n") { heads.append(head) } }
             guard let self, !isDown, let more else { return connection.cancel() }
             let data = soFar + more, parts = String(decoding: data, as: UTF8.self).split(separator: "\r\n\r\n", maxSplits: 1, omittingEmptySubsequences: false)
             let length = parts[0].firstMatch(of: /(?i)content-length: (\d+)/).flatMap { Int($0.1) } ?? 0
