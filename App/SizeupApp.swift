@@ -52,7 +52,7 @@ struct SizeupApp: App {
             await lock.readAgain()
         }
         // (not sent now: it is kept, and the row and the call's page say so)
-        alerts.onAcknowledge = { call in _ = await crew.tell(.acknowledge(call: call)) }
+        alerts.onAcknowledge = { call in await crew.acknowledgeFromAlert(call) }
         _alerts = State(initialValue: alerts)
         _sharer = State(initialValue: RigSharer(client: hub.client))
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)

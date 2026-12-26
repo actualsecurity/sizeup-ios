@@ -203,6 +203,12 @@ extension Crew.Phone {
             tell(Crew.Phone.notice, title: "Call is closed", body: "Your answer wasn't recorded.")
         }, tellCallNow: {
             tell("call-now", title: "Not acknowledged", body: "It is a call now. Open Sizeup to answer.")
+        }, tellAcknowledgement: { word in
+            switch word {
+            case .closed: tell("ack-closed", title: "Not acknowledged", body: "The notice is closed.")
+            case .waiting: tell("ack-waiting", title: "Not sent yet", body: "Your acknowledgement is waiting. Open Sizeup to send it.")
+            case .sent: UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["ack-waiting"])
+            }
         }, wake: { signal.wait($0) })
     }
 }

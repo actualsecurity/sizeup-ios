@@ -83,6 +83,11 @@ public struct Outbox: Codable, Equatable, Sendable {
     public private(set) var lost: Set<Statement.Subject> = []
     /// The newest count for which the phone was asked to wake the app. Optional: what an older app kept doesn't say.
     private var watched: Int?
+    /// Who the person is, as others see them: kept across runs, so that what they acknowledged is told apart without a
+    /// signal. Forgotten at sign-out. Optional here and below: what an older app kept doesn't say.
+    var person: String?
+    /// Of the lost, the notices that were closed before the acknowledgement arrived.
+    private var closed: Set<Statement.Subject>?
 
     public init() {}
 
@@ -112,6 +117,9 @@ public struct Outbox: Codable, Equatable, Sendable {
         if statement.subject.isNotice, isSaid(statement.subject) { return }
         count += 1
         lost.remove(statement.subject)
+        closed?.remove(statement.subject)
+        // (answered: "this is a call now, answer it" has been done)
+        if case .answer(_, let call, _) = statement { lost.remove(.notice(call)) }
         waiting.removeAll { $0.statement.subject == statement.subject }
         taken.removeAll { $0.change.statement.subject == statement.subject }
         waiting.append(Change(statement: statement, count: count, tap: tap, isUncompared: isUncompared ? true : nil))
@@ -164,6 +172,12 @@ public struct Outbox: Codable, Equatable, Sendable {
             waiting.remove(at: place)
             if let time { taken.append(Taken(change: change, at: time)) }
             return .settled
+        case .closed where change.statement.subject.isNotice:
+            // (told, as the design says: the person thinks they have acknowledged it)
+            waiting.remove(at: place)
+            lost.insert(change.statement.subject)
+            closed = (closed ?? []).union([change.statement.subject])
+            return .lost
         case .refused, .closed:
             waiting.remove(at: place)
             return giveUp(change.statement.subject)
@@ -220,7 +234,12 @@ public struct Outbox: Codable, Equatable, Sendable {
     }
 
     /// The person has seen that it wasn't recorded.
-    mutating func seen(_ subject: Statement.Subject) { lost.remove(subject) }
+    mutating func seen(_ subject: Statement.Subject) {
+        lost.remove(subject)
+        closed?.remove(subject)
+    }
+
+    public func isClosed(_ subject: Statement.Subject) -> Bool { closed?.contains(subject) == true }
 
     /// This one was kept from an earlier run, and `later` was said before it could be read.
     func adding(_ later: Outbox) -> Outbox {
@@ -232,9 +251,11 @@ public struct Outbox: Codable, Equatable, Sendable {
             both.say(change.statement, at: change.tap, isUncompared: isUncompared)
         }
         both.lost.formUnion(later.lost)
+        if let closed = later.closed { both.closed = (both.closed ?? []).union(closed) }
+        both.person = later.person ?? both.person
         return both
     }
 
     /// Signed out. The count goes on: to the hub this stays the same phone.
-    public mutating func forget() { (waiting, taken, lost) = ([], [], []) }
+    public mutating func forget() { (waiting, taken, lost, person, closed) = ([], [], [], nil, nil) }
 }

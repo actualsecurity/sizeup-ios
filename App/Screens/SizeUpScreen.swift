@@ -191,15 +191,15 @@ struct SizeUpScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shifted(from: $0, to: $1) }
             // (a notice is acknowledged, not answered, where the server keeps who has; the alert says so before it is read)
-            if isToAcknowledge {
-                if call.map(crew.isNew) ?? true { AcknowledgeButton(call: id) }
-            } else if mayAnswer {
+            if asks == .acknowledge {
+                AcknowledgeButton(call: id)
+            } else if asks == .answers, mayAnswer {
                 MyAnswer(call: id, isChanging: $isChanging, isShort: squeeze > 1, isSettling: isSettling, settle: settle, touch: touch)
             }
         }
     }
 
-    private var isToAcknowledge: Bool { crew.person != nil && (call?.isNotice ?? (alerts.about[id]?.isNotice == true)) }
+    private var asks: Crew.Ask { crew.asks(id, read: call, alertSaysNotice: alerts.about[id]?.isNotice == true) }
 
     /// Before the call is read, by what the alert says: the buttons are there at once, where they stay.
     private var mayAnswer: Bool {

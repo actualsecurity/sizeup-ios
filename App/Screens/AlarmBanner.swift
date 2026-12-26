@@ -74,7 +74,7 @@ private struct UnsentBanner: View {
     private func words(_ subject: Statement.Subject) -> String {
         guard case .notice(let id) = subject else { return "\(name(subject)) wasn't recorded. Tell them another way." }
         let which = id == call ? "this" : live.listed(id)?.address ?? "it"
-        return "Not acknowledged: \(which) is a call now. Answer it."
+        return crew.wasClosed(subject) ? "Not acknowledged: \(which) is closed." : "Not acknowledged: \(which) is a call now. Answer it."
     }
 
     private func name(_ subject: Statement.Subject) -> String {
