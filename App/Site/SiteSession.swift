@@ -30,6 +30,7 @@ final class SiteSession {
     struct PlanDraft {
         let place: SitePlace
         var pdf: Data?
+        var kind: SiteDocumentKind?
         var title = "", floor = ""
     }
 

@@ -334,13 +334,17 @@ private struct SitePlaceScreen: View {
 
     @ViewBuilder private var recorded: some View {
         if let record {
+            if record.isPartial { Label("Some of what's recorded couldn't be read.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
             if record.isEmpty { Text("Nothing recorded here yet").foregroundStyle(.quiet) }
             if !record.points.isEmpty {
                 Section(title: "Points") {
                     ForEach(record.points) { point in
                         VStack(alignment: .leading, spacing: 2) {
                             Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
-                            if !point.note.isEmpty { Text(point.note) }
+                            let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
+                            if !words.isEmpty { Text(words) }
+                            if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                            if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -356,7 +360,7 @@ private struct SitePlaceScreen: View {
             if !record.plans.isEmpty {
                 Section(title: "Plans") {
                     ForEach(record.plans) { one in
-                        row([one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)"].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                        row([one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                     }
                 }
             }
@@ -408,15 +412,15 @@ private struct Waiting: View {
                         if additions.fileGone.contains(item.id) {
                             Text("Its file is gone from this phone. Add it again.").font(.headline)
                             delete(item.id)
-                        } else if item.isRefused {
-                            Text("Not accepted").font(.headline)
+                        } else if let refusal = item.refusal {
+                            Text(refusal.words).font(.headline)
                             HStack {
                                 Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
                                 delete(item.id)
                             }
                         } else {
                             HStack {
-                                Text(additions.isStuck ? "Waiting for signal" : "Sending")
+                                Text(additions.held.contains(item.id) ? "Upload limit reached. Sends later." : additions.isStuck ? "Waiting for signal" : "Sending")
                                 Spacer()
                                 delete(item.id)
                             }

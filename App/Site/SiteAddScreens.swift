@@ -97,7 +97,7 @@ struct AddPointScreen: View {
                     .padding()
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        ForEach(SitePointKind.offered(additions.offer?.kinds ?? [])) { kind in
+                        ForEach(additions.offer?.points ?? []) { kind in
                             Button { site.point?.kind = kind } label: {
                                 Text(kind.name).font(.title3.bold()).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 64)
                             }
@@ -112,7 +112,7 @@ struct AddPointScreen: View {
         .scrollDismissesKeyboard(.interactively)
         .modifier(SaveBar(isReady: site.point?.kind != nil) {
             guard let draft = site.point, let kind = draft.kind else { return }
-            try additions.add(SiteItem(.point(kind), at: draft.place.moved(to: draft.spot), floor: draft.floor, note: draft.note))
+            try additions.add(SiteItem(.point(kind), at: draft.place, spot: draft.spot, floor: draft.floor, note: draft.note))
             site.done(.point)
         })
         .navigationTitle("Add point").navigationBarTitleDisplayMode(.inline)
@@ -175,7 +175,7 @@ struct AddPhotoScreen: View {
         }
         .modifier(SaveBar(isReady: site.photo?.jpeg != nil) {
             guard let draft = site.photo, let jpeg = draft.jpeg else { return }
-            let item = SiteItem(.photo(title: draft.title, heading: draft.heading), at: draft.place.moved(to: draft.spot), floor: draft.floor, note: draft.note)
+            let item = SiteItem(.photo(title: draft.title, heading: draft.heading), at: draft.place, spot: draft.spot, floor: draft.floor, note: draft.note)
             try additions.add(item, file: jpeg)
             site.done(.photo)
         })
@@ -313,6 +313,7 @@ struct AddPlanScreen: View {
                     if let pdf = draft.pdf {
                         PDFPages(data: pdf).frame(height: 300).clipShape(.rect(cornerRadius: 8))
                         Button("Choose another") { site.plan?.pdf = nil }.buttonStyle(.bordered).frame(minHeight: 44)
+                        kinds(draft.kind ?? additions.offer?.plans.first)
                         Words(title: "Title", text: binding(\.title))
                         FloorField(floor: binding(\.floor))
                     } else {
@@ -349,10 +350,23 @@ struct AddPlanScreen: View {
         }
         .modifier(SaveBar(isReady: site.plan?.pdf != nil) {
             guard let draft = site.plan, let pdf = draft.pdf else { return }
-            try additions.add(SiteItem(.plan(title: draft.title), at: draft.place, floor: draft.floor), file: pdf)
+            guard let kind = draft.kind ?? additions.offer?.plans.first else { throw HubFailure.notAllowed }
+            try additions.add(SiteItem(.plan(kind, title: draft.title), at: draft.place, floor: draft.floor), file: pdf)
             site.done(.plan)
         })
         .navigationTitle("Add plan").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func kinds(_ picked: SiteDocumentKind?) -> some View {
+        Section(title: "What it is") {
+            ForEach(additions.offer?.plans ?? []) { kind in
+                Button { site.plan?.kind = kind } label: {
+                    Label(kind.name, systemImage: kind == picked ? "largecircle.fill.circle" : "circle").font(.title3).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .tint(.primary)
+                .accessibilityAddTraits(kind == picked ? .isSelected : [])
+            }
+        }
     }
 
     private func use(_ pdf: Data?) {

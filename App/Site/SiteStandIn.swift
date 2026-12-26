@@ -22,7 +22,16 @@ actor SiteStandIn: SiteHub {
         UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([SiteItem].self, from: $0) } ?? []
     }
 
-    func offer() -> SiteOffer? { SiteOffer(kinds: SitePointKind.known.map(\.code)) }
+    /// As the hub's spec has them (sizeup#1329).
+    private static let floorPlan = SiteDocumentKind("floor_plan", name: "Floor plan")
+
+    func offer() -> SiteOffer? {
+        SiteOffer(points: ["knox_box", "fdc", "standpipe_riser", "standpipe_connection", "sprinkler_valve", "alarm_panel", "gas_shutoff",
+                           "electric_shutoff", "water_shutoff", "elevator", "stairs", "entrance", "electrical_room", "utility_room",
+                           "roof_access", "gate_access", "hazmat_storage", "solar_disconnect", "hazard", "other"].map { SitePointKind($0) },
+                  documents: [.photo, Self.floorPlan, SiteDocumentKind("site_plan", name: "Site plan"), SiteDocumentKind("preplan", name: "Pre-plan sheet"),
+                              SiteDocumentKind("other", name: "Other")])
+    }
 
     func record(at place: SitePlace) throws(HubFailure) -> SiteRecord {
         guard isSignal else { throw .unreachable }
@@ -34,9 +43,9 @@ actor SiteStandIn: SiteHub {
             plans: [.init(id: "plan-1", title: "Ground floor", floor: "1")])
         for item in taken where abs(item.place.latitude - place.latitude) < 0.002 && abs(item.place.longitude - place.longitude) < 0.002 {
             switch item.what {
-            case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.place.point))
-            case .photo(let title, let heading): record.photos.append(.init(id: item.id, title: title, floor: item.floor, note: item.note, point: item.place.point, heading: heading))
-            case .plan(let title): record.plans.append(.init(id: item.id, title: title, floor: item.floor))
+            case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot))
+            case .photo(_, let heading): record.photos.append(.init(id: item.id, title: item.sentTitle, floor: item.floor, note: item.note, point: item.spot, heading: heading))
+            case .plan: record.plans.append(.init(id: item.id, title: item.sentTitle, floor: item.floor))
             }
         }
         return record
