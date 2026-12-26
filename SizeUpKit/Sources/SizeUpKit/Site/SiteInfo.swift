@@ -90,6 +90,24 @@ public struct SiteBuilding: Hashable, Sendable {
     }
 }
 
+/// What a page that adds something knows of the building, before Save.
+public enum SiteLookup: Sendable, Equatable {
+    case reading
+    /// The hub couldn't be asked: saving stays possible, and it is asked before sending.
+    case unchecked
+    case known(SiteBuilding)
+
+    public func allowsSave(_ choice: SiteChoice?) -> Bool {
+        switch self {
+        case .reading: false
+        case .unchecked: true
+        case .known: choice != nil
+        }
+    }
+
+    public var building: SiteBuilding? { if case .known(let building) = self { building } else { nil } }
+}
+
 /// What the hub offers this person. Nil from the hub: nothing is added from this phone.
 public struct SiteOffer: Hashable, Sendable, Codable {
     /// What it takes, in the order to offer it.
@@ -304,6 +322,8 @@ public enum SiteRefusal: String, Codable, Sendable {
     case notAllowed
     /// The person has to say which building: it couldn't be told, or what they took is no longer offered.
     case building
+    /// The pin is further from the building than the hub takes.
+    case tooFar
     case other
 
     public var words: String {
@@ -312,6 +332,7 @@ public enum SiteRefusal: String, Codable, Sendable {
         case .badFile: "The file couldn't be used."
         case .notAllowed: "You may not add this. Ask a Sizeup admin."
         case .building: "Not sent yet: say which building it belongs to."
+        case .tooFar: "The pin is too far from the building. Move it closer."
         case .other: "Not accepted."
         }
     }

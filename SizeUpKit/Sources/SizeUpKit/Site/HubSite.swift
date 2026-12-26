@@ -125,6 +125,7 @@ public actor HubSite: SiteHub {
     private struct Refused: Decodable {
         struct Error: Decodable {
             let code: String
+            let message: String?
             let retry_after_s: Double?
         }
         let error: Error
@@ -169,7 +170,8 @@ public actor HubSite: SiteHub {
         case 409 where refusal?.code == "site_full": return .refused(.full)
         case 409 where refusal?.code == "building_changed": return .refused(.building)
         case 413, 422: return .refused(.badFile)
-        case 400: return .refused(.other)
+        // (it has no code of its own: sizeup's words for it end "of the building")
+        case 400: return .refused(refusal?.message?.hasSuffix("of the building") == true ? .tooFar : .other)
         case 404: throw .notServed
         case 429: return .later(seconds: max(1, refusal?.retry_after_s ?? retryAfter ?? 30))
         default: throw HubFailure(status: status)

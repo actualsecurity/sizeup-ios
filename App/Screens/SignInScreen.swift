@@ -14,7 +14,10 @@ struct SignInScreen: View {
             // (signed out or not, the alert they came for)
             if let alert = alerts.tapped { AlertCard(alert: alert) }
             if crew.leftUnsent { Warning(text: "Your last answer or duty change wasn't sent. Tell them another way.") }
-            if additions.left > 0 {
+            if additions.left > 0, account.failure == .accountInactive {
+                Warning(text: additions.left == 1 ? "1 site addition wasn't sent. It is still on this phone."
+                        : "\(additions.left) site additions weren't sent. They are still on this phone.")
+            } else if additions.left > 0 {
                 Warning(text: additions.left == 1 ? "1 site addition wasn't sent. It is kept on this phone until the person who added it signs in."
                         : "\(additions.left) site additions weren't sent. They are kept on this phone until the person who added them signs in.")
             }

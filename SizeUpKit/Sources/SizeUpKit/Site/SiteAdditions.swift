@@ -164,6 +164,8 @@ public final class SiteAdditions {
     public private(set) var person: String?
     /// The hub has said that this person may no longer add: what they added is not sent, and goes after a week.
     public private(set) var isLost = false
+    /// Drafts whose picture or PDF the phone wouldn't write: it is here only while the app is.
+    public private(set) var notKept: Set<String> = []
     /// How many of theirs were removed after a week of that, and not yet acknowledged.
     public private(set) var removed = 0
     /// With nobody signed in, what is still on the phone, unsent: said so that it doesn't just vanish from sight.
@@ -370,7 +372,13 @@ public final class SiteAdditions {
 
     private func keep(_ draft: SiteDraft, file: Data? = nil) {
         // (one only opened isn't kept; if the phone won't take it now it is still here while the app is)
-        if draft.isBegun { try? shelf.keep(draft, file: file) }
+        guard draft.isBegun else { return }
+        do {
+            try shelf.keep(draft, file: file)
+            if file != nil { notKept.remove(draft.id) }
+        } catch {
+            if file != nil { notKept.insert(draft.id) }
+        }
     }
 
     /// Saved: from here on it is sent. The draft goes only once the item is on the phone.
@@ -439,6 +447,16 @@ public final class SiteAdditions {
     public func wake() {
         // (the phone may have been locked when this was first read)
         recall()
+        added.ring()
+    }
+
+    /// The person moved the pin of one that waits, and it goes on.
+    public func move(_ id: String, to spot: Point) {
+        guard var item = waiting.first(where: { $0.id == id }) else { return }
+        (item.spot, item.refusal) = (spot, nil)
+        settle(id)
+        try? shelf.update(item)
+        read()
         added.ring()
     }
 
@@ -602,11 +620,12 @@ public final class SiteAdditions {
                 guard waiting.contains(where: { $0.id == item.id }) else { continue }
                 misses[item.id, default: 0] += 1
                 tried.insert(item.id)
-                if misses[item.id, default: 0] >= Self.tries {
+                // (busy is no refusal: it goes on being tried, each time after longer)
+                if misses[item.id, default: 0] >= Self.tries, error != .busy {
                     gaveUp.insert(item.id)
                     holds[item.id] = nil
                 } else {
-                    holds[item.id] = .now + .seconds(pause(misses[item.id, default: 0]))
+                    holds[item.id] = .now + .seconds(pause(min(misses[item.id, default: 0], Self.tries)))
                     isStuck = true
                 }
             }

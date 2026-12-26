@@ -47,14 +47,22 @@ struct PlaceName: View {
 /// On a page that adds something: the building it goes to, read for where it was begun and said before Save.
 struct BuildingCheck: View {
     let sort: SiteDraft.Sort
-    /// What the hub said; nil when it couldn't be asked, and then it is settled before sending.
-    @Binding var building: SiteBuilding?
+    @Binding var lookup: SiteLookup
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let building, let draft = additions.drafts[sort] {
+            if lookup == .reading {
+                Label("Checking the building…", systemImage: "building.2").font(.headline)
+            } else if lookup == .unchecked {
+                if let choice = additions.drafts[sort]?.choice {
+                    Label(choice.name, systemImage: "building.2.fill").font(.title3.bold())
+                } else {
+                    Label("Couldn't check the building. The app will ask before sending.", systemImage: "wifi.exclamationmark").font(.headline)
+                }
+            }
+            if let building = lookup.building, let draft = additions.drafts[sort] {
                 BuildingPick(building: building, choice: draft.choice) { one in
                     site.picks[draft.place] = one
                     additions.choose(one, at: draft.place)
@@ -67,13 +75,23 @@ struct BuildingCheck: View {
         .task(id: additions.drafts[sort]?.id) { await read() }
     }
 
+    /// Asked again by itself, after longer each time, while the page is up.
     private func read() async {
-        guard let hub = additions.hub, let place = additions.drafts[sort]?.place,
-              let found = (try? await hub.record(at: place))?.building else { return }
-        // (one taken before may no longer be offered there)
-        let taken = additions.drafts[sort]?.choice.flatMap { was in found.choices.first { $0.id == was.id } }
-        additions.edit(sort) { $0.choice = taken ?? site.picks[place].flatMap { pick in found.choices.first { $0.id == pick.id } } ?? found.obvious }
-        building = found
+        lookup = .reading
+        var wait = 3
+        while !Task.isCancelled {
+            guard let hub = additions.hub, let place = additions.drafts[sort]?.place else { return }
+            if let found = (try? await hub.record(at: place))?.building, !Task.isCancelled {
+                // (one taken before may no longer be offered there)
+                let taken = additions.drafts[sort]?.choice.flatMap { was in found.choices.first { $0.id == was.id } }
+                additions.edit(sort) { $0.choice = taken ?? site.picks[place].flatMap { pick in found.choices.first { $0.id == pick.id } } ?? found.obvious }
+                lookup = .known(found)
+                return
+            }
+            if !Task.isCancelled { lookup = .unchecked }
+            try? await Task.sleep(for: .seconds(wait))
+            wait = min(wait * 2, 30)
+        }
     }
 }
 
@@ -129,5 +147,36 @@ struct WhichBuilding: View {
     private func take(_ choice: SiteChoice) {
         additions.file(item.id, under: choice, named: name)
         dismiss()
+    }
+}
+
+/// The pin of one the hub found too far off, moved to where it belongs.
+struct MovePin: View {
+    let item: SiteItem
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(Route.self) private var route
+    @Environment(\.dismiss) private var dismiss
+    @State private var spot: Point?
+    @State private var building: SiteBuilding?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Text("Move the map until the cross is on it.").font(.headline)
+                SiteMap(look: .init(point: item.place.point, zoom: 19), outline: building?.outline ?? []) { point, _ in spot = point }
+                    .overlay { Crosshair() }
+                BigButton(title: "Send", symbol: "checkmark") {
+                    if let spot { additions.move(item.id, to: spot) }
+                    dismiss()
+                }
+                .padding(.horizontal)
+            }
+            .padding(.bottom, 8)
+            .navigationTitle(item.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Cancel") { dismiss() }.tint(.primary) }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { NewCallBar() }
+        .onChange(of: route.arrivals) { dismiss() }
+        .task { building = (try? await additions.hub?.record(at: item.place))?.building }
     }
 }

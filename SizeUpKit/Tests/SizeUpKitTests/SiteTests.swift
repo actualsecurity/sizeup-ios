@@ -270,7 +270,7 @@ private func point(_ name: String, at seconds: Double) -> SiteItem {
     @Test func oneThatKeepsFailingIsLeftForThePersonAndKept() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
-        hub.failure = .busy
+        hub.failure = .unexpected
         let additions = additions(hub, shelf)
         try additions.add(point("one", at: 1))
         let id = additions.waiting[0].id
@@ -684,5 +684,58 @@ struct SiteRuleTests {
         await first.sendAll()
         #expect(first.waiting.isEmpty)
         #expect(hub.got[item.id]?.item.choice?.id == "point" && hub.got[item.id]?.item.buildingName == "Pump house")
+    }
+}
+
+@MainActor struct SiteBeforeSaveTests {
+    @Test func saveWaitsForTheReadAndNeverForASignal() {
+        let building = SiteBuilding(match: .nearest, choices: [])
+        #expect(!SiteLookup.reading.allowsSave(nil) && SiteLookup.unchecked.allowsSave(nil))
+        #expect(!SiteLookup.known(building).allowsSave(nil) && SiteLookup.known(building).allowsSave(SiteChoice(id: "a", label: "")))
+    }
+
+    @Test func busyNeverGivesUp() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .busy
+        let first = additions(hub, shelf)
+        try first.add(point("one", at: 1))
+        for _ in 0..<(SiteAdditions.tries + 3) { #expect(await first.sendAll()) }
+        #expect(first.gaveUp.isEmpty && first.waiting.count == 1)
+        hub.failure = nil
+        await first.sendAll()
+        #expect(first.waiting.isEmpty)
+    }
+
+    @Test func aPinTooFarIsMovedAndGoes() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.answer = .refused(.tooFar)
+        let first = additions(hub, shelf)
+        let item = point("one", at: 1)
+        try first.add(item)
+        await first.sendAll()
+        #expect(first.waiting.first?.refusal == .tooFar)
+        hub.answer = .taken
+        first.move(item.id, to: Point(latitude: 41.5001, longitude: -73.5))
+        await first.sendAll()
+        #expect(hub.got[item.id]?.item.spot?.latitude == 41.5001)
+    }
+
+    @Test func aPictureThatCannotBeWrittenIsToldAtOnce() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        let draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        try FileManager.default.createDirectory(at: shelf.folder, withIntermediateDirectories: true)
+        // (something in the way, as a full phone is)
+        let inTheWay = shelf.folder.appending(path: "draft-\(draft.id)")
+        try Data().write(to: inTheWay)
+        first.attach(Data([1]), to: draft.id)
+        #expect(first.notKept == [draft.id] && first.drafts[.photo]?.hasFile == true)
+        try FileManager.default.removeItem(at: inTheWay)
+        first.attach(Data([1]), to: draft.id)
+        #expect(first.notKept.isEmpty)
     }
 }

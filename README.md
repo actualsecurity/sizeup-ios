@@ -129,7 +129,12 @@ A driver or an officer who taps To station is then asked which station and which
 
 ## Site information
 
-Adding points, photos and plans to a building, call or no call ("…" on Calls, or on a call). The hub doesn't serve it yet (sizeup#1345), so no release build shows it: the client is generated once that spec is merged, behind `SiteHub`. To try the screens with invented things, set `SIZEUP_SITE` in the scheme to `on`, `nosignal` or `read` (someone who may not add).
+Adding points, photos and plans to a building, call or no call ("…" on Calls, or on a call). The app shows it only where the hub has `site_info` on (`HubSite`). To try the screens with invented things, set `SIZEUP_SITE` in the scheme to `on`, `nosignal`, `read` (someone who may not add) or `near` (a spot in no building).
+
+Before `site_info` is switched on at the hub:
+
+- sizeup#1367 (which building) is in.
+- `documents` is switched on with it: what is added as a photo or plan is read back there.
 
 ## Alerts
 

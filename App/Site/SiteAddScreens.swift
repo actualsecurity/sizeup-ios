@@ -74,9 +74,16 @@ private struct Placing<Over: View>: View {
     }
 }
 
-/// The building was read, and it is the person who has to say: no Save until then.
-@MainActor private func isAsking(_ sort: SiteDraft.Sort, _ building: SiteBuilding?, _ additions: SiteAdditions) -> Bool {
-    building != nil && additions.drafts[sort]?.choice == nil
+/// Said as soon as it is so, not at Save.
+private struct NotKept: View {
+    let id: String
+    @Environment(SiteAdditions.self) private var additions
+
+    var body: some View {
+        if additions.notKept.contains(id) {
+            Text("Couldn't save the picture on this phone. Check that it has room.").font(.headline).foregroundStyle(Color.critical)
+        }
+    }
 }
 
 private extension SiteDraft {
@@ -89,7 +96,7 @@ private extension SiteDraft {
 struct AddPointScreen: View {
     @Environment(SiteSession.self) private var site
     @Environment(SiteAdditions.self) private var additions
-    @State private var building: SiteBuilding?
+    @State private var lookup = SiteLookup.reading
 
     var body: some View {
         ScrollView {
@@ -101,9 +108,9 @@ struct AddPointScreen: View {
                             Spacer()
                             Button("Change") { additions.edit(.point) { $0.kind = nil } }.buttonStyle(.bordered).frame(minHeight: 44)
                         }
-                        BuildingCheck(sort: .point, building: $building)
+                        BuildingCheck(sort: .point, lookup: $lookup)
                         Text("Move the map until the cross is on it.").font(.headline)
-                        Placing(start: draft.spot, spot: binding(\.spot, draft.spot), outline: draft.outline(building)) {}
+                        Placing(start: draft.spot, spot: binding(\.spot, draft.spot), outline: draft.outline(lookup.building)) {}
                         FloorField(floor: binding(\.floor, ""))
                         Words(title: "Note", text: binding(\.note, ""))
                     }
@@ -123,7 +130,7 @@ struct AddPointScreen: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .modifier(SaveBar(isReady: additions.drafts[.point]?.kind != nil && additions.mayAdd && !isAsking(.point, building, additions)) {
+        .modifier(SaveBar(isReady: additions.drafts[.point]?.kind != nil && additions.mayAdd && lookup.allowsSave(additions.drafts[.point]?.choice)) {
             try additions.save(.point)
             site.done(.point)
         })
@@ -140,7 +147,7 @@ struct AddPointScreen: View {
 struct AddPhotoScreen: View {
     @Environment(SiteSession.self) private var site
     @Environment(SiteAdditions.self) private var additions
-    @State private var building: SiteBuilding?
+    @State private var lookup = SiteLookup.reading
     @State private var isTaking = false
     @State private var isPicking = false
     @State private var picked: PhotosPickerItem?
@@ -161,6 +168,7 @@ struct AddPhotoScreen: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
                     if let jpeg = additions.file(of: draft) {
+                        NotKept(id: draft.id)
                         fields(draft, jpeg)
                     } else {
                         BigButton(title: "Take photo", symbol: "camera.fill") { take(draft.id) }
@@ -199,7 +207,7 @@ struct AddPhotoScreen: View {
         }
         // (the camera stays: it has the bar, and may hold a picture not yet taken up)
         .closedForNews { isPicking = false }
-        .modifier(SaveBar(isReady: additions.drafts[.photo]?.hasFile == true && additions.mayAdd && !isAsking(.photo, building, additions)) {
+        .modifier(SaveBar(isReady: additions.drafts[.photo]?.hasFile == true && additions.mayAdd && lookup.allowsSave(additions.drafts[.photo]?.choice)) {
             try additions.save(.photo)
             site.done(.photo)
         })
@@ -218,9 +226,9 @@ struct AddPhotoScreen: View {
             }
             .buttonStyle(.bordered).frame(minHeight: 44)
         }
-        BuildingCheck(sort: .photo, building: $building)
+        BuildingCheck(sort: .photo, lookup: $lookup)
         Text("Move the map to where you stood.").font(.headline)
-        Placing(start: draft.spot, turn: turn, spot: binding(\.spot, draft.spot), outline: draft.outline(building)) {
+        Placing(start: draft.spot, turn: turn, spot: binding(\.spot, draft.spot), outline: draft.outline(lookup.building)) {
             if let heading = draft.heading { FacingArrow(heading: heading) }
         }
         // (offered, never put there by itself: indoors a phone can be a street out)
@@ -336,7 +344,7 @@ private struct Facing: View {
 struct AddPlanScreen: View {
     @Environment(SiteSession.self) private var site
     @Environment(SiteAdditions.self) private var additions
-    @State private var building: SiteBuilding?
+    @State private var lookup = SiteLookup.reading
     @State private var isChoosing = false
     @State private var isScanning = false
     /// The draft the files or the scanner were opened for.
@@ -349,9 +357,10 @@ struct AddPlanScreen: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let problem { Text(problem).font(.headline).foregroundStyle(Color.critical) }
                     if let pdf = additions.file(of: draft) {
+                        NotKept(id: draft.id)
                         PDFPages(data: pdf).frame(height: 300).clipShape(.rect(cornerRadius: 8))
                         Button("Choose another") { additions.attach(nil, to: draft.id) }.buttonStyle(.bordered).frame(minHeight: 44)
-                        BuildingCheck(sort: .plan, building: $building)
+                        BuildingCheck(sort: .plan, lookup: $lookup)
                         kinds(draft.document ?? additions.offer?.plans.first)
                         Words(title: "Title", text: binding(\.title))
                         FloorField(floor: binding(\.floor))
@@ -393,7 +402,7 @@ struct AddPlanScreen: View {
             .background(.black)
         }
         .closedForNews { isChoosing = false }
-        .modifier(SaveBar(isReady: additions.drafts[.plan]?.hasFile == true && additions.mayAdd && !isAsking(.plan, building, additions)) {
+        .modifier(SaveBar(isReady: additions.drafts[.plan]?.hasFile == true && additions.mayAdd && lookup.allowsSave(additions.drafts[.plan]?.choice)) {
             try additions.save(.plan)
             site.done(.plan)
         })

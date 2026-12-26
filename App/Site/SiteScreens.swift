@@ -58,7 +58,8 @@ struct NewCallBar: View {
     var body: some View {
         VStack(spacing: 1) {
             if let alarm = live.alarms.first(where: \.isUrgent) {
-                bar(alarm.headline) { if let call = alarm.callID { route.go(toCall: call) } else { route.show(.emergencies) } }
+                // (a mayday is one tap away, whatever would be lost)
+                bar(alarm.headline, asks: false) { if let call = alarm.callID { route.go(toCall: call) } else { route.show(.emergencies) } }
             }
             if let call = news {
                 bar("New call: \(call.kind) · \(call.address)") { route.go(toCall: call.id) }
@@ -71,9 +72,9 @@ struct NewCallBar: View {
         }
     }
 
-    private func bar(_ words: String, _ go: @escaping () -> Void) -> some View {
+    private func bar(_ words: String, asks: Bool = true, _ go: @escaping () -> Void) -> some View {
         Button {
-            if losing == nil { go() } else { going = go }
+            if losing == nil || !asks { go() } else { going = go }
         } label: {
             HStack {
                 Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
@@ -462,6 +463,7 @@ private struct Waiting: View {
     let items: [SiteItem]
     @Environment(SiteAdditions.self) private var additions
     @State private var asked: SiteItem?
+    @State private var moving: SiteItem?
 
     private func state(of id: String) -> LocalizedStringKey {
         switch additions.stopped {
@@ -493,6 +495,8 @@ private struct Waiting: View {
                             HStack {
                                 if refusal == .building {
                                     Button("Which building?") { asked = item }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                } else if refusal == .tooFar, item.spot != nil {
+                                    Button("Move the pin") { moving = item }.buttonStyle(.borderedProminent).frame(minHeight: 44)
                                 } else {
                                     Button("Try again") { additions.retry(item.id) }.buttonStyle(.borderedProminent).frame(minHeight: 44)
                                 }
@@ -525,6 +529,7 @@ private struct Waiting: View {
                 Text("Kept on this phone. Sends while the app is open.").font(.subheadline).foregroundStyle(.quiet)
             }
             .sheet(item: $asked) { WhichBuilding(item: $0) }
+            .sheet(item: $moving) { MovePin(item: $0) }
         }
     }
 

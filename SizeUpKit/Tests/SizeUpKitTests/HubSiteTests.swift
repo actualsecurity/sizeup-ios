@@ -101,7 +101,9 @@ struct HubSiteTests {
     }
 
     @Test(arguments: [(409, #"{"error":{"code":"site_full"}}"#, SiteRefusal.full), (409, #"{"error":{"code":"building_changed"}}"#, .building),
-                      (422, #"{"error":{"code":"bad_file"}}"#, .badFile), (403, #"{"error":{"code":"forbidden"}}"#, .notAllowed)])
+                      (422, #"{"error":{"code":"bad_file"}}"#, .badFile), (403, #"{"error":{"code":"forbidden"}}"#, .notAllowed),
+                      (400, #"{"error":{"code":"bad_request","message":"lat, lon: within 1000 m of the building"}}"#, .tooFar),
+                      (400, #"{"error":{"code":"bad_request","message":"kind, lat, lon"}}"#, .other)])
     func aRefusalIsKeptAsWhatItIs(status: Int, answer: String, why: SiteRefusal) async throws {
         let (site, _, uploads) = try await made()
         uploads.say(status, answer)
