@@ -24,10 +24,13 @@ public struct Rig: Hashable, Sendable, Identifiable {
     public let reason: String
     public let isSpare: Bool
     public let callIDs: [SizeUp.ID]
+    /// On its call only by the full department rule, and nothing says it went: shown lighter.
+    public let isAssumed: Bool
 }
 
 extension Rig {
     init(_ unit: Components.Schemas.Unit, names: Names) {
+        isAssumed = unit.assumed ?? false
         id = unit.id
         name = unit.name
         title = unit.title

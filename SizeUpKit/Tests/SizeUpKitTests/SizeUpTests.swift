@@ -110,3 +110,10 @@ func unit(_ name: String, _ status: String, _ times: [String: Double] = [:]) -> 
     #expect(call.facts[.protection]?.first?.nearby == "")
     #expect(call.facts[.access]?.first?.nearby == nil && call.facts[.occupants]?.first?.nearby == nil)
 }
+
+@Test func aRigTheHubOnlyAssumesIsMarked() throws {
+    var assumed = unit("E61", "DISP")
+    assumed["assumed"] = true
+    let units = try call(["units": [unit("E60", "OS"), assumed]]).units
+    #expect(units.filter(\.isAssumed).map(\.name) == ["E61"])
+}

@@ -159,8 +159,10 @@ private struct Units: View {
         Section(title: "Units") {
             ForEach(units) { unit in
                 HStack(alignment: .firstTextBaseline) {
-                    Text(unit.name).font(.title3.monospaced().bold())
-                    Text(unit.status).foregroundStyle(unit.progress == .clear ? Color.quiet : .primary)
+                    Text(unit.name).font(.title3.monospaced()).fontWeight(unit.isAssumed ? .regular : .bold)
+                        .foregroundStyle(unit.isAssumed ? Color.quiet : .primary)
+                        .accessibilityLabel(unit.isAssumed ? "\(unit.name), assumed" : unit.name)
+                    Text(unit.status).foregroundStyle(unit.progress == .clear || unit.isAssumed ? Color.quiet : .primary)
                     Spacer()
                     if let since = unit.since { Text(since.clock).monospacedDigit().foregroundStyle(.quiet) }
                 }
