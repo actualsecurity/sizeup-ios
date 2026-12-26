@@ -180,7 +180,8 @@ public protocol SiteHub: Sendable {
     /// A recorded plan, as a PDF or a picture.
     func document(_ plan: String) async throws(HubFailure) -> Data
     /// Sent again with the same `item.id` until answered: it must be taken once. `file`: a photo's JPEG or a plan's PDF.
-    /// Throws when it can't be told whether the hub has it.
+    /// Throws when it can't be told whether the hub has it: `unreachable` only when there is no way to the hub at all,
+    /// `busy` for one that was cut off or took too long.
     func send(_ item: SiteItem, file: Data?) async throws(HubFailure) -> SiteAnswer
 }
 

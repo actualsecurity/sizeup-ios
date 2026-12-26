@@ -31,20 +31,50 @@ public struct SiteShelf: Sendable {
     /// The same item, said differently: its file stays as it is.
     public func update(_ item: SiteItem) throws { try write(JSONEncoder().encode(item), place(item.id).appending(path: "item.json")) }
 
-    /// The oldest first. Throws when the folder can't be read, which isn't the same as having nothing.
-    public func items() throws -> [SiteItem] {
-        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
-        return try FileManager.default.contentsOfDirectory(atPath: folder.path)
-            .filter { !$0.hasPrefix("new-") && $0 != offerFile.lastPathComponent }
-            .compactMap { name in
-                let file = place(name).appending(path: "item.json")
-                guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-                return try JSONDecoder().decode(SiteItem.self, from: Data(contentsOf: file))
-            }
-            .sorted { ($0.added, $0.id) < ($1.added, $1.id) }
+    public struct Contents: Sendable {
+        /// The oldest first.
+        public var items: [SiteItem] = []
+        /// Kept, and this version can't make sense of them: damaged, or written by a later one.
+        public var unreadable: [String] = []
     }
 
-    public func file(_ id: String) -> Data? { try? Data(contentsOf: place(id).appending(path: "file")) }
+    public enum File: Equatable, Sendable {
+        case data(Data)
+        /// Gone for good.
+        case gone
+        /// There, and can't be read now: the phone is locked.
+        case locked
+    }
+
+    /// Throws when the phone won't let it be read, which isn't the same as having nothing. One that can't be made sense of
+    /// holds back none of the others.
+    public func contents() throws -> Contents {
+        var contents = Contents()
+        guard FileManager.default.fileExists(atPath: folder.path) else { return contents }
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        where !name.hasPrefix("new-") && name != offerFile.lastPathComponent {
+            do {
+                let data = try Data(contentsOf: place(name).appending(path: "item.json"))
+                let item = try JSONDecoder().decode(SiteItem.self, from: data)
+                guard item.id == name else { throw CocoaError(.fileReadCorruptFile) }
+                contents.items.append(item)
+            } catch let error as CocoaError where error.code == .fileReadNoPermission {
+                throw error
+            } catch {
+                contents.unreadable.append(name)
+            }
+        }
+        contents.items.sort { ($0.added, $0.id) < ($1.added, $1.id) }
+        return contents
+    }
+
+    public func file(_ id: String) -> File {
+        do { return .data(try Data(contentsOf: place(id).appending(path: "file"))) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return .gone }
+        catch { return .locked }
+    }
+
+    public func hasFile(_ id: String) -> Bool { FileManager.default.fileExists(atPath: place(id).appending(path: "file").path) }
 
     public func remove(_ id: String) { try? FileManager.default.removeItem(at: place(id)) }
 
@@ -84,6 +114,10 @@ public struct SiteShelf: Sendable {
 public final class SiteAdditions {
     /// Not at the hub, the oldest first.
     public private(set) var waiting: [SiteItem] = []
+    /// Kept, and can't be read: shown so that the person knows, until they discard it.
+    public private(set) var unreadable: [String] = []
+    /// Those waiting whose picture or PDF is gone: they can't be sent any more.
+    public private(set) var fileGone: Set<String> = []
     /// What may be added; nil when nothing may, and until that is known.
     public private(set) var offer: SiteOffer?
     /// Counts those the hub has taken: what is recorded at a place is worth reading again.
@@ -96,6 +130,8 @@ public final class SiteAdditions {
     /// Who is signed in; nil when nobody is, or it can't be told yet.
     @ObservationIgnored private var owner: String?
     @ObservationIgnored private let added = Bell()
+    /// How often each didn't get through in this run: those go after the others.
+    @ObservationIgnored private var misses: [String: Int] = [:]
 
     public init(hub: (any SiteHub)?, shelf: SiteShelf) { (self.hub, self.shelf) = (hub, shelf) }
 
@@ -104,7 +140,7 @@ public final class SiteAdditions {
     /// Signed in as this phone's `owner`. What someone else added here goes: it is not to be sent under this name.
     public func signedIn(as owner: String) {
         self.owner = owner
-        for item in (try? shelf.items()) ?? [] where item.owner != owner { shelf.remove(item.id) }
+        for item in (try? shelf.contents().items) ?? [] where item.owner != owner { shelf.remove(item.id) }
         offer = hub == nil ? nil : shelf.offer(for: owner)
         read()
         added.ring()
@@ -135,7 +171,7 @@ public final class SiteAdditions {
         added.ring()
     }
 
-    public func file(_ id: String) -> Data? { shelf.file(id) }
+    public func file(_ id: String) -> Data? { if case .data(let data) = shelf.file(id) { data } else { nil } }
 
     /// Waiting for one place's page: added there, or within a few steps of it.
     public func waiting(at place: SitePlace) -> [SiteItem] {
@@ -164,11 +200,13 @@ public final class SiteAdditions {
     /// Signed out: all of it goes. Asked first where the person can be asked.
     public func forget() {
         shelf.empty()
-        (waiting, offer, owner, isStuck) = ([], nil, nil, false)
+        signedOut()
     }
 
     /// Nobody is signed in: nothing is shown or sent, and what waits stays for the same person's return.
-    public func signedOut() { (waiting, offer, owner, isStuck) = ([], nil, nil, false) }
+    public func signedOut() {
+        (waiting, unreadable, fileGone, misses, offer, owner, isStuck) = ([], [], [], [:], nil, nil, false)
+    }
 
     /// Sends what waits until the hub has it. Runs while the app does.
     public func deliver() async {
@@ -184,17 +222,30 @@ public final class SiteAdditions {
         }
     }
 
-    /// Each that waits, once. Whether one couldn't be got to the hub.
+    /// Each that waits, once: points first, so that a weak signal gets the shutoffs and elevators through. One that
+    /// doesn't get through holds back none of the others. Whether one is still to be tried again.
     @discardableResult
     func sendAll() async -> Bool {
         guard let hub, let owner else { return false }
         read()
-        for item in waiting where !item.isRefused {
+        var isStuck = false
+        let inTurn = waiting.filter { !$0.isRefused }.sorted {
+            ($0.isPoint ? 0 : 1, misses[$0.id, default: 0], $0.added) < ($1.isPoint ? 0 : 1, misses[$1.id, default: 0], $1.added)
+        }
+        for item in inTurn {
             // (discarded, or signed out, while the one before was on its way)
             guard self.owner == owner, waiting.contains(where: { $0.id == item.id }) else { continue }
-            let file = shelf.file(item.id)
-            // (kept, but unreadable just now: a locked phone. Never sent without its picture.)
-            if file == nil, !item.isPoint { return true }
+            var file: Data?
+            if !item.isPoint {
+                // (never sent without its picture)
+                switch shelf.file(item.id) {
+                case .data(let data): file = data
+                case .gone: continue
+                case .locked:
+                    isStuck = true
+                    continue
+                }
+            }
             do throws(HubFailure) {
                 let answer = try await hub.send(item, file: file)
                 guard self.owner == owner else { return false }
@@ -209,15 +260,21 @@ public final class SiteAdditions {
                 }
                 read()
             } catch {
-                return true
+                guard self.owner == owner else { return false }
+                isStuck = true
+                misses[item.id, default: 0] += 1
+                // (no way to the hub at all, or no sign-in: the others would fare no better)
+                if [.unreachable, .signInNeeded, .accountInactive, .phoneLocked, .updateNeeded].contains(error) { break }
             }
         }
-        return false
+        return isStuck
     }
 
     private func read() {
-        guard let owner, let items = try? shelf.items() else { return }
-        waiting = items.filter { $0.owner == owner }
+        guard let owner, let contents = try? shelf.contents() else { return }
+        waiting = contents.items.filter { $0.owner == owner }
+        unreadable = contents.unreadable
+        fileGone = Set(waiting.filter { !$0.isPoint && !shelf.hasFile($0.id) }.map(\.id))
     }
 }
 

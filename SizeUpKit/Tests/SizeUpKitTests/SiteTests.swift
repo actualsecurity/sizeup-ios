@@ -14,6 +14,10 @@ private final class FakeSiteHub: SiteHub, @unchecked Sendable {
     private var _got: [String: (item: SiteItem, file: Data?)] = [:]
     private var _tries: [String] = []
 
+    private var _failing: [String: HubFailure] = [:]
+    /// By the item's floor, which these tests use as a name.
+    var failing: [String: HubFailure] { get { lock.withLock { _failing } } set { lock.withLock { _failing = newValue } } }
+
     var offered: Result<SiteOffer?, HubFailure> { get { lock.withLock { _offered } } set { lock.withLock { _offered = newValue } } }
     var failure: HubFailure? { get { lock.withLock { _failure } } set { lock.withLock { _failure = newValue } } }
     var answer: SiteAnswer { get { lock.withLock { _answer } } set { lock.withLock { _answer = newValue } } }
@@ -28,7 +32,7 @@ private final class FakeSiteHub: SiteHub, @unchecked Sendable {
     func document(_: String) async throws(HubFailure) -> Data { throw .notServed }
 
     func send(_ item: SiteItem, file: Data?) async throws(HubFailure) -> SiteAnswer {
-        if let failure { throw failure }
+        if let failure = failure ?? failing[item.floor] { throw failure }
         lock.withLock {
             _tries.append(item.id)
             if _answer == .taken { _got[item.id] = (item, file) }
@@ -67,7 +71,7 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         #expect(second.waiting.isEmpty && second.sent == 2)
         #expect(hub.got.count == 2 && hub.tries.count == 2)
         #expect(hub.got.values.compactMap(\.file) == [Data([1, 2, 3])])
-        #expect(try shelf.items().isEmpty)
+        #expect(try shelf.contents().items.isEmpty)
     }
 
     @Test func aLostAnswerIsSentAgainUnderTheSameKey() async throws {
@@ -98,6 +102,106 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         #expect(additions.waiting.isEmpty && hub.got.count == 1)
     }
 
+    private func point(_ name: String, at seconds: Double) -> SiteItem {
+        SiteItem(.point(SitePointKind("fdc")), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
+    }
+
+    private func photo(_ name: String, at seconds: Double) -> SiteItem {
+        SiteItem(.photo(title: name, heading: nil), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
+    }
+
+    @Test func oneDamagedItemHoldsBackNoneOfTheOthersAndCanBeDiscarded() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        try additions.add(point("good", at: 1))
+        for (name, json) in [("broken", "{"), ("later", #"{"id":"later","what":{"video":{}}}"#)] {
+            try FileManager.default.createDirectory(at: shelf.folder.appending(path: name), withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: shelf.folder.appending(path: "\(name)/item.json"))
+        }
+        await additions.sendAll()
+        #expect(hub.got.count == 1)
+        #expect(additions.unreadable == ["broken", "later"])
+        #expect(FileManager.default.fileExists(atPath: shelf.folder.appending(path: "later/item.json").path))
+        additions.discard("broken")
+        #expect(additions.unreadable == ["later"])
+    }
+
+    @Test func aPhoneThatWontLetItBeReadIsNotTakenForAnEmptyOne() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let item = point("good", at: 1)
+        try shelf.put(item, file: nil)
+        let json = shelf.folder.appending(path: "\(item.id)/item.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: json)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: json) }
+        #expect(throws: CocoaError.self) { try shelf.contents() }
+    }
+
+    @Test func aPictureThatIsGoneHoldsBackNothing() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        let lost = photo("lost", at: 1)
+        try additions.add(lost, file: Data([1]))
+        try additions.add(photo("kept", at: 2), file: Data([2]))
+        try FileManager.default.removeItem(at: shelf.folder.appending(path: "\(lost.id)/file"))
+        #expect(!(await additions.sendAll()))
+        #expect(hub.got.values.map(\.item.floor) == ["kept"])
+        #expect(additions.waiting.map(\.id) == [lost.id] && additions.fileGone == [lost.id])
+    }
+
+    @Test func aPictureThatCantBeReadNowIsTriedAgainAndTheRestGoOn() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        let locked = photo("locked", at: 1)
+        try additions.add(locked, file: Data([1]))
+        try additions.add(photo("kept", at: 2), file: Data([2]))
+        let file = shelf.folder.appending(path: "\(locked.id)/file").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+        #expect(await additions.sendAll())
+        #expect(hub.got.values.map(\.item.floor) == ["kept"] && additions.fileGone.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        #expect(!(await additions.sendAll()))
+        #expect(hub.got.count == 2)
+    }
+
+    @Test func oneThatKeepsBeingCutOffHoldsBackNoneOfTheOthers() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failing = ["big": .busy]
+        let additions = additions(hub, shelf)
+        try additions.add(photo("big", at: 1), file: Data([1]))
+        try additions.add(photo("small", at: 2), file: Data([2]))
+        #expect(await additions.sendAll())
+        #expect(hub.got.values.map(\.item.floor) == ["small"] && additions.waiting.map(\.floor) == ["big"])
+    }
+
+    /// A hub that calls a cut-off transfer "unreachable" must not stop the others for good either.
+    @Test func oneThatDidNotGetThroughGoesAfterTheOthersNextTime() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failing = ["big": .unreachable]
+        let additions = additions(hub, shelf)
+        try additions.add(photo("big", at: 1), file: Data([1]))
+        try additions.add(photo("small", at: 2), file: Data([2]))
+        await additions.sendAll()
+        #expect(hub.got.isEmpty)
+        await additions.sendAll()
+        #expect(hub.got.values.map(\.item.floor) == ["small"])
+    }
+
+    @Test func pointsGoBeforePhotosAndPlans() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        let items = [photo("photo", at: 1), SiteItem(.plan(title: "Plan"), at: place, added: Date(timeIntervalSince1970: 2)), point("point", at: 3)]
+        for item in items { try additions.add(item, file: item.floor == "point" ? nil : Data([1])) }
+        await additions.sendAll()
+        #expect(hub.tries == [items[2].id, items[0].id, items[1].id])
+    }
+
     @Test func nobodyElsesSignInSendsIt() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
@@ -113,7 +217,7 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         let theirs = additions(hub, shelf, as: "d2")
         await theirs.sendAll()
         #expect(hub.tries.isEmpty && theirs.waiting.isEmpty)
-        #expect(try shelf.items().isEmpty)
+        #expect(try shelf.contents().items.isEmpty)
     }
 
     @Test func signingOutRemovesIt() throws {
@@ -132,7 +236,7 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         defer { shelf.empty() }
         try FileManager.default.createDirectory(at: shelf.folder.appending(path: "new-abc"), withIntermediateDirectories: true)
         try Data([1]).write(to: shelf.folder.appending(path: "new-abc/file"))
-        #expect(try shelf.items().isEmpty)
+        #expect(try shelf.contents().items.isEmpty)
     }
 
     @Test func whatIsOfferedIsRememberedWhereThereIsNoSignal() async {
