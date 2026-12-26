@@ -26,6 +26,8 @@ public struct UnitOnCall: Hashable, Sendable, Identifiable {
     public let progress: Progress
     /// When it reached that point, if the hub knows.
     public let since: Date?
+    /// On the call only by the full department rule, and nothing says it went: shown lighter.
+    public let isAssumed: Bool
 }
 
 /// One thing known about the building: an address note or a pre-plan point.
@@ -177,6 +179,7 @@ extension SizeUp {
 extension UnitOnCall {
     init(_ unit: Components.Schemas.Assignment, names: Names) {
         id = unit.unitId
+        isAssumed = unit.assumed ?? false
         name = unit.name
         status = names.status(unit.status)
         // The time it cleared this call decides, whatever its status says now: it may already be on another one.

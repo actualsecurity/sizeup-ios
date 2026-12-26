@@ -45,6 +45,25 @@ public struct PlaceSizeUp: Sendable {
     }
 }
 
+/// What can't wait while something else is read over the whole screen: a mayday or emergency, and a call that has come in.
+public struct Pressing: Equatable, Sendable {
+    public let urgent: Set<Alarm.ID>
+    /// The calls open now; a notice is none.
+    public let calls: Set<SizeUp.ID>
+
+    public init(urgent: Set<Alarm.ID>, calls: [SizeUp]) {
+        (self.urgent, self.calls) = (urgent, Set(calls.calls.map(\.id)))
+    }
+
+    /// Something is here that wasn't before: what is being read makes way.
+    public func interrupts(_ before: Pressing) -> Bool { !urgent.isSubset(of: before.urgent) || !calls.isSubset(of: before.calls) }
+}
+
+extension [SizeUp] {
+    /// The calls that have come since `seen` was taken; never a notice.
+    public func calls(since seen: Set<SizeUp.ID>) -> [SizeUp] { calls.filter { !seen.contains($0.id) } }
+}
+
 /// What asking about a place came to.
 public enum PlaceAnswer: Sendable {
     case found(PlaceSizeUp)
@@ -121,6 +140,8 @@ public final class PlaceFinder {
     }
 
     public static let shortest = 3, longest = 80
+    /// Between one failed ask and the next: twice as long each time, up to this.
+    static let longestPause = Duration.seconds(30)
 
     public var text = ""
     /// Of what was typed last; while the next is being asked, still the one before.
@@ -136,12 +157,15 @@ public final class PlaceFinder {
 
     private var query: String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.longest)) }
 
+    static func wait(after last: Duration) -> Duration { min(last * 2, longestPause) }
+
     /// Run again, and the last run cancelled, whenever `text` changes.
     public func look() async {
         let asked = query
         guard asked.count >= Self.shortest else { return answer = .waiting }
         if case .found = answer {} else { answer = .searching }
         do { try await Task.sleep(for: pause) } catch { return }
+        var wait = again
         while !Task.isCancelled, asked == query {
             do throws(HubFailure) {
                 let found = try await ask(asked)
@@ -152,7 +176,8 @@ public final class PlaceFinder {
                 answer = .failed(error)
                 guard error == .busy || error == .unreachable else { return }
             }
-            do { try await Task.sleep(for: again) } catch { return }
+            do { try await Task.sleep(for: wait) } catch { return }
+            wait = Self.wait(after: wait)
         }
     }
 }

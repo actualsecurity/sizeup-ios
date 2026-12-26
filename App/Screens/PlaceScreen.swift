@@ -50,6 +50,8 @@ struct PlaceScreen: View {
         .navigationTitle("Place")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isReadingHazards) { if let call = known?.call { AllHazards(facts: call.critical, address: place.label) } }
+        // (a mayday or a new call is over the page, never behind a sheet of it)
+        .onChange(of: Pressing(urgent: live.urgent, calls: live.calls)) { old, new in if new.interrupts(old) { isReadingHazards = false } }
         .task(id: phase == .active) { if phase == .active { await follow() } }
     }
 
@@ -86,7 +88,11 @@ struct PlaceScreen: View {
     @ViewBuilder private func content(_ tab: CallTab) -> some View {
         if let known {
             let call = known.call, around = known.around
-            if known.isNotesUnread {
+            if let limit {
+                // (part of it was read before the limit: the rest waits for then)
+                if known.isNotesUnread { Label("Couldn't read all notes and pre-plan.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
+                if !known.isWhole { Label("Look-up limit reached. Try again \(when(limit)).", systemImage: "hourglass").font(.headline) }
+            } else if known.isNotesUnread {
                 Label("Couldn't read all notes and pre-plan. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline)
             }
             if tab == .sizeUp {

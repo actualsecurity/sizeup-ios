@@ -1,5 +1,6 @@
 import Foundation
 import OpenAPIRuntime
+import SizeUpAPI
 import Testing
 @testable import SizeUpKit
 
@@ -83,4 +84,25 @@ private actor Asked {
     await finder.look()
     await slow.value
     #expect(finder.answer == .found(FoundPlaces(places: [], needsNumber: false)))
+}
+
+@Test func aMaydayOrANewCallInterruptsWhatIsBeingReadAndANoticeDoesNot() throws {
+    func call(_ id: String, notice: Bool = false) throws -> SizeUp {
+        var body = try fixture("Incident")
+        (body["id"], body["notice"]) = (id, notice)
+        body["emergency"] = false
+        let data = try JSONSerialization.data(withJSONObject: body)
+        return SizeUp(try JSONDecoder().decode(Components.Schemas.Incident.self, from: data), asOf: 0)
+    }
+    let first = try call("1"), second = try call("2"), notice = try call("3", notice: true)
+    let before = Pressing(urgent: [], calls: [first])
+    #expect(!Pressing(urgent: [], calls: [first, notice]).interrupts(before))
+    #expect(!Pressing(urgent: [], calls: []).interrupts(before))
+    #expect(Pressing(urgent: [], calls: [first, second]).interrupts(before))
+    #expect([first, second, notice].calls(since: ["1"]).map(\.id) == ["2"])
+}
+
+@Test @MainActor func aBusySearchIsAskedAgainLessAndLessOften() {
+    #expect(PlaceFinder.wait(after: .seconds(2)) == .seconds(4))
+    #expect(PlaceFinder.wait(after: .seconds(16)) == .seconds(30))
 }

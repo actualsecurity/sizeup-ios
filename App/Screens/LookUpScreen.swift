@@ -4,6 +4,7 @@ import SwiftUI
 /// Looking a place up with no call: the search, then what is known there.
 struct LookUpScreen: View {
     @Environment(LiveHub.self) private var live
+    @Environment(Route.self) private var route
     @Environment(\.dismiss) private var dismiss
     @State private var path: [FoundPlace] = []
     /// The calls that were open when this was: any other is news.
@@ -32,9 +33,21 @@ struct LookUpScreen: View {
 
     /// Over both: the maydays and a lost connection, as everywhere, and a call that has come in meanwhile.
     private var news: some View {
-        VStack(spacing: 0) {
+        let new = seen.map { live.calls.calls(since: $0) } ?? []
+        return VStack(spacing: 0) {
             Banners()
-            ForEach(live.calls.filter { seen?.contains($0.id) == false }.prefix(2)) { NewCall(call: $0) }
+            ForEach(new.prefix(2)) { NewCall(call: $0) }
+            if new.count > 2 {
+                Button { route.goToCalls() } label: {
+                    Text("+ \(new.count - 2) more").font(.headline).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.critical, ignoresSafeAreaEdges: [])
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens Calls")
+                .overlay(alignment: .top) { Divider().overlay(.white) }
+            }
         }
     }
 }

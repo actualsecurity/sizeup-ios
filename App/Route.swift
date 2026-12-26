@@ -64,6 +64,11 @@ final class Route {
         }
     }
 
+    /// To the list of calls, from whatever is over it.
+    func goToCalls() {
+        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
+    }
+
     /// To the alert's call, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
