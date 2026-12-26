@@ -71,6 +71,7 @@ struct HubSiteTests {
         #expect(record.building?.match == .inside && record.building?.outline.first?.count == 4)
         #expect(record.building?.outline.first?.first == Point(latitude: 41.4999, longitude: -73.5001))
         #expect(record.building?.obvious?.spot == false)
+        #expect(record.points.map(\.canChange) == [true] && record.photos.map(\.version) == [1])
     }
 
     @Test func aPointSaysWhichBuildingItIsFor() async throws {
@@ -137,6 +138,46 @@ struct HubSiteTests {
         await line.say("/api/v1/site", 200, try data(near))
         await #expect(throws: HubFailure.busy) { try await site.send(SiteItem(.point(SitePointKind("fdc")), at: spot), file: nil) }
         #expect(uploads.sent.count == 1)
+    }
+
+    @Test func onlyWhatChangedIsSentAndAClearedFloorIsSaidSo() async throws {
+        let (site, _, uploads) = try await made()
+        uploads.say(200, #"{"result":"saved"}"#)
+        let change = SiteChange(version: 3, floor: "", note: "By the gate", heading: .some(nil))
+        #expect(try await site.change(SiteTarget(.document, "7"), change) == .saved)
+        #expect(try await site.change(SiteTarget(.point, "3"), SiteChange(version: 1, floor: "B1", point: spot.point)) == .saved)
+        #expect(try await site.remove(SiteTarget(.point, "3"), version: 2) == .saved)
+        #expect(uploads.sent.map { "\($0.request.httpMethod!) \($0.request.url!.path)" } == [
+            "PUT /api/v1/me/site/documents/7", "PUT /api/v1/me/site/points/3", "DELETE /api/v1/me/site/points/3"])
+        let first = try body(uploads.sent[0].body), second = try body(uploads.sent[1].body)
+        #expect(Set(first.keys) == ["version", "floor", "note", "heading"] && first["floor"] is NSNull && first["heading"] is NSNull)
+        #expect(Set(second.keys) == ["version", "level", "lat", "lon"] && second["level"] as? String == "B1")
+        #expect(uploads.sent[2].request.url?.query == "version=2" && uploads.sent[2].body.isEmpty)
+    }
+
+    @Test func whatTheHubSaysOfAChange() async throws {
+        let (site, line, uploads) = try await made()
+        let target = SiteTarget(.point, "3"), change = SiteChange(version: 1, note: "x")
+        func both() async throws -> [SiteChangeAnswer] { [try await site.change(target, change), try await site.remove(target, version: 1)] }
+        uploads.say(409, #"{"error":{"code":"version_conflict","version":2}}"#)
+        #expect(try await both() == [.conflict, .conflict])
+        uploads.say(403, #"{"error":{"code":"forbidden"}}"#)
+        #expect(try await both() == [.refused(.notAllowed), .refused(.notAllowed)])
+        uploads.say(200, #"{"result":"removed"}"#)
+        #expect(try await site.change(target, change) == .removed)
+        uploads.say(404, #"{"error":{"code":"not_found"}}"#)
+        #expect(try await both() == [.removed, .removed])
+        // Switched off is not "gone".
+        await line.say("/api/v1/meta", 200, try data(meta(false)))
+        await #expect(throws: HubFailure.notServed) { try await site.change(target, change) }
+    }
+
+    @Test func aChangeWithNoWayThereSaysSo() async throws {
+        let (line, _) = (SiteLine(), 0)
+        let site = HubSite(line.client()) { _, _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: HubFailure.unreachable) { try await site.remove(SiteTarget(.point, "3"), version: 1) }
+        let slow = HubSite(line.client()) { _, _ in throw URLError(.timedOut) }
+        await #expect(throws: HubFailure.busy) { try await slow.change(SiteTarget(.point, "3"), SiteChange(version: 1, note: "x")) }
     }
 
     @Test(arguments: [true, false]) func onlyTheHubsWordThatOneMayNotAddIsNoOffer(add: Bool) async throws {

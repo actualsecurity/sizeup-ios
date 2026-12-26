@@ -4,13 +4,20 @@ import UIKit
 
 /// Stands where the hub will, with invented things, so that the screens can be built and tried before the hub serves
 /// them. Debug builds only, and only when `SIZEUP_SITE` asks: "on", or "nosignal" (says what may be added, and nothing
-/// else gets through), "read" (someone who may not add), or "near" (the spot is in no building, so it asks which). Its
+/// else gets through), "read" (someone who may not add), "near" (the spot is in no building, so it asks which),
+/// "changed" (somebody else changes what one first tries to change) or "drops" (it reads, and no change gets through). Its
 /// kinds and answers follow the hub's handler (sizeup#1345, #1367).
 /// What it is sent it keeps between runs; `SIZEUP_SITE_FRESH` clears that, and what waits.
 actor SiteStandIn: SiteHub {
     private let isSignal: Bool
     private let mayAdd: Bool
     private let isNear: Bool
+    private let isChangedByOthers: Bool
+    private let drops: Bool
+    /// Changed and removed in this run.
+    private var changes: [SiteTarget: SiteChange] = [:]
+    private var removed: Set<SiteTarget> = []
+    private var others: [SiteTarget: SiteChange] = [:]
     private static let key = "site-stand-in"
 
     init?(_ mode: String?) {
@@ -18,6 +25,7 @@ actor SiteStandIn: SiteHub {
         isSignal = mode != "nosignal"
         mayAdd = mode != "read"
         isNear = mode == "near"
+        (isChangedByOthers, drops) = (mode == "changed", mode == "drops")
         if ProcessInfo.processInfo.environment["SIZEUP_SITE_FRESH"] != nil {
             UserDefaults.standard.removeObject(forKey: Self.key)
             SiteShelf.onThisPhone.empty()
@@ -48,8 +56,8 @@ actor SiteStandIn: SiteHub {
         func near(_ north: Double, _ east: Double) -> Point { Point(latitude: place.latitude + north, longitude: place.longitude + east) }
         var record = SiteRecord(
             address: place.address.isEmpty ? "100 Example Ave" : place.address,
-            points: [.init(id: "1", kind: SitePointKind("knox_box"), label: "Front door", floor: "1", note: "Left of the front door", point: near(0.0001, -0.0001))],
-            photos: [.init(id: "photo-1", title: "Rear door", floor: "1", point: near(-0.0002, 0.0002), heading: 0)],
+            points: [.init(id: "1", kind: SitePointKind("knox_box"), label: "Front door", floor: "1", note: "Left of the front door", point: near(0.0001, -0.0001), canChange: mayAdd)],
+            photos: [.init(id: "photo-1", title: "Rear door", floor: "1", point: near(-0.0002, 0.0002), heading: 0, canChange: mayAdd)],
             plans: [.init(id: "plan-1", title: "Ground floor", floor: "1")])
         record.building = SiteBuilding(
             label: record.address, match: isNear ? .nearest : .inside,
@@ -57,12 +65,63 @@ actor SiteStandIn: SiteHub {
             choices: [SiteChoice(id: "building", label: record.address), SiteChoice(id: "point", label: "Not on the map", spot: true)])
         for item in taken where abs(item.place.latitude - place.latitude) < 0.002 && abs(item.place.longitude - place.longitude) < 0.002 {
             switch item.what {
-            case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot))
-            case .photo(_, let heading): record.photos.append(.init(id: item.id, title: item.sentTitle, floor: item.floor, note: item.note, point: item.spot, heading: heading))
+            case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot, canChange: mayAdd))
+            case .photo(_, let heading): record.photos.append(.init(id: item.id, title: item.sentTitle, floor: item.floor, note: item.note, point: item.spot, heading: heading, canChange: mayAdd))
             case .plan: record.plans.append(.init(id: item.id, title: item.sentTitle, floor: item.floor))
             }
         }
+        record.points = record.points.compactMap { was in
+            let target = was.recorded.target
+            guard !removed.contains(target) else { return nil }
+            let now = changed(was.recorded)
+            return .init(id: was.id, kind: now.fields.kind ?? was.kind, label: was.label, floor: now.fields.floor, note: now.fields.note,
+                         point: now.fields.point, version: now.version, canChange: was.canChange)
+        }
+        record.photos = record.photos.compactMap { was in
+            guard !removed.contains(was.recorded.target) else { return nil }
+            let now = changed(was.recorded)
+            return .init(id: was.id, title: now.fields.title, floor: now.fields.floor, note: now.fields.note, point: now.fields.point,
+                         heading: now.fields.heading, version: now.version, canChange: was.canChange)
+        }
+        record.plans.removeAll { removed.contains($0.recorded.target) }
         return record
+    }
+
+    /// As somebody else, then this person, left it.
+    private func changed(_ item: SiteRecorded) -> SiteRecorded {
+        var fields = item.fields, version = item.version
+        for change in [others[item.target], changes[item.target]].compactMap({ $0 }) {
+            if let kind = change.kind { fields.kind = kind }
+            if let title = change.title { fields.title = title }
+            if let floor = change.floor { fields.floor = floor }
+            if let note = change.note { fields.note = note }
+            if let point = change.point { fields.point = point }
+            if let heading = change.heading { fields.heading = heading }
+            version = change.version + 1
+        }
+        return SiteRecorded(target: item.target, version: version, canChange: item.canChange, fields: fields, kindName: item.kindName)
+    }
+
+    func change(_ target: SiteTarget, _ change: SiteChange) throws(HubFailure) -> SiteChangeAnswer {
+        guard isSignal, !drops else { throw .unreachable }
+        if isChangedByOthers, others[target] == nil {
+            others[target] = SiteChange(version: change.version, note: "Moved inside the lobby")
+            return .conflict
+        }
+        var all = changes[target] ?? change
+        all.version = change.version
+        all.kind = change.kind ?? all.kind
+        (all.title, all.floor, all.note) = (change.title ?? all.title, change.floor ?? all.floor, change.note ?? all.note)
+        all.point = change.point ?? all.point
+        if let heading = change.heading { all.heading = .some(heading) }
+        changes[target] = all
+        return .saved
+    }
+
+    func remove(_ target: SiteTarget, version _: Int) throws(HubFailure) -> SiteChangeAnswer {
+        guard isSignal, !drops else { throw .unreachable }
+        removed.insert(target)
+        return .saved
     }
 
     func picture(_: String) async throws(HubFailure) -> Data {
