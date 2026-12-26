@@ -1,4 +1,4 @@
-# sizeup ad17ac68b6f182958676319a5d572a074474167f api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 43d2b97809a02edc00c486a62ba2da15a524c0ad api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3480,6 +3480,13 @@ components:
           type:
           - number
           - 'null'
+        assumed:
+          type: boolean
+          description: 'The rig is on the call only by the full department rule and nothing says it went: draw it
+            lighter. Left out otherwise, and never on a cleared row. Not to be worked out from the times or the
+            status. Not served yet.
+
+            '
     Change:
       type: object
       required:
@@ -4019,6 +4026,13 @@ components:
           type: string
         emergency:
           type: boolean
+        notice:
+          type: boolean
+          description: 'An event type nobody responds to (Settings > Lists): show it apart from the calls and leave
+            it out of their number. Left out when false. Never on an emergency. Not to be worked out from the type.
+            Not served yet.
+
+            '
         received_via:
           type: string
         priority:
@@ -6283,6 +6297,12 @@ components:
           type:
           - string
           - 'null'
+        assumed:
+          type: boolean
+          description: 'The unit is on its call only by the full department rule and nothing says it went: draw
+            it lighter. Left out otherwise. Not served yet.
+
+            '
         rev:
           $ref: '#/components/schemas/Rev'
     UnitPage:
