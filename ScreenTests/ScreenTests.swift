@@ -295,6 +295,62 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(play.exists)
     }
 
+    /// An invented event of a type nobody responds to.
+    private func notice(_ id: String, _ address: String, emergency: Bool = false) throws -> StubHub.JSON {
+        var event = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        event.merge(["id": id, "number": "26-000\(id)", "type": "NOTIF", "subtype": "", "address": address, "cross_street": "", "units": [Any](),
+                     "notice": true, "emergency": emergency, "created_at": now - 900, "server_time": now]) { $1 }
+        hub.answer("/incidents/\(id)", event)
+        return event
+    }
+
+    private var line: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Notices")).firstMatch }
+
+    func testNoticesStandUnderTheCallsAndOutOfTheirNumber() throws {
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        try board([try notice("2001", "200 Test Rd"), fire, try notice("2002", "400 Sample Ct")])
+        open()
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(line.frame.height, 44)
+        XCTAssert(text("100 Example Ave").exists)
+        XCTAssertFalse(text("200 Test Rd").exists)
+        XCTAssertEqual(app.tabBars.buttons["Calls"].value as? String, "1 item")
+        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
+        try audit()
+        keep("notices-and-a-call")
+        line.tap()
+        XCTAssert(text("200 Test Rd").waitForExistence(timeout: 5))
+        XCTAssert(text("400 Sample Ct").exists)
+        XCTAssertFalse(text("100 Example Ave").exists)
+        try audit()
+        text("200 Test Rd").tap()
+        XCTAssert(app.navigationBars["26-0002001"].waitForExistence(timeout: 10), "not on the event")
+    }
+
+    func testWithOnlyNoticesThereAreNoOpenCallsAndAnEmergencyIsNeverOne() throws {
+        try board([try notice("2001", "200 Test Rd"), try notice("2002", "400 Sample Ct")])
+        open()
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssert(text("No open calls").exists)
+        XCTAssertGreaterThanOrEqual(line.frame.minY, text("No open calls").frame.maxY)
+        XCTAssertNotEqual(app.tabBars.buttons["Calls"].value as? String, "2 items")
+        try audit()
+        keep("only-notices")
+        // (one of them becomes an emergency: it moves to the calls, whatever the field says)
+        try board([try notice("2001", "200 Test Rd", emergency: true), try notice("2002", "400 Sample Ct")])
+        XCTAssert(text("200 Test Rd").waitForExistence(timeout: 15))
+        XCTAssertFalse(text("No open calls").exists)
+        XCTAssert(line.exists)
+    }
+
+    private func keep(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
     func testVeryLargeTextIsNotCutOff() throws {
         open("1042", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))

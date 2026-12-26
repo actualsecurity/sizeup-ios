@@ -66,7 +66,8 @@ struct SizeUpScreen: View {
             await live.readSurroundings(id, at: call?.whereabouts)
         }
         // (on the lock screen too, from the moment the call is known to be open)
-        .onChange(of: call?.isOpen == true, initial: true) { _, isOpen in if isOpen { lock.open(id, crew: crew) } }
+        // (a notice gets no card)
+        .onChange(of: call.map { $0.isOpen && !$0.isNotice } == true, initial: true) { _, isForCard in if isForCard { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
         .task(id: phase == .active && call?.isOpen == true && call?.point != nil) {
@@ -80,7 +81,11 @@ struct SizeUpScreen: View {
 
 extension View {
     /// Opens a call's link. Each call is a screen of its own (`id`): one put in another's place would keep reading the other.
-    func callDestination() -> some View { navigationDestination(for: SizeUp.ID.self) { SizeUpScreen(id: $0).id($0) } }
+    func callDestination() -> some View {
+        navigationDestination(for: SizeUp.ID.self) {
+            if $0 == NoticesScreen.path { NoticesScreen() } else { SizeUpScreen(id: $0).id($0) }
+        }
+    }
 }
 
 /// What is around a call is read anew when either changes.

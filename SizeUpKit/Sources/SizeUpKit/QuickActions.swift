@@ -52,7 +52,7 @@ extension HubClient: QuickHub {}
         switch action {
         case .newestCall:
             do throws(HubFailure) {
-                guard let call = try await hub.board().calls.first else { return .noOpenCalls }
+                guard let call = try await hub.board().calls.calls.first else { return .noOpenCalls }
                 return .newest(Call(id: call.id, kind: call.kind, detail: call.detail, address: call.address))
             } catch { return Self.ends(error) ?? .cannotRead(error) }
         case .onDuty: return await duty(on: true, hub)
