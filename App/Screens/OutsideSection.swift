@@ -11,11 +11,20 @@ struct OutsideSection: View {
     @State private var opened: OutsideLine?
 
     var body: some View {
-        VStack(spacing: 0) { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallest = max(tallest, $0) } }
-            .frame(maxWidth: .infinity, minHeight: tallest, alignment: .bottom)
-            // (nothing to say takes no room, nor the gap before it)
-            .padding(.top, tallest == 0 ? -20 : 0)
-            .sheet(item: $opened) { More(line: $0) }
+        // (nothing to say takes no room, nor a gap: known at once, so that nothing under it moves a moment later)
+        if tallest > 0 || hasSomething {
+            VStack(spacing: 0) { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallest = max(tallest, $0) } }
+                .frame(maxWidth: .infinity, minHeight: tallest, alignment: .bottom)
+                .sheet(item: $opened) { More(line: $0) }
+        }
+    }
+
+    private var hasSomething: Bool {
+        switch outside {
+        case .unread: true
+        case .known(let outside): !outside.lines(now: live.now()).isEmpty
+        case .notKnown, nil: false
+        }
     }
 
     @ViewBuilder private var content: some View {

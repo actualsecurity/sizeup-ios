@@ -213,6 +213,8 @@ final class ScreenTests: XCTestCase {
             XCTAssertLessThan(text(words).frame.minY, app.buttons["To station"].frame.minY, words)
         }
         sleep(2)
+        // (there in time: nothing had to be held, so the top of the call is where it was)
+        XCTAssertGreaterThanOrEqual(text("Structure fire").frame.minY, app.navigationBars.firstMatch.frame.maxY)
         attach("around")
         try audit()
         text("2,100 ft · Example Ave").tap()

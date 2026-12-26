@@ -142,7 +142,7 @@ private struct MoreAbove: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .padding(.horizontal)
-                .background(Color.stale)
+                .background(Color.stale, ignoresSafeAreaEdges: [])
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
