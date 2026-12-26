@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The screens as a person meets them, against made-up answers. Each also goes through Apple's accessibility audit:
@@ -68,6 +69,26 @@ final class ScreenTests: XCTestCase {
         try audit()
         text("100 Example Ave").tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    func testACallsDocumentOpensFullScreenAndTurnsItsPages() throws {
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 800)).jpegData(withCompressionQuality: 0.8) { drawn in
+            UIColor.white.setFill()
+            drawn.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
+            ("Example sheet" as NSString).draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 48)])
+        }
+        for page in 1...3 { hub.picture("/documents/12/pages/\(page)", sheet) }
+        open("1042")
+        XCTAssert(reach("Example first floor"))
+        try audit()
+        text("Example first floor").tap()
+        // The plan's page first.
+        XCTAssert(app.images["Example first floor, page 2 of 3"].waitForExistence(timeout: 10))
+        app.buttons["Next page"].tap()
+        XCTAssert(app.images["Example first floor, page 3 of 3"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Next page"].isEnabled)
+        app.buttons["Done"].tap()
+        XCTAssert(text("Example first floor").waitForExistence(timeout: 5))
     }
 
     func testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap() throws {

@@ -37,6 +37,10 @@ struct SizeUpScreen: View {
                     }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
+                    // (not where all that's around couldn't be read: the sections above say that already)
+                    if let around, around.documents != .notKnown, around.documents != .unread || around.building != .unread {
+                        DocumentsSection(call: id, isOpen: call.isOpen, documents: around.documents, store: live.documents)
+                    }
                     if let around { BuildingSection(building: around.building) }
                     if !call.units.isEmpty { Units(units: call.units) }
                     if let list = crew.coming[id], !list.answers.isEmpty { ComingSection(list: list, isOld: crew.comingFailure[id] != nil) }

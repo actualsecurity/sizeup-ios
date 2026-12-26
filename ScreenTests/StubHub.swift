@@ -10,6 +10,7 @@ final class StubHub: @unchecked Sendable {
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
     private var recordings: [String: Data] = [:]
+    private var pictures: [String: Data] = [:]
     private var isDown = false
     private var tells = false
     private var listeners: [NWConnection] = []
@@ -47,6 +48,9 @@ final class StubHub: @unchecked Sendable {
     }
 
     /// From now on it wants a sign-in. Its page sends the app straight back.
+    /// A picture at this path, as a document's page comes.
+    func picture(_ path: String, _ jpeg: Data) { queue.sync { pictures["/api/v1" + path] = jpeg } }
+
     func askForSignIn() { queue.sync { hasDesk = true } }
 
     /// From now on it tells phones at once when something changes.
@@ -130,6 +134,10 @@ final class StubHub: @unchecked Sendable {
                 if let change = changes[path] ?? changes[shape] { answers[change.path] = change.json }
             }
             if isPut, refusals.contains(path) { return send(("409 Conflict", ["error": ["code": "call_closed", "message": "x"]], nil), on: connection) }
+            if let jpeg = pictures[path] {
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: \(jpeg.count)\r\nConnection: close\r\n\r\n"
+                return connection.send(content: Data(head.utf8) + jpeg, completion: .contentProcessed { _ in connection.cancel() })
+            }
             if let sound = recordings[path] {
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: \(sound.count)\r\nConnection: close\r\n\r\n"
                 return connection.send(content: Data(head.utf8) + sound, completion: .contentProcessed { _ in connection.cancel() })

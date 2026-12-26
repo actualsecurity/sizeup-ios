@@ -1,4 +1,4 @@
-# sizeup e23ca7da886cd32b427e80d0c513c32eb729292e api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 4bb7147e41957650287866ba80357a677e60827a api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -257,7 +257,7 @@ paths:
       description: 'The nearest hydrants with estimated hose lays, the building''s county records, the department''s
         earlier calls there, and, with the hub''s `around` flag on, the weather, road closures, rail and highways
         around the address (see the schema: null, empty and failed are three different answers). The same for every
-        role. Ask again with `If-None-Match`.
+        role but for `documents`, the building''s site documents (#1256). Ask again with `If-None-Match`.
 
         '
       parameters:
@@ -308,6 +308,255 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: The CAD could not answer (`unavailable`, as on a station, which has no CAD), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/documents/{id}/file:
+    get:
+      operationId: getDocumentFile
+      summary: A site document, as stored
+      description: 'The whole file the console opens: a PDF, PNG or JPEG of at most 25 MB. Fetch it with the token.
+        No signed or public URL exists for it. On a slow connection show a page image first and fetch this only
+        when the person asks for it. The app keeps nothing of it past the call (docs/mobile-api.md section 5.2).
+        A document the person may not see answers as one that does not exist.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The document's id, from the size-up's `documents`.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: Range
+        in: header
+        required: false
+        description: One byte range, to resume a download.
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        required: false
+        description: The ETag the first part came with.
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The bytes, with Content-Length.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/pdf:
+              schema:
+                type: string
+                contentMediaType: application/pdf
+            image/png:
+              schema:
+                type: string
+                contentMediaType: image/png
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '206':
+          description: The bytes asked for, with Content-Range.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                contentMediaType: application/pdf
+            image/png:
+              schema:
+                type: string
+                contentMediaType: image/png
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '304':
+          description: Not modified. No body.
+        '416':
+          description: The range is past the end. No body; Content-Range says the size.
+        '404':
+          description: 'not_found: no such document, deleted, or not the person''s to see.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/documents/{id}/pages/{page}:
+    get:
+      operationId: getDocumentPage
+      summary: One page of a site document as a small picture
+      description: 'A JPEG the hub makes from the document when asked, the right way up and without metadata. A
+        picture (PNG, JPEG) is page 1. The same rules of who may see it, and of what the app keeps, as for the file.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The document's id, from the size-up's `documents`.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: page
+        in: path
+        required: true
+        description: The page, from 1 to the document's `pages`.
+        schema:
+          type: string
+          pattern: ^[1-9][0-9]{0,3}$
+      - name: size
+        in: query
+        required: false
+        description: 'screen (default): the longer side at most 2048 px. thumb: at most 320 px. A smaller picture
+          is not scaled up.
+
+          '
+        schema:
+          type: string
+          enum:
+          - screen
+          - thumb
+      - name: Range
+        in: header
+        required: false
+        description: One byte range, to resume a download.
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        required: false
+        description: The ETag the first part came with.
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The bytes, with Content-Length.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '206':
+          description: The bytes asked for, with Content-Range.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '304':
+          description: Not modified. No body.
+        '416':
+          description: The range is past the end. No body; Content-Range says the size.
+        '404':
+          description: 'not_found: no such document or page, deleted, or not the person''s to see.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'no_preview: this document can''t be drawn; open the file.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'updating, busy (pages are drawn one at a time: ask again) or unavailable, with Retry-After.'
           content:
             application/json:
               schema:
@@ -1463,6 +1712,79 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/incoming-pages/{key}/details:
+    put:
+      operationId: putMyIncomingPageDetails
+      summary: Say what my incoming page may be
+      description: 'The event type and a few words, added or changed after the press while the page is open. Only
+        the sender''s own page, and only while they may still send one. Safe to send again.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: A UUID the app makes for one press of the button and keeps until it knows the outcome. Per
+          person.
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncomingPageDetailsWrite'
+      responses:
+        '200':
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncomingPageDetailsResult'
+        '400':
+          description: A body or key that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The person may not send an incoming page (forbidden), or was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or no pre-alerts on this hub (unavailable), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/incoming-pages/{key}/cancellation:
     put:
       operationId: putMyIncomingPageCancellation
@@ -1843,78 +2165,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/rigs:
-    get:
-      operationId: getRigPlaces
-      summary: Where each unit is now
-      description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
-        map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
-        event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
-
-        '
-      parameters:
-      - name: If-None-Match
-        in: header
-        required: false
-        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
-          no body.
-        schema:
-          type: string
-      responses:
-        '200':
-          description: The places.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RigPlaces'
-        '304':
-          description: Not modified. No body.
-          headers:
-            ETag:
-              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
-              schema:
-                type: string
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy or unavailable, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /api/v1/me/rig/position:
     put:
       operationId: putMyRigPosition
@@ -2011,6 +2261,78 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/rigs:
+    get:
+      operationId: getRigPlaces
+      summary: Where each unit is now
+      description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
+        map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
+        event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The places.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigPlaces'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
         '401':
           description: No signed-in device (unauthorized).
           content:
@@ -2613,6 +2935,18 @@ components:
         rev:
           type: string
           description: Changes with the list, `busy` included (the ETag).
+    CompanyRef:
+      type: object
+      description: A person's company (or rig).
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the company is renamed.'
+        name:
+          type: string
     Delivery:
       type: object
       description: 'What the hub knows about telling members'' phones. There is deliberately no "delivered": the
@@ -3421,6 +3755,8 @@ components:
             '
         delivery:
           $ref: '#/components/schemas/Delivery'
+        details:
+          $ref: '#/components/schemas/IncomingPageDetails'
     IncomingPageCancelResult:
       type: object
       required:
@@ -3438,6 +3774,66 @@ components:
           $ref: '#/components/schemas/IncomingPage'
         server_time:
           type: number
+    IncomingPageDetails:
+      type: object
+      description: What the sender said the call may be. Unconfirmed.
+      required:
+      - type
+      - type_name
+      - note
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+        type_name:
+          type:
+          - string
+          - 'null'
+          description: The type as the department names it.
+        note:
+          type: string
+          description: '"" when there is none.'
+    IncomingPageDetailsResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          enum:
+          - saved
+          - already_ended
+          - not_raised
+          description: 'saved: the page says this now, and the phones that have the alert are updated without a
+            sound. already_ended: cancelled, matched, dismissed or expired first; nothing changed. not_raised: the
+            hub has no page of theirs from this key. Read an unknown value as "not saved".
+
+            '
+        page:
+          $ref: '#/components/schemas/IncomingPage'
+        server_time:
+          type: number
+    IncomingPageDetailsWrite:
+      type: object
+      description: 'What the sender now says of their own page: all of it each time. A field left out or null is
+        empty, so {} takes everything back.
+
+        '
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+          description: 'What the sender thinks it is: a code from IncomingPageList.types. One the hub no longer
+            has is left out.'
+        note:
+          type:
+          - string
+          - 'null'
+          description: The sender's own words, 200 characters at most (longer is cut). Shown in the app and at the
+            console, never in a notification.
     IncomingPageList:
       type: object
       required:
@@ -3459,7 +3855,23 @@ components:
           type:
           - number
           - 'null'
-          description: Set for the 30 s after a cancel, when a press raises nothing.
+          description: 'Always null: there is no wait after a cancel. Kept for apps that read it.'
+        types:
+          type: array
+          description: 'The event types a sender may pick, the usual ones first. Absent from a hub that takes no
+            details: send none.
+
+            '
+          items:
+            type: object
+            required:
+            - code
+            - name
+            properties:
+              code:
+                type: string
+              name:
+                type: string
         server_time:
           type: number
         rev:
@@ -3484,6 +3896,18 @@ components:
             page, a ring, or a call already in): it gets a pre-alert of its own, which alerts. A new key.
 
             '
+        type:
+          type:
+          - string
+          - 'null'
+          description: 'What the sender thinks it is: a code from IncomingPageList.types. One the hub no longer
+            has is left out.'
+        note:
+          type:
+          - string
+          - 'null'
+          description: The sender's own words, 200 characters at most (longer is cut). Shown in the app and at the
+            console, never in a notification.
     IncomingPageResult:
       type: object
       required:
@@ -3496,8 +3920,9 @@ components:
           type: string
           description: 'raised: a new pre-alert. joined: added to the one there already (the phone rang, or its
             call just came in: see page.status). already_raised: one is open or its call is in, nothing new was
-            sent (see another_call); page.sources says who and when. cooling_down: just cancelled, nothing was raised;
-            press again after retry_after_s. Read an unknown value as "not raised".
+            sent (see another_call); page.sources says who and when. cooling_down: this press was cancelled before
+            it arrived, nothing was raised (retry_after_s is 0: a new press may be sent at once). Read an unknown
+            value as "not raised".
 
             '
         page:
@@ -3540,6 +3965,17 @@ components:
         device_id:
           type: string
           description: This device's id (also `did` in the access token and `device_id` of the token response).
+        app_role:
+          type: string
+          enum:
+          - firefighter
+          - chauffeur
+          - officer
+          description: 'The person''s role in the app, set by an admin, apart from `role` (the website''s). It comes
+            with the `profiles` feature; read a missing or unknown value as firefighter. Chauffeur and officer may
+            do nothing more than firefighter yet.
+
+            '
     Meta:
       type: object
       required:
@@ -3566,7 +4002,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, documents), all false while the hub's mobile switch is off. A flag the app does not
+            know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3653,7 +4090,8 @@ components:
           description: The units that were on it, by board code.
     Person:
       type: object
-      description: A member as others see them. Never an email. Later fields (qualifications) are added here.
+      description: A member as others see them. Never an email. company, rank and quals come with the `profiles`
+        feature and are left out when there is nothing to say.
       required:
       - id
       - name
@@ -3668,6 +4106,16 @@ components:
         callsign:
           type: string
           description: Empty for none.
+        company:
+          $ref: '#/components/schemas/CompanyRef'
+        rank:
+          $ref: '#/components/schemas/Title'
+        quals:
+          type: array
+          minItems: 1
+          description: Qualifications, in the admins' order. Show the short forms.
+          items:
+            $ref: '#/components/schemas/Title'
     PushChoices:
       type: object
       required:
@@ -3794,6 +4242,33 @@ components:
           enum:
           - critical
           - ordinary
+    QualCount:
+      type: object
+      description: 'Of those coming to a call, how many have one qualification. 0 says that nobody coming is marked
+        with it.
+
+        '
+      required:
+      - id
+      - short
+      - name
+      - coming
+      - to_station
+      properties:
+        id:
+          type: string
+        short:
+          type: string
+        name:
+          type: string
+        coming:
+          type: integer
+          minimum: 0
+          description: Items that are responding or arrived, with this qualification.
+        to_station:
+          type: integer
+          minimum: 0
+          description: Of those, the ones whose `to` is station.
     RadioRow:
       type: object
       description: 'One transmission in the radio log, on a call or on a channel. `unit` is the talker''s alias
@@ -3943,6 +4418,14 @@ components:
             not_coming:
               type: integer
               minimum: 0
+        qual_counts:
+          type: array
+          description: 'One entry for each qualification that some active member has, in the admins'' order, counted
+            over `items`. Left out without the `profiles` feature, and when no member has a qualification.
+
+            '
+          items:
+            $ref: '#/components/schemas/QualCount'
         mine:
           $ref: '#/components/schemas/Response'
         rig_choice:
@@ -4296,6 +4779,69 @@ components:
         name:
           type: string
           description: Its board code, E60.
+    SiteDocument:
+      type: object
+      description: A building's site document, as the console lists it on the incident (#459).
+      required:
+      - id
+      - kind
+      - title
+      - floor
+      - content_type
+      - bytes
+      - pages
+      - page_images
+      - plan_page
+      - admin_only
+      - nearby
+      - updated_at
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: 'floor_plan, site_plan, preplan, inspection, hazmat, contacts, photo or other. The app shows
+            a kind it does not know as other.
+
+            '
+        title:
+          type: string
+        floor:
+          type:
+          - string
+          - 'null'
+          description: 'As typed: "1", "B1", "Roof".'
+        content_type:
+          type: string
+          description: 'Of the file: application/pdf, image/png or image/jpeg.'
+        bytes:
+          type: integer
+          description: 'The file''s size: what a full download costs.'
+        pages:
+          type: integer
+          minimum: 1
+          description: A PDF's pages; 1 for a picture.
+        page_images:
+          type: boolean
+          description: 'The hub can make a picture of each page (GET /api/v1/documents/{id}/pages/{page}), a thumbnail
+            included (size=thumb of page 1). False: only the file.
+
+            '
+        plan_page:
+          type:
+          - integer
+          - 'null'
+          description: A floor or site plan made from a PDF, the page the console draws on the map, so the one to
+            open first.
+        admin_only:
+          type: boolean
+          description: Only admins are sent such a document.
+        nearby:
+          type: boolean
+          description: True when it is matched by place, not by the call's building, so it may be a neighbour's.
+        updated_at:
+          type: number
+          description: 'Unix seconds: last changed (title, kind, floor, page).'
     SizeUp:
       type: object
       description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls
@@ -4447,7 +4993,21 @@ components:
           description: The parts the hub could not read this time; ask again. Empty when all were read.
           items:
             type: string
-            description: hydrants | building | history | around; clients must tolerate a value they do not know.
+            description: hydrants | building | history | around | documents; clients must tolerate a value they
+              do not know.
+        documents:
+          type:
+          - array
+          - 'null'
+          description: 'The building''s site documents, in the console''s order (by kind, then floor, then title).
+            Empty: there are none. Null: the hub does not know (no document storage), or could not read them (then
+            `documents` is in `failed`). Absent: the hub does not send documents (the `documents` feature is off),
+            and the app shows nothing about them. Unlike the rest of the size-up it depends on the role: admin-only
+            documents are sent to admins alone. The rev covers it.
+
+            '
+          items:
+            $ref: '#/components/schemas/SiteDocument'
         server_time:
           type: number
         rev:
@@ -4553,6 +5113,23 @@ components:
               description: Then the connection ends and the app reconnects (an unknown reason is read as stopping).
             server_time:
               type: number
+    Title:
+      type: object
+      description: A rank or a qualification, as the admins' list has it now. It gives no permission.
+      required:
+      - id
+      - short
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the title is reworded.'
+        short:
+          type: string
+          description: Shown beside a name, e.g. LT or ECC.
+        name:
+          type: string
+          description: The full name, e.g. Lieutenant.
     Unit:
       type: object
       description: A unit on the board.
