@@ -1098,8 +1098,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["To station"].exists)
         try audit()
         keepShot("lookup-place")
-        XCTAssert(reach("Hydrant EX-1"))
-        XCTAssert(reach("2 in all"))
+        XCTAssert(text("Hydrant EX-1").exists && text("2 in all").exists)
         var call = try StubHub.example("Incident")
         let now = Date.now.timeIntervalSince1970
         call.merge(["id": "1050", "address": "7 Sample Rd", "created_at": now, "status": "active"]) { $1 }

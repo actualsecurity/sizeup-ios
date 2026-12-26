@@ -54,13 +54,14 @@ struct PlaceSearch: View {
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("Address or place")
             if !finder.text.isEmpty {
-                Button("Clear", systemImage: "xmark.circle.fill") {
+                Button {
                     finder.text = ""
                     isTyping = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(.rect)
                 }
-                .labelStyle(.iconOnly)
                 .foregroundStyle(.quiet)
-                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Clear")
             }
         }
         .padding(.horizontal, 12)

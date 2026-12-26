@@ -34,7 +34,7 @@ struct PlaceScreen: View {
             }
             .padding()
         }
-        .navigationTitle("Look-up")
+        .navigationTitle("Place")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await read() }
         .task(id: phase == .active) { if phase == .active { await follow() } }
