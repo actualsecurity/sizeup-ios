@@ -6731,10 +6731,6 @@ components:
       - company
       properties:
         company:
-          type:
-          - string
-          - 'null'
-          maxLength: 40
           description: A company's id from `companies`; null for none.
     PushChoices:
       type: object

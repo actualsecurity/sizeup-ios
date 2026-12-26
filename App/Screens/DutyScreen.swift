@@ -20,7 +20,7 @@ struct DutyScreen: View {
                         ForEach(onDuty) { entry in
                             HStack(alignment: .firstTextBaseline) {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.member.name).font(.title3.bold())
+                                    MemberName(member: entry.member)
                                     if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
                                     if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
                                 }

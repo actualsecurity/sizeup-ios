@@ -4,7 +4,7 @@ import SwiftUI
 /// Whether alerts will wake this phone, and how to make them.
 struct AlertSettingsScreen: View {
     @Environment(SiteAdditions.self) private var additions
-    private var unsent: Int { additions.waiting.count + additions.unreadable.count }
+    private var unsent: Int { additions.unsent }
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
     @Environment(\.openURL) private var openURL
@@ -12,6 +12,7 @@ struct AlertSettingsScreen: View {
     @State private var isTestSent = false
     @Environment(Account.self) private var account
     @State private var isSigningOut = false
+    @Environment(OwnProfile.self) private var own
 
     var body: some View {
         NavigationStack {
@@ -46,6 +47,7 @@ struct AlertSettingsScreen: View {
                         Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.bold()
                     }
                 }
+                CompanySection()
                 if account.canSignOut {
                     SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
                 }
@@ -61,6 +63,7 @@ struct AlertSettingsScreen: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .task { await line.readRole() }
+            .task { await own.read() }
             .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
             .callDestination()
             .toolbar { Button("Done") { dismiss() }.tint(.primary) }

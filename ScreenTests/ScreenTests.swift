@@ -1514,6 +1514,67 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Your answer wasn't recorded").waitForNonExistence(timeout: 3))
     }
 
+    private func meta(profiles: Bool) {
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": profiles],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+    }
+
+    /// Rank and qualifications beside the names, and how many of those coming have each.
+    func testTitlesShowBesidePeopleAndTheChauffeursComing() throws {
+        try openAnswering()
+        show("Crew")
+        XCTAssert(reach("1 ECC (1 to station) · 0 LCC") || reach("Coming: 1 Engine Company Chauffeur"))
+        XCTAssert(reach("Alex Sample, Engine Company Chauffeur"))
+        try audit()
+        attach("titles-call")
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = Date.now.timeIntervalSince1970
+        var items = try XCTUnwrap(roster["items"] as? [StubHub.JSON])
+        items[0]["since"] = Date.now.timeIntervalSince1970 - 60
+        items[0]["until"] = Date.now.timeIntervalSince1970 + 7200
+        roster["items"] = items
+        hub.answer("/duty", roster)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Casey Example, Lieutenant").waitForExistence(timeout: 10))
+        try audit()
+        attach("titles-duty")
+    }
+
+    func testPickingMyCompany() throws {
+        meta(profiles: true)
+        let mine = try StubHub.example("MyProfile")
+        hub.answer("/me/profile", mine)
+        var moved = mine, person = try XCTUnwrap(mine["person"] as? StubHub.JSON)
+        person["company"] = ["id": "example-ladder-co", "name": "Example Ladder Co."]
+        moved["person"] = person
+        open()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch.tap()
+        XCTAssert(reach("Lieutenant · Engine Company Chauffeur"))
+        XCTAssert(reach("Example Engine Co. 1"))
+        try audit()
+        attach("company")
+        hub.answer("/me/profile", moved)
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Company'")).firstMatch.tap()
+        let ladder = app.buttons["Example Ladder Co."]
+        XCTAssert(ladder.waitForExistence(timeout: 5))
+        settled(ladder).tap()
+        let start = Date.now
+        while hub.sent("/me/profile").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/profile").first?["company"] as? String, "example-ladder-co")
+        XCTAssert(text("Example Engine Co. 1").waitForNonExistence(timeout: 5))
+    }
+
+    func testNoCompanyWithoutProfiles() throws {
+        meta(profiles: false)
+        hub.answer("/me/profile", try StubHub.example("MyProfile"))
+        open()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertFalse(text("Company").exists)
+    }
+
     func testDutyShowsWhoIsOnAndSetsMine() throws {
         let now = Date.now.timeIntervalSince1970
         var roster = try StubHub.example("DutyRoster")
@@ -1945,6 +2006,16 @@ final class ScreenTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
+    }
+
+    func testACallsBuildingTabHasTheSiteButtonAndItsPhotos() throws {
+        openSite("on", call: "1042")
+        show("Building")
+        XCTAssert(reach("Rear door"))
+        attach("site-building-tab")
+        for _ in 0..<6 where !app.buttons["Site information"].isHittable { app.swipeDown(velocity: .slow) }
+        press("Site information")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
     }
 
     func testWithoutSiteInformationOnTheHubThereIsNoWayIn() throws {
