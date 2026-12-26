@@ -897,6 +897,32 @@ final class ScreenTests: XCTestCase {
         ])
     }
 
+    /// On the call only by the full department rule: lighter, and said.
+    func testAnAssumedRigIsSaidToBeOne() throws {
+        try unitsBoard()
+        try board([StubHub.example("Incident")], units: [
+            try StubHub.example("Unit").merging(["id": "1", "name": "E60", "title": "Engine 60", "board": "main", "status": "RS", "out_of_service": ""]) { $1 },
+            try StubHub.example("Unit").merging(["id": "2", "name": "E61", "title": "Engine 61", "board": "main", "status": "DP", "out_of_service": "", "assumed": true]) { $1 },
+        ])
+        var call = try StubHub.example("IncidentDetail")
+        var units = try XCTUnwrap(call["units"] as? [StubHub.JSON])
+        var second = units[0]
+        (second["unit_id"], second["name"], second["assumed"]) = ("8", "E61", true)
+        units.append(second)
+        call["units"] = units
+        hub.answer("/incidents/1042", call)
+        open()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("E61, assumed").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("E60, assumed").exists)
+        try audit()
+        attach("assumed-board")
+        text("Engine 60").tap()
+        XCTAssert(reach("E61, assumed"))
+        try audit()
+        attach("assumed-call")
+    }
+
     func testTheUnitsBoardSaysWhoIsOutAndOpensTheirCall() throws {
         try unitsBoard()
         open()
