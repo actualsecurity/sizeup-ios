@@ -39,6 +39,8 @@ public struct HubClient: Sendable {
         public let asOf: Date
         /// Nil for a person tied to no rig, and from a hub without rigs.
         public var myRig: MyRig? = nil
+        /// Nil from a hub that doesn't say who is dispatching.
+        public var dispatching: Dispatching? = nil
     }
 
     let api: Client

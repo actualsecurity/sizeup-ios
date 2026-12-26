@@ -22,6 +22,7 @@ struct Banners: View {
                 }
                 .buttonStyle(.plain)
             }
+            if !isOverDocument { DispatchingBar() }
             ListenBar()
             RigBanner()
             StaleBanner(call: call)
