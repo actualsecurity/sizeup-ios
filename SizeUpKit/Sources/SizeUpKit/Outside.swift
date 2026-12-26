@@ -21,7 +21,13 @@ public struct Outside: Hashable, Sendable {
     }
 
     public struct Road: Hashable, Sendable {
+        /// The hub's own sentence.
         public let text: String
+        /// Its code ("full", "lanes"); empty when the source doesn't say.
+        public let closure: String
+        /// Empty when not known.
+        public let road: String
+        public let until, updated: Date?
         public let isOnWayIn: Bool
         public let stations: [String]
         public let feet: Int
@@ -63,68 +69,115 @@ public struct OutsideLine: Hashable, Sendable, Identifiable {
     public let detail: String
     /// A danger or something in the way, not only a fact.
     public let isWarning: Bool
+    /// All of it, behind a tap; empty when the line already says it all.
+    public let more: [String]
 }
 
 extension Outside {
     /// An observation is hourly; the other sources are read every few minutes.
     static let oldWeather: TimeInterval = 75 * 60
     static let oldReading: TimeInterval = 30 * 60
+    /// From here the wind is something to act on, not only to know.
+    static let strongWind = 15, strongGust = 25
 
-    /// What there is to say at `now`, by the hub's clock. Empty when there is nothing: the screen then shows nothing.
+    /// What there is to act on at `now`, by the hub's clock. Empty when there is nothing: the screen then shows no card.
     public func lines(now: Date, calendar: Calendar = .current) -> [OutsideLine] {
         var lines: [OutsideLine] = []
-        func add(_ kind: OutsideLine.Kind, _ text: String, _ detail: [String], warning: Bool = true) {
-            lines.append(.init(id: "\(lines.count)", kind: kind, text: text, detail: detail.filter { !$0.isEmpty }.joined(separator: " · "), isWarning: warning))
+        func add(_ kind: OutsideLine.Kind, _ text: String, _ detail: [String], warning: Bool = true, more: [String] = []) {
+            lines.append(.init(id: "\(lines.count)", kind: kind, text: text, detail: detail.filter { !$0.isEmpty }.joined(separator: " · "),
+                               isWarning: warning, more: more.filter { !$0.isEmpty }))
         }
+        func clock(_ date: Date) -> String { Self.time(date, now: now, calendar: calendar) }
         func age(_ read: Date?, _ limit: TimeInterval) -> String {
             guard let read, now.timeIntervalSince(read) > limit else { return "" }
-            return "As of \(Self.time(read, now: now, calendar: calendar))"
+            return "As of \(clock(read))"
         }
         for alert in alerts ?? [] {
-            let until = alert.until.map { " until \(Self.time($0, now: now, calendar: calendar))" } ?? ""
+            let until = alert.until.map { " until \(clock($0))" } ?? ""
             add(.alert, alert.event + until, [age(alertsChecked, Self.oldReading)], warning: alert.level != "statement")
         }
         for road in roads?.items ?? [] {
+            let feet = "\(road.feet.formatted()) ft"
+            let word = Self.word(road.closure)
             let from = road.stations.isEmpty ? "" : " from \(road.stations.joined(separator: ", "))"
-            let where_ = road.isOnWayIn ? "On the way in\(from)" : "\(road.feet.formatted()) ft from the call"
-            add(.road, road.text, [where_, age(roads?.checked, Self.oldReading)])
+            let wayIn = road.isOnWayIn ? "Way in\(from)" : ""
+            let until = road.until.map { "until \(clock($0))" } ?? ""
+            // (the distance first: a long street name is cut at its end)
+            add(.road, "\(feet) · \(road.road.isEmpty ? word : road.road)",
+                [age(roads?.checked, Self.oldReading), road.road.isEmpty ? "" : word, wayIn, until],
+                more: [Self.in24Hours(road.text), road.isOnWayIn ? "On the way in\(from)" : "", "\(feet) from the call",
+                       road.updated.map { "Updated \(clock($0))" } ?? "", age(roads?.checked, Self.oldReading)])
         }
         for line in rail { add(.rail, "Railroad \(line.feet) ft: \(line.name)", [line.note]) }
         for line in highways { add(.highway, "Highway \(line.feet) ft: \(line.name)", []) }
-        if let weather { Self.weatherLine(weather).map { add(.weather, $0.text, [age(weather.at, Self.oldWeather)], warning: $0.isWarning) } }
+        if let weather {
+            var parts: [String] = []
+            if let temperature = weather.temperature, !weather.concern.isEmpty {
+                let name = switch weather.concern {
+                case "freezing": "Freezing "
+                case "heat": "Heat "
+                default: ""
+                }
+                parts.append("\(name)\(temperature)°F")
+            }
+            if !weather.precipitation.isEmpty { parts.append(weather.precipitation) }
+            if Self.isStrong(weather), let wind = Self.wind(weather, withGusts: true) { parts.append(wind) }
+            if !parts.isEmpty { add(.weather, parts.joined(separator: " · "), [age(weather.at, Self.oldWeather)]) }
+        }
         return lines
     }
 
-    /// What is said of the roads when there is no closure to show: who reported none, never that the way is clear.
-    public func roadsNote(now: Date, calendar: Calendar = .current) -> String? {
-        guard let roads else { return "Road closures not known" }
-        // (with the drive in not looked at yet, "none" would say more than is known; the app asks again)
-        guard roads.items.isEmpty, roads.wayInChecked, !roads.sources.isEmpty else { return nil }
-        let note = "No closures reported by \(roads.sources.joined(separator: ", "))"
-        guard let read = roads.checked, now.timeIntervalSince(read) > Self.oldReading else { return note }
-        return "\(note), as of \(Self.time(read, now: now, calendar: calendar))"
+    /// What is only worth knowing, in one quiet line: who reported no closure (never that the way is clear), and a
+    /// light wind. nil when there is nothing.
+    public func quietLine(now: Date, calendar: Calendar = .current) -> String? {
+        func aged(_ text: String, _ read: Date?, _ limit: TimeInterval) -> String {
+            guard let read, now.timeIntervalSince(read) > limit else { return text }
+            return "\(text), as of \(Self.time(read, now: now, calendar: calendar))"
+        }
+        var parts: [String] = []
+        if let roads, roads.items.isEmpty, roads.wayInChecked, !roads.sources.isEmpty {
+            parts.append(aged("No closures reported by \(roads.sources.joined(separator: ", "))", roads.checked, Self.oldReading))
+        } else if roads?.items.isEmpty != false {
+            // (with the drive in not looked at yet, "none" would say more than is known)
+            parts.append("Road closures not known")
+        }
+        if let weather, !Self.isStrong(weather), let wind = Self.wind(weather, withGusts: false) {
+            parts.append(aged(wind, weather.at, Self.oldWeather))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private static func weatherLine(_ weather: Weather) -> (text: String, isWarning: Bool)? {
-        var parts: [String] = []
-        if let temperature = weather.temperature, !weather.concern.isEmpty {
-            let name = switch weather.concern {
-            case "freezing": "Freezing "
-            case "heat": "Heat "
-            default: ""
-            }
-            parts.append("\(name)\(temperature)°F")
+    private static func isStrong(_ weather: Weather) -> Bool { (weather.windMph ?? 0) >= strongWind || (weather.gustMph ?? 0) >= strongGust }
+
+    /// "Wind NW 6 mph", the direction it blows from.
+    private static func wind(_ weather: Weather, withGusts: Bool) -> String? {
+        let from = weather.windFrom.isEmpty ? "" : " \(weather.windFrom)"
+        let gusts = withGusts ? weather.gustMph.map { ", gusts \($0)" } ?? "" : ""
+        return switch weather.windMph {
+        case 0: "Wind calm\(gusts)"
+        case let speed?: "Wind\(from) \(speed) mph\(gusts)"
+        case nil: weather.gustMph.map { "Wind\(from) gusts \($0) mph" }
         }
-        if !weather.precipitation.isEmpty { parts.append(weather.precipitation) }
-        let isWarning = !parts.isEmpty
-        let from = weather.windFrom.isEmpty ? "" : " from \(weather.windFrom)"
-        let gusts = weather.gustMph.map { "gusts \($0)" }
-        switch weather.windMph {
-        case 0: parts.append(["Wind calm", gusts].compactMap(\.self).joined(separator: ", "))
-        case let speed?: parts.append(["Wind \(speed) mph\(from)", gusts].compactMap(\.self).joined(separator: ", "))
-        case nil: if let gust = weather.gustMph { parts.append("Wind gusts \(gust) mph\(from)") }
+    }
+
+    private static func word(_ closure: String) -> String {
+        switch closure {
+        case "full": "Road closed"
+        case "ramp": "Ramp closed"
+        case "lanes": "Lanes closed"
+        case "alternating": "Alternating traffic"
+        case "detour": "Detour"
+        case "": "Road work"
+        default: closure.replacingOccurrences(of: "_", with: " ").capitalized
         }
-        return parts.isEmpty ? nil : (parts.joined(separator: " · "), isWarning)
+    }
+
+    /// The hub's sentences may say "3:00 PM": it is 15:00 on the radio and everywhere else here.
+    static func in24Hours(_ text: String) -> String {
+        text.replacing(/\b(1[0-2]|0?[1-9])(?::([0-5][0-9]))?\s*([AaPp])(?:\.[Mm]\.|[Mm]\b)/) { match in
+            let hour = Int(match.1)! % 12 + (match.3.lowercased() == "p" ? 12 : 0)
+            return "\(hour < 10 ? "0" : "")\(hour):\(match.2 ?? "00")"
+        }
     }
 
     /// "15:16" today, else "Sat 15:16": 24-hour, as it is said on the radio.
@@ -150,7 +203,7 @@ extension Outside {
         roads = answer.roads.map { r in
             Roads(
                 checked: r.checkedAt.map(date), sources: r.sources, wayInChecked: r.wayInChecked,
-                items: r.items.map { Road(text: $0.text, isOnWayIn: $0._where == "way_in", stations: $0.stations, feet: $0.distanceFt) })
+                items: r.items.map { Road(text: $0.text, closure: $0.closure, road: $0.road, until: $0.until.map(date), updated: $0.updated.map(date), isOnWayIn: $0._where == "way_in", stations: $0.stations, feet: $0.distanceFt) })
         }
         rail = answer.rail?.items.map { Beside(name: $0.name, feet: $0.distanceFt, note: $0.note) } ?? []
         highways = answer.highways?.items.map { Beside(name: $0.name, feet: $0.distanceFt, note: "") } ?? []

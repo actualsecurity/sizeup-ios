@@ -11,6 +11,15 @@ struct SizeUpScreen: View {
     @Environment(LockScreen.self) private var lock
     @Environment(\.scenePhase) private var phase
 
+    /// Where the content is scrolled to, and how tall the screen is.
+    @State private var place = Place()
+    @State private var position = ScrollPosition()
+    /// The screen was scrolled to hold the answer buttons still: something arrived above them.
+    @State private var isHeld = false
+    @State private var room: CGFloat = 0
+    /// The answer buttons wait this long for what goes above them, so that they rarely have to be held.
+    @State private var hasWaited = false
+
     private var call: SizeUp? { live.call(id) }
     /// What is around the call where it is now: never what was around a place it was moved from.
     private var known: LiveHub.Around? { live.surroundings[id].flatMap { $0.place == call?.whereabouts ? $0 : nil } }
@@ -24,10 +33,14 @@ struct SizeUpScreen: View {
                     // (the call can't be read, and the alert may be newer than what is known of it)
                     if live.callFailure[id] != nil, let alert = alerts.about[id] { AlertCard(alert: alert); Divider() }
                     Heading(call: call)
-                    if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if !call.critical.isEmpty { Critical(facts: call.critical) }
                     if call.isOpen { OutsideSection(outside: around?.outside) }
-                    if call.isOpen, crew.mayAnswer(call.id) { MyAnswer(call: id) }
+                    if call.isOpen, crew.mayAnswer(call.id), hasWaited || (!isLoading && around != nil) {
+                        MyAnswer(call: id)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("call")).minY } action: { hold(from: $0, to: $1) }
+                    }
+                    // (under the buttons: it goes away, and nothing over them may shrink)
+                    if isLoading { ProgressView("Loading what's known here").frame(maxWidth: .infinity) }
                     if call.point != nil {
                         // (by the clock too: a place grows old while nothing comes in)
                         TimelineView(.periodic(from: .now, by: 10)) { time in
@@ -36,7 +49,7 @@ struct SizeUpScreen: View {
                         }
                         .frame(height: 300).clipShape(.rect(cornerRadius: 12))
                     }
-                    if call.isOpen { RoadsNote(outside: around?.outside) }
+                    if call.isOpen { QuietLine(outside: around?.outside) }
                     if !isLoading { WaterSection(water: around?.water, oldSince: known?.isWaterOld == true ? around?.waterAsOf : nil) }
                     if !call.remarks.isEmpty { Section(title: "Remarks") { Text(call.remarks) } }
                     if let around { BuildingSection(building: around.building) }
@@ -51,6 +64,9 @@ struct SizeUpScreen: View {
                     if let around { HistorySection(history: around.history) }
                 }
                 .padding()
+                // (long enough to be scrolled as far as holding the buttons needs)
+                .frame(minHeight: room, alignment: .top)
+                .coordinateSpace(.named("call"))
             } else if let alert = alerts.about[id] {
                 VStack(alignment: .leading, spacing: 12) {
                     AlertCard(alert: alert)
@@ -58,6 +74,20 @@ struct SizeUpScreen: View {
                 }
                 .padding()
             }
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Place.self) {
+            Place(offset: $0.contentOffset.y + $0.contentInsets.top, height: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
+        } action: { old, new in
+            place = new
+            if old.offset > 1, new.offset <= 1 { isHeld = false }
+        }
+        .overlay(alignment: .top) {
+            if isHeld, place.offset > 60, let call { MoreAbove(address: call.address) { withAnimation { position.scrollTo(edge: .top) } } }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            hasWaited = true
         }
         .overlay { if call == nil, alerts.about[id] == nil, let failure = live.callFailure[id] { ContentUnavailableView(failure.title, systemImage: "questionmark.circle", description: Text(failure.advice)) } }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
@@ -81,6 +111,42 @@ struct SizeUpScreen: View {
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
+    }
+
+    /// Something above the answer buttons changed height: scroll by as much, so they stay where the finger is going.
+    private func hold(from old: CGFloat, to new: CGFloat) {
+        // (buttons not yet down to on screen have no finger near them)
+        guard abs(new - old) > 0.5, old - place.offset < place.height else { return }
+        let offset = max(0, place.offset + new - old)
+        room = max(room, offset + place.height)
+        place.offset = offset
+        position.scrollTo(y: offset)
+        if new > old { isHeld = true }
+    }
+}
+
+private struct Place: Equatable {
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+}
+
+/// Says that the top of the call has moved up out of sight, and whose call it is.
+private struct MoreAbove: View {
+    let address: String
+    let show: () -> Void
+
+    var body: some View {
+        Button(action: show) {
+            Label("More above · \(address)", systemImage: "arrow.up")
+                .font(.headline)
+                .foregroundStyle(.black)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal)
+                .background(Color.stale)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }
 

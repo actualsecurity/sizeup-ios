@@ -140,7 +140,8 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
-    func testWhatIsAroundIsSaidAboveTheAnswerButtons() throws {
+    /// The spec's surroundings, read just now; or nothing to say.
+    private func around(quiet: Bool = false) throws -> StubHub.JSON {
         var sizeUp = try StubHub.example("SizeUp")
         let now = Date.now.timeIntervalSince1970
         sizeUp["server_time"] = now
@@ -148,17 +149,76 @@ final class ScreenTests: XCTestCase {
         for (part, time) in [("weather", "observed_at"), ("alerts", "checked_at"), ("roads", "checked_at")] {
             var one = try XCTUnwrap(around[part] as? StubHub.JSON)
             one[time] = now
+            if quiet, part == "alerts" { one["items"] = [Any]() }
+            if quiet, part == "roads" { one["items"] = [Any]() }
+            if quiet, part == "weather" {
+                one["wind"] = ["mph": 6, "gust_mph": NSNull(), "from_deg": 315, "from": "NW"]
+                (one["temp_f"], one["temp_concern"], one["precipitation"]) = (55, "", "")
+            }
             around[part] = one
         }
+        if quiet { (around["rail"], around["highways"]) = (NSNull(), NSNull()) }
         sizeUp["around"] = around
-        hub.answer("/incidents/1042/size-up", sizeUp)
+        return sizeUp
+    }
+
+    /// A size-up whose surroundings couldn't be read: the app asks again in a few seconds.
+    private func unread() throws -> StubHub.JSON {
+        var sizeUp = try around()
+        (sizeUp["around"], sizeUp["failed"]) = (NSNull(), ["around"])
+        return sizeUp
+    }
+
+    func testWhatIsAroundIsSaidAboveTheAnswerButtons() throws {
+        hub.answer("/incidents/1042/size-up", try around())
         try openAnswering()
-        XCTAssert(text("Freezing 29°F").waitForExistence(timeout: 10))
-        for words in ["Winter Storm Warning", "Road closed: Example Ave", "Railroad 180 ft", "Freezing 29°F"] {
-            XCTAssert(text(words).exists, words)
+        for words in ["Winter Storm Warning", "2,100 ft · Example Ave", "Railroad 180 ft", "Freezing 29°F"] {
+            XCTAssert(text(words).waitForExistence(timeout: 10), words)
             XCTAssertLessThan(text(words).frame.minY, app.buttons["To station"].frame.minY, words)
         }
+        sleep(2)
         attach("around")
+        try audit()
+        text("2,100 ft · Example Ave").tap()
+        XCTAssert(text("between Sample St and Test St until 15:00").waitForExistence(timeout: 5))
+        try audit()
+        app.buttons["Done"].tap()
+    }
+
+    func testTheAnswerButtonsStayPutWhenTheCardArrivesLate() throws {
+        hub.answer("/incidents/1042/size-up", try unread())
+        try openAnswering()
+        XCTAssert(text("Couldn't check roads").waitForExistence(timeout: 10))
+        sleep(2)
+        let before = app.buttons["To station"].frame
+        hub.answer("/incidents/1042/size-up", try around())
+        XCTAssert(text("Winter Storm Warning").waitForExistence(timeout: 20))
+        sleep(2)
+        XCTAssertEqual(app.buttons["To station"].frame.minY, before.minY, accuracy: 1)
+        attach("held")
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "More above")).firstMatch.exists)
+    }
+
+    func testNothingToSayIsOneQuietLineAndMovesNoButton() throws {
+        hub.answer("/incidents/1042/size-up", try unread())
+        try openAnswering()
+        XCTAssert(text("Couldn't check roads").waitForExistence(timeout: 10))
+        sleep(2)
+        let before = app.buttons["To station"].frame
+        hub.answer("/incidents/1042/size-up", try around(quiet: true))
+        XCTAssert(text("Couldn't check roads").waitForNonExistence(timeout: 20))
+        sleep(2)
+        XCTAssertEqual(app.buttons["To station"].frame.minY, before.minY, accuracy: 1)
+        XCTAssertFalse(text("Winter Storm Warning").exists)
+        XCTAssert(reach("No closures reported by 511NY, Thruway · Wind NW 6 mph"))
+    }
+
+    func testAQuietCall() throws {
+        hub.answer("/incidents/1042/size-up", try around(quiet: true))
+        try openAnswering()
+        XCTAssert(text("No closures reported by 511NY, Thruway").waitForExistence(timeout: 10))
+        sleep(2)
+        attach("quiet")
         try audit()
     }
 

@@ -6,22 +6,61 @@ struct OutsideSection: View {
     /// nil: not answered yet.
     let outside: Known<Outside>?
     @Environment(LiveHub.self) private var live
+    /// The tallest it has been: what is under it never comes up under a finger.
+    @State private var tallest: CGFloat = 0
+    @State private var opened: OutsideLine?
 
     var body: some View {
+        VStack(spacing: 0) { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallest = max(tallest, $0) } }
+            .frame(maxWidth: .infinity, minHeight: tallest, alignment: .bottom)
+            // (nothing to say takes no room, nor the gap before it)
+            .padding(.top, tallest == 0 ? -20 : 0)
+            .sheet(item: $opened) { More(line: $0) }
+    }
+
+    @ViewBuilder private var content: some View {
         switch outside {
-        case .unread: Text("Couldn't check roads and weather. Trying again.").foregroundStyle(.quiet)
+        case .unread: Text("Couldn't check roads and weather. Trying again.").foregroundStyle(.quiet).frame(maxWidth: .infinity, alignment: .leading)
         case .known(let outside):
             // (by the clock too: an answer grows old while nothing comes in)
             TimelineView(.periodic(from: .now, by: 30)) { time in
                 let lines = outside.lines(now: live.now(time.date))
                 if !lines.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) { ForEach(lines) { Row(line: $0) } }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(lines.contains(where: \.isWarning) ? Color.stale : Color.quiet, lineWidth: 2) }
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(lines) { line in
+                            if line.more.isEmpty { Row(line: line) } else {
+                                Button { opened = line } label: { Row(line: line).frame(minHeight: 44).contentShape(.rect) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(lines.contains(where: \.isWarning) ? Color.stale : Color.quiet, lineWidth: 2) }
                 }
             }
         case .notKnown, nil: EmptyView()
+        }
+    }
+
+    private struct More: View {
+        let line: OutsideLine
+        @Environment(\.dismiss) private var dismiss
+
+        var body: some View {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(line.more, id: \.self) { Text($0).font(.title3) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                .navigationTitle("Road")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() } }
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -32,8 +71,13 @@ struct OutsideSection: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: symbol).font(.headline).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(line.text).font(line.isWarning ? .headline : .body)
-                    if !line.detail.isEmpty { Text(line.detail).font(.subheadline).foregroundStyle(.quiet) }
+                    // (a closure is two lines at most; the rest is behind the tap)
+                    Text(line.text).font(line.isWarning ? .headline : .body).lineLimit(line.more.isEmpty ? nil : 1)
+                    if !line.detail.isEmpty { Text(line.detail).font(.subheadline).foregroundStyle(.quiet).lineLimit(line.more.isEmpty ? nil : 1) }
+                }
+                if !line.more.isEmpty {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -51,13 +95,13 @@ struct OutsideSection: View {
     }
 }
 
-/// Under the map: who reported no closure. Never that the roads are clear.
-struct RoadsNote: View {
+/// Under the map: who reported no closure, and a light wind.
+struct QuietLine: View {
     let outside: Known<Outside>?
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if case .known(let outside) = outside, let note = outside.roadsNote(now: live.now()) {
+        if case .known(let outside) = outside, let note = outside.quietLine(now: live.now()) {
             Text(note).font(.subheadline).foregroundStyle(.quiet)
         }
     }

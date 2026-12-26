@@ -31,38 +31,55 @@ private func quiet() -> [String: Any] {
     let said = lines(try around())
     #expect(said.map(\.kind) == [.alert, .road, .rail, .weather])
     #expect(said[0].text.hasPrefix("Winter Storm Warning until "))
-    #expect(said[1].detail == "On the way in from Station 1")
+    #expect(said[1].text == "2,100 ft · Example Ave")
+    #expect(said[1].detail.hasPrefix("Road closed · Way in from Station 1 · until "))
+    #expect(said[1].more.first == "Road closed: Example Ave between Sample St and Test St until 15:00 (511NY)")
     #expect(said[2].text == "Railroad 180 ft: Example Rail Line" && said[2].detail == "Overhead wires: treat as live")
-    #expect(said[3].text == "Freezing 29°F · Light Snow · Wind 14 mph from NW, gusts 27")
+    #expect(said[3].text == "Freezing 29°F · Light Snow · Wind NW 14 mph, gusts 27")
     #expect(said.allSatisfy { $0.isWarning })
 }
 
-@Test func nothingIsSaidWhenThereIsNothingAndNoRoadIsEverCalledClear() throws {
-    let none = try around(quiet())
+@Test func nothingIsSaidInTheCardWhenThereIsNothingAndNoRoadIsEverCalledClear() throws {
+    let none = try nothing()
     #expect(lines(none).isEmpty)
-    #expect(none.roadsNote(now: read, calendar: newYork) == "No closures reported by 511NY, Thruway")
+    #expect(none.quietLine(now: read, calendar: newYork) == "No closures reported by 511NY, Thruway")
     var unchecked = quiet()
     unchecked["roads"] = ["checked_at": 1_767_225_600, "sources": ["511NY"], "way_in_checked": false, "items": [Any]()]
-    #expect(try around(unchecked).roadsNote(now: read, calendar: newYork) == nil)
+    #expect(try around(unchecked).quietLine(now: read, calendar: newYork) == "Road closures not known")
     unchecked["roads"] = NSNull()
-    #expect(try around(unchecked).roadsNote(now: read, calendar: newYork) == "Road closures not known")
+    #expect(try around(unchecked).quietLine(now: read, calendar: newYork) == "Road closures not known")
+}
+
+private func windy(_ mph: Int?, _ gust: Int?) throws -> Outside {
+    var mild = quiet()
+    mild["weather"] = ["observed_at": 1_767_225_600, "station": "KHPN",
+                       "wind": ["mph": mph.map { $0 as Any } ?? NSNull(), "gust_mph": gust.map { $0 as Any } ?? NSNull(), "from_deg": 315, "from": "NW"],
+                       "temp_f": 60, "temp_concern": "", "precipitation": ""]
+    return try around(mild)
+}
+
+@Test func onlyAStrongWindIsInTheCard() throws {
+    for (mph, gust, card) in [(14, 24, false), (15, nil, true), (6, 25, true), (nil, 24, false)] as [(Int?, Int?, Bool)] {
+        let outside = try windy(mph, gust)
+        #expect(lines(outside).isEmpty != card)
+        #expect(outside.quietLine(now: read, calendar: newYork)?.contains("Wind") == !card)
+    }
+    #expect(try windy(6, nil).quietLine(now: read, calendar: newYork) == "No closures reported by 511NY, Thruway · Wind NW 6 mph")
+    #expect(try windy(0, nil).quietLine(now: read, calendar: newYork)?.hasSuffix("· Wind calm") == true)
+    #expect(lines(try windy(18, 27)).map(\.text) == ["Wind NW 18 mph, gusts 27"])
 }
 
 @Test func whatIsOldSaysFromWhen() throws {
     let outside = try around()
     #expect(lines(outside, after: 10 * 60).map(\.detail).allSatisfy { !$0.contains("As of") })
     let later = lines(outside, after: 2 * 3600)
-    #expect([0, 1, 3].allSatisfy { later[$0].detail.contains("As of ") } && !later[2].detail.contains("As of"))
-    let none = try nothing()
-    #expect(none.roadsNote(now: read + 3600, calendar: newYork) == "No closures reported by 511NY, Thruway, as of 19:00")
+    #expect([0, 1, 3].allSatisfy { later[$0].detail.hasPrefix("As of ") } && !later[2].detail.contains("As of"))
+    #expect(try nothing().quietLine(now: read + 3600, calendar: newYork) == "No closures reported by 511NY, Thruway, as of 19:00")
 }
 
-@Test func aCalmDryMildDayIsOneQuietLine() throws {
-    var mild = quiet()
-    mild["weather"] = ["observed_at": 1_767_225_600, "station": "KHPN", "wind": ["mph": 0, "gust_mph": NSNull(), "from_deg": NSNull(), "from": ""],
-                       "temp_f": 60, "temp_concern": "", "precipitation": ""]
-    let said = lines(try around(mild))
-    #expect(said.map(\.text) == ["Wind calm"] && said.first?.isWarning == false)
+@Test func theHubsTimesAreSaidIn24Hours() {
+    #expect(Outside.in24Hours("Closed until 3:00 PM, from 12 a.m. to 12:30pm (511NY)") == "Closed until 15:00, from 00:00 to 12:30 (511NY)")
+    #expect(Outside.in24Hours("Exit 21 Amity St until 09:15") == "Exit 21 Amity St until 09:15")
 }
 
 @Test func aHubWithoutItShowsNothingAndAReadThatFailedKeepsTheLast() throws {
