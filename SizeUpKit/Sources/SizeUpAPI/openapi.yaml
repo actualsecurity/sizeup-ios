@@ -1,4 +1,4 @@
-# sizeup dd9d0b442917f0940fde2d22148fc642af8070c1 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup e63908e7a396c4c34922ccf99abdec78ea994619 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API

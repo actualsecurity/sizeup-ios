@@ -49,6 +49,8 @@ final class LiveHub {
     private var looking: [SizeUp.ID: Int] = [:]
     /// The hub tells this phone at once when something changes.
     private(set) var isListening = false
+    /// Places can be looked up with no call.
+    private(set) var canLookUp = false
     private var hubIsAhead: TimeInterval = 0
 
     init(client: HubClient?, crew: Crew, incoming: IncomingButton) {
@@ -81,7 +83,32 @@ final class LiveHub {
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
         pressingNews = PressingNews()
+        canLookUp = false
         Task { [documents] in await documents.wipe() }
+    }
+
+    /// Asks now and then whether places can be looked up, until cancelled. A failed ask changes nothing.
+    func followLookUp() async {
+        while !Task.isCancelled {
+            var wait = 300
+            do throws(HubFailure) {
+                if let client {
+                    let can = try await client.servesLookUp()
+                    if !Task.isCancelled { canLookUp = can }
+                }
+            } catch { wait = 30 }
+            try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+
+    func places(_ text: String) async throws(HubFailure) -> FoundPlaces {
+        guard let client else { throw .signInNeeded }
+        return try await client.places(text)
+    }
+
+    func placeSizeUp(_ id: String) async throws(HubFailure) -> PlaceAnswer {
+        guard let client else { throw .signInNeeded }
+        return try await client.placeSizeUp(id)
     }
 
     /// Reads the calls and alarms every few seconds until cancelled, whatever is on screen: a mayday waits for nothing else.

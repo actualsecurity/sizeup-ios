@@ -101,17 +101,24 @@ extension Known: Hashable where Value: Hashable {}
 
 extension Surroundings {
     init(_ answer: Components.Schemas.SizeUp, names: Names = .bundled) {
-        water = Known(answer)
-        waterAsOf = water == .unread ? nil : Date(timeIntervalSince1970: answer.serverTime)
-        building = Known(answer.building, "building", failed: answer.failed) { building in
+        self.init(hydrants: answer.hydrants, building: answer.building, history: answer.history, failed: answer.failed,
+                  serverTime: answer.serverTime, names: names)
+        documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
+    }
+
+    /// The parts a call's size-up and a looked-up place's share.
+    init(hydrants: Components.Schemas.AroundHydrants?, building: Components.Schemas.AroundBuilding?,
+         history: Components.Schemas.AroundHistory?, failed: [String], serverTime: Double, names: Names) {
+        water = Known(hydrants: hydrants, failed: failed)
+        waterAsOf = water == .unread ? nil : Date(timeIntervalSince1970: serverTime)
+        self.building = Known(building, "building", failed: failed) { building in
             Building(
                 isAtCall: building.atPoint, heightFeet: building.heightFt.map { Int($0.rounded()) }, heightAsOf: building.heightAsOf,
                 yearBuilt: building.yearBuilt, lotLivingSquareFeet: building.livingAreaSqft,
                 use: building.useCode.isEmpty ? nil : PropertyClass.name(building.useCode),
                 style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf)
         }
-        documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
-        history = Known(answer.history, "history", failed: answer.failed) { history in
+        self.history = Known(history, "history", failed: failed) { history in
             History(
                 total: history.total,
                 recent: history.recent.map { call in
