@@ -1,4 +1,4 @@
-# sizeup ef7402259cb92d61b30f550d4ad7eedaad179a71 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup fd3bc48e81a64b41a3ffeed5536946872b6206bf api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -318,6 +318,158 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/places:
+    get:
+      operationId: searchPlaces
+      summary: Search for an address or a place
+      description: 'Search as you type: addresses, named places (the county''s and the department''s own), intersections,
+        mile markers and exits, from the hub''s own data (no outside geocoder). Our district comes first. A misspelt
+        word is corrected when nothing matches as typed. The app waits for a pause in typing (250 ms or so) before
+        it asks, asks nothing under 3 characters, and drops the answer to text that has since changed. The same
+        for every role. Nothing is recorded. Needs the `lookup` feature.
+
+        '
+      parameters:
+      - name: q
+        in: query
+        required: true
+        description: What was typed. A house number with its street, a place's name, or two streets.
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 80
+      - name: near
+        in: query
+        required: false
+        description: '"lat,lon" to prefer what is close (the map''s middle). Optional, and not to be the phone''s
+          own position unless the person chose to search around it.
+
+          '
+        schema:
+          type: string
+          pattern: ^-?[0-9]{1,3}(\.[0-9]{1,7})?,-?[0-9]{1,3}(\.[0-9]{1,7})?$
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 8
+      responses:
+        '200':
+          description: What was found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaceList'
+        '400':
+          description: '`q`, `near` or `limit` is wrong (`bad_request`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many searches (`rate_limited`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The hub cannot search (`unavailable`, as with no gazetteer), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/places/size-up:
+    get:
+      operationId: getPlaceSizeUp
+      summary: The size-up of a place, with no call
+      description: 'For a result of `/api/v1/places`: see the schema. Earlier calls are sensitive, so two things
+        differ from an incident''s size-up. A person may open at most 30 different places in 10 minutes and 150
+        in a day, over all their devices; opening one again within that day does not count, so refreshing is free.
+        Past the limit: 429 with Retry-After (incidents are never affected). And each place opened is a line in
+        that person''s activity, as a console search is: who, when, the place. It is readable by that person and
+        the platform admins, and kept 90 days. The hub''s log says only that a place was looked up. Needs the `lookup`
+        feature.
+
+        '
+      parameters:
+      - name: id
+        in: query
+        required: true
+        description: A search result's id (in the query, so that it is not in the hub's request log).
+        schema:
+          type: string
+          maxLength: 600
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The size-up.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaceSizeUp'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not a result the hub can read (`not_found`). Search again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The limit on places (or on requests) is reached (`rate_limited`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/units:
     get:
       operationId: listUnits
@@ -616,9 +768,10 @@ paths:
     get:
       operationId: listChannels
       summary: The channels the person may play
-      description: 'Channels and talkgroups under the console''s rules, with a busy hint. `live` and `live_available`
-        are false until live listening is served. Ask while the list is on screen (every 5 to 10 seconds, with `If-None-Match`),
-        not in the background. Served only while the `media` feature is on.
+      description: 'Channels and talkgroups under the console''s rules, with a busy hint. `live`: a transmission
+        on the channel is streaming now; `live_available`: the station is connected and streams. Ask while the list
+        is on screen (every 5 to 10 seconds, with `If-None-Match`), not in the background. Served only while the
+        `media` feature is on.
 
         '
       parameters:
@@ -1111,6 +1264,245 @@ paths:
               description: Seconds to wait; the same as error.retry_after_s.
               schema:
                 type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen:
+    get:
+      operationId: openListen
+      summary: Listen to channels live
+      description: 'Opens a listen: a read with a lease. The answer stays open and sends each transmission on the
+        asked channels as it happens, as NDJSON lines (the ListenLine schema, `x-lines`). While the listen lasts,
+        and only then, the station streams those channels. Nothing is stored: the recording is the clip.
+
+        The lease is renewed by `/api/v1/listen/{listen_id}/keep`, every `keep_every_s`. It lapses `lease_s` after
+        the last renewal, and `lease_s` after the connection drops. Dispatch comes first: a channel only phones
+        are listening to is streamed only while the station has room beside what the consoles hear; else it is named
+        in `waiting`. A device has one listen: opening another ends the older one (`close`, `superseded`), which
+        is how channels are changed and how a new network takes over. A person has at most 2, the hub at most 60
+        (429 `too_many_streams`). A hub short of memory refuses new listens (503 `busy`) and drops none. A HEAD
+        opens nothing. No line for 12 seconds means the connection is dead.
+
+        '
+      parameters:
+      - name: channel
+        in: query
+        required: true
+        description: A channel's key; repeat for more, at most 32.
+        style: form
+        explode: true
+        schema:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            type: string
+      - name: priority
+        in: query
+        required: false
+        description: 'Those of `channel` the person holds at Priority: the app plays them first. It does not move
+          a phone ahead of the consoles, nor change which phone-only channels get room.
+
+          '
+        style: form
+        explode: true
+        schema:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+      - name: codec
+        in: query
+        required: false
+        description: mulaw8k (default, about 11 KB/s while someone talks) or pcm16_8k (about 22 KB/s).
+        schema:
+          type: string
+          enum:
+          - mulaw8k
+          - pcm16_8k
+      - name: have
+        in: query
+        required: false
+        description: 'When reopening: `<sid>@<next seq>` for each stream partly heard, so only what was missed is
+          sent, as far as the hub still has it. Repeat for more.
+
+          '
+        style: form
+        explode: true
+        schema:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9][A-Za-z0-9:._ /-]{0,79}@[0-9]{1,9}$
+      responses:
+        '200':
+          description: The listen, for as long as it lasts.
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+              x-lines:
+                $ref: '#/components/schemas/ListenLine'
+        '400':
+          description: 'bad_request: no channel, too many, or a bad parameter.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 'no_channel: none of the channels asked for may be played (or the listen feature is off:
+            not_found).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: too_many_streams or rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating (a deploy is handing over), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen/{listen_id}/keep:
+    get:
+      operationId: keepListen
+      summary: Renew a listen's lease
+      description: 'Says the person is still listening. It changes only the lease, which is in the hub''s memory:
+        no dispatch data, and nothing is written to a database. Send it every `keep_every_s` only while audio can
+        be heard: not while paused, muted or interrupted.
+
+        '
+      parameters:
+      - name: listen_id
+        in: path
+        required: true
+        description: From the listen's first line.
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '200':
+          description: Kept.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenKeep'
+        '404':
+          description: 'listen_ended: it lapsed, was superseded, or the hub restarted. Open a new one if still listening.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen/{listen_id}/end:
+    get:
+      operationId: endListen
+      summary: End a listen now
+      description: 'Releases the lease at once, so the station stops without waiting for it to lapse. Closing the
+        connection does the same, later. Safe to repeat: an unknown or another device''s listen answers the same
+        and nothing happens.
+
+        '
+      parameters:
+      - name: listen_id
+        in: path
+        required: true
+        description: From the listen's first line.
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '200':
+          description: Ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ended
+                properties:
+                  ended:
+                    type: boolean
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
           content:
             application/json:
               schema:
@@ -2283,125 +2675,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/listen/{listen_id}/keep:
-    get:
-      operationId: keepListen
-      summary: Renew a listen's lease
-      description: 'Says the person is still listening. It changes only the lease, which is in the hub''s memory:
-        no dispatch data, and nothing is written to a database. Send it every `keep_every_s` only while audio can
-        be heard: not while paused, muted or interrupted.
-
-        '
-      parameters:
-      - name: listen_id
-        in: path
-        required: true
-        description: From the listen's first line.
-        schema:
-          type: string
-          pattern: ^[0-9a-f]{32}$
-      responses:
-        '200':
-          description: Kept.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListenKeep'
-        '404':
-          description: 'listen_ended: it lapsed, was superseded, or the hub restarted. Open a new one if still listening.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: rate_limited, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: updating, busy or unavailable, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/v1/listen/{listen_id}/end:
-    get:
-      operationId: endListen
-      summary: End a listen now
-      description: 'Releases the lease at once, so the station stops without waiting for it to lapse. Closing the
-        connection does the same, later. Safe to repeat: an unknown or another device''s listen answers the same
-        and nothing happens.
-
-        '
-      parameters:
-      - name: listen_id
-        in: path
-        required: true
-        description: From the listen's first line.
-        schema:
-          type: string
-          pattern: ^[0-9a-f]{32}$
-      responses:
-        '200':
-          description: Ended.
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                - ended
-                properties:
-                  ended:
-                    type: boolean
-        '401':
-          description: Not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: rate_limited, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: updating, busy or unavailable, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -2614,9 +2887,9 @@ components:
           type:
           - object
           - 'null'
-          description: 'National Weather Service alerts in force for our county''s zones, marine ones left out.
-            Null when they have not been read for 15 minutes and none read before is still in force, and for a call
-            outside the county.
+          description: 'National Weather Service alerts for our county''s zones that are in force or start within
+            6 hours, marine ones left out. Null when they have not been read for 15 minutes and none read before
+            is still in force, and for a call outside the county.
 
             '
           required:
@@ -2629,7 +2902,7 @@ components:
                 a 304.
             items:
               type: array
-              description: At most 3, the most serious first.
+              description: At most 3, those in effect first, then the most serious.
               items:
                 type: object
                 required:
@@ -2648,6 +2921,11 @@ components:
                     - number
                     - 'null'
                     description: Unix seconds; null when NWS gives no end.
+                  starts:
+                    type:
+                    - number
+                    - 'null'
+                    description: Unix seconds it takes effect, when that is still ahead; else null.
         roads:
           type:
           - object
@@ -2670,8 +2948,9 @@ components:
               type:
               - number
               - 'null'
-              description: 'The oldest of the listed sources'' last reads, rounded down to 15 minutes; null when
-                only kept items are left.
+              description: 'The oldest of the listed sources'' last reads, rounded down to 15 minutes; when none
+                of them was read lately, the oldest of the feeds the items came from. The app shows its age when
+                it is old.
 
                 '
             sources:
@@ -2681,8 +2960,8 @@ components:
                 type: string
             way_in_checked:
               type: boolean
-              description: 'False when the drive from the firehouses could not be worked out (yet): ask again. Then
-                only the address and its street were looked at.
+              description: 'False when the drive from some firehouse could not be worked out (yet): ask again. Then
+                what is on that drive is not known, beside the address and its street.
 
                 '
             items:
@@ -4141,6 +4420,215 @@ components:
           description: The keys still being listened to (one whose Record was turned off has gone).
           items:
             type: string
+    ListenLine:
+      description: 'One line of a listen''s `application/x-ndjson` body. An empty line is a keep-alive. A line whose
+        `type` the app does not know is ignored. The first line is `listen`.
+
+        '
+      type: object
+      required:
+      - type
+      properties:
+        type:
+          type: string
+      oneOf:
+      - title: listen
+        required:
+        - type
+        - listen_id
+        - lease_s
+        - keep_every_s
+        - live_available
+        - channels
+        - refused
+        - server_time
+        properties:
+          type:
+            const: listen
+          listen_id:
+            type: string
+            description: Random, and good only with the token of the device that opened it.
+          lease_s:
+            type: number
+          keep_every_s:
+            type: number
+          live_available:
+            type: boolean
+          channels:
+            type: array
+            items:
+              type: string
+          refused:
+            type: array
+            description: Asked for and not given. Why is not said (no such channel and not yours look the same).
+            items:
+              type: string
+          waiting:
+            type: array
+            description: 'Channels of `channels` that are not streaming now because dispatch needs the capacity:
+              say "Not live right now". Their recordings come as usual. Optional: absent means the hub does not
+              say.
+
+              '
+            items:
+              type: string
+          server_time:
+            type: number
+      - title: stream
+        description: A transmission begins (or is on the air when the listen opens).
+        required:
+        - type
+        - sid
+        - channel
+        - name
+        - at
+        - emergency
+        - provisional
+        properties:
+          type:
+            const: stream
+          sid:
+            type: string
+          channel:
+            type: string
+            description: The channel's key.
+          name:
+            type: string
+          at:
+            type: number
+            description: Unix seconds it was keyed.
+          emergency:
+            type: boolean
+          provisional:
+            type: boolean
+            description: It may turn out to be noise (`end` outcome `dropped`).
+      - title: audio
+        description: About a quarter of a second of 8 kHz mono audio.
+        required:
+        - type
+        - sid
+        - seq
+        - t0
+        - ms
+        - codec
+        - data
+        properties:
+          type:
+            const: audio
+          sid:
+            type: string
+          seq:
+            type: integer
+            minimum: 0
+            description: Per stream, from 0; a jump is missing audio.
+          t0:
+            type: number
+            description: Unix seconds of the first sample.
+          ms:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 500
+          codec:
+            type: string
+            enum:
+            - mulaw8k
+            - pcm16_8k
+            description: G.711 mu-law, or int16 little-endian.
+          data:
+            type: string
+            contentEncoding: base64
+      - title: end
+        required:
+        - type
+        - sid
+        - outcome
+        - clips
+        properties:
+          type:
+            const: end
+          sid:
+            type: string
+          outcome:
+            type: string
+            enum:
+            - clip
+            - dropped
+            - lost
+            description: 'clip: recorded as these; dropped: noise or too short, no recording; lost: the live copy
+              is incomplete.'
+          clips:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - offset_s
+              - dur_s
+              properties:
+                id:
+                  type: string
+                  description: For /api/v1/clips/{id}/audio.
+                offset_s:
+                  type: number
+                  description: Where the clip starts in the stream (may be slightly negative).
+                dur_s:
+                  type: number
+                  exclusiveMinimum: 0
+      - title: alert
+        description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
+          alert.
+        required:
+        - type
+        - kind
+        - id
+        - at
+        properties:
+          type:
+            const: alert
+          kind:
+            type: string
+            description: dispatch, alarm or incoming_page; one the app does not know counts as an alert.
+          id:
+            type: string
+          at:
+            type: number
+      - title: status
+        description: Sent when either changes.
+        required:
+        - type
+        - live_available
+        properties:
+          type:
+            const: status
+          live_available:
+            type: boolean
+          waiting:
+            type: array
+            description: As on the `listen` line; [] when nothing waits any more.
+            items:
+              type: string
+      - title: close
+        description: The last line, when the hub ends the listen itself.
+        required:
+        - type
+        - reason
+        properties:
+          type:
+            const: close
+          reason:
+            type: string
+            enum:
+            - superseded
+            - handover
+            - lapsed
+            - revoked
+            - ended
+            - expired
+            description: 'superseded and ended: the app''s own doing, do not reopen. handover and lapsed: reopen
+              if the person still has Listen on. revoked: stop. expired (4 hours): stop and say so. An unknown reason
+              is read as handover.
+
+              '
     Me:
       type: object
       required:
@@ -4167,15 +4655,16 @@ components:
           description: This device's id (also `did` in the access token and `device_id` of the token response).
         app_role:
           type: string
-          enum:
-          - firefighter
-          - chauffeur
-          - officer
-          description: 'The person''s role in the app, set by an admin, apart from `role` (the website''s). It comes
-            with the `profiles` feature; read a missing or unknown value as firefighter. Chauffeur and officer may
-            do nothing more than firefighter yet.
+          description: 'The id of the person''s role in the app, from a list the admins keep (firefighter, chauffeur
+            and officer to start with), apart from `role` (the website''s). An id does not change when the role
+            is renamed. It comes with the `profiles` feature; read a missing value as firefighter. A role the app
+            does not know has no powers beyond a member''s: show `app_role_name`. Chauffeur and officer may do nothing
+            more than a member yet either.
 
             '
+        app_role_name:
+          type: string
+          description: The role's name as the admins have it now, to show. Sent with `app_role`.
         site_info:
           type: object
           description: 'What this person may add as site information (#1327) with no place read first, for an app
@@ -4226,8 +4715,8 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen), all false while the hub's mobile switch is off. A flag the app does not know
-            is ignored.
+            rigs, rig_choice, listen, around, lookup), all false while the hub's mobile switch is off. A flag the
+            app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -4340,6 +4829,122 @@ components:
           description: Qualifications, in the admins' order. Show the short forms.
           items:
             $ref: '#/components/schemas/Title'
+    Place:
+      type: object
+      description: One thing the search found. The app shows `label`, with `detail` and `town` under it.
+      required:
+      - id
+      - kind
+      - label
+      - detail
+      - town
+      - lat
+      - lon
+      - approximate
+      properties:
+        id:
+          type: string
+          description: 'Opaque. Give it to `/api/v1/places/size-up`. Not for building or reading apart, and not
+            for keeping: one from before a hub update may answer 404, and the app then searches again.
+
+            '
+        kind:
+          type: string
+          description: address | place | intersection | milemarker | exit; clients must tolerate a value they do
+            not know.
+        label:
+          type: string
+          description: The address ("100 Example Ave"), the place's name, or the streets that cross.
+        detail:
+          type: string
+          description: A named place's street address; empty when none, and for the other kinds.
+        town:
+          type: string
+          description: Empty when not known.
+        lat:
+          type: number
+        lon:
+          type: number
+        approximate:
+          type: boolean
+          description: 'True when the point is estimated from the neighbouring house numbers. The app says so: the
+            hydrants'' distances and the building are then those around an estimate.
+
+            '
+    PlaceList:
+      type: object
+      required:
+      - items
+      - number_needed
+      - server_time
+      properties:
+        items:
+          type: array
+          description: Our district first, then the best match first. Empty when nothing matches.
+          items:
+            $ref: '#/components/schemas/Place'
+        number_needed:
+          type: boolean
+          description: 'True when `items` is empty because what was typed names only a street: a size-up needs a
+            house number, a cross street or a place''s name. The app asks for one.
+
+            '
+        server_time:
+          type: number
+    PlaceSizeUp:
+      type: object
+      description: 'The size-up of a place with no call: the same notes, points, water, building and earlier calls,
+        in the same shapes, as an incident''s detail (`premise`, `preplan`) and its size-up, so the app draws both
+        with one screen. As there, a part that is null is never "none": not known, or, named in `failed`, not read
+        this time. The rev is per role (what a role may not see is not in its hash).
+
+        '
+      required:
+      - place
+      - failed
+      - server_time
+      - rev
+      properties:
+        place:
+          $ref: '#/components/schemas/Place'
+        premise:
+          type: array
+          items:
+            $ref: '#/components/schemas/PremiseNote'
+        preplan:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreplanPoint'
+        hydrants:
+          $ref: '#/components/schemas/AroundHydrants'
+        building:
+          $ref: '#/components/schemas/AroundBuilding'
+        history:
+          $ref: '#/components/schemas/AroundHistory'
+        around:
+          $ref: '#/components/schemas/Around'
+        documents:
+          type:
+          - array
+          - 'null'
+          description: 'The building''s site documents, as on an incident''s size-up (#1256): admin-only ones to
+            admins alone. Empty: there are none. Null: the hub does not know, or could not read them (then in `failed`).
+            Absent: the hub does not send them.
+
+            '
+          items:
+            $ref: '#/components/schemas/SiteDocument'
+        failed:
+          type: array
+          description: The parts the hub could not read this time; ask again. Empty when all were read.
+          items:
+            type: string
+            description: premise | preplan | hydrants | building | history | around | documents; clients must tolerate
+              a value they do not know.
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
     PremiseNote:
       type: object
       description: A premise note on a building (hazard, access, medical ...), as the reader's role may see it.
@@ -5085,6 +5690,88 @@ components:
         name:
           type: string
           description: Its board code, E60.
+    SiteDocument:
+      type: object
+      description: A building's site document, as the console lists it on the incident (#459).
+      required:
+      - id
+      - kind
+      - title
+      - floor
+      - content_type
+      - bytes
+      - pages
+      - page_images
+      - plan_page
+      - admin_only
+      - nearby
+      - updated_at
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: 'floor_plan, site_plan, preplan, inspection, hazmat, contacts, photo or other. The app shows
+            a kind it does not know as other.
+
+            '
+        title:
+          type: string
+        floor:
+          type:
+          - string
+          - 'null'
+          description: 'As typed: "1", "B1", "Roof".'
+        content_type:
+          type: string
+          description: 'Of the file: application/pdf, image/png or image/jpeg.'
+        bytes:
+          type: integer
+          description: 'The file''s size: what a full download costs.'
+        pages:
+          type: integer
+          minimum: 1
+          description: A PDF's pages; 1 for a picture.
+        page_images:
+          type: boolean
+          description: 'The hub can make a picture of each page (GET /api/v1/documents/{id}/pages/{page}), a thumbnail
+            included (size=thumb of page 1). False: only the file.
+
+            '
+        plan_page:
+          type:
+          - integer
+          - 'null'
+          description: A floor or site plan made from a PDF, the page the console draws on the map, so the one to
+            open first.
+        admin_only:
+          type: boolean
+          description: Only admins are sent such a document.
+        nearby:
+          type: boolean
+          description: True when it is matched by place, not by the call's building, so it may be a neighbour's.
+        updated_at:
+          type: number
+          description: 'Unix seconds: last changed (title, kind, floor, page).'
+        lat:
+          type:
+          - number
+          - 'null'
+          description: 'Where on the map someone put it (a photo: where it was taken), with `lon`; null when nobody
+            did. Optional: a hub without `site_info` does not send it, nor the next three.
+
+            '
+        lon:
+          type:
+          - number
+          - 'null'
+        heading:
+          type:
+          - number
+          - 'null'
+          description: The way a photo faces, degrees clockwise from true north.
+        note:
+          type: string
     SiteKind:
       type: object
       required:
@@ -5293,6 +5980,26 @@ components:
         status:
           type: string
           description: The status code now.
+        state:
+          type: string
+          enum:
+          - available
+          - dispatched
+          - responding
+          - on_scene
+          - out_of_service
+          - other
+          description: 'What that status means, by the hub''s settings now: group units by this, never by the code.
+            other: on a call or tied up some other way (acknowledged, staging), or a code the hub does not know.
+            Absent on an older hub.
+
+            '
+        status_name:
+          type: string
+          description: 'The status''s current name as the console shows it for this unit (another agency''s unit
+            may have its own word). Absent on an older hub.
+
+            '
         status_at:
           type:
           - number
