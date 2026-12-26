@@ -58,6 +58,14 @@ private actor Hub {
 
 private func settle() async { for _ in 0..<50 { await Task.yield() }; try? await Task.sleep(for: .milliseconds(20)) }
 
+/// For what should happen: waited for as long as a slow machine takes over it.
+@MainActor private func until(_ what: () async -> Bool) async {
+    for _ in 0..<500 {
+        if await what() { return }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}
+
 @Test @MainActor func tenMinutesWithoutAnAnswerStopsTheReading() async {
     let (hub, clock) = (Hub(), Clock())
     let session = session(hub, clock)
@@ -84,14 +92,14 @@ private func settle() async { for _ in 0..<50 { await Task.yield() }; try? await
     session.heard(rig(), asOf: start)
     clock.now = start + 400                  // no place at all, or one too old to send
     session.tick()
-    await settle()
+    await until { await hub.reads == 1 }
     #expect(await hub.reads == 1)
     #expect(await hub.sends == 0)
     #expect(session.share.isReading)
     await hub.set(rig(false, reason: "in_quarters"))
     clock.now = start + 520
     session.tick()
-    await settle()
+    await until { !session.share.isReading }
     #expect(!session.share.isReading && !session.share.isLost)
 }
 
@@ -144,7 +152,7 @@ private func on(_ calls: Set<SizeUp.ID>) -> MyRig {
 }
 
 /// "Not in the rig" tapped with no signal on a call, and the board read `after` seconds later.
-@MainActor private func unsent(tappedOn: Set<SizeUp.ID>, readOn: Set<SizeUp.ID>, after: TimeInterval) async -> (RigSession, [Bool]) {
+@MainActor private func unsent(tappedOn: Set<SizeUp.ID>, readOn: Set<SizeUp.ID>, after: TimeInterval, isSaid: Bool = false) async -> (RigSession, [Bool]) {
     let (hub, clock) = (Hub(), Clock())
     let before = session(hub, clock)
     before.location = .granted
@@ -161,13 +169,14 @@ private func on(_ calls: Set<SizeUp.ID>) -> MyRig {
                            held: kept, now: { clock.now })
     later.location = .granted
     later.heard(on(readOn), asOf: clock.now)
+    if isSaid { await until { await hub.told.count > 1 && !later.share.isSending } }
     await settle()
     return (later, Array(await hub.told.dropFirst()))
 }
 
 @Test @MainActor func anUnsentNotInTheRigIsStillSaidOnTheSameCall() async {
     for (after, call) in [(60.0, ["1042"] as Set), (7200, ["1042"])] {
-        let (later, told) = await unsent(tappedOn: ["1042"], readOn: call, after: after)
+        let (later, told) = await unsent(tappedOn: ["1042"], readOn: call, after: after, isSaid: true)
         #expect(told == [false])
         #expect(!later.share.isSending)
     }
@@ -185,7 +194,7 @@ private func on(_ calls: Set<SizeUp.ID>) -> MyRig {
     #expect(later.share.isUnsure && !later.share.isSending && later.share.pending == nil)
     await later.say(inRig: true)
     #expect(later.share.isReading)
-    let (soon, saidSoon) = await unsent(tappedOn: ["1042"], readOn: [], after: 3599)
+    let (soon, saidSoon) = await unsent(tappedOn: ["1042"], readOn: [], after: 3599, isSaid: true)
     #expect(saidSoon == [false] && !soon.share.isSending)
 }
 
