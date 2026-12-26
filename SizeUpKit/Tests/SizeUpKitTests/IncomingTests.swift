@@ -105,8 +105,16 @@ private final class Drawer: PressStore {
     func timeIsUp() { over?() }
 }
 
+/// So long that no machine is slow enough to run out of it: a test that wants it run out presses that long ago.
+private let patience: TimeInterval = 1000
+
 @MainActor private func button(_ hub: TinyHub, _ store: Drawer = Drawer(), phone: IncomingButton.Phone? = nil) -> IncomingButton {
-    IncomingButton(hub: hub, store: store, phone: phone, patience: 0.3, tooOld: 0.8, retry: 0.05)
+    IncomingButton(hub: hub, store: store, phone: phone, patience: patience, tooOld: patience + 1, retry: 0.05)
+}
+
+private func ago(_ seconds: TimeInterval) -> Tap {
+    let now = Tap.now
+    return Tap(boot: now.boot, clock: now.clock - seconds, wall: now.wall - seconds)
 }
 
 @MainActor private func until(_ what: () -> Bool) async -> Bool {
@@ -152,6 +160,21 @@ private final class Drawer: PressStore {
         #expect(button.list == nil)
     }
 
+    @Test func whatTheBarShowsIsNotShownAgainToItsSender() async throws {
+        let hub = TinyHub(), button = button(hub)
+        // Another's page, and a ring: nothing of theirs in the bar.
+        try hub.lists(page(key: nil, id: "1"), page(key: nil, phone: true, button: nil, id: "2"))
+        await button.read()
+        #expect(button.shownInBar.isEmpty)
+        try hub.lists(page(phone: true))
+        await button.read()
+        #expect(button.shownInBar == ["318"])
+        // Theirs withdrawn, the station phone rang too: the warning is shown again, as the ring's.
+        try hub.lists(page(phone: true, canceledAt: 1015))
+        await button.read()
+        #expect(button.shownInBar.isEmpty)
+    }
+
     @Test func aPressIsSentOnlyOnceTheHubHasIt() async throws {
         let hub = TinyHub(), store = Drawer(), button = button(hub, store)
         try hub.answers(200, raise("raised", page()))
@@ -192,17 +215,24 @@ private final class Drawer: PressStore {
     }
 
     @Test func aLostConnectionSendsTheSameKeyAndSaysWhenThereIsNoAnswer() async throws {
-        let hub = TinyHub(), button = button(hub)
+        var hub = TinyHub(), button = SizeUpKitTests.button(hub)
         button.press(isAnotherCall: false)
         await running(button) {
-            #expect(await until { button.word == .noAnswer })
-            let tries = hub.presses
-            #expect(tries.count > 1 && Set(tries.map(\.key)).count == 1)
-            // Then it waits until the press is too old to raise anything, and asks what happened.
-            hub.answers(409, Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8))
-            #expect(await until { button.word == .notSent(.tooLate) })
-            #expect(hub.presses.last!.age > 0.8 && Set(hub.presses.map(\.key)).count == 1)
+            #expect(await until { hub.presses.count > 2 })
+            #expect(Set(hub.presses.map(\.key)).count == 1 && button.word == .sending)
         }
+        // The patience runs out while it is trying.
+        hub = TinyHub()
+        button = SizeUpKitTests.button(hub)
+        button.press(isAnotherCall: false, at: ago(patience - 0.1))
+        await running(button) { #expect(await until { button.word == .noAnswer }) }
+        // Then it waits until the press is too old to raise anything, and asks what happened.
+        hub = TinyHub()
+        button = SizeUpKitTests.button(hub)
+        hub.answers(409, Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8))
+        button.press(isAnotherCall: false, at: ago(patience + 0.5))
+        await running(button) { #expect(await until { button.word == .notSent(.tooLate) }) }
+        #expect(hub.presses.count == 1 && hub.presses[0].age > patience + 1)
     }
 
     @Test func aPressNotAnsweredIsKeptWhenTheAppIsEnded() async throws {
@@ -326,7 +356,7 @@ private final class Drawer: PressStore {
         let hub = TinyHub(), button = button(hub)
         button.press(isAnotherCall: false)
         try await running(button) {
-            #expect(await until { button.word == .noAnswer })
+            #expect(await until { !hub.presses.isEmpty })
             try hub.lists(page(key: hub.presses[0].key))
             await button.read()
             guard case .sent(let sent) = button.word else { Issue.record("\(String(describing: button.word))"); return }
@@ -339,7 +369,7 @@ private final class Drawer: PressStore {
         let tooLate = Data(#"{"error":{"code":"too_old","message":"x"}}"#.utf8)
         // No answer in time.
         var hub = TinyHub(), button = SizeUpKitTests.button(hub, phone: said.phone)
-        button.press(isAnotherCall: false)
+        button.press(isAnotherCall: false, at: ago(patience - 0.1))
         await running(button) { #expect(await until { said.told == 1 }) }
         // Turned down.
         hub = TinyHub()

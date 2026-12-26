@@ -171,9 +171,10 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 
 @Test @MainActor func aStationThatIsAwayIsNotPassedOffAsQuiet() async {
     let (listener, line, speaker) = await listening()
+    speaker.did = []                                            // (a slow machine may have warned while connecting)
     line.say(.status(isLive: false, waiting: ["b"]))
-    await until { speaker.did.contains("warn") }
-    #expect(!listener.isLive && listener.waiting == ["b"])
+    await until { !listener.isLive && speaker.did.contains("warn") }
+    #expect(listener.waiting == ["b"])
     #expect(speaker.shown.last?.hasPrefix("Live radio unavailable") == true)
 }
 

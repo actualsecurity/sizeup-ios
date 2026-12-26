@@ -1,0 +1,79 @@
+import SizeUpKit
+import SwiftUI
+
+/// The call's map with the layers built into the app: the nearest milepost or exit written over it, and the Layers button
+/// on it.
+struct LayeredMap: View {
+    let call: SizeUp
+    let water: Known<Water>?
+    let rigs: [RigMark]
+    let firehouses: [Firehouse]
+    @State private var around = MapLayers.Around.nothing
+    @State private var credit = ""
+    @AppStorage("map.railroad") private var railroad: Choice = .whenItMatters
+    @AppStorage("map.highway") private var highway: Choice = .whenItMatters
+
+    private enum Choice: Int {
+        case whenItMatters, on, off
+        var chosen: Bool? { self == .whenItMatters ? nil : self == .on }
+    }
+
+    var body: some View {
+        let shown = Set(MapLayers.Group.allCases.filter { around.isShown($0, chosen: choice($0).wrappedValue.chosen) })
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(around.nearest, id: \.self) { near in
+                Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses,
+                    layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty)
+                .frame(height: 300).clipShape(.rect(cornerRadius: 12))
+                .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }
+        }
+        .task(id: call.point) { await look() }
+    }
+
+    private func button(_ shown: Set<MapLayers.Group>) -> some View {
+        Menu {
+            // (the credit the data asks for, over what it is about)
+            SwiftUI.Section(credit) {
+                ForEach(around.offered, id: \.self) { group in
+                    Toggle(group == .railroad ? "Railroad mileposts and tracks" : "Highway exits and mileposts",
+                           isOn: Binding(get: { shown.contains(group) }, set: { choice(group).wrappedValue = $0 ? .on : .off }))
+                }
+            }
+        } label: {
+            Image(systemName: "square.3.layers.3d").font(.title2).frame(width: 48, height: 48)
+                .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        }
+        .tint(.primary)
+        .accessibilityLabel("Layers")
+        .padding(8)
+    }
+
+    private func choice(_ group: MapLayers.Group) -> Binding<Choice> { group == .railroad ? $railroad : $highway }
+
+    /// Never a guess about which track, nor which direction.
+    private func line(_ near: MapLayers.Nearest) -> String {
+        let far = Measurement(value: near.metres, unit: UnitLength.meters).formatted(.measurement(width: .abbreviated, usage: .road))
+        return String(localized: "\(near.mark.title) · \(far) away")
+    }
+
+    /// Off the main thread, both the reading and the looking.
+    private func look() async {
+        guard let point = call.point, let layers = await Self.layers.value else { return }
+        let found = await Task.detached(priority: .userInitiated) { layers.around(point) }.value
+        guard !Task.isCancelled else { return }
+        around = found
+        credit = String(localized: "Data © OpenStreetMap contributors (ODbL), \(layers.date)")
+    }
+
+    private static var layers: Task<MapLayers?, Never> {
+        #if DEBUG
+        // (screen tests draw invented ones)
+        if let file = ProcessInfo.processInfo.environment["SIZEUP_LAYERS"] {
+            return Task.detached { (try? Data(contentsOf: URL(filePath: file))).flatMap { try? MapLayers(data: $0) } }
+        }
+        #endif
+        return MapLayers.builtIn
+    }
+}
