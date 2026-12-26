@@ -17,7 +17,7 @@ public struct HubLayer: Codable, Hashable, Sendable {
         }
     }
 
-    public enum Key: String, CaseIterable, Sendable {
+    public enum Key: String, CaseIterable, Codable, Sendable {
         case railPoles = "rail-poles", railMileposts = "rail-mileposts", highwayMileposts = "highway-mileposts"
     }
 
