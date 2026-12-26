@@ -48,16 +48,18 @@ struct TabNews: Equatable {
 struct CallTabBar: View {
     @Binding var tab: CallTab
     let news: [CallTab: TabNews]
+    /// Those there are: a looked-up place has no crew and no radio.
+    var tabs = CallTab.allCases
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // (with accessibility sizes, two over two: the names grow and are still whole)
-        let across = typeSize.isAccessibilitySize ? 2 : 4
+        let across = typeSize.isAccessibilitySize ? 2 : tabs.count
         Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-            ForEach(Array(stride(from: 0, to: CallTab.allCases.count, by: across)), id: \.self) { first in
+            ForEach(Array(stride(from: 0, to: tabs.count, by: across)), id: \.self) { first in
                 GridRow {
-                    ForEach(CallTab.allCases.dropFirst(first).prefix(across), id: \.self) { button($0, news[$0] ?? TabNews()) }
+                    ForEach(tabs.dropFirst(first).prefix(across), id: \.self) { button($0, news[$0] ?? TabNews()) }
                 }
             }
         }

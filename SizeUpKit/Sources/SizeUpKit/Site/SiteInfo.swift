@@ -2,8 +2,7 @@ import Foundation
 
 // What is recorded about a place, and what a person adds to it, outside any call.
 //
-// The app's own types: the hub's API for this isn't merged yet, so nothing here is a claim about what it serves.
-// `SiteHub` is what the app needs of it.
+// The app's own types. `SiteHub` is what the app needs of the hub; `HubSite` gets it from sizeup's API.
 
 /// What kind of point: the hub's code, and its name for it. A code this version has no name for is still shown.
 public struct SitePointKind: Hashable, Sendable, Codable, Identifiable {
@@ -49,6 +48,64 @@ public struct SitePlace: Hashable, Sendable, Codable {
     public var point: Point { Point(latitude: latitude, longitude: longitude) }
     public var title: String { address.isEmpty ? "Place on the map" : address }
 
+}
+
+/// One place where something added can be filed, as the hub offers it for one spot.
+public struct SiteChoice: Hashable, Sendable, Codable, Identifiable {
+    /// Sent back with the addition. The hub's own: never read.
+    public let id: String
+    public let label: String
+    /// Filed by the spot alone, with no building ("Not on the map").
+    public let spot: Bool
+    public init(id: String, label: String, spot: Bool = false) { (self.id, self.label, self.spot) = (id, label, spot) }
+}
+
+/// What the hub took a place to be.
+public struct SiteBuilding: Hashable, Sendable {
+    public enum Match: String, Sendable {
+        /// The place's address, or the spot is inside its outline.
+        case address, inside
+        /// The spot is in no outline: this is the closest, which may be the neighbour's.
+        case nearest
+        /// No outline there.
+        case none
+    }
+
+    public var label: String
+    public var match: Match
+    /// The outer edge of each building of it; empty with none.
+    public var outline: [[Point]]
+    public var choices: [SiteChoice]
+    public init(label: String = "", match: Match, outline: [[Point]] = [], choices: [SiteChoice]) {
+        (self.label, self.match, self.outline, self.choices) = (label, match, outline, choices)
+    }
+
+    /// What is taken without asking. Nil when only the person can say.
+    public var obvious: SiteChoice? {
+        switch match {
+        case .address, .inside: choices.first { !$0.spot }
+        case .none: choices.first { $0.spot }
+        case .nearest: nil
+        }
+    }
+}
+
+/// What a page that adds something knows of the building, before Save.
+public enum SiteLookup: Sendable, Equatable {
+    case reading
+    /// The hub couldn't be asked: saving stays possible, and it is asked before sending.
+    case unchecked
+    case known(SiteBuilding)
+
+    public func allowsSave(_ choice: SiteChoice?) -> Bool {
+        switch self {
+        case .reading: false
+        case .unchecked: true
+        case .known: choice != nil
+        }
+    }
+
+    public var building: SiteBuilding? { if case .known(let building) = self { building } else { nil } }
 }
 
 /// What the hub offers this person. Nil from the hub: nothing is added from this phone.
@@ -109,9 +166,11 @@ public struct SiteRecord: Sendable, Equatable {
     public var plans: [Plan]
     /// Some of it couldn't be read: what is missing here may well be recorded.
     public var isPartial: Bool
+    /// Nil when it couldn't be told which building this is.
+    public var building: SiteBuilding?
 
-    public init(address: String = "", points: [SitePoint] = [], photos: [Photo] = [], plans: [Plan] = [], isPartial: Bool = false) {
-        (self.address, self.points, self.photos, self.plans, self.isPartial) = (address, points, photos, plans, isPartial)
+    public init(address: String = "", points: [SitePoint] = [], photos: [Photo] = [], plans: [Plan] = [], isPartial: Bool = false, building: SiteBuilding? = nil) {
+        (self.address, self.points, self.photos, self.plans, self.isPartial, self.building) = (address, points, photos, plans, isPartial, building)
     }
 
     public var isEmpty: Bool { !isPartial && points.isEmpty && photos.isEmpty && plans.isEmpty }
@@ -140,6 +199,10 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
     /// Where on the map the person put it; nil for a plan.
     public var spot: Point?
     public var floor, note: String
+    /// The building the person saw and took when saving. Nil when it couldn't be read then: settled before sending.
+    public var choice: SiteChoice?
+    /// The name given to a place that is not on the map.
+    public var buildingName: String?
     public let added: Date
     /// Why the hub will not take it, as it stands. Kept until the person says.
     public var refusal: SiteRefusal?
@@ -147,8 +210,10 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
     /// Who was signed in: nobody else's sign-in sends it.
     public internal(set) var owner = ""
 
-    public init(_ what: What, at place: SitePlace, spot: Point? = nil, floor: String = "", note: String = "", id: String = UUID().uuidString.lowercased(), added: Date = .now) {
-        (self.what, self.place, self.id, self.added) = (what, place, id, added)
+    public init(_ what: What, at place: SitePlace, spot: Point? = nil, floor: String = "", note: String = "", id: String = UUID().uuidString.lowercased(), added: Date = .now,
+                choice: SiteChoice? = nil, buildingName: String = "") {
+        (self.what, self.place, self.id, self.added, self.choice) = (what, place, id, added, choice)
+        self.buildingName = choice?.spot == true ? Self.clip(buildingName, SiteLimit.title) : nil
         self.spot = spot
         (self.floor, self.note) = (Self.clip(floor, SiteLimit.floor), Self.clip(note, SiteLimit.note))
         switch what {
@@ -171,20 +236,64 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
         }
     }
 
-    /// The hub wants a title on every document: the kind's name where the person gave none.
+    /// The hub wants a title on every document: the kind's name where the person gave none. It has no field for the
+    /// name of a place that is not on the map, so that goes in front.
     public var sentTitle: String {
-        switch what {
+        let own = switch what {
         case .point: ""
         case .photo(let title, _): title.isEmpty ? SiteDocumentKind.photo.name : title
         case .plan(let kind, let title): title.isEmpty ? kind.name : title
         }
+        guard let name = buildingName, !name.isEmpty, !own.isEmpty else { return own }
+        return Self.clip("\(name): \(own)", SiteLimit.title)
     }
+}
+
+/// Who is signed in, as the hub has them, and what they may add.
+public struct SiteMe: Sendable, Equatable {
+    /// The person, the same on whatever phone and after any new sign-in: what was added belongs to them.
+    public let person: String
+    /// Nil when they may not add.
+    public let offer: SiteOffer?
+    public init(person: String, offer: SiteOffer?) { (self.person, self.offer) = (person, offer) }
+}
+
+/// What a person has begun and not saved. Kept on the phone as it changes: the app can be ended at any time, and often
+/// is while the camera is open.
+public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
+    public enum Sort: String, Sendable, Codable, CaseIterable { case point, photo, plan }
+
+    /// Becomes the item's id, so that one saved as the app ends is not saved twice. A result that took a while (a picture
+    /// from the library) goes to this draft or nowhere.
+    public let id: String
+    public let sort: Sort
+    public let place: SitePlace
+    public var spot: Point
+    public var kind: SitePointKind?
+    public var document: SiteDocumentKind?
+    public var heading: Double?
+    public var title = "", floor = "", note = ""
+    /// The building it will be filed under, once one was taken.
+    public var choice: SiteChoice?
+    public var buildingName: String?
+    /// Its picture or PDF is on the phone.
+    public internal(set) var hasFile = false
+    /// It had one once: still the person's unfinished work while it is being taken again.
+    public internal(set) var hadFile: Bool?
+    public internal(set) var owner = ""
+
+    public init(_ sort: Sort, at place: SitePlace, id: String = UUID().uuidString.lowercased()) {
+        (self.sort, self.place, self.spot, self.id) = (sort, place, place.point, id)
+    }
+
+    /// Something of the person's is in it: one that is only opened is not worth keeping.
+    public var isBegun: Bool { sort == .point ? kind != nil : hasFile || hadFile == true }
 }
 
 /// What the app needs of the hub for this.
 public protocol SiteHub: Sendable {
-    /// Nil when this hub doesn't offer it, or not to this person.
-    func offer() async throws(HubFailure) -> SiteOffer?
+    /// Throws `notServed` when this hub doesn't offer it at all.
+    func me() async throws(HubFailure) -> SiteMe
     func record(at place: SitePlace) async throws(HubFailure) -> SiteRecord
     /// A recorded photo's picture.
     func picture(_ photo: String) async throws(HubFailure) -> Data
@@ -211,6 +320,10 @@ public enum SiteRefusal: String, Codable, Sendable {
     case badFile
     /// This person may not add it.
     case notAllowed
+    /// The person has to say which building: it couldn't be told, or what they took is no longer offered.
+    case building
+    /// The pin is further from the building than the hub takes.
+    case tooFar
     case other
 
     public var words: String {
@@ -218,6 +331,8 @@ public enum SiteRefusal: String, Codable, Sendable {
         case .full: "This building can't hold any more. An admin can remove some."
         case .badFile: "The file couldn't be used."
         case .notAllowed: "You may not add this. Ask a Sizeup admin."
+        case .building: "Not sent yet: say which building it belongs to."
+        case .tooFar: "The pin is too far from the building. Move it closer."
         case .other: "Not accepted."
         }
     }

@@ -94,13 +94,15 @@ final class Account {
 
 /// The hub this build speaks with, and what the app calls itself there.
 struct Hub {
+    /// Nil when there is none.
+    var url: URL?
     var client: HubClient?
     var signIn: SignIn?
     /// Where what the person said waits until the hub has it.
     var outbox: KeychainOutbox?
     /// A press of the incoming-page button that has no answer yet.
     var press: KeychainPress?
-    /// Site information. No hub serves it yet: only a debug build's stand-in.
+    /// Site information, where the hub has it on.
     var site: (any SiteHub)?
 
     private static let app = Bundle.main.bundleIdentifier!
@@ -125,10 +127,10 @@ struct Hub {
         // asks for the real sign-in there, not the made-up device.
         let facts = ProcessInfo.processInfo.environment
         guard let hub = URL(string: facts["SIZEUP_HUB"] ?? "http://127.0.0.1:8090"), ["127.0.0.1", "localhost"].contains(hub.host()) else { return Hub() }
-        var made = facts["SIZEUP_SIGN_IN"] == nil ? Hub(client: HubClient(hub: hub, credential: FixedToken("dev-local")))
+        var made = facts["SIZEUP_SIGN_IN"] == nil ? Hub(url: hub, client: HubClient(hub: hub, credential: FixedToken("dev-local")))
             : through(hub, returningTo: "\(app):/callback", keptAs: "\(app).local")
-        // `SIZEUP_SITE` in the scheme: invented site information, until the hub serves it.
-        made.site = SiteStandIn(facts["SIZEUP_SITE"])
+        // `SIZEUP_SITE` in the scheme: invented site information, without a hub that has it.
+        made.site = SiteStandIn(facts["SIZEUP_SITE"]).map { $0 as any SiteHub } ?? made.client.map { HubSite($0) }
         return made
         #else
         return Hub()
@@ -138,6 +140,7 @@ struct Hub {
     private static func through(_ hub: URL, returningTo redirect: String, keptAs service: String) -> Hub {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let signIn = SignIn(app: .init(hub: hub, client: "sizeup-ios", redirect: redirect, version: version), store: Keychain(service: service))
-        return Hub(client: HubClient(hub: hub, credential: signIn), signIn: signIn, outbox: KeychainOutbox(service: service), press: KeychainPress(service: service))
+        let client = HubClient(hub: hub, credential: signIn)
+        return Hub(url: hub, client: client, signIn: signIn, outbox: KeychainOutbox(service: service), press: KeychainPress(service: service), site: HubSite(client))
     }
 }

@@ -4,17 +4,20 @@ import UIKit
 
 /// Stands where the hub will, with invented things, so that the screens can be built and tried before the hub serves
 /// them. Debug builds only, and only when `SIZEUP_SITE` asks: "on", or "nosignal" (says what may be added, and nothing
-/// else gets through), or "read" (someone who may not add). Its kinds and answers follow the hub's handler (sizeup#1345).
+/// else gets through), "read" (someone who may not add), or "near" (the spot is in no building, so it asks which). Its
+/// kinds and answers follow the hub's handler (sizeup#1345, #1367).
 /// What it is sent it keeps between runs; `SIZEUP_SITE_FRESH` clears that, and what waits.
 actor SiteStandIn: SiteHub {
     private let isSignal: Bool
     private let mayAdd: Bool
+    private let isNear: Bool
     private static let key = "site-stand-in"
 
     init?(_ mode: String?) {
         guard let mode else { return nil }
         isSignal = mode != "nosignal"
         mayAdd = mode != "read"
+        isNear = mode == "near"
         if ProcessInfo.processInfo.environment["SIZEUP_SITE_FRESH"] != nil {
             UserDefaults.standard.removeObject(forKey: Self.key)
             SiteShelf.onThisPhone.empty()
@@ -28,26 +31,30 @@ actor SiteStandIn: SiteHub {
     /// As the hub's spec has them (sizeup#1345).
     private static let floorPlan = SiteDocumentKind("floor_plan", name: "Floor plan")
 
-    /// The hub's `site_info` in `/me`: nil stands for `add` false.
-    func offer() throws(HubFailure) -> SiteOffer? {
-        guard mayAdd else { return nil }
+    /// The hub's `/me`: an invented person, and `site_info`, where no offer stands for `add` false.
+    func me() throws(HubFailure) -> SiteMe {
+        guard mayAdd else { return SiteMe(person: "invented", offer: nil) }
         // (with no signal it still says what may be added, until something waits to be sent)
         if !isSignal, (try? SiteShelf.onThisPhone.contents().items.isEmpty) == false { throw .unreachable }
-        return SiteOffer(points: ["knox_box", "fdc", "standpipe_riser", "standpipe_connection", "sprinkler_valve", "alarm_panel", "gas_shutoff",
+        return SiteMe(person: "invented", offer: SiteOffer(points: ["knox_box", "fdc", "standpipe_riser", "standpipe_connection", "sprinkler_valve", "alarm_panel", "gas_shutoff",
                            "electric_shutoff", "water_shutoff", "elevator", "stairs", "entrance", "electrical_room", "utility_room",
                            "roof_access", "gate_access", "hazmat_storage", "solar_disconnect", "hazard", "other"].map { SitePointKind($0) },
                   documents: [.photo, Self.floorPlan, SiteDocumentKind("site_plan", name: "Site plan"), SiteDocumentKind("preplan", name: "Pre-plan sheet"),
-                              SiteDocumentKind("other", name: "Other")])
+                              SiteDocumentKind("other", name: "Other")]))
     }
 
     func record(at place: SitePlace) throws(HubFailure) -> SiteRecord {
         guard isSignal else { throw .unreachable }
         func near(_ north: Double, _ east: Double) -> Point { Point(latitude: place.latitude + north, longitude: place.longitude + east) }
         var record = SiteRecord(
-            address: place.address,
+            address: place.address.isEmpty ? "100 Example Ave" : place.address,
             points: [.init(id: "1", kind: SitePointKind("knox_box"), label: "Front door", floor: "1", note: "Left of the front door", point: near(0.0001, -0.0001))],
             photos: [.init(id: "photo-1", title: "Rear door", floor: "1", point: near(-0.0002, 0.0002), heading: 0)],
             plans: [.init(id: "plan-1", title: "Ground floor", floor: "1")])
+        record.building = SiteBuilding(
+            label: record.address, match: isNear ? .nearest : .inside,
+            outline: [[near(-0.00012, -0.00016), near(-0.00012, 0.00016), near(0.00012, 0.00016), near(0.00012, -0.00016)]],
+            choices: [SiteChoice(id: "building", label: record.address), SiteChoice(id: "point", label: "Not on the map", spot: true)])
         for item in taken where abs(item.place.latitude - place.latitude) < 0.002 && abs(item.place.longitude - place.longitude) < 0.002 {
             switch item.what {
             case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot))
@@ -72,6 +79,7 @@ actor SiteStandIn: SiteHub {
     func send(_ item: SiteItem, file _: Data?) throws(HubFailure) -> SiteAnswer {
         guard isSignal else { throw .unreachable }
         guard mayAdd else { return .refused(.notAllowed) }
+        if isNear, item.choice == nil { return .refused(.building) }
         let all = taken.filter { $0.id != item.id } + [item]
         UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: Self.key)
         return .taken
