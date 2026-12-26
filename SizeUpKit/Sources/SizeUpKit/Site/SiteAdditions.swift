@@ -126,18 +126,36 @@ public final class SiteAdditions {
     public private(set) var sent = 0
     /// Tried, and the hub couldn't be reached.
     public private(set) var isStuck = false
+    /// Those whose sending has failed at least once since the app started or the person last said to try.
+    public private(set) var tried: Set<String> = []
+    /// Those that failed so often that they are left until the person says. Nothing of them is lost.
+    public private(set) var gaveUp: Set<String> = []
+    /// Why nothing at all is being sent.
+    public private(set) var stopped: Stop?
+
+    public enum Stop: Sendable { case signIn, mayNotAdd }
+
+    /// Sends of one that may fail before it is left to the person.
+    nonisolated static let tries = 5
+    /// How long to leave one after it failed this many times: 10 s, 30 s, 90 s, 270 s.
+    nonisolated static func pause(_ misses: Int) -> Double { 10 * pow(3, Double(max(misses, 1) - 1)) }
 
     @ObservationIgnored public let hub: (any SiteHub)?
     @ObservationIgnored private let shelf: SiteShelf
     /// Who is signed in; nil when nobody is, or it can't be told yet.
     @ObservationIgnored private var owner: String?
     @ObservationIgnored private let added = Bell()
+    @ObservationIgnored private let pause: @Sendable (Int) -> Double
     /// How often each didn't get through in this run: those go after the others.
-    @ObservationIgnored private var misses: [String: Int] = [:]
-    /// When those held may go again.
-    @ObservationIgnored private var holds: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private(set) var misses: [String: Int] = [:]
+    /// When those held, or waiting after a failure, may go again.
+    @ObservationIgnored private(set) var holds: [String: ContinuousClock.Instant] = [:]
 
-    public init(hub: (any SiteHub)?, shelf: SiteShelf) { (self.hub, self.shelf) = (hub, shelf) }
+    public convenience init(hub: (any SiteHub)?, shelf: SiteShelf) { self.init(hub: hub, shelf: shelf, pause: Self.pause) }
+
+    init(hub: (any SiteHub)?, shelf: SiteShelf, pause: @escaping @Sendable (Int) -> Double) {
+        (self.hub, self.shelf, self.pause) = (hub, shelf, pause)
+    }
 
     public var mayAdd: Bool { offer != nil }
 
@@ -186,10 +204,14 @@ public final class SiteAdditions {
         }
     }
 
-    /// The person wants a refused one tried once more.
+    /// The app is on screen again, or the signal may be back: try now.
+    public func wake() { added.ring() }
+
+    /// The person wants a refused one, or one that was left, tried once more.
     public func retry(_ id: String) {
         guard var item = waiting.first(where: { $0.id == id }) else { return }
         item.refusal = nil
+        settle(id)
         try? shelf.update(item)
         read()
         added.ring()
@@ -198,7 +220,17 @@ public final class SiteAdditions {
     /// The person's own word, never the app's.
     public func discard(_ id: String) {
         shelf.remove(id)
+        settle(id)
         read()
+    }
+
+    /// Nothing more is remembered of one that is gone or stopped: a hold left behind would wake `deliver` for ever.
+    private func settle(_ id: String) {
+        holds[id] = nil
+        misses[id] = nil
+        held.remove(id)
+        tried.remove(id)
+        gaveUp.remove(id)
     }
 
     /// Signed out: all of it goes. Asked first where the person can be asked.
@@ -210,7 +242,7 @@ public final class SiteAdditions {
     /// Nobody is signed in: nothing is shown or sent, and what waits stays for the same person's return.
     public func signedOut() {
         (waiting, unreadable, fileGone, offer, owner, isStuck) = ([], [], [], nil, nil, false)
-        (misses, holds, held) = ([:], [:], [])
+        (misses, holds, held, tried, gaveUp, stopped) = ([:], [:], [], [], [], nil)
     }
 
     /// Sends what waits until the hub has it. Runs while the app does.
@@ -229,21 +261,27 @@ public final class SiteAdditions {
         }
     }
 
-    /// Each that waits, once: points first, so that a weak signal gets the shutoffs and elevators through. One that
-    /// doesn't get through holds back none of the others. Whether one is still to be tried again.
+    /// Each that waits, once, one after another: points first, so that a weak signal gets the shutoffs and elevators
+    /// through. One that doesn't get through holds back none of the others. Whether one is still to be tried again.
+    ///
+    /// Before every send the hub is asked who this is: after an ended sign-in, or while the hub is being replaced, an
+    /// upload can break off with no answer, which says nothing about why.
     @discardableResult
     func sendAll() async -> Bool {
         guard let hub, let owner else { return false }
         read()
         var isStuck = false
-        let inTurn = waiting.filter { !$0.isRefused }.sorted {
+        let inTurn = waiting.filter { !$0.isRefused && !gaveUp.contains($0.id) }.sorted {
             ($0.isPoint ? 0 : 1, misses[$0.id, default: 0], $0.added) < ($1.isPoint ? 0 : 1, misses[$1.id, default: 0], $1.added)
         }
         for item in inTurn {
             // (discarded, or signed out, while the one before was on its way)
             guard self.owner == owner, waiting.contains(where: { $0.id == item.id }) else { continue }
             if let until = holds[item.id] {
-                if .now < until { continue }
+                if .now < until {
+                    if !held.contains(item.id) { isStuck = true }
+                    continue
+                }
                 holds[item.id] = nil
                 held.remove(item.id)
             }
@@ -259,16 +297,39 @@ public final class SiteAdditions {
                 }
             }
             do throws(HubFailure) {
+                let now = try await hub.offer()
+                guard self.owner == owner else { return false }
+                offer = now
+                shelf.keep(now, for: owner)
+                guard now != nil else {
+                    stopped = .mayNotAdd
+                    return false
+                }
+                stopped = nil
+            } catch {
+                guard self.owner == owner else { return false }
+                if [.notServed, .notAllowed].contains(error) {
+                    (offer, stopped) = (nil, .mayNotAdd)
+                    shelf.keep(nil, for: owner)
+                    return false
+                }
+                if error == .signInNeeded { stopped = .signIn }
+                // (nothing was sent, so this counts against none of them)
+                return true
+            }
+            do throws(HubFailure) {
                 let answer = try await hub.send(item, file: file)
                 guard self.owner == owner else { return false }
                 switch answer {
                 case .taken:
                     shelf.remove(item.id)
+                    settle(item.id)
                     sent += 1
                 case .refused(let why):
                     var refused = item
                     refused.refusal = why
                     try? shelf.update(refused)
+                    settle(item.id)
                 case .later(let seconds):
                     holds[item.id] = .now + .seconds(seconds)
                     held.insert(item.id)
@@ -276,10 +337,21 @@ public final class SiteAdditions {
                 read()
             } catch {
                 guard self.owner == owner else { return false }
-                isStuck = true
+                if [.signInNeeded, .accountInactive, .phoneLocked, .updateNeeded].contains(error) {
+                    if error == .signInNeeded { stopped = .signIn }
+                    return true
+                }
+                // (discarded while it was on its way)
+                guard waiting.contains(where: { $0.id == item.id }) else { continue }
                 misses[item.id, default: 0] += 1
-                // (no way to the hub at all, or no sign-in: the others would fare no better)
-                if [.unreachable, .signInNeeded, .accountInactive, .phoneLocked, .updateNeeded].contains(error) { break }
+                tried.insert(item.id)
+                if misses[item.id, default: 0] >= Self.tries {
+                    gaveUp.insert(item.id)
+                    holds[item.id] = nil
+                } else {
+                    holds[item.id] = .now + .seconds(pause(misses[item.id, default: 0]))
+                    isStuck = true
+                }
             }
         }
         return isStuck

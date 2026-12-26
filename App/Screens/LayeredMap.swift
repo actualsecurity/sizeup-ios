@@ -7,6 +7,8 @@ struct LayeredMap: View {
     let water: Known<Water>?
     let rigs: [RigMark]
     let firehouses: [Firehouse]
+    var photos: [SiteRecord.Photo] = []
+    var onPhoto: (String) -> Void = { _ in }
     /// Of the map with what is written over it.
     let height: CGFloat
     @Environment(HubLayers.self) private var hub
@@ -26,7 +28,7 @@ struct LayeredMap: View {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses,
+            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses, photos: photos, onPhoto: onPhoto,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty)
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }

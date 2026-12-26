@@ -4,7 +4,8 @@ import SwiftUI
 /// The building's floor plans, sheets and photos.
 struct DocumentsSection: View {
     let call: SizeUp.ID
-    let isOpen: Bool
+    /// Asked at each download: the call may have closed since this was drawn.
+    let isOpen: @MainActor () -> Bool
     let documents: Known<[SiteDocument]>
     let store: DocumentStore
     let open: (Viewable) -> Void
@@ -29,9 +30,9 @@ struct DocumentsSection: View {
             id: document.id, call: call, title: document.title, pages: document.pages, firstPage: document.firstPage,
             hasPagePictures: document.hasPagePictures,
             picture: { page, progress throws(HubFailure) in
-                try await store.page(page, of: document, call: call, isOpen: isOpen, progress: progress)
+                try await store.page(page, of: document, call: call, isOpen: isOpen(), progress: progress)
             },
-            file: { progress throws(HubFailure) in try await store.file(of: document, call: call, isOpen: isOpen, progress: progress) })
+            file: { progress throws(HubFailure) in try await store.file(of: document, call: call, isOpen: isOpen(), progress: progress) })
     }
 }
 
