@@ -47,6 +47,7 @@ struct AlertSettingsScreen: View {
                         Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.bold()
                     }
                 }
+                RigSettingsSection()
                 CompanySection()
                 if account.canSignOut {
                     SwiftUI.Section { Button("Sign out") { isSigningOut = true } }

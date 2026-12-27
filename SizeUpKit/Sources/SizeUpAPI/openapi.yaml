@@ -1,4 +1,4 @@
-# sizeup 4f4e6be68426610a115469a8785caa85eabeea49 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 5d477fc089506cad7a307d10f715680802d1fd39 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3285,6 +3285,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMyRigPhone
+      summary: Stop using a phone for my rig
+      description: 'Only on the person''s own tap (#1392, docs/mobile-api.md section 6.1). Leaves my rig with no
+        phone, at any time: from the chosen phone or any other of the same person. The place it gave and what the
+        hub noted of it at the firehouse go at once; the tie to the unit stays. Sent again, or by a person tied
+        to no unit, it changes nothing. No body. Served with the `rigs` feature; an older hub answers not_found.
+
+        '
+      responses:
+        '200':
+          description: My rig as it now is, with no phone chosen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigPhoneResult'
         '401':
           description: No signed-in device (unauthorized).
           content:

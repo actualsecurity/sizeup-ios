@@ -1020,6 +1020,28 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
+    func testSettingsTakesThisPhoneOffTheRig() throws {
+        let now = Date.now.timeIntervalSince1970
+        func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {
+            ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig]
+        }
+        let mine: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": false, "this_phone": true, "reason": "not_on_call"]
+        let none: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": false, "this_phone": NSNull(), "reason": "not_on_call"]
+        hub.answer("/snapshot", snapshot(mine))
+        hub.answer("/me/rig/phone", ["my_rig": none, "server_time": now + 1])
+        hub.answer("/snapshot", snapshot(none), after: "/me/rig/phone")
+        open()
+        XCTAssert(text("This phone is E60's").waitForExistence(timeout: 10))
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch.tap()
+        XCTAssert(app.buttons["Stop using this phone"].waitForExistence(timeout: 5))
+        attach("rig-settings")
+        app.buttons["Stop using this phone"].tap()
+        XCTAssert(text("No phone gives its location").waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Use this phone"].exists)
+        XCTAssertEqual(hub.sent("/me/rig/phone").count, 1)
+        attach("rig-settings-none")
+    }
+
     func testTheMapsMarks() throws {
         let now = Date.now.timeIntervalSince1970
         var call = try StubHub.example("IncidentDetail")
