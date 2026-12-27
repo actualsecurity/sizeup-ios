@@ -103,7 +103,7 @@ struct RigQuestion: View {
                 Button { Task { await sharer.agree(true) } } label: { Text("Share").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
                 Button { Task { await sharer.agree(false) } } label: { Text("Don't share").frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.bordered).tint(.primary)
             }
             .font(.headline)
             if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
@@ -128,7 +128,7 @@ struct RigAlwaysQuestion: View {
                 Button { sharer.askAlways() } label: { Text("Continue").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
                 Button { sharer.offerNoMore() } label: { Text("Not now").frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.bordered).tint(.primary)
             }
             .font(.headline)
         }

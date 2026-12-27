@@ -6,7 +6,7 @@ import UIKit
 /// The CoreLocation and iOS side of `RigSession`. Location is on only while the hub wants this phone's places and answers.
 ///
 /// A share starts with the app on screen, and iOS lets it go on with the screen locked: "While Using" is enough for
-/// that. "Always" is asked with the person's yes to sharing (`askAlways`); nothing here starts a share without the app.
+/// that. "Always" is asked too, with the person's yes to sharing (`askAlways`); nothing here starts a share without the app.
 @Observable @MainActor
 final class RigSharer: NSObject, CLLocationManagerDelegate {
     let session: RigSession
@@ -16,8 +16,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     private(set) var isAnswered = UserDefaults.standard.bool(forKey: answered)
     /// "Always" has been asked for, or put off: not offered again.
     private(set) var isAlwaysOffered = UserDefaults.standard.bool(forKey: offered)
-    /// Held while iOS may still have its question up.
-    @ObservationIgnored private var always: CLServiceSession?
+    /// Said yes, and "Always" is next once iOS has "While Using".
+    @ObservationIgnored private var wantsAlways = false
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
@@ -54,7 +54,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     /// The person's yes or no to sharing their location while responding.
     func agree(_ on: Bool) async {
-        if on { askAlways() } else { always = nil }
+        if on { askAlways() } else { wantsAlways = false }
         await deliver(mustArrive: !on) { await session.agree(on) }
     }
 
@@ -77,10 +77,14 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         if Self.made == nil, manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
     }
 
-    /// The same, on to "Always". Only from the person's tap.
+    /// iOS's questions up to "Always", in the order it takes them: "While Using", then "Change to Always". Only from the
+    /// person's tap. Each is shown once: after that only iOS Settings can change it.
     func askAlways() {
         offerNoMore()
-        if Self.made == nil { always = RegionWatch.askAlways() }
+        guard Self.made == nil else { return }
+        wantsAlways = true
+        ask()
+        look()
     }
 
     /// "Not now" to "Always", or it has been asked.
@@ -92,13 +96,19 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     func forget() {
         session.forget()
         // (the next person on this phone has said nothing yet)
-        (isAnswered, isAlwaysOffered, always) = (false, false, nil)
+        (isAnswered, isAlwaysOffered, wantsAlways) = (false, false, false)
         for key in [Self.answered, Self.offered] { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     func look() {
         let status = manager.authorizationStatus
         isAlways = Self.made != nil || status == .authorizedAlways
+        // (refused: nothing more is asked, also if they allow it later in iOS Settings)
+        if status == .denied || status == .restricted { wantsAlways = false }
+        if wantsAlways, status == .authorizedWhenInUse {
+            wantsAlways = false
+            manager.requestAlwaysAuthorization()
+        }
         session.location = Self.made != nil ? .granted
             : status == .notDetermined ? .unasked
             : status != .authorizedWhenInUse && status != .authorizedAlways ? .off

@@ -1929,8 +1929,14 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(question.exists)
         XCTAssert(app.buttons["Directions"].isHittable)
         attach("settings-rig-picked")
-        line.tap()
-        XCTAssert(share.waitForExistence(timeout: 5))
+        // (it has just moved what is under a finger: nothing there takes a tap at once)
+        XCTAssert(line.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        // (this call is old by now, and its "Updating" bar comes and goes: a tap just as that moves the page is not taken)
+        for _ in 0..<3 where !share.exists {
+            line.tap()
+            _ = share.waitForExistence(timeout: 3)
+        }
+        XCTAssert(share.exists)
         hub.answer("/me/rig/sharing", ["rig_sharing": "off", "my_rig": NSNull(), "server_time": Date.now.timeIntervalSince1970 + 2])
         share.switches.firstMatch.tap()
         let start = Date.now
