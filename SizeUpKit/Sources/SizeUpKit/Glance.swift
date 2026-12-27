@@ -10,7 +10,8 @@ extension Glance {
     /// `clockAhead`: how far the hub's clock is ahead of this phone's.
     public init(calls: [SizeUp], opened: [SizeUp.ID: SizeUp], coming: [SizeUp.ID: Coming], alarms: [SizeUpKit.Alarm],
                 roster: Roster?, mine: Mine?, asOf: Date, clockAhead: TimeInterval, last: Glance?) {
-        let open = calls.filter(\.isOpen).sorted { ($0.isEmergency ? 0 : 1, $1.created) < ($1.isEmergency ? 0 : 1, $0.created) }
+        // (a notice is nobody's call, and never shows as one)
+        let open = calls.calls.filter(\.isOpen).sorted { ($0.isEmergency ? 0 : 1, $1.created) < ($1.isEmergency ? 0 : 1, $0.created) }
         let first = open.prefix(Self.shown).map { call in
             let before = last?.calls.first { $0.id == call.id }
             let hazard = opened[call.id].map { $0.facts[.hazards]?.first.map(Self.words) }

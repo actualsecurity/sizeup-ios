@@ -69,10 +69,11 @@ say_errors() {
     grep -iE 'error|app(lication)?[- ]?groups?' "$work/export.log" | head -8 | perl -CSD -ne '
         BEGIN { %ok = map { $_ => 1 } qw(a account an and app application authentication automatic available be bundle
             can capability certificate cloud code com.apple.security.application-groups could create different does
-            doesn\x27t entitlement entitlements enter error expired export exportarchive failed find for found group groups
+            entitlement entitlements enter error expired export exportarchive failed find for found group groups
             has have identifier in include includes invalid is its missing must no not of or permission please profile
             profiles provisioning register registered requires signed signing string support supports team the this to
             unable was with your matching distribution distributing request upload) }
+            $ok{"doesn\x27t"} = 1;
         s/\x{2019}/\x27/g;
         my @words = map { (my $word = lc) =~ s/^[^a-z]+|[^a-z]+$//g; $ok{$word} ? $word : "..." } split;
         (my $line = "@words") =~ s/\.\.\.( \.\.\.)+/.../g;
@@ -105,14 +106,16 @@ sign_and_look() {
     return 1
 }
 kind=0; sign_and_look || kind=$?
+group="with the widget's shared folder"
 if (( kind == 2 )); then
     # The folder the widget reads must be set up with Apple first (README, "The Home Screen widget"). Until it is, the
     # app still goes to testers; only the widget stays empty.
     echo "::warning::Sending without the widget's shared folder ($why): the Home Screen widget will only say Open to update."
     for file in "$work/rights" "$work/widget-rights"; do plutil -remove 'com\.apple\.security\.application-groups' "$file"; done
+    group="WITHOUT the widget's shared folder (the Home Screen widget only says Open to update)"
     kind=0; sign_and_look || kind=$?
 fi
 (( kind == 0 )) || { echo "Nothing was sent: $why." >&2; exit 1 }
 plutil -replace destination -string upload "$work/options.plist"
 export_to sent
-echo "Sent: $(git log -1 --format='%h %s'). It shows in TestFlight once Apple has processed it."
+echo "Sent $group: $(git log -1 --format='%h %s'). It shows in TestFlight once Apple has processed it."

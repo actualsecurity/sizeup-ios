@@ -86,10 +86,10 @@ private struct CallPart: View {
         if !isSmall {
             if let hazard = call.hazard {
                 Label(hazard, systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()).foregroundStyle(Color.emergency).lineLimit(1)
-                    .privacySensitive()
+                    .privacySensitive(Glance.hidesWithLockedAccessOff)
             }
             let coming = [call.units.joined(separator: ", "), call.coming.map { "\($0) coming" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !coming.isEmpty { Text(coming).font(.subheadline).lineLimit(1).privacySensitive() }
+            if !coming.isEmpty { Text(coming).font(.subheadline).lineLimit(1).privacySensitive(Glance.hidesWithLockedAccessOff) }
             if glance.calls.count > 1, glance.alarm == nil || call.hazard == nil {
                 let next = glance.calls[1]
                 if let link = LockedCall.link(to: next.id) {
@@ -117,12 +117,12 @@ private struct DutyPart: View {
             .font(.headline).lineLimit(isSmall ? 2 : 1).minimumScaleFactor(0.8)
         if let mine = glance.mine {
             Text(mine.isUnsent ? "Your duty change isn't sent" : !mine.isOn(at: now) ? "You: off duty"
-                 : mine.until.map { "You: on duty to \(clock($0))" } ?? "You: on duty")
+                 : (mine.until.map { "You: on duty to \(clock($0))" } ?? "You: on duty") + (mine.place.map { " · \($0)" } ?? ""))
                 .font(.subheadline.bold()).foregroundStyle(mine.isUnsent ? Color.emergency : .primary).lineLimit(2)
         }
         if let duty = glance.duty?.filter({ $0.until.map { $0 > now } ?? true }) {
-            Text("\(duty.count) on duty").font(.subheadline)
-            if !isSmall && !duty.isEmpty { Text(duty.map(\.name).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2).privacySensitive() }
+            Text(duty.isEmpty ? "Nobody on duty" : "\(duty.count) on duty").font(.subheadline)
+            if !isSmall && !duty.isEmpty { Text(duty.map(\.name).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2).privacySensitive(Glance.hidesWithLockedAccessOff) }
         }
     }
 }

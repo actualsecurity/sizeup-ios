@@ -4,7 +4,12 @@
    "person": {
     "id": "12",
     "name": "Casey Example",
-    "callsign": ""
+    "callsign": "",
+    "rank": {
+     "id": "lieutenant",
+     "short": "LT",
+     "name": "Lieutenant"
+    }
    },
    "since": 1767204000.0,
    "until": 1767247200.0,

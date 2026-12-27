@@ -26,8 +26,12 @@ private final class FakeSiteHub: SiteHub, @unchecked Sendable {
     var got: [String: (item: SiteItem, file: Data?)] { lock.withLock { _got } }
     var tries: [String] { lock.withLock { _tries } }
 
-    func offer() async throws(HubFailure) -> SiteOffer? { try offered.get() }
+    private var _person = "d1"
+    var person: String { get { lock.withLock { _person } } set { lock.withLock { _person = newValue } } }
+    func me() async throws(HubFailure) -> SiteMe { SiteMe(person: person, offer: try offered.get()) }
     func record(at _: SitePlace) async throws(HubFailure) -> SiteRecord { SiteRecord() }
+    func change(_: SiteTarget, _: SiteChange) async throws(HubFailure) -> SiteChangeAnswer { throw .notServed }
+    func remove(_: SiteTarget, version _: Int) async throws(HubFailure) -> SiteChangeAnswer { throw .notServed }
     func picture(_: String) async throws(HubFailure) -> Data { throw .notServed }
     func document(_: String) async throws(HubFailure) -> Data { throw .notServed }
 
@@ -47,13 +51,72 @@ private let place = SitePlace(Point(latitude: 41.5, longitude: -73.5), address: 
 
 private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.temporaryDirectory.appending(path: "site-\(UUID().uuidString)")) }
 
+private let offer = SiteOffer(points: [SitePointKind("elevator", label: "Elevator")], documents: [.photo, floorPlan])
+
+/// Signed in, and the hub has already said who that is. Each person's sign-in has a name of its own.
 @MainActor private func additions(_ hub: FakeSiteHub, _ shelf: SiteShelf, as owner: String = "d1") -> SiteAdditions {
-    let additions = SiteAdditions(hub: hub, shelf: shelf)
+    hub.person = owner
+    if shelf.who()?.device != owner { shelf.keep(.init(device: owner, person: owner, offer: offer, lost: shelf.who()?.lost ?? [:])) }
+    let additions = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 })
     additions.signedIn(as: owner)
     return additions
 }
 
+private func point(_ name: String, at seconds: Double) -> SiteItem {
+    SiteItem(.point(SitePointKind("fdc")), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
+}
+
 @MainActor struct SiteAdditionsTests {
+    @Test func choosingAnotherPlaceKeepsWhatWasTypedAndDropsTheBuilding() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        var draft = SiteDraft(.photo, at: place)
+        draft.choice = SiteChoice(id: "old", label: "100 Example Ave")
+        first.begin(draft)
+        first.attach(Data([1, 2, 3]), to: draft.id) { $0.heading = 90 }
+        first.edit(.photo) { ($0.title, $0.note) = ("Rear door", "By the gate") }
+        let there = Point(latitude: 41.51, longitude: -73.5)
+        let new = try #require(first.relocate(.photo, to: there))
+        #expect(new.point == there && new.address.isEmpty)
+
+        // Kept so, also with no signal and the app closed.
+        let kept = try #require(additions(hub, shelf).drafts[.photo])
+        #expect(kept.id == draft.id && kept.place == new && kept.spot == there && kept.choice == nil)
+        #expect(kept.title == "Rear door" && kept.note == "By the gate" && kept.heading == 90 && kept.hasFile)
+    }
+
+    @Test func aFewStepsAwayItIsStillThatAddress() {
+        var from = place
+        from.call = "1042"
+        let step = from.moved(to: Point(latitude: 41.5002, longitude: -73.5))
+        #expect(step.address == "100 Example Ave" && step.call == "1042")
+        let far = from.moved(to: Point(latitude: 41.51, longitude: -73.5), address: "200 Example Ave")
+        #expect(far.address == "200 Example Ave" && far.call == nil)
+    }
+
+    @Test func onlyAPinWellOffIsLookedAtAndOnlyABuildingItIsInIsOffered() {
+        func at(_ north: Double, _ east: Double) -> Point { Point(latitude: 41.5 + north, longitude: -73.5 + east) }
+        let mine = SiteChoice(id: "mine", label: "100 Example Ave")
+        // About 22 m by 17 m round the place.
+        let building = SiteBuilding(match: .inside, outline: [[at(-0.0001, -0.0001), at(-0.0001, 0.0001), at(0.0001, 0.0001), at(0.0001, -0.0001)]], choices: [mine])
+        #expect(building.metres(to: place.point) == 0)
+        var draft = SiteDraft(.point, at: place)
+        draft.choice = mine
+        #expect(!draft.isOff(building))
+        draft.spot = at(0.0003, 0)                      // 22 m from its wall
+        #expect(!draft.isOff(building) && !draft.isBeyondReach)
+        draft.spot = at(0.0006, 0)
+        #expect(draft.isOff(building))
+        draft.spot = at(0.009, 0)                       // a kilometre
+        #expect(draft.isBeyondReach)
+
+        let next = SiteChoice(id: "next", label: "200 Example Ave")
+        #expect(draft.otherBuilding(at: SiteBuilding(match: .inside, choices: [next])) == next)
+        #expect(draft.otherBuilding(at: SiteBuilding(match: .inside, choices: [mine])) == nil)
+        #expect(draft.otherBuilding(at: SiteBuilding(match: .nearest, choices: [next])) == nil)
+    }
+
     @Test func whatIsAddedOutlivesTheAppAndGoesOnce() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
@@ -101,10 +164,6 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         additions.retry(additions.waiting[0].id)
         await additions.sendAll()
         #expect(additions.waiting.isEmpty && hub.got.count == 1)
-    }
-
-    private func point(_ name: String, at seconds: Double) -> SiteItem {
-        SiteItem(.point(SitePointKind("fdc")), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
     }
 
     private func photo(_ name: String, at seconds: Double) -> SiteItem {
@@ -188,8 +247,6 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         try additions.add(photo("big", at: 1), file: Data([1]))
         try additions.add(photo("small", at: 2), file: Data([2]))
         await additions.sendAll()
-        #expect(hub.got.isEmpty)
-        await additions.sendAll()
         #expect(hub.got.values.map(\.item.floor) == ["small"])
     }
 
@@ -217,6 +274,85 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         #expect(hub.got.values.map(\.item.floor) == ["two"] && additions.waiting.map(\.floor) == ["one"])
     }
 
+    @Test func nothingIsRememberedOfOneThatIsGoneOrStopped() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        hub.answer = .later(seconds: 3600)
+        let discarded = point("discarded", at: 1)
+        try additions.add(discarded)
+        await additions.sendAll()
+        #expect(additions.holds.count == 1)
+        additions.discard(discarded.id)
+        #expect(additions.holds.isEmpty && additions.held.isEmpty)
+
+        // Cut off once, then taken, or refused.
+        for answer in [SiteAnswer.taken, .refused(.full)] {
+            hub.failure = .busy
+            try additions.add(point("again", at: 2))
+            await additions.sendAll()
+            #expect(additions.misses.count == 1)
+            hub.failure = nil
+            hub.answer = answer
+            await additions.sendAll()
+            #expect(additions.misses.isEmpty && additions.holds.isEmpty)
+        }
+    }
+
+    @Test func theHubIsAskedWhoThisIsBeforeEverySend() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(hub, shelf)
+        try additions.add(point("one", at: 1))
+        // The sign-in ended: nothing is uploaded, and it says why.
+        for (answer, why) in [(Result<SiteOffer?, HubFailure>.failure(.signInNeeded), SiteAdditions.Stop.signIn), (.success(nil), .mayNotAdd)] {
+            hub.offered = answer
+            await additions.sendAll()
+            #expect(hub.tries.isEmpty && additions.stopped == why && additions.waiting.count == 1 && additions.tried.isEmpty)
+        }
+        // No signal: waits, and is never given up for it.
+        hub.offered = .failure(.unreachable)
+        for _ in 0..<20 { #expect(await additions.sendAll()) }
+        #expect(hub.tries.isEmpty && additions.gaveUp.isEmpty)
+        hub.offered = .success(SiteOffer(points: [SitePointKind("fdc")], documents: []))
+        await additions.sendAll()
+        #expect(hub.got.count == 1 && additions.stopped == nil)
+    }
+
+    @Test func oneThatKeepsFailingIsLeftForThePersonAndKept() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .unexpected
+        let additions = additions(hub, shelf)
+        try additions.add(point("one", at: 1))
+        let id = additions.waiting[0].id
+        for turn in 1...SiteAdditions.tries {
+            #expect(await additions.sendAll() == (turn < SiteAdditions.tries))
+        }
+        #expect(additions.gaveUp == [id] && additions.waiting.count == 1)
+        hub.failure = nil
+        await additions.sendAll()
+        #expect(hub.got.isEmpty)
+        additions.retry(id)
+        await additions.sendAll()
+        #expect(hub.got.count == 1 && additions.gaveUp.isEmpty && additions.tried.isEmpty)
+    }
+
+    @Test func afterAFailureItIsLeftLongerEachTime() async throws {
+        #expect((1..<SiteAdditions.tries).map(SiteAdditions.pause) == [10, 30, 90, 270])
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .busy
+        let additions = SiteAdditions(hub: hub, shelf: shelf)
+        additions.signedIn(as: "d1")
+        await additions.look()
+        try additions.add(point("one", at: 1))
+        await additions.sendAll()
+        hub.failure = nil
+        #expect(await additions.sendAll())
+        #expect(hub.tries.isEmpty && additions.holds.count == 1)
+    }
+
     @Test func nobodyElsesSignInSendsIt() async throws {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
@@ -228,22 +364,178 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
         #expect(hub.tries.isEmpty && mine.waiting.isEmpty)
         mine.signedIn(as: "d1")
         #expect(mine.waiting.count == 1)
-        // Someone else signs in.
+        // Someone else signs in: it is neither sent nor removed without a word.
         let theirs = additions(hub, shelf, as: "d2")
         await theirs.sendAll()
-        #expect(hub.tries.isEmpty && theirs.waiting.isEmpty)
+        #expect(hub.tries.isEmpty && theirs.waiting.isEmpty && theirs.others == 1 && theirs.asksAboutOthers)
+        theirs.keepOthers()
+        #expect(!additions(hub, shelf, as: "d2").asksAboutOthers)
+        #expect(try shelf.contents().items.count == 1)
+        theirs.discardOthers()
+        #expect(theirs.others == 0)
         #expect(try shelf.contents().items.isEmpty)
     }
 
-    @Test func signingOutRemovesIt() throws {
+    @Test func theSamePersonOnANewSignInKeepsEverything() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let before = additions(hub, shelf)
+        try before.add(point("one", at: 1))
+        before.begin(SiteDraft(.point, at: place))
+        before.edit(.point) { $0.kind = SitePointKind("fdc") }
+        // Revoked, and signed in again with no signal: the hub calls the phone something else now.
+        before.signedOut()
+        hub.offered = .failure(.unreachable)
+        let after = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 })
+        after.signedIn(as: "new-device")
+        await after.look()
+        #expect(after.waiting.isEmpty && !after.mayAdd)
+        #expect(try shelf.contents().items.count == 1)
+        hub.offered = .success(offer)
+        await after.look()
+        #expect(after.waiting.count == 1 && after.drafts[.point]?.kind?.code == "fdc" && after.others == 0)
+        await after.sendAll()
+        #expect(hub.got.count == 1)
+    }
+
+    @Test func whatIsBegunOutlivesTheAppAndIsSavedOnce() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        var draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        #expect(shelf.drafts().isEmpty)
+        first.attach(Data([1, 2]), to: draft.id) { $0.heading = 90 }
+        first.edit(.photo) { $0.title = "Rear door" }
+        // The app is ended, and opened again.
+        let second = additions(hub, shelf)
+        draft = try #require(second.drafts[.photo])
+        #expect(draft.title == "Rear door" && draft.heading == 90 && draft.place == place)
+        #expect(second.file(of: draft) == Data([1, 2]))
+        try second.save(.photo)
+        #expect(second.drafts.isEmpty && second.waiting.map(\.id) == [draft.id] && shelf.drafts().isEmpty)
+        // Ended between the item being kept and the draft being cleared.
+        try shelf.keep(draft, file: Data([1, 2]))
+        #expect(additions(hub, shelf).drafts.isEmpty && shelf.drafts().isEmpty)
+    }
+
+    @Test func aPictureThatComesLateDoesNotLandOnAnotherBuilding() throws {
         let shelf = shelf()
         defer { shelf.empty() }
         let additions = additions(FakeSiteHub(), shelf)
-        try additions.add(SiteItem(.plan(floorPlan, title: "Ground floor"), at: place), file: Data([1]))
-        additions.forget()
-        #expect(additions.waiting.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: shelf.folder.path))
-        #expect(throws: HubFailure.signInNeeded) { try additions.add(SiteItem(.point(SitePointKind("fdc")), at: place)) }
+        let first = SiteDraft(.photo, at: place)
+        additions.begin(first)
+        // (the library is still at it when the person starts on another building)
+        additions.begin(SiteDraft(.photo, at: SitePlace(Point(latitude: 41.6, longitude: -73.6), address: "200 Example Ave")))
+        #expect(!additions.attach(Data([1]), to: first.id))
+        #expect(additions.drafts[.photo]?.hasFile == false && shelf.drafts().isEmpty)
+    }
+
+    private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_000_000) }
+
+    @Test func whatCanNoLongerBeSentIsShownForAWeekAndThenGoes() async throws {
+        let hub = FakeSiteHub(), shelf = shelf(), clock = Clock()
+        defer { shelf.empty() }
+        _ = additions(hub, shelf)
+        func open() -> SiteAdditions {
+            let additions = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 }, now: { clock.now })
+            additions.signedIn(as: "d1")
+            return additions
+        }
+        let first = open()
+        try first.add(point("one", at: 1))
+        first.begin(SiteDraft(.point, at: place))
+        first.edit(.point) { $0.kind = SitePointKind("fdc") }
+        // Not offered at all is nobody's permission taken away.
+        hub.offered = .failure(.notServed)
+        await first.look()
+        #expect(!first.isLost && !first.mayAdd)
+        hub.offered = .success(nil)
+        await first.sendAll()
+        #expect(first.isLost && first.stopped == .mayNotAdd && hub.tries.isEmpty)
+        #expect(throws: HubFailure.notAllowed) { try first.save(.point) }
+        clock.now += 6 * 86400
+        let sixth = open()
+        #expect(sixth.isLost && sixth.waiting.count == 1 && sixth.drafts.count == 1)
+        await sixth.look()
+        clock.now += 2 * 86400
+        let eighth = open()
+        // With no signal nothing is removed: only on the hub's word, said now.
+        hub.offered = .failure(.unreachable)
+        await eighth.look()
+        #expect(eighth.waiting.count == 1 && eighth.drafts.count == 1)
+        hub.offered = .success(nil)
+        await eighth.look()
+        #expect(eighth.waiting.isEmpty && eighth.drafts.isEmpty)
+        #expect(try shelf.contents().items.isEmpty && shelf.drafts().isEmpty)
+    }
+
+    @Test func permissionGivenBackLosesNothingHoweverLateTheAppIsOpened() async throws {
+        let hub = FakeSiteHub(), shelf = shelf(), clock = Clock()
+        defer { shelf.empty() }
+        _ = additions(hub, shelf)
+        func open() -> SiteAdditions {
+            let additions = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 }, now: { clock.now })
+            additions.signedIn(as: "d1")
+            return additions
+        }
+        let first = open()
+        try first.add(point("one", at: 1))
+        first.begin(SiteDraft(.point, at: place))
+        first.edit(.point) { $0.kind = SitePointKind("fdc") }
+        hub.offered = .success(nil)
+        await first.look()
+        // Given back, and the app next opened on day eight.
+        hub.offered = .success(offer)
+        clock.now += 8 * 86400
+        let eighth = open()
+        #expect(eighth.waiting.count == 1 && eighth.drafts.count == 1)
+        await eighth.look()
+        #expect(!eighth.isLost && eighth.waiting.count == 1 && eighth.drafts.count == 1)
+    }
+
+    @Test func aRetakenPhotoLeavesADraftThatCanStillBeSaved() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        let draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        first.attach(Data([1]), to: draft.id)
+        first.edit(.photo) { $0.title = "Rear door" }
+        // "Retake", and the app ended with the camera open.
+        first.attach(nil, to: draft.id)
+        let next = additions(hub, shelf)
+        #expect(next.drafts[.photo]?.hasFile == false && next.drafts[.photo]?.title == "Rear door")
+        // And one whose picture is simply not there any more.
+        next.attach(Data([2]), to: draft.id)
+        try FileManager.default.removeItem(at: shelf.folder.appending(path: "draft-\(draft.id)/file"))
+        #expect(additions(hub, shelf).drafts[.photo]?.hasFile == false)
+    }
+
+    @Test func signingOutRemovesWhatIsTheirsAndNobodyElses() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let theirs = additions(FakeSiteHub(), shelf, as: "d2")
+        try theirs.add(point("theirs", at: 1))
+        theirs.signedOut()
+        let mine = additions(FakeSiteHub(), shelf)
+        try mine.add(SiteItem(.plan(floorPlan, title: "Ground floor"), at: place), file: Data([1]))
+        mine.begin(SiteDraft(.point, at: place))
+        mine.edit(.point) { $0.kind = SitePointKind("fdc") }
+        mine.forget()
+        #expect(mine.waiting.isEmpty && mine.drafts.isEmpty && shelf.drafts().isEmpty)
+        #expect(try shelf.contents().items.map(\.floor) == ["theirs"])
+        #expect(throws: HubFailure.signInNeeded) { try mine.add(point("late", at: 2)) }
+    }
+
+    @Test func whatWaitsIsListedByTheBuildingNotTheStreetsName() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let additions = additions(FakeSiteHub(), shelf)
+        let street = SitePlace(Point(latitude: 41.5, longitude: -73.5), address: "Example Ave")
+        try additions.add(SiteItem(.point(SitePointKind("fdc")), at: street))
+        #expect(additions.waiting(at: SitePlace(Point(latitude: 41.501, longitude: -73.5), address: "Example Ave")).count == 1)
+        #expect(additions.waiting(at: SitePlace(Point(latitude: 41.6, longitude: -73.5), address: "Example Ave")).isEmpty)
     }
 
     @Test func aHalfWrittenOneIsNotSent() throws {
@@ -257,20 +549,26 @@ private func shelf() -> SiteShelf { SiteShelf(folder: FileManager.default.tempor
     @Test func whatIsOfferedIsRememberedWhereThereIsNoSignal() async {
         let hub = FakeSiteHub(), shelf = shelf()
         defer { shelf.empty() }
-        let first = additions(hub, shelf)
+        let first = SiteAdditions(hub: hub, shelf: shelf)
+        first.signedIn(as: "d1")
         #expect(!first.mayAdd)
         await first.look()
         #expect(first.offer?.points.map(\.code) == ["elevator"] && first.offer?.plans == [floorPlan])
         hub.offered = .failure(.unreachable)
-        let second = additions(hub, shelf)
+        func again(_ device: String) -> SiteAdditions {
+            let additions = SiteAdditions(hub: hub, shelf: shelf)
+            additions.signedIn(as: device)
+            return additions
+        }
+        let second = again("d1")
         #expect(second.mayAdd)
         await second.look()
         #expect(second.mayAdd)
-        // (not to another person)
-        #expect(!additions(hub, shelf, as: "d2").mayAdd)
+        // (not to another sign-in, until the hub has said who that is)
+        #expect(!again("d2").mayAdd)
         hub.offered = .success(nil)
         await second.look()
-        #expect(!second.mayAdd && !additions(hub, shelf).mayAdd)
+        #expect(!second.mayAdd && !again("d1").mayAdd)
     }
 
     @Test func aHubWithoutItOffersNothing() async {
@@ -287,9 +585,9 @@ struct SiteRuleTests {
     @Test func theDirectionIsKeptWithinACircleAndNamed() {
         #expect(Heading.normal(-90) == 270 && Heading.normal(360) == 0 && Heading.normal(725) == 5)
         #expect([0, 22, 23, 90, 180, 270, 337, 338].map { Heading.name($0) } == ["N", "N", "NE", "E", "S", "W", "NW", "N"])
-        #expect(Heading.compass(true: 10, magnetic: 22, accuracy: 5) == 10)
-        #expect(Heading.compass(true: -1, magnetic: 22, accuracy: 5) == 22)
-        #expect(Heading.compass(true: 10, magnetic: 22, accuracy: -1) == nil)
+        // Held upright, facing north, east, south and west; then lying flat.
+        #expect([(-1.0, 0.0), (0, 1), (1, 0), (0, -1)].map { Heading.camera(m31: $0.0, m32: $0.1) } == [0, 90, 180, 270])
+        #expect(Heading.camera(m31: 0.1, m32: 0.1) == nil)
     }
 
     @Test func whatIsTypedIsCutToWhatTheHubKeeps() {
@@ -361,5 +659,135 @@ struct SiteRuleTests {
         let document = try #require(CGDataProvider(data: pdf as CFData).flatMap(CGPDFDocument.init))
         #expect(document.numberOfPages == 2)
         #expect(SitePicture.pdf([]) == nil && SitePicture.pdf([Data()]) == nil)
+    }
+}
+
+@MainActor struct SiteKeepingTests {
+    private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_000_000) }
+
+    @Test func switchedOffSaysSoAndTakesNothing() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        try first.add(point("one", at: 1))
+        hub.offered = .failure(.notServed)
+        await first.sendAll()
+        #expect(first.stopped == .off && !first.isLost && first.waiting.count == 1)
+        hub.offered = .success(offer)
+        await first.look()
+        #expect(first.stopped == nil)
+    }
+
+    @Test func aPhotoBeingTakenAgainIsStillUnfinishedWork() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        let draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        first.attach(Data([1]), to: draft.id)
+        first.attach(nil, to: draft.id)
+        #expect(first.drafts[.photo]?.isBegun == true && first.unsent == 1)
+        #expect(additions(hub, shelf).drafts[.photo]?.isBegun == true)
+    }
+
+    @Test func aWeekNotHeardOfStartsTheWeekOver() async throws {
+        let hub = FakeSiteHub(), shelf = shelf(), clock = Clock()
+        defer { shelf.empty() }
+        _ = additions(hub, shelf)
+        let first = SiteAdditions(hub: hub, shelf: shelf, pause: { _ in 0 }, now: { clock.now })
+        first.signedIn(as: "d1")
+        try first.add(point("one", at: 1))
+        hub.offered = .success(nil)
+        await first.look()
+        // Given back and taken away again while the app was not opened.
+        clock.now += 30 * 86400
+        await first.look()
+        #expect(first.isLost && first.waiting.count == 1 && first.removed == 0)
+        // Still not allowed, and heard so along the way: then it goes.
+        clock.now += 4 * 86400
+        await first.look()
+        clock.now += 4 * 86400
+        await first.look()
+        #expect(first.waiting.isEmpty && first.removed == 1)
+    }
+
+    @Test func whatIsLeftOnThePhoneIsCountedForTheSignInScreen() throws {
+        let shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(FakeSiteHub(), shelf)
+        try first.add(point("one", at: 1))
+        first.signedOut()
+        #expect(first.left == 1)
+        first.signedIn(as: "d1")
+        #expect(first.left == 0)
+    }
+
+    @Test func sayingWhichBuildingSendsItOn() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.answer = .refused(.building)
+        let first = additions(hub, shelf)
+        let item = point("one", at: 1)
+        try first.add(item)
+        await first.sendAll()
+        #expect(first.waiting.first?.refusal == .building)
+        hub.answer = .taken
+        first.file(item.id, under: SiteChoice(id: "point", label: "Not on the map", spot: true), named: "Pump house")
+        await first.sendAll()
+        #expect(first.waiting.isEmpty)
+        #expect(hub.got[item.id]?.item.choice?.id == "point" && hub.got[item.id]?.item.buildingName == "Pump house")
+    }
+}
+
+@MainActor struct SiteBeforeSaveTests {
+    @Test func saveWaitsForTheReadAndNeverForASignal() {
+        let building = SiteBuilding(match: .nearest, choices: [])
+        #expect(!SiteLookup.reading.allowsSave(nil) && SiteLookup.unchecked.allowsSave(nil))
+        #expect(!SiteLookup.known(building).allowsSave(nil) && SiteLookup.known(building).allowsSave(SiteChoice(id: "a", label: "")))
+    }
+
+    @Test func busyNeverGivesUp() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.failure = .busy
+        let first = additions(hub, shelf)
+        try first.add(point("one", at: 1))
+        for _ in 0..<(SiteAdditions.tries + 3) { #expect(await first.sendAll()) }
+        #expect(first.gaveUp.isEmpty && first.waiting.count == 1)
+        hub.failure = nil
+        await first.sendAll()
+        #expect(first.waiting.isEmpty)
+    }
+
+    @Test func aPinTooFarIsMovedAndGoes() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.answer = .refused(.tooFar)
+        let first = additions(hub, shelf)
+        let item = point("one", at: 1)
+        try first.add(item)
+        await first.sendAll()
+        #expect(first.waiting.first?.refusal == .tooFar)
+        hub.answer = .taken
+        first.move(item.id, to: Point(latitude: 41.5001, longitude: -73.5))
+        await first.sendAll()
+        #expect(hub.got[item.id]?.item.spot?.latitude == 41.5001)
+    }
+
+    @Test func aPictureThatCannotBeWrittenIsToldAtOnce() throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        let first = additions(hub, shelf)
+        let draft = SiteDraft(.photo, at: place)
+        first.begin(draft)
+        try FileManager.default.createDirectory(at: shelf.folder, withIntermediateDirectories: true)
+        // (something in the way, as a full phone is)
+        let inTheWay = shelf.folder.appending(path: "draft-\(draft.id)")
+        try Data().write(to: inTheWay)
+        first.attach(Data([1]), to: draft.id)
+        #expect(first.notKept == [draft.id] && first.drafts[.photo]?.hasFile == true)
+        try FileManager.default.removeItem(at: inTheWay)
+        first.attach(Data([1]), to: draft.id)
+        #expect(first.notKept.isEmpty)
     }
 }

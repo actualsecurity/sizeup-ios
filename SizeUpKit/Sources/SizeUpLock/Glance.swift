@@ -35,10 +35,18 @@ public struct Glance: Codable, Equatable, Sendable {
         public var until: Double?
         /// A change said here that hasn't gone yet.
         public var isUnsent: Bool
-        public init(isOn: Bool, until: Double?, isUnsent: Bool) { (self.isOn, self.until, self.isUnsent) = (isOn, until, isUnsent) }
+        /// The firehouse they are at; nil for none.
+        public var place: String?
+        public init(isOn: Bool, until: Double?, isUnsent: Bool, place: String? = nil) {
+            (self.isOn, self.until, self.isUnsent, self.place) = (isOn, until, isUnsent, place)
+        }
 
         public func isOn(at time: Double) -> Bool { isOn && until.map { $0 > time } ?? true }
     }
+
+    /// Hazard, units and names are hidden on a locked phone for a person who has switched off widgets' details there
+    /// (iOS's own setting); everyone else reads them, as with alerts. False: readable for them too.
+    public static let hidesWithLockedAccessOff = true
 
     /// When all of this was read.
     public var asOf: Double

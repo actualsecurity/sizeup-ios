@@ -9,10 +9,17 @@ struct CallMap: UIViewRepresentable {
     var rigs: [RigMark] = []
     /// Drawn where they fall in the view; they never widen it.
     var firehouses: [Firehouse] = []
+    /// On their way to a firehouse for one of these rigs: drawn where they fall in the view, never widening it.
+    var people: [RigPerson] = []
+    /// Photos of the place, each with the way it faces. A tap on one opens it.
+    var photos: [SiteRecord.Photo] = []
+    var onPhoto: (String) -> Void = { _ in }
     /// Of the layers built into the app: they give way to everything else.
     var layers: [MapLayers.Mark] = []
     /// The Layers button lies over the top left corner.
     var hasButton = false
+    /// What VoiceOver calls it.
+    var name: LocalizedStringResource = "Map of the call"
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,7 +34,7 @@ struct CallMap: UIViewRepresentable {
         map.allowsTilting = false
         map.logoView.isHidden = true                      // (the attribution button stays: OpenStreetMap requires it)
         map.isAccessibilityElement = true
-        map.accessibilityLabel = String(localized: "Map of the call")
+        map.accessibilityLabel = String(localized: name)
         return map
     }
 
@@ -41,10 +48,28 @@ struct CallMap: UIViewRepresentable {
         let isRigNews = rigs != last.rigs
         last.rigs = rigs
         move(rigs, on: map, last)
+        if people != last.people {
+            map.removeAnnotations(map.annotations?.filter { $0 is PersonAnnotation } ?? [])
+            last.people = people
+            map.addAnnotations(people.map(PersonAnnotation.init))
+        }
+        last.onPhoto = onPhoto
+        if photos != last.photos {
+            map.removeAnnotations(map.annotations?.filter { $0 is PhotoAnnotation } ?? [])
+            map.addAnnotations(photos.compactMap(PhotoAnnotation.init))
+            // (VoiceOver takes the map as one thing: each photo is an action on it)
+            map.accessibilityCustomActions = photos.map { photo in
+                UIAccessibilityCustomAction(name: String(localized: "Open photo \(photo.facts)")) { _ in
+                    onPhoto(photo.id)
+                    return true
+                }
+            }
+            last.photos = photos
+        }
         defer { if isRigNews { last.keepClear(map) } }
         last.hasButton = hasButton
         let isButtonNews = hasButton != (map.margin.left >= Self.clearOfButton)
-        map.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken)).joined(separator: ". ")
+        map.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken) + photos.map { String(localized: "Photo \($0.facts)") }).joined(separator: ". ")
         // (framed anew when other rigs are coming or one has driven out of sight, not at every move)
         let coming = rigs.filter { $0.isComing && $0.away <= Self.farthestFramed }
         let isOutOfSight = !map.bounds.isEmpty && coming.contains { !MLNCoordinateInCoordinateBounds($0.point.coordinate, map.visibleCoordinateBounds) }
@@ -52,7 +77,7 @@ struct CallMap: UIViewRepresentable {
         let isDrawn = pins != last.pins || lay != last.lay
         guard isDrawn || isNews || isButtonNews else { return }    // (nothing moved: the person may be looking around)
         if isDrawn {
-            if let old = map.annotations?.filter({ !($0 is RigAnnotation) }) { map.removeAnnotations(old) }
+            if let old = map.annotations?.filter({ !($0 is RigAnnotation) && !($0 is PhotoAnnotation) }) { map.removeAnnotations(old) }
             if lay.count > 1 {
                 var line = lay.map(\.coordinate)
                 map.addAnnotation(MLNPolyline(coordinates: &line, count: UInt(line.count)))
@@ -171,7 +196,10 @@ struct CallMap: UIViewRepresentable {
         var lay: [Point] = []
         var marks: [String: RigAnnotation] = [:]
         var coming: Set<String> = []
+        var photos: [SiteRecord.Photo] = []
+        var onPhoto: (String) -> Void = { _ in }
         var rigs: [RigMark] = []
+        var people: [RigPerson] = []
         var hasButton = false
         /// The person moved the map: leave it where they put it.
         var isTheirs = false
@@ -189,6 +217,8 @@ struct CallMap: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? {
             if let rig = annotation as? RigAnnotation { return RigView(rig.mark) }
+            if let person = annotation as? PersonAnnotation { return PersonView(person.person) }
+            if let photo = annotation as? PhotoAnnotation { return PhotoMark(heading: photo.heading) }
             guard let pin = (annotation as? PinAnnotation)?.pin else { return nil }
             if case .hydrant(let sign) = pin.sign, let hydrant = pin.hydrant { return HydrantMark(sign, color: UIColor(hydrant.color)) }
             if case .layer(let mark) = pin.sign { return LayerMark(mark) }
@@ -218,7 +248,13 @@ struct CallMap: UIViewRepresentable {
             return view
         }
 
-        func mapView(_: MLNMapView, annotationCanShowCallout _: any MLNAnnotation) -> Bool { true }
+        func mapView(_: MLNMapView, annotationCanShowCallout annotation: any MLNAnnotation) -> Bool { !(annotation is PhotoAnnotation) }
+
+        func mapView(_ map: MLNMapView, didSelect annotation: any MLNAnnotation) {
+            guard let photo = annotation as? PhotoAnnotation else { return }
+            map.deselectAnnotation(annotation, animated: false)
+            onPhoto(photo.id)
+        }
 
         func mapView(_ map: MLNMapView, didAdd _: [MLNAnnotationView]) { keepClear(map) }
 
@@ -271,12 +307,49 @@ struct CallMap: UIViewRepresentable {
                 }
             }
             // (exits before mileposts before track numbers, the nearest of each first)
-            for (_, mark, view, area) in built.sorted(by: { ($0.1.kind.rank, $0.0) < ($1.1.kind.rank, $1.0) }) {
-                view.isHidden = map.zoomLevel < mark.kind.fromZoom || taken.contains { $0.intersects(area.insetBy(dx: -2, dy: -2)) }
+            for (_, mark, view, area) in built.sorted(by: { ($0.1.rank, $0.0) < ($1.1.rank, $1.0) }) {
+                view.isHidden = map.zoomLevel < mark.fromZoom || taken.contains { $0.intersects(area.insetBy(dx: -2, dy: -2)) }
                 if !view.isHidden { taken.append(area) }
             }
         }
     }
+}
+
+final class PersonAnnotation: MLNPointAnnotation {
+    let person: RigPerson
+
+    init(_ person: RigPerson) {
+        self.person = person
+        super.init()
+        coordinate = person.point.coordinate
+        title = person.name
+        subtitle = String(localized: "On the way for \(person.rig)")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+}
+
+/// A person, never a rig: a small pale round dot with no words on it, under the rigs and everything that matters more.
+private final class PersonView: MLNAnnotationView {
+    init(_ person: RigPerson) {
+        super.init(reuseIdentifier: nil)
+        frame = CGRect(x: 0, y: 0, width: 22, height: 22)
+        layer.cornerRadius = 11
+        layer.borderWidth = 2
+        layer.borderColor = UIColor.systemIndigo.cgColor
+        backgroundColor = .white
+        alpha = person.isStale ? 0.45 : 0.8
+        let image = UIImageView(frame: bounds)
+        image.contentMode = .center
+        image.image = UIImage(systemName: "figure.walk", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        image.tintColor = .systemIndigo
+        addSubview(image)
+        layer.zPosition = 0.8
+        isAccessibilityElement = true
+        accessibilityLabel = String(localized: "\(person.name), on the way for \(person.rig)")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 }
 
 /// A rig's mark: not a PinAnnotation, which is redrawn whole when the call's notes change.

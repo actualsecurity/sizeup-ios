@@ -25,6 +25,25 @@ public struct RigPlace: Hashable, Sendable {
     static let staleAfter: TimeInterval = 60
 }
 
+/// A person on their way to a firehouse for a rig (#1380). Not a unit, and no part of any time or count. One who is at
+/// the firehouse has no place, and is left out here.
+public struct RigPerson: Hashable, Sendable, Identifiable {
+    public let id, name, rig: String
+    public let call: SizeUp.ID
+    public let point: Point
+    public let isStale: Bool
+
+    public init(id: String, name: String, rig: String, call: SizeUp.ID, point: Point, isStale: Bool) {
+        (self.id, self.name, self.rig, self.call, self.point, self.isStale) = (id, name, rig, call, point, isStale)
+    }
+
+    init?(_ person: Components.Schemas.RigPerson) {
+        guard person.state == "on_way", let latitude = person.lat, let longitude = person.lon else { return nil }
+        self.init(id: person.person.id, name: person.person.name, rig: person.rig.name, call: person.incidentId,
+                  point: Point(latitude: latitude, longitude: longitude), isStale: person.stale)
+    }
+}
+
 /// One mark on a call's map: a rig of the call, or several estimated at one spot.
 public struct RigMark: Hashable, Sendable, Identifiable {
     public enum Sureness: Hashable, Sendable {

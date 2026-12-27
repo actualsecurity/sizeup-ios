@@ -3,11 +3,15 @@ import SwiftUI
 
 /// The open calls.
 struct BoardScreen: View {
+    @Environment(Crew.self) private var crew
     @Environment(LiveHub.self) private var live
     @Environment(Alerts.self) private var alerts
     @Environment(AlertLine.self) private var line
     @Environment(Route.self) private var route
     @Environment(IncomingButton.self) private var incoming
+    @Environment(Listener.self) private var listener
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
 
     @State private var possible: [PossibleCall] = []
 
@@ -17,16 +21,38 @@ struct BoardScreen: View {
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
-                ForEach(live.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+                ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+                // (with no calls, it still says so, above what else there is)
+                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                // (under every call, never above one)
+                ForEach(live.calls.notices.filter(crew.isNew)) { call in
+                    NavigationLink(value: call.id) { CallRow(call: call) }.listRowSeparator(.hidden, edges: .bottom)
+                    // (the line under it as wide as the others, not from where the button's word starts)
+                    AcknowledgeButton(call: call.id).padding(.bottom, 8).alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                }
+                if live.dispatching?.who == .sixtyControl { DispatchingLine().listRowSeparator(.hidden) }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
                 // (below the calls: it can wait for them)
+                NotSentRow()
                 SignInAgainRow()
+                let notices = live.calls.notices.filter { !crew.isNew($0) }
+                if !notices.isEmpty {
+                    NavigationLink(value: NoticesScreen.path) {
+                        HStack {
+                            Text("Notices")
+                            Spacer()
+                            Text("\(notices.count)").monospacedDigit()
+                        }
+                        .font(.subheadline).foregroundStyle(.quiet).frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
             .listStyle(.plain)
-            .overlay { if live.calls.isEmpty, live.alarms.allSatisfy(\.isUrgent) { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -52,11 +78,25 @@ struct BoardScreen: View {
                 Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
             }
             .toolbar {
+                if listener.isOffered {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Listen", systemImage: "dot.radiowaves.left.and.right") { route.sheet = .listen }.tint(.primary)
+                    }
+                }
+            }
+            .toolbar {
                 // (no menu with nothing in it)
-                if incoming.canSend {
+                if incoming.canSend || live.canLookUp || additions.mayAdd {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("More", systemImage: "ellipsis.circle") {
-                            Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming }
+                            if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
+                            if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
+                            if additions.mayAdd {
+                                Button("Site information", systemImage: "building.2") {
+                                    site.path = []
+                                    route.sheet = .site
+                                }
+                            }
                         }
                         .tint(.primary)
                     }
@@ -64,6 +104,9 @@ struct BoardScreen: View {
             }
         }
     }
+
+    /// No call to list, and nothing else in the list's place.
+    private var isEmpty: Bool { live.calls.calls.isEmpty && live.alarms.allSatisfy(\.isUrgent) }
 
     private func look() {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
@@ -125,6 +168,27 @@ private struct SignInAgainRow: View {
             }
             .padding(.vertical, 8)
         }
+    }
+}
+
+/// The open events of types nobody responds to.
+struct NoticesScreen: View {
+    /// Its place on a path of calls: no call has such an id.
+    static let path = ":notices"
+    @Environment(LiveHub.self) private var live
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        let notices = live.calls.notices.filter { !crew.isNew($0) }
+        List {
+            ForEach(notices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+        }
+        .listStyle(.plain)
+        .overlay { if notices.isEmpty { ContentUnavailableView("No notices", systemImage: "checkmark.circle") } }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+        .navigationTitle("Notices")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await live.readBoard() }
     }
 }
 

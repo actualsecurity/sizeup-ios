@@ -70,7 +70,7 @@ func onlyWhatTheHubTookCountsAsTaken(result: String, isTaken: Bool) async throws
     if case .taken = reply.outcome { #expect(isTaken) } else { #expect(!isTaken) }
 }
 
-@Test(arguments: [(409, Outbox.Outcome.refused), (404, .refused), (400, .refused), (422, .countUsed)])
+@Test(arguments: [(409, Outbox.Outcome.closed), (404, .refused), (400, .refused), (422, .countUsed)])
 func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws {
     let reply = try await FakeHub(status, Data(#"{"error":{"code":"x","message":"y"}}"#.utf8)).client().send(change(.answer(.toStation, call: "1")))
     #expect(reply.outcome == outcome)

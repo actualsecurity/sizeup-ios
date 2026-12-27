@@ -17,6 +17,8 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
     public let callID: SizeUp.ID?
     public let at, expires: Date
     public let isDrill, isTest: Bool
+    /// Of a notice: it is acknowledged, not answered.
+    public let isNotice: Bool
 
     /// Nil for a notification that isn't the hub's. A kind or phase this version doesn't know is still shown.
     public init?(title: String, body: String, userInfo: [AnyHashable: Any]) {
@@ -26,6 +28,7 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
         rev = facts["rev"] as? Int ?? 0
         self.title = title
         self.body = body
+        isNotice = (userInfo["aps"] as? [String: Any])?["category"] as? String == "notice"
         kind = (facts["kind"] as? String).flatMap(Kind.init) ?? .other
         phase = (facts["phase"] as? String).flatMap(Phase.init) ?? .changed
         callID = (facts["incident"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -33,6 +36,13 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
         expires = (facts["expires_at"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? self.at
         isDrill = facts["drill"] as? Bool ?? false
         isTest = facts["test"] as? Bool ?? false
+    }
+
+    /// The hub's number for the warning of a possible call this is about, as the list of them has it.
+    public var incomingPage: String? {
+        guard kind == .prealert, !isTest, let mark = id.firstIndex(of: ":") else { return nil }
+        let number = id[id.index(after: mark)...].prefix { $0.isASCII && $0.isNumber }
+        return number.isEmpty ? nil : String(number)
     }
 
     /// Of one alert, the later change; of two, the one that began later.

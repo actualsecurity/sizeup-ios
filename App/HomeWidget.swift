@@ -112,7 +112,7 @@ final class HomeWidget {
             // (every phone wakes at the same moment: they don't all ask for the rest in the same instant)
             try? await Task.sleep(for: .milliseconds(.random(in: 0...3000)))
             var opened: [SizeUp.ID: SizeUp] = [:], coming: [SizeUp.ID: Coming] = [:]
-            if let newest = board.calls.filter(\.isOpen).max(by: { $0.created < $1.created })?.id {
+            if let newest = board.calls.calls.filter(\.isOpen).max(by: { $0.created < $1.created })?.id {
                 opened[newest] = try? await client.sizeUp(newest)
                 coming[newest] = try? await client.coming(to: newest)
             }
@@ -127,7 +127,7 @@ final class HomeWidget {
 
 extension Glance.Mine {
     init(_ duty: MyDuty, clockAhead: TimeInterval) {
-        self.init(isOn: duty.isOn, until: duty.until.map { $0.timeIntervalSince1970 - clockAhead }, isUnsent: false)
+        self.init(isOn: duty.isOn, until: duty.until.map { $0.timeIntervalSince1970 - clockAhead }, isUnsent: false, place: duty.place?.name)
     }
 }
 
@@ -149,7 +149,7 @@ struct HomeWidgetUpkeep: ViewModifier {
 
     /// The call whose hazard the widget would show and the app hasn't read yet.
     private var unread: SizeUp.ID? {
-        guard phase == .active, let id = live.calls.filter(\.isOpen).max(by: { $0.created < $1.created })?.id, live.opened[id] == nil else { return nil }
+        guard phase == .active, let id = live.calls.calls.filter(\.isOpen).max(by: { $0.created < $1.created })?.id, live.opened[id] == nil else { return nil }
         return id
     }
 

@@ -4,24 +4,95 @@ import SwiftUI
 /// The person's own answer for a call: one tap, and one tap to change it.
 struct MyAnswer: View {
     let call: SizeUp.ID
+    /// Answered, and asking for the buttons again.
+    @Binding var isChanging: Bool
     @Environment(Crew.self) private var crew
     @Environment(LockScreen.self) private var lock
+    @Environment(LiveHub.self) private var live
     @Environment(Route.self) private var route
 
+    @Environment(RigSharer.self) private var sharer
     /// A driver or an officer going to the station says which rig too.
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
+    /// Short of room: the four in one row.
+    let isShort: Bool
+    /// They have just moved, or a finger is on one: see `SizeUpScreen`.
+    let isSettling: Bool
+    let settle: () -> Void
+    let touch: (Bool) -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow { choice(.toStation); choice(.toScene) }
-                GridRow { choice(.arrived); choice(.notComing) }
+            if let mine = crew.mine(call), !isChanging {
+                answered(mine)
+                if crew.isAutomatic(call) {
+                    HStack {
+                        Text("Sent by a shortcut").font(.subheadline).foregroundStyle(.quiet)
+                        Spacer()
+                        Button("Undo") { Task { await crew.undo(call) } }
+                            .font(.headline).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
+                    }
+                }
+            } else {
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    if isShort {
+                        GridRow { choice(.toStation); choice(.toScene); choice(.arrived); choice(.notComing) }
+                    } else {
+                        GridRow { choice(.toStation); choice(.toScene) }
+                        GridRow { choice(.arrived); choice(.notComing) }
+                    }
+                }
+                // (back to the one line, with nothing sent)
+                if isChanging, let mine = crew.mine(call) {
+                    Button { isChanging = false } label: {
+                        Text("Keep \(mine.title)").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                // (the banner says what to do about it)
+                if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             }
             if isAskedForRig, crew.mine(call) == .toStation { rigButton }
-            // (the banner says what to do about it)
-            if isUnsent { Text(crew.isStuck ? "Not sent yet" : "Sending").font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
-            if let list = crew.coming[call] { Counts(list: list, hasFailed: crew.comingFailure[call] != nil) }
+            if sharer.share.consent == .unasked, sharer.share.removing == nil, crew.getting(call)?.rig != nil { RigQuestion() }
+        }
+        .disabled(isSettling)
+        .onDisappear { touch(false) }
+        // (made anew under a finger, a button never says it was lifted; and they have moved, whatever else has)
+        .onChange(of: isShort) {
+            touch(false)
+            settle()
+        }
+        // (the buttons come back where the one line was: its answer was not taken, or "Change" was tapped)
+        .onChange(of: crew.mine(call) == nil) { _, isGone in
+            touch(false)
+            if isGone { settle() }
+        }
+        .onChange(of: isChanging) { _, isChanging in if isChanging { settle() } }
+    }
+
+    private var sending: String { crew.isStuck ? String(localized: "Not sent yet") : String(localized: "Sending") }
+
+    /// Once answered, one line.
+    private func answered(_ answer: Statement.Answer) -> some View {
+        let isSent = !isUnsent
+        return HStack(spacing: 8) {
+            Label(isSent ? answer.title : "\(answer.title) · \(sending)", systemImage: isSent ? "checkmark.circle.fill" : "arrow.up.circle")
+                .font(.headline)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .foregroundStyle(isSent ? .white : .primary)
+                .background(isSent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) }
+                .accessibilityLabel(isSent ? "Your answer: \(answer.title)" : "Your answer: \(answer.title). \(sending)")
+            Button { isChanging = true } label: {
+                Text("Change").font(.headline).padding(.horizontal, 16).frame(minHeight: 52)
+                    .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the answers again")
         }
     }
 
@@ -46,25 +117,90 @@ struct MyAnswer: View {
     private func choice(_ answer: Statement.Answer) -> some View {
         let isMine = crew.mine(call) == answer
         return Button {
+            guard !isSettling else { return }
             let asksRig = answer == .toStation && isAskedForRig
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
-            if !(asksRig && isMine) {
+            // (the same answer from a shortcut is made the person's own)
+            if !(asksRig && isMine && !crew.isAutomatic(call)) {
                 crew.say(.answer(answer, call: call))
-                lock.answered(answer, to: call)
+                lock.answered(answer, to: call, isNotice: live.listed(call)?.isNotice == true)
             }
             if asksRig { route.sheet = .rigs(call) }
+            isChanging = false
         } label: {
             // (filled only once the hub has it)
             Label(answer.title, systemImage: isMine ? (isUnsent ? "arrow.up.circle" : "checkmark.circle.fill") : answer.symbol)
-                .font(.headline)
+                .labelStyle(AnswerLabel(isStacked: isShort))
+                .font(isShort ? .footnote.bold() : .headline)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(isMine && !isUnsent ? .white : .primary)
                 .background(isMine && !isUnsent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                 .overlay { if isMine { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) } }
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Touched(touch: touch))
         .accessibilityAddTraits(isMine ? .isSelected : [])
+    }
+}
+
+/// Beside its symbol, or under it where four share a row.
+private struct AnswerLabel: LabelStyle {
+    let isStacked: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let layout = isStacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        layout { configuration.icon; configuration.title.lineLimit(1).minimumScaleFactor(0.8) }
+    }
+}
+
+/// Says when a finger is on the button.
+private struct Touched: ButtonStyle {
+    let touch: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+            .onChange(of: configuration.isPressed) { _, isPressed in touch(isPressed) }
+    }
+}
+
+/// Says the person has seen a notice: one tap, never taken back, and never an answer. It is sent as answers are.
+struct AcknowledgeButton: View {
+    let call: SizeUp.ID
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        let isUnsent = crew.unsent(.notice(call)) != nil
+        Button { crew.say(.acknowledge(call: call)) } label: {
+            Label(!isUnsent ? "Acknowledge" : crew.isStuck ? "Not sent yet" : "Sending", systemImage: isUnsent ? "arrow.up.circle" : "checkmark")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(isUnsent ? Color.primary : .white)
+                .background(isUnsent ? Color(uiColor: .secondarySystemBackground) : .good, in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(isUnsent)
+    }
+}
+
+/// Who has seen a notice, and when. Nobody here is coming.
+struct AcknowledgedSection: View {
+    let call: SizeUp
+    @Environment(Crew.self) private var crew
+
+    var body: some View {
+        if !call.acknowledged.isEmpty {
+            Section(title: "Acknowledged") {
+                ForEach(call.acknowledged) { one in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(one.person == crew.person ? "You" : one.name).font(.title3.bold())
+                        Spacer()
+                        Text(one.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 
@@ -77,7 +213,8 @@ struct Warning: View {
     }
 }
 
-private struct Counts: View {
+/// How many are coming, in a line.
+struct ComingCounts: View {
     let list: Coming
     let hasFailed: Bool
     @Environment(LiveHub.self) private var live
@@ -103,10 +240,16 @@ struct ComingSection: View {
     var body: some View {
         Section(title: list.isOpen ? "Members" : "Members, at the close") {
             if isOld { Text("As of \(list.asOf.clock)").font(.subheadline.bold()) }
+            // (of those coming: 0 says nobody coming has it)
+            if !list.qualCounts.isEmpty {
+                Text(list.qualCounts.map { "\($0.coming) \($0.short)" + ($0.toStation > 0 ? " (\($0.toStation) to station)" : "") }.joined(separator: " · "))
+                    .font(.headline)
+                    .accessibilityLabel("Coming: " + list.qualCounts.map { "\($0.coming) \($0.name)" + ($0.toStation > 0 ? ", \($0.toStation) to station" : "") }.joined(separator: "; "))
+            }
             ForEach(list.answers) { answer in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(answer.member.name).font(.title3.bold())
+                        MemberName(member: answer.member)
                         if !answer.member.callsign.isEmpty { Text(answer.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
                         if let rig = answer.rig { Label(rig.name, systemImage: "truck.box.fill").font(.headline) }
                         if let place = answer.firehouse { Label(place.name, systemImage: "house.fill").font(.subheadline) }
@@ -120,6 +263,19 @@ struct ComingSection: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// A member's name, with their rank and qualifications beside it.
+struct MemberName: View {
+    let member: Member
+
+    var body: some View {
+        let name = Text(member.name).font(.title3.bold())
+        let titles = Text(member.titles.map(\.short).joined(separator: " · ")).font(.subheadline.bold()).foregroundStyle(.quiet)
+        // (no spaces left behind a name with no titles)
+        (member.titles.isEmpty ? name : Text("\(name)  \(titles)"))
+            .accessibilityLabel(([member.name] + member.titles.map(\.name)).joined(separator: ", "))
     }
 }
 

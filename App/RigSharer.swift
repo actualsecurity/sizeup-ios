@@ -13,36 +13,53 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
-    private static let held = "rigHold"
+    private static let held = "rigHold", removing = "rigRemoval"
 
     init(client: HubClient?) {
-        session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) })
+        session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
+                             removing: UserDefaults.standard.string(forKey: Self.removing).flatMap(RigRemoval.init))
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
+        session.shown = { ShownNotice.tell($0) }
         look()
     }
 
     var share: RigShare { session.share }
 
-    func heard(_ rig: MyRig?, asOf: Date) {
+    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date) {
         // (a share stopped for want of an answer starts again only with the app open)
-        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, asOf: asOf) }
+        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf) }
     }
 
     /// The person's tap.
     func say(inRig: Bool) async {
         if inRig { ask() }
-        // (a "not in the rig" with no signal goes on being said for as long as iOS gives, the app off screen or not)
+        await deliver(mustArrive: !inRig) { await session.say(inRig: inRig) }
+    }
+
+    /// "Stop using this phone".
+    func remove() async {
+        await deliver(mustArrive: true) { await session.remove() }
+    }
+
+    /// The person's yes or no to sharing their location while responding.
+    func agree(_ on: Bool) async {
+        if on { ask() }
+        await deliver(mustArrive: !on) { await session.agree(on) }
+    }
+
+    private func deliver(mustArrive: Bool, _ tap: () async -> Void) async {
+        // (a "not in the rig" or a removal with no signal goes on being said for as long as iOS gives, the app off screen or not)
         var background = UIBackgroundTaskIdentifier.invalid
         let end = {
             if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
             background = .invalid
         }
         var isOut = false
-        if !inRig { background = UIApplication.shared.beginBackgroundTask { isOut = true; end() } }
-        await session.say(inRig: inRig)
-        if !inRig { await session.insist { if !isOut { try? await Task.sleep(for: .seconds(3)) } } }
+        if mustArrive { background = UIApplication.shared.beginBackgroundTask { isOut = true; end() } }
+        await tap()
+        if mustArrive { await session.insist { if !isOut { try? await Task.sleep(for: .seconds(3)) } } }
         end()
     }
 
@@ -64,6 +81,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     private func apply() {
         UserDefaults.standard.set(share.held.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.held)
+        UserDefaults.standard.set(share.removing?.rawValue, forKey: Self.removing)
         if share.isSending, share.location == .unasked, UIApplication.shared.applicationState == .active { ask() }
         let wants = share.isReading
         guard wants != isReading else { return }

@@ -1,4 +1,4 @@
-# sizeup 0a6d71b58a000dfd76c7202cbb15f0e7ac78a3bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 577fc4b95a1b4df963821bed7069e551101702bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -257,7 +257,7 @@ paths:
       description: 'The nearest hydrants with estimated hose lays, the building''s county records, the department''s
         earlier calls there, and, with the hub''s `around` flag on, the weather, road closures, rail and highways
         around the address (see the schema: null, empty and failed are three different answers). The same for every
-        role. Ask again with `If-None-Match`.
+        role but for `documents`, the building''s site documents (#1256). Ask again with `If-None-Match`.
 
         '
       parameters:
@@ -308,6 +308,407 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: The CAD could not answer (`unavailable`, as on a station, which has no CAD), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/documents/{id}/file:
+    get:
+      operationId: getDocumentFile
+      summary: A site document, as stored
+      description: 'The whole file the console opens: a PDF, PNG or JPEG of at most 25 MB. Fetch it with the token.
+        No signed or public URL exists for it. On a slow connection show a page image first and fetch this only
+        when the person asks for it. The app keeps nothing of it past the call (docs/mobile-api.md section 5.2).
+        A document the person may not see answers as one that does not exist.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The document's id, from the size-up's `documents`.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: Range
+        in: header
+        required: false
+        description: One byte range, to resume a download.
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        required: false
+        description: The ETag the first part came with.
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The bytes, with Content-Length.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/pdf:
+              schema:
+                type: string
+                contentMediaType: application/pdf
+            image/png:
+              schema:
+                type: string
+                contentMediaType: image/png
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '206':
+          description: The bytes asked for, with Content-Range.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                contentMediaType: application/pdf
+            image/png:
+              schema:
+                type: string
+                contentMediaType: image/png
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '304':
+          description: Not modified. No body.
+        '416':
+          description: The range is past the end. No body; Content-Range says the size.
+        '404':
+          description: 'not_found: no such document, deleted, or not the person''s to see.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/documents/{id}/pages/{page}:
+    get:
+      operationId: getDocumentPage
+      summary: One page of a site document as a small picture
+      description: 'A JPEG the hub makes from the document when asked, the right way up and without metadata. A
+        picture (PNG, JPEG) is page 1. The same rules of who may see it, and of what the app keeps, as for the file.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The document's id, from the size-up's `documents`.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: page
+        in: path
+        required: true
+        description: The page, from 1 to the document's `pages`.
+        schema:
+          type: string
+          pattern: ^[1-9][0-9]{0,3}$
+      - name: size
+        in: query
+        required: false
+        description: 'screen (default): the longer side at most 2048 px. thumb: at most 320 px. A smaller picture
+          is not scaled up.
+
+          '
+        schema:
+          type: string
+          enum:
+          - screen
+          - thumb
+      - name: Range
+        in: header
+        required: false
+        description: One byte range, to resume a download.
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        required: false
+        description: The ETag the first part came with.
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The bytes, with Content-Length.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '206':
+          description: The bytes asked for, with Content-Range.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        '304':
+          description: Not modified. No body.
+        '416':
+          description: The range is past the end. No body; Content-Range says the size.
+        '404':
+          description: 'not_found: no such document or page, deleted, or not the person''s to see.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'no_preview: this document can''t be drawn; open the file.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'updating, busy (pages are drawn one at a time: ask again) or unavailable, with Retry-After.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/places:
+    get:
+      operationId: searchPlaces
+      summary: Search for an address or a place
+      description: 'Search as you type: addresses, named places (the county''s and the department''s own), intersections,
+        mile markers and exits, from the hub''s own data (no outside geocoder). Our district comes first. A misspelt
+        word is corrected when nothing matches as typed. The app waits for a pause in typing (250 ms or so) before
+        it asks, asks nothing under 3 characters, and drops the answer to text that has since changed. The same
+        for every role. Nothing is recorded. Needs the `lookup` feature.
+
+        '
+      parameters:
+      - name: q
+        in: query
+        required: true
+        description: What was typed. A house number with its street, a place's name, or two streets.
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 80
+      - name: near
+        in: query
+        required: false
+        description: '"lat,lon" to prefer what is close (the map''s middle). Optional, and not to be the phone''s
+          own position unless the person chose to search around it.
+
+          '
+        schema:
+          type: string
+          pattern: ^-?[0-9]{1,3}(\.[0-9]{1,7})?,-?[0-9]{1,3}(\.[0-9]{1,7})?$
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 8
+      responses:
+        '200':
+          description: What was found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaceList'
+        '400':
+          description: '`q`, `near` or `limit` is wrong (`bad_request`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many searches (`rate_limited`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The hub cannot search (`unavailable`, as with no gazetteer), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/places/size-up:
+    get:
+      operationId: getPlaceSizeUp
+      summary: The size-up of a place, with no call
+      description: 'For a result of `/api/v1/places`: see the schema. Earlier calls are sensitive, so two things
+        differ from an incident''s size-up. A person may open at most 30 different places in 10 minutes and 150
+        in a day, over all their devices; opening one again within that day does not count, so refreshing is free.
+        Past the limit: 429 with Retry-After (incidents are never affected). And each place opened is a line in
+        that person''s activity, as a console search is: who, when, the place. It is readable by that person and
+        the platform admins, and kept 90 days. The hub''s log says only that a place was looked up. Needs the `lookup`
+        feature.
+
+        '
+      parameters:
+      - name: id
+        in: query
+        required: true
+        description: A search result's id (in the query, so that it is not in the hub's request log).
+        schema:
+          type: string
+          maxLength: 600
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The size-up.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaceSizeUp'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not a result the hub can read (`not_found`). Search again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The limit on places (or on requests) is reached (`rate_limited`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The CAD could not answer (`unavailable`), with Retry-After.
           content:
             application/json:
               schema:
@@ -449,13 +850,177 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/layers:
+    get:
+      operationId: listLayers
+      summary: The map layers this hub has
+      description: 'The slow-changing map layers the hub can give, each with its version. The app keeps a copy of
+        each and reads a layer only when the version listed differs from its copy''s. A layer the hub has no data
+        for is not listed: the app keeps any copy it has. Takes no parameters.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list; empty when the hub has none.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LayerList'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/layers/{key}:
+    get:
+      operationId: getLayer
+      summary: One map layer, whole
+      description: 'Every point of one layer. There is nothing to page or filter by: the request names no place
+        and no call, so the hub learns nothing about where the phone is. The ETag is the layer''s version, quoted.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9-]{1,40}$
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The layer.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LayerPoints'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such layer, the hub has no data for it, or mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/channels:
     get:
       operationId: listChannels
       summary: The channels the person may play
-      description: 'Channels and talkgroups under the console''s rules, with a busy hint. `live` and `live_available`
-        are false until live listening is served. Ask while the list is on screen (every 5 to 10 seconds, with `If-None-Match`),
-        not in the background. Served only while the `media` feature is on.
+      description: 'Channels and talkgroups under the console''s rules, with a busy hint. `live`: a transmission
+        on the channel is streaming now; `live_available`: the station is connected and streams. `hear`: how it
+        can be heard now (only while the `listen_clips` feature is on). Ask while the list is on screen (every 5
+        to 10 seconds, with `If-None-Match`), not in the background. Served only while the `media` feature is on.
 
         '
       parameters:
@@ -847,19 +1412,20 @@ paths:
       summary: Live changes (Server-Sent Events)
       description: 'The change log as `text/event-stream`, for an app in the foreground. Events: `hello` (epoch,
         head, server_time; its SSE `id` is `<epoch>-<seq>`, the cursor the stream starts from), `change` (a Change
-        with `server_time`; its SSE `id` is `<epoch>-<seq>`), `heartbeat` (every 15 s when idle, no id) and `close`
-        (reason: stopping, handover, slow, epoch_changed, revoked, superseded, max_age; then the connection ends
-        and the app reconnects). Resume with `Last-Event-ID` (EventSource sends it itself) or `after` and `epoch`
-        (a seq without its epoch is a 400 `bad_cursor`); with neither the stream starts at the head. The epoch is
-        new at every start of the hub. A cursor of another epoch is a 409 and one older than the log a 410, before
-        the stream opens, as for `/api/v1/changes`. At most 2 streams per device: a third replaces the device''s
-        oldest, which ends with reason `superseded` (a phone that changed networks leaves a stale stream open).
-        The global cap is a 429 `too_many_streams`. A client that cannot keep up is closed and resumes by its id.
-        Every stream ends with `max_age` within 30 minutes of opening: the app reconnects within 5 s, with a fresh
-        access token, and resumes by its id. Kinds: incident, unit, alarm (an item of GET /api/v1/alarms; an empty
-        rev: no longer listed). After `close` stopping, handover, epoch_changed or max_age, a 409 or a 503, wait
-        a random 0 to 5 s before reconnecting (every phone got it at once). Served only while the `stream` feature
-        is on.
+        with `server_time`; its SSE `id` is `<epoch>-<seq>`), `heartbeat` (every 15 s when idle, no id), `area`
+        (empty, no id: refetch GET /api/v1/area) and `close` (reason: stopping, handover, slow, epoch_changed, revoked,
+        superseded, max_age; then the connection ends and the app reconnects). Resume with `Last-Event-ID` (EventSource
+        sends it itself) or `after` and `epoch` (a seq without its epoch is a 400 `bad_cursor`); with neither the
+        stream starts at the head. The epoch is new at every start of the hub. A cursor of another epoch is a 409
+        and one older than the log a 410, before the stream opens, as for `/api/v1/changes`. At most 2 streams per
+        device: a third replaces the device''s oldest, which ends with reason `superseded` (a phone that changed
+        networks leaves a stale stream open). The global cap is a 429 `too_many_streams`. A client that cannot keep
+        up is closed and resumes by its id. Every stream ends with `max_age` within 30 minutes of opening: the app
+        reconnects within 5 s, with a fresh access token, and resumes by its id. Kinds: incident, unit, alarm (an
+        item of GET /api/v1/alarms; an empty rev: no longer listed) and, with the `dispatching` feature, dispatching
+        (id `current`: read the snapshot again). After `close` stopping, handover, epoch_changed or max_age, a 409
+        or a 503, wait a random 0 to 5 s before reconnecting (every phone got it at once). Served only while the
+        `stream` feature is on.
 
         '
       parameters:
@@ -948,6 +1514,266 @@ paths:
               description: Seconds to wait; the same as error.retry_after_s.
               schema:
                 type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen:
+    get:
+      operationId: openListen
+      summary: Listen to channels live
+      description: 'Opens a listen: a read with a lease. The answer stays open and sends each transmission on the
+        asked channels as it happens, as NDJSON lines (the ListenLine schema, `x-lines`). While the listen lasts,
+        and only then, the station streams those channels. Nothing is stored: the recording is the clip.
+
+        The lease is renewed by `/api/v1/listen/{listen_id}/keep`, every `keep_every_s`. It lapses `lease_s` after
+        the last renewal, and `lease_s` after the connection drops. Dispatch comes first: the station streams only
+        so many transmissions at once, and a channel only phones are listening to ranks under every one a console
+        hears. One that has had no slot to get for a while is named in `waiting`. A device has one listen: opening
+        another ends the older one (`close`, `superseded`), which is how channels are changed and how a new network
+        takes over. A person has at most 2, the hub at most 60 (429 `too_many_streams`). A hub short of memory refuses
+        new listens (503 `busy`) and drops none. A HEAD opens nothing. No line for 12 seconds means the connection
+        is dead.
+
+        With `recordings=true` (and the `listen_clips` feature on), a `recording` line names each finished transmission
+        of a picked channel that was not sent whole live: fetch it at `/api/v1/clips/{id}/audio`. Without it none
+        is sent.
+
+        '
+      parameters:
+      - name: channel
+        in: query
+        required: true
+        description: A channel's key; repeat for more, at most 32.
+        style: form
+        explode: true
+        schema:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            type: string
+      - name: priority
+        in: query
+        required: false
+        description: 'Those of `channel` the person holds at Priority: the app plays them first. It does not move
+          a phone ahead of the consoles, nor change which phone-only channels get room.
+
+          '
+        style: form
+        explode: true
+        schema:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+      - name: codec
+        in: query
+        required: false
+        description: mulaw8k (default, about 11 KB/s while someone talks) or pcm16_8k (about 22 KB/s).
+        schema:
+          type: string
+          enum:
+          - mulaw8k
+          - pcm16_8k
+      - name: have
+        in: query
+        required: false
+        description: 'When reopening: `<sid>@<next seq>` for each stream partly heard, so only what was missed is
+          sent, as far as the hub still has it. Repeat for more.
+
+          '
+        style: form
+        explode: true
+        schema:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9][A-Za-z0-9:._ /-]{0,79}@[0-9]{1,9}$
+      - name: recordings
+        in: query
+        required: false
+        description: 'true: send `recording` lines. Ignored while the `listen_clips` feature is off.'
+        schema:
+          type: boolean
+      - name: since
+        in: query
+        required: false
+        description: 'With `recordings`, when reopening: the server''s time (unix seconds) the last listen was last
+          heard from. Recordings of transmissions that ended after it are sent too, never ones that ended over 60
+          s ago.
+
+          '
+        schema:
+          type: number
+      responses:
+        '200':
+          description: The listen, for as long as it lasts.
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+              x-lines:
+                $ref: '#/components/schemas/ListenLine'
+        '400':
+          description: 'bad_request: no channel, too many, or a bad parameter.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 'no_channel: none of the channels asked for may be played (or the listen feature is off:
+            not_found).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: too_many_streams or rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating (a deploy is handing over), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen/{listen_id}/keep:
+    get:
+      operationId: keepListen
+      summary: Renew a listen's lease
+      description: 'Says the person is still listening. It changes only the lease, which is in the hub''s memory:
+        no dispatch data, and nothing is written to a database. Send it every `keep_every_s` only while audio can
+        be heard: not while paused, muted or interrupted.
+
+        '
+      parameters:
+      - name: listen_id
+        in: path
+        required: true
+        description: From the listen's first line.
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '200':
+          description: Kept.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenKeep'
+        '404':
+          description: 'listen_ended: it lapsed, was superseded, or the hub restarted. Open a new one if still listening.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/listen/{listen_id}/end:
+    get:
+      operationId: endListen
+      summary: End a listen now
+      description: 'Releases the lease at once, so the station stops without waiting for it to lapse. Closing the
+        connection does the same, later. Safe to repeat: an unknown or another device''s listen answers the same
+        and nothing happens.
+
+        '
+      parameters:
+      - name: listen_id
+        in: path
+        required: true
+        description: From the listen's first line.
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '200':
+          description: Ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ended
+                properties:
+                  ended:
+                    type: boolean
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
           content:
             application/json:
               schema:
@@ -1300,6 +2126,146 @@ paths:
         '503':
           description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
             Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/profile:
+    get:
+      operationId: getMyProfile
+      summary: My profile and the companies
+      description: 'The signed-in person''s company, rank and qualifications, and the companies to choose from,
+        for every active account. Feature `profiles`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The profile.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: putMyProfile
+      summary: Set my company
+      description: 'Sets the signed-in person''s own company, or none. Nothing else on a profile can be written
+        by the app. Sending the same value again changes nothing, so it is safe to retry; the last request to arrive
+        wins. It has no `seq`: the app sends it only when it can do so now, and does not queue it.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileWrite'
+      responses:
+        '200':
+          description: The profile as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProfile'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'No such company (unknown_company): nothing changed; fetch the list again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: try again.'
           content:
             application/json:
               schema:
@@ -1692,7 +2658,9 @@ paths:
       description: 'Sets the signed-in person''s own answer, replacing the one before. Nothing on the incident,
         its units or its chronology changes. Safe to send again: see `seq`. One phone''s changes are ordered by
         `seq`; two phones of one person by when each was tapped (`age_s`). A retry is recognised before anything
-        else, so it answers 200 even if the call has closed since.
+        else, so it answers 200 even if the call has closed since. With the `auto_answers` feature (#1334) an automation
+        may answer (`auto`) and the person may withdraw that answer (`withdrawn`): an answer by hand always wins
+        (docs/mobile-api.md 10.3).
 
         '
       parameters:
@@ -1717,7 +2685,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ResponseResult'
         '400':
-          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          description: 'A body that is not the schema''s, or breaks a rule in it (bad_request): also `auto: true`
+            or `withdrawn` without the `auto_answers` feature.'
           content:
             application/json:
               schema:
@@ -1741,13 +2710,95 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 'The call is closed or dismissed (call_closed): drop it, nothing was recorded.'
+          description: 'The call is closed or dismissed (call_closed), or this automatic answer is not taken for
+            it (auto_not_allowed): drop it, nothing was recorded.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
           description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/incidents/{id}/acknowledgement:
+    put:
+      operationId: putMyAcknowledgement
+      summary: Acknowledge a notice
+      description: 'The signed-in person has seen a notice (#1349). Never taken back; sending it again, from any
+        phone, changes nothing but the time, which is the earliest tap''s. A kind of its own: it is not an answer,
+        is never listed or counted among the responders, and changes nothing of the incident''s status or its units.
+        Served behind the `responders` feature.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The incident's id.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcknowledgementWrite'
+      responses:
+        '200':
+          description: It is recorded, now or before.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcknowledgementResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such incident, or mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'The event is closed or dismissed (call_closed), or is not a notice now (not_notice): drop
+            it, nothing was recorded. A retry of one already recorded answers 200.'
           content:
             application/json:
               schema:
@@ -1916,16 +2967,238 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/area:
+    get:
+      operationId: getArea
+      summary: Who is in the area
+      description: 'The members in the area now, the signed-in person''s own sharing the boundary and the regions
+        to watch, for everyone signed in. While the app is open it refetches on an `area` stream event.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Area'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/area/sharing:
+    put:
+      operationId: putMyAreaSharing
+      summary: Turn my in-the-area sharing on, pause it or off
+      description: 'The only way sharing starts, so a late or repeated report can never turn it back on. Safe to
+        send again (`seq`).
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AreaSharingWrite'
+      responses:
+        '200':
+          description: What became of it, and the value as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AreaResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/area:
+    put:
+      operationId: putMyArea
+      summary: Report in or out, and at which firehouse
+      description: 'Sent by the phone when it crosses the edge of a region, and again whenever it gets to run and
+        can check, so the value does not expire while the phone is working. It expires 12 h after `age_s` says it
+        was found. A report already that old changes nothing (superseded). No history of it is kept. With `at`,
+        the hub also sets automatic duty (on after 5 minutes there, off 30 minutes after leaving); duty set by hand
+        is not touched.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AreaReport'
+      responses:
+        '200':
+          description: What became of it, and the value as it now is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AreaResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'Sharing is off or paused (area_off), or another of the person''s phones reports (other_device):
+            stop sending until the person turns it on here.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: This seq was already used by this phone for something else (seq_reused).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/rig/position:
     put:
       operationId: putMyRigPosition
       summary: Where my rig is
-      description: 'From a person an admin tied to a unit, on the phone chosen for it, only while the hub says to
-        share: every 5 to 10 s while moving, every 30 s when stopped. Another phone gets share false (other_phone,
-        or no_phone) and its fixes are not kept. The hub keeps the newest fix of the unit, in memory: no track,
-        nothing written to a database. A retry is harmless. Don''t queue for long: after a dead spot send the last
-        few once. A fix the hub won''t use is not an error: the answer says to stop (share false) or to go on without
-        it (kept false).
+      description: 'From a person an admin tied to a unit, on the phone chosen for it (or, with `response_location`,
+        from the phone that picked a rig and said yes to sharing, #1380), only while the hub says to share: every
+        5 to 10 s while moving, every 30 s when stopped. Another phone gets share false (other_phone, or no_phone)
+        and its fixes are not kept. The hub keeps the newest fix of the unit, in memory: no track, nothing written
+        to a database. A retry is harmless. Don''t queue for long: after a dead spot send the last few once. A fix
+        the hub won''t use is not an error: the answer says to stop (share false) or to go on without it (kept false).
 
         '
       requestBody:
@@ -1987,10 +3260,11 @@ paths:
     put:
       operationId: putMyRigPhone
       summary: Use this phone for my rig, or not in the rig
-      description: 'Only on the person''s own tap. Fixes count from one phone only, the one chosen here; nothing
-        else moves it, however long it is quiet. Signing that phone out or revoking it frees the choice. Sent again
-        it changes nothing. A tap that isn''t allowed now (not in the rig from a phone that isn''t the chosen one,
-        say) changes nothing either: the answer shows my rig as it is.
+      description: 'Only on the person''s own tap. For a rig picked in an answer (#1380) it says whether they are
+        in it. For a tie: fixes count from one phone only, the one chosen here; nothing else moves it, however long
+        it is quiet. Signing that phone out or revoking it frees the choice. Sent again it changes nothing. A tap
+        that isn''t allowed now (not in the rig from a phone that isn''t the chosen one, say) changes nothing either:
+        the answer shows my rig as it is.
 
         '
       requestBody:
@@ -2048,6 +3322,124 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMyRigPhone
+      summary: Stop using a phone for my rig
+      description: 'Only on the person''s own tap (#1392, docs/mobile-api.md section 6.1). Leaves my rig with no
+        phone, at any time: from the chosen phone or any other of the same person. The place it gave and what the
+        hub noted of it at the firehouse go at once; the tie to the unit stays. Sent again, or by a person tied
+        to no unit, it changes nothing. No body. Served with the `rigs` feature; an older hub answers not_found.
+
+        '
+      responses:
+        '200':
+          description: My rig as it now is, with no phone chosen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigPhoneResult'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/rig/sharing:
+    put:
+      operationId: putMyRigSharing
+      summary: Share my location while responding, or not
+      description: 'The consent for location from the rig choice (#1380, docs/mobile-api.md section 6.2). Only on
+        the person''s own tap. Yes is for the phone that says it; no takes back every phone of the person and ends
+        sharing at once. Sent again it changes nothing. A person who is not asked (tied to a unit, or neither a
+        driver nor an officer) gets rig_sharing null and nothing is shared. Served only with the `response_location`
+        feature.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RigSharingWrite'
+      responses:
+        '200':
+          description: My sharing and my rig as they now are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigSharingResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/rigs:
     get:
       operationId: getRigPlaces
@@ -2055,6 +3447,7 @@ paths:
       description: 'The units as the console''s map draws them, for everyone who sees that map. Ask only while a
         map of an open call is on screen: about every 5 s with `If-None-Match` (304 while nothing moved). No stream
         event is sent for a fix, and places are in no other answer, so a moving rig never changes the snapshot.
+        With `response_location`, `people` lists those on the way to a firehouse or at it (#1380).
 
         '
       parameters:
@@ -2120,6 +3513,653 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/site:
+    get:
+      operationId: getSite
+      summary: What is recorded at a building, with no call
+      description: 'The pre-plan points, documents and photos of the building at a place, for every active member,
+        and whether this person may add or change them. The building is chosen by a result of the place search (`place`,
+        `/api/v1/places`, #1257) or by a point on the map (`lat` and `lon`): one of the two. What the person''s
+        role may not see is left out, and nothing says it was. Admin-only documents go to admins alone. Feature
+        `site_info`.
+
+        '
+      parameters:
+      - name: place
+        in: query
+        required: false
+        description: 'An id from `/api/v1/places`, used instead of `lat` and `lon`.
+
+          '
+        schema:
+          type: string
+          maxLength: 600
+      - name: lat
+        in: query
+        required: false
+        description: 'A point on the map, with `lon`.
+
+          '
+        schema:
+          type: number
+          minimum: -90
+          maximum: 90
+      - name: lon
+        in: query
+        required: false
+        description: 'A point on the map, with `lat`.
+
+          '
+        schema:
+          type: number
+          minimum: -180
+          maximum: 180
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: What is there.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '400':
+          description: Neither `place` nor both `lat` and `lon`, or one is wrong (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: A place the hub cannot read (search again), or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site-points/{key}:
+    put:
+      operationId: putMySitePoint
+      summary: Add a point
+      description: 'A Knox box, a stairway, a shutoff and so on, where it is. For dispatchers, admins and a person
+        with the permission "Add site information". The same key always gets the point it made, as it now is, and
+        never makes a second one, however late the retry. Feature `site_info`.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'A UUID the app makes for one new point and keeps until it knows the outcome. Per person.
+
+          '
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SitePointAdd'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePointResult'
+        '400':
+          description: A body or key that is not the schema's, or a kind the person may not use (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information (forbidden), or deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'site_full: this building has as many points as it may. building_changed: `site.choice` is
+            not one the hub offers there now; read `/api/v1/site` again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site/points/{id}:
+    put:
+      operationId: putMySitePointChange
+      summary: Change a point
+      description: 'Only the fields sent are changed. A dispatcher or admin may change any point they see; a person
+        who only has "Add site information", the ones they added. When the point already is as asked, the answer
+        is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SitePointChange'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePointResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMySitePoint
+      summary: Remove a point
+      description: 'Who may is as for a change. An admin can restore it on the website. Removing again what this
+        person removed is 200.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: version
+        in: query
+        required: true
+        description: 'The version the person was looking at.
+
+          '
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePointResult'
+        '400':
+          description: No `version` (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site-documents/{key}:
+    put:
+      operationId: putMySiteDocument
+      summary: Add a photo, a plan or another document
+      description: 'The body is the file itself: a JPEG, PNG or PDF of at most 25 MB, judged by its content, never
+        its name (a phone''s HEIC is refused: the app sends a JPEG). Its details are in the header `X-Sizeup-Doc`.
+        The hub stores a picture without its metadata (where and on what it was taken; only its right way up is
+        kept), and a PDF saved again with only its pages: a picture inside a PDF keeps its own metadata. The only
+        place kept is `lat` and `lon` as sent. For dispatchers, admins and a person with "Add site information".
+        The same key always gets the document it made and never stores a second one. One upload at a time from a
+        person, and the hub takes one at a time: the app sends them one after another, with a long timeout, and
+        retries with the same key.
+
+        '
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'A UUID the app makes for one new document and keeps until it knows the outcome. Per person.
+
+          '
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      - name: X-Sizeup-Doc
+        in: header
+        required: true
+        description: 'The details as a URI-encoded JSON object (`schemas/SiteDocumentAdd.yaml`), at most 8192 characters.
+
+          '
+        schema:
+          type: string
+          maxLength: 8192
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              contentMediaType: image/jpeg
+          image/png:
+            schema:
+              type: string
+              contentMediaType: image/png
+          application/pdf:
+            schema:
+              type: string
+              contentMediaType: application/pdf
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteDocumentResult'
+        '400':
+          description: A key or header that is not the schema's, or no Content-Length (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or `admin_only` from someone not an admin (forbidden);
+            or deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'site_full: this building has as many documents as it may. building_changed: `site.choice`
+            is not one the hub offers there now; read `/api/v1/site` again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Over 25 MB (body_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 'bad_file: not a JPEG, PNG or PDF, damaged, or a PDF the hub refuses. The message says which;
+            do not send it again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 'Too many requests (rate_limited), or this person''s uploads for the day are used up (daily_limit:
+            `retry_after_s` is how long until one more is taken). With Retry-After.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/site/documents/{id}:
+    put:
+      operationId: putMySiteDocumentChange
+      summary: Change a document's details, or where a photo is and which way it faces
+      description: 'Only the fields sent are changed; the file is not (remove it and add another). Who may, and
+        a repeated send, are as for a point''s change.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteDocumentChange'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteDocumentResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMySiteDocument
+      summary: Remove a document
+      description: 'Who may is as for a change. Its file is deleted. Removing again what this person removed is
+        200.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The item''s id, from `/api/v1/site`.
+
+          '
+        schema:
+          type: string
+          pattern: ^[0-9]{1,9}$
+      - name: version
+        in: query
+        required: true
+        description: 'The version the person was looking at.
+
+          '
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteDocumentResult'
+        '400':
+          description: No `version` (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed to add site information, or this item is not theirs to change (forbidden); or
+            deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such item, or not the person's to see; or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'version_conflict: somebody else changed it since `version`. Nothing was changed. The error
+            carries the item''s `version` now: read the site again, show it, and let the person decide.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
+            again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -2127,6 +4167,70 @@ components:
       scheme: bearer
       description: A device's access token (#558).
   schemas:
+    Acknowledgement:
+      type: object
+      description: One member has acknowledged a notice. It says nothing of coming; it is never one of the call's
+        answers.
+      required:
+      - person
+      - at
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        at:
+          type: number
+          description: 'When the person tapped, hub clock: the earliest tap, if they tapped more than once.'
+    AcknowledgementResult:
+      type: object
+      required:
+      - incident_id
+      - result
+      - at
+      - server_time
+      - last_seq
+      properties:
+        incident_id:
+          type: string
+        result:
+          type: string
+          enum:
+          - applied
+          - unchanged
+          description: 'applied: recorded now. unchanged: it already was (a retry, another phone, a second press).
+            Read an unknown value as unchanged.
+
+            '
+        at:
+          type: number
+          description: When this person acknowledged, hub clock.
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: As ResponseResult.last_seq.
+        server_time:
+          type: number
+    AcknowledgementWrite:
+      type: object
+      description: 'The signed-in person''s acknowledgement of one notice (#1349). Who it is comes from the token,
+        never from the body; the notice from the path.
+
+        '
+      required:
+      - seq
+      - age_s
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          description: This phone's own counter, the one its answers use (ResponseWrite.seq). A retry sends the
+            same seq.
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds from the person''s tap to this send, worked out again for every retry (as ResponseWrite.age_s).
+            Over 24 h is refused: the app drops it.'
     Alarm:
       type: object
       description: 'An emergency alarm or notice (an emergency button, a mayday heard, an aircraft emergency). `who`
@@ -2238,6 +4342,212 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    Area:
+      type: object
+      description: 'Who is in the area now. Only members inside, with a report that has not expired, are listed:
+        outside, paused, off and gone quiet all look the same to others (not listed). No paging.
+
+        '
+      required:
+      - items
+      - mine
+      - server_time
+      - rev
+      - last_seq
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required:
+            - person
+            properties:
+              person:
+                $ref: '#/components/schemas/Person'
+              reported_at:
+                type: number
+                description: Only on the asking person's own row.
+              expires_at:
+                type: number
+                description: Only on the asking person's own row; others go by the next fetch.
+        mine:
+          $ref: '#/components/schemas/AreaMine'
+        boundary:
+          $ref: '#/components/schemas/Boundary'
+        regions:
+          type: array
+          maxItems: 20
+          description: 'What the phone watches. Not required: a hub without it has only `boundary`. Area circles
+            may be several (in any of them is in the area). Firehouses are listed only where the hub does automatic
+            duty.
+
+            '
+          items:
+            $ref: '#/components/schemas/Region'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    AreaMine:
+      type: object
+      description: The signed-in person's own sharing. Off until they turn it on.
+      required:
+      - sharing
+      - this_device
+      - inside
+      - reported_at
+      - expires_at
+      - updated_at
+      properties:
+        sharing:
+          type: string
+        this_device:
+          type: boolean
+          description: This phone is the one that reports. One phone at a time.
+        inside:
+          type:
+          - boolean
+          - 'null'
+          description: 'Null: not known (not on, nothing reported yet, or expired).'
+        reported_at:
+          type:
+          - number
+          - 'null'
+          description: When the phone last found this, hub clock.
+        expires_at:
+          type:
+          - number
+          - 'null'
+          description: When the hub forgets it unless reported again.
+        updated_at:
+          type:
+          - number
+          - 'null'
+          description: The last change of the switch, from any phone; null if never.
+    AreaReport:
+      type: object
+      description: 'In or out, optionally which firehouse, and nothing else. The hub refuses any other field (400),
+        so a position can never be accepted, stored or logged. This is an exception to "unknown fields are ignored".
+
+        '
+      required:
+      - inside
+      - seq
+      - age_s
+      dependentRequired:
+        at:
+        - for_s
+        for_s:
+        - at
+      additionalProperties: false
+      properties:
+        inside:
+          type: boolean
+        at:
+          type: string
+          maxLength: 64
+          description: 'Optional: the id of the firehouse the phone is at; empty for none (or for two it cannot
+            tell apart). Left out: the phone says nothing about firehouses and its report never changes duty. An
+            id the hub does not know is taken as none.
+
+            '
+        for_s:
+          type: number
+          minimum: 0
+          maximum: 604800
+          description: 'With `at`: seconds from when that became so (arrived there, or left) to this send, worked
+            out again for every retry. A return within 10 minutes is the same stay, so its arrival does not move.
+
+            '
+        seq:
+          type: integer
+          minimum: 1
+          description: 'This phone''s own counter: one higher for every change the person makes on it and every
+            new finding it sends, never reused. A retry sends the same seq (only age_s and for_s differ). It orders
+            one phone''s changes and makes a retry harmless. One counter for all of a phone''s writes will do. Keep
+            it with the device''s tokens, and count on from the `last_seq` the hub''s answers give.
+
+            '
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds since the phone actually found itself in or out (not since it last sent it), worked
+            out again for every retry. A remembered answer is never sent as a new one.
+
+            '
+    AreaResult:
+      type: object
+      required:
+      - result
+      - current
+      - server_time
+      - last_seq
+      properties:
+        result:
+          type: string
+          description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
+            a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
+            Read an unknown value as superseded.
+
+            '
+        current:
+          $ref: '#/components/schemas/AreaMine'
+        last_seq:
+          type:
+          - integer
+          - 'null'
+          description: 'The highest `seq` the hub holds from the phone asking (in or out reports count only in the
+            area''s answers); null if none. The app counts on from it (its own counter may have started over).
+
+            '
+        server_time:
+          type: number
+    AreaSharingWrite:
+      type: object
+      required:
+      - sharing
+      - seq
+      - age_s
+      additionalProperties: false
+      properties:
+        sharing:
+          type: string
+          enum:
+          - 'on'
+          - paused
+          - 'off'
+          description: 'on: opt in (or resume), and make this phone the one that reports. paused and off (from any
+            of the person''s phones) make the hub forget inside or outside at once.
+
+            '
+        seq:
+          type: integer
+          minimum: 1
+          description: 'This phone''s own counter: one higher for every change the person makes on it, never reused.
+            A retry sends the same seq. It orders one phone''s changes and makes a retry harmless. One counter for
+            all of a phone''s writes will do. Keep it with the device''s tokens, and count on from the `last_seq`
+            the hub''s answers give.
+
+            '
+        age_s:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: 'Seconds from the person''s tap to this send, worked out again for every retry, on a clock
+            that keeps running while the phone sleeps and that changing the phone''s time does not move. The hub
+            dates the change at its own receive time less this, so the phone''s wall clock is never compared with
+            the hub''s.
+
+            '
     Around:
       type:
       - object
@@ -2332,9 +4642,9 @@ components:
           type:
           - object
           - 'null'
-          description: 'National Weather Service alerts in force for our county''s zones, marine ones left out.
-            Null when they have not been read for 15 minutes and none read before is still in force, and for a call
-            outside the county.
+          description: 'National Weather Service alerts for our county''s zones that are in force or start within
+            6 hours, marine ones left out. Null when they have not been read for 15 minutes and none read before
+            is still in force, and for a call outside the county.
 
             '
           required:
@@ -2347,7 +4657,7 @@ components:
                 a 304.
             items:
               type: array
-              description: At most 3, the most serious first.
+              description: At most 3, those in effect first, then the most serious.
               items:
                 type: object
                 required:
@@ -2366,6 +4676,11 @@ components:
                     - number
                     - 'null'
                     description: Unix seconds; null when NWS gives no end.
+                  starts:
+                    type:
+                    - number
+                    - 'null'
+                    description: Unix seconds it takes effect, when that is still ahead; else null.
         roads:
           type:
           - object
@@ -2388,8 +4703,9 @@ components:
               type:
               - number
               - 'null'
-              description: 'The oldest of the listed sources'' last reads, rounded down to 15 minutes; null when
-                only kept items are left.
+              description: 'The oldest of the listed sources'' last reads, rounded down to 15 minutes; when none
+                of them was read lately, the oldest of the feeds the items came from. The app shows its age when
+                it is old.
 
                 '
             sources:
@@ -2399,8 +4715,8 @@ components:
                 type: string
             way_in_checked:
               type: boolean
-              description: 'False when the drive from the firehouses could not be worked out (yet): ask again. Then
-                only the address and its street were looked at.
+              description: 'False when the drive from some firehouse could not be worked out (yet): ask again. Then
+                what is on that drive is not known, beside the address and its street.
 
                 '
             items:
@@ -2469,6 +4785,123 @@ components:
                     type: string
                   distance_ft:
                     type: integer
+    AroundBuilding:
+      type: object
+      description: 'The building at the map point (the call''s, or the looked-up place''s), null when the county
+        has none there. County records: its height from aerial photos, the rest from the tax roll, for the lot the
+        point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated, and
+        not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+
+        '
+      required:
+      - at_point
+      - height_ft
+      - height_as_of
+      - year_built
+      - living_area_sqft
+      - style
+      - use_code
+      - heat
+      - fuel
+      - record_as_of
+      properties:
+        at_point:
+          type: boolean
+          description: True when that map point is inside this building; false when it is only the nearest one.
+        height_ft:
+          type:
+          - number
+          - 'null'
+        height_as_of:
+          type: string
+          description: When the height was measured, as the county words it; empty when not known.
+        year_built:
+          type:
+          - integer
+          - 'null'
+        living_area_sqft:
+          type:
+          - integer
+          - 'null'
+          description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
+        style:
+          type: string
+          description: As the tax roll words it; empty when not known, as the next three.
+        use_code:
+          type: string
+          description: 'New York State property class code (411: apartments).'
+        heat:
+          type: string
+        fuel:
+          type: string
+        record_as_of:
+          type: string
+          description: The tax roll's date, as the county words it; empty with no record.
+    AroundHistory:
+      type: object
+      description: 'The department''s calls at this building. For an incident, only those made before it (duplicate
+        cards of a call, this one''s too, are left out); for a looked-up place, every one, open ones too.
+
+        '
+      required:
+      - total
+      - recent
+      - past_year
+      properties:
+        total:
+          type: integer
+        recent:
+          type: array
+          description: The last 5, newest first.
+          items:
+            $ref: '#/components/schemas/PastCall'
+        past_year:
+          type: object
+          required:
+          - total
+          - false_alarms
+          - by_type
+          properties:
+            total:
+              type: integer
+            false_alarms:
+              type: integer
+            by_type:
+              type: array
+              description: Most frequent first.
+              items:
+                type: object
+                required:
+                - type
+                - total
+                properties:
+                  type:
+                    type: string
+                    description: The event type code (ALARM).
+                  total:
+                    type: integer
+    AroundHydrants:
+      type: object
+      description: Around the map point (the call's, or the looked-up place's), removed ones never.
+      required:
+      - near
+      - out_of_service
+      properties:
+        near:
+          type: array
+          description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay come
+            after every one that has one, by straight line. Only those within 300 m in a straight line are looked
+            at. Empty: none that close, and the data does have hydrants in the call''s town.
+
+            '
+          items:
+            $ref: '#/components/schemas/Hydrant'
+        out_of_service:
+          type: array
+          description: Every one within 300 m that gives no water (out of service or dry), in the same order; some
+            are in `near` too.
+          items:
+            $ref: '#/components/schemas/Hydrant'
     AroundRoad:
       type: object
       description: One road closure or road work near a call, or on the way to it.
@@ -2553,6 +4986,32 @@ components:
           type:
           - number
           - 'null'
+        assumed:
+          type: boolean
+          description: 'The rig is on the call only by the full department rule and nothing says it went: draw it
+            lighter. Left out otherwise, and never on a cleared row. Not to be worked out from the times or the
+            status.
+
+            '
+    Boundary:
+      type: object
+      description: The one circle around the district the phone watches, set by an admin.
+      required:
+      - lat
+      - lon
+      - radius_m
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        radius_m:
+          type: number
+          exclusiveMinimum: 0
     Change:
       type: object
       required:
@@ -2581,7 +5040,11 @@ components:
           - incident
           - unit
           - alarm
-          description: An unknown kind is read as other and ignored.
+          - dispatching
+          description: 'An unknown kind is read as other and ignored. `dispatching` (id `current`, with the `dispatching`
+            feature): who is dispatching changed; read the snapshot again.
+
+            '
         id:
           type: string
         rev:
@@ -2655,7 +5118,7 @@ components:
           description: One of the department's own.
         live:
           type: boolean
-          description: 'It can be listened to live now. False: its recordings only.'
+          description: 'A transmission on it is streaming live now. Not whether it can stream: that is `hear`.'
         busy:
           type:
           - boolean
@@ -2666,6 +5129,20 @@ components:
           - number
           - 'null'
           description: Unix seconds of the last transmission.
+        hear:
+          type: string
+          description: 'How it can be heard now: `live` (from the key-up), `after` (each transmission''s recording,
+            when it ends) or `none`. An open set: a value the app does not know is read as the field left out. Left
+            out: the hub does not know, or does not offer it. It says nothing of the room for a given listen: that
+            is the listen''s `waiting`.
+
+            '
+        hear_why:
+          type: string
+          description: 'Only with `hear` `none`: `no_receiver` (nothing at the station receives it now) or `station_away`.
+            An open set: a value the app does not know is read as `none` with no reason.
+
+            '
     ChannelList:
       type: object
       required:
@@ -2686,6 +5163,31 @@ components:
         rev:
           type: string
           description: Changes with the list, `busy` included (the ETag).
+    Company:
+      type: object
+      description: A company (or rig) from the list the admins keep.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        home:
+          $ref: '#/components/schemas/DutySite'
+    CompanyRef:
+      type: object
+      description: A person's company (or rig).
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the company is renamed.'
+        name:
+          type: string
     Delivery:
       type: object
       description: 'What the hub knows about telling members'' phones. There is deliberately no "delivered": the
@@ -2709,6 +5211,29 @@ components:
           - 'null'
           minimum: 0
           description: How many phones it is queued for or was handed off for; null if not known.
+    Dispatching:
+      type: object
+      description: 'Who is dispatching the department (#1398): the mode a dispatcher or admin set in the console.
+        Department-wide, the same for every signed-in person. It never says who switched it.
+
+        '
+      required:
+      - mode
+      - label
+      properties:
+        mode:
+          type: string
+          description: 60control (60 Control dispatching) or pcfd (PCFD dispatching). A client ignores the whole
+            object for a mode it doesn't know.
+        label:
+          type: string
+          description: The words to show, as they are.
+        since:
+          type: number
+          description: 'Unix seconds of the switch to this mode. Not required: left out when the hub has no record
+            of a switch (the mode was never changed).
+
+            '
     Duty:
       type: object
       description: The signed-in person's own duty.
@@ -2759,7 +5284,7 @@ components:
           type:
           - number
           - 'null'
-          description: 'Hub clock. Null: no end set.'
+          description: 'Hub clock. Null: no end set, or an automatic duty, whose end is the person''s own.'
         place:
           $ref: '#/components/schemas/DutyPlace'
     DutyPlace:
@@ -2932,11 +5457,17 @@ components:
                 (400: a bad `after`, `limit` or query), unavailable (503: the CAD could not answer, or the change
                 log is not ready, with Retry-After). Change log (#561): bad_limit (400), epoch_changed (409, with
                 `epoch`), cursor_too_old (410, with `oldest`), too_many_streams (429: the hub''s cap on all streams).
-                With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). With in-the-area
-                (not served yet): area_off and other_device (409). Radio audio (#564): no_channel (404); live listening
-                adds listen_ended (404) and too_many_streams (429). Sign-in (#558), all 401: token_expired (refresh
-                silently), device_revoked and user_inactive (wipe local data, sign in again). /auth/v1/token''s
-                own errors are OAuth''s ({"error": "invalid_grant"}, see auth.openapi.yaml).
+                With the responder writes (#567, not served yet): call_closed (409), seq_reused (422). Acknowledging
+                a notice (#1349): call_closed and not_notice (409). With in-the-area (not served yet): area_off
+                and other_device (409). An automation''s answer (#1334): auto_not_allowed (409: the call isn''t
+                ours, is a notice or was opened more than 30 minutes ago; nothing changed). Site information (#1327):
+                version_conflict (409, with `version`), site_full (409), bad_file (422), incomplete_body (408),
+                building_changed (409: `site.choice` is not one of that place''s choices now), daily_limit (429:
+                a person''s uploads for the day are used up, with `retry_after_s` until one more is taken). Radio
+                audio (#564): no_channel (404); live listening adds listen_ended (404) and too_many_streams (429).
+                Sign-in (#558), all 401: token_expired (refresh silently), device_revoked and user_inactive (wipe
+                local data, sign in again). /auth/v1/token''s own errors are OAuth''s ({"error": "invalid_grant"},
+                see auth.openapi.yaml).
 
                 '
             message:
@@ -2948,6 +5479,9 @@ components:
             epoch:
               type: string
               description: 'epoch_changed: the log''s current epoch.'
+            version:
+              type: integer
+              description: 'version_conflict: the item''s version now.'
             retry_after_s:
               type: integer
               description: Try again after this many seconds (also the Retry-After header).
@@ -3075,6 +5609,13 @@ components:
           type: string
         emergency:
           type: boolean
+        notice:
+          type: boolean
+          description: 'An event type nobody responds to (Settings > Lists): show it apart from the calls and leave
+            it out of their number. Left out when false. Never on an emergency, on an event the alerts treat as
+            an emergency, or on a type that is an emergency type. Not to be worked out from the type.
+
+            '
         received_via:
           type: string
         priority:
@@ -3127,6 +5668,16 @@ components:
             count: the chronology keeps its last 300 events.
 
             '
+        acknowledged:
+          type: array
+          minItems: 1
+          description: 'Who has acknowledged this notice, earliest first, the reader included (match `person.id`
+            with `Me.person_id`). Only on a notice, left out when nobody has, and without the `responders` feature.
+            Nobody here is counted as coming.
+
+            '
+          items:
+            $ref: '#/components/schemas/Acknowledgement'
         units:
           type: array
           items:
@@ -3269,87 +5820,11 @@ components:
           premise:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - category
-              - priority
-              - text
-              - label
-              - review_due
-              - expires_at
-              - updated_at
-              - nearby
-              properties:
-                id:
-                  type: string
-                category:
-                  type: string
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                text:
-                  type: string
-                label:
-                  type: string
-                review_due:
-                  type: boolean
-                expires_at:
-                  type:
-                  - number
-                  - 'null'
-                updated_at:
-                  type:
-                  - number
-                  - 'null'
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PremiseNote'
           preplan:
             type: array
             items:
-              type: object
-              required:
-              - id
-              - kind
-              - label
-              - note
-              - lat
-              - lon
-              - level
-              - priority
-              - review_due
-              - nearby
-              properties:
-                id:
-                  type: string
-                kind:
-                  type: string
-                label:
-                  type: string
-                note:
-                  type: string
-                lat:
-                  type:
-                  - number
-                  - 'null'
-                lon:
-                  type:
-                  - number
-                  - 'null'
-                level:
-                  type:
-                  - string
-                  - integer
-                  - 'null'
-                priority:
-                  type:
-                  - integer
-                  - 'null'
-                review_due:
-                  type: boolean
-                nearby:
-                  type: boolean
+              $ref: '#/components/schemas/PreplanPoint'
           radio:
             type: array
             items:
@@ -3357,10 +5832,10 @@ components:
           pages:
             type: array
             maxItems: 50
-            description: 'The 60 Control pages of this call, oldest first (#1271). Optional, and not served yet:
-              absent means the hub does not say, [] that there is no page. A page is listed only where the person
-              sees it on the console: one a person took off the call, or whose radio row `radio` would leave out,
-              is not. Every text is scrubbed as the radio rows'' is. The call''s rev covers this list.
+            description: 'The 60 Control pages of this call, oldest first (#1271). Optional: absent means the hub
+              does not say, [] that there is no page. A page is listed only where the person sees it on the console:
+              one a person took off the call, or whose radio row `radio` would leave out, is not. Every text is
+              scrubbed as the radio rows'' is. The call''s rev covers this list.
 
               '
             items:
@@ -3676,6 +6151,378 @@ components:
             '
         server_time:
           type: number
+    Layer:
+      type: object
+      description: One layer the hub has.
+      required:
+      - key
+      - version
+      - source
+      - date
+      - credit
+      - count
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z0-9-]{1,40}$
+          description: 'Which layer: rail-poles, rail-mileposts or highway-mileposts. More may be added: ignore
+            a key you do not draw.
+
+            '
+        version:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+          description: 'Of the points alone: the same points give the same version, whenever they were read and
+            whichever hub task answers.
+
+            '
+        source:
+          type: string
+          description: Who publishes the data.
+        date:
+          type: string
+          format: date
+          description: The day the hub's copy was read from its source.
+        credit:
+          type: string
+          description: The line to show with the layer.
+        count:
+          type: integer
+          minimum: 1
+          description: How many points it has.
+    LayerList:
+      type: object
+      required:
+      - layers
+      properties:
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Layer'
+    LayerPoint:
+      type: object
+      required:
+      - lat
+      - lon
+      - kind
+      - label
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        kind:
+          type: string
+          enum:
+          - pole
+          - milepost
+          - tenth
+          description: A catenary structure, a whole milepost, or a tenth of a mile.
+        label:
+          type: string
+          maxLength: 24
+          description: What is written on it ("249", "243A", "25.3").
+        route:
+          type: string
+          maxLength: 24
+          description: A highway point's route ("I-0"). Absent for rail.
+        dir:
+          type: string
+          maxLength: 4
+          description: A highway point's carriageway (NB, SB, EB, WB). Absent when both or rail.
+    LayerPoints:
+      type: object
+      required:
+      - key
+      - version
+      - points
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z0-9-]{1,40}$
+        version:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+        points:
+          type: array
+          description: Always in the same order for the same data.
+          maxItems: 5000
+          items:
+            $ref: '#/components/schemas/LayerPoint'
+    ListenKeep:
+      type: object
+      required:
+      - listen_id
+      - lease_s
+      - keep_every_s
+      - live_available
+      - channels
+      properties:
+        listen_id:
+          type: string
+        lease_s:
+          type: number
+          description: The listen ends this long after this answer unless kept again.
+        keep_every_s:
+          type: number
+        live_available:
+          type: boolean
+        channels:
+          type: array
+          description: The keys still being listened to (one whose Record was turned off has gone).
+          items:
+            type: string
+    ListenLine:
+      description: 'One line of a listen''s `application/x-ndjson` body. An empty line is a keep-alive. A line whose
+        `type` the app does not know is ignored. The first line is `listen`.
+
+        '
+      type: object
+      required:
+      - type
+      properties:
+        type:
+          type: string
+      oneOf:
+      - title: listen
+        required:
+        - type
+        - listen_id
+        - lease_s
+        - keep_every_s
+        - live_available
+        - channels
+        - refused
+        - server_time
+        properties:
+          type:
+            const: listen
+          listen_id:
+            type: string
+            description: Random, and good only with the token of the device that opened it.
+          lease_s:
+            type: number
+          keep_every_s:
+            type: number
+          live_available:
+            type: boolean
+          channels:
+            type: array
+            items:
+              type: string
+          refused:
+            type: array
+            description: Asked for and not given. Why is not said (no such channel and not yours look the same).
+            items:
+              type: string
+          waiting:
+            type: array
+            description: 'Channels of `channels` that are not streaming now because dispatch needs the capacity:
+              say "Not live right now". Their recordings come as usual. Optional: absent means the hub does not
+              say.
+
+              '
+            items:
+              type: string
+          server_time:
+            type: number
+      - title: stream
+        description: A transmission begins (or is on the air when the listen opens).
+        required:
+        - type
+        - sid
+        - channel
+        - name
+        - at
+        - emergency
+        - provisional
+        properties:
+          type:
+            const: stream
+          sid:
+            type: string
+          channel:
+            type: string
+            description: The channel's key.
+          name:
+            type: string
+          at:
+            type: number
+            description: Unix seconds it was keyed.
+          emergency:
+            type: boolean
+          provisional:
+            type: boolean
+            description: It may turn out to be noise (`end` outcome `dropped`).
+      - title: audio
+        description: About a quarter of a second of 8 kHz mono audio.
+        required:
+        - type
+        - sid
+        - seq
+        - t0
+        - ms
+        - codec
+        - data
+        properties:
+          type:
+            const: audio
+          sid:
+            type: string
+          seq:
+            type: integer
+            minimum: 0
+            description: Per stream, from 0; a jump is missing audio.
+          t0:
+            type: number
+            description: Unix seconds of the first sample.
+          ms:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 500
+          codec:
+            type: string
+            enum:
+            - mulaw8k
+            - pcm16_8k
+            description: G.711 mu-law, or int16 little-endian.
+          data:
+            type: string
+            contentEncoding: base64
+      - title: end
+        required:
+        - type
+        - sid
+        - outcome
+        - clips
+        properties:
+          type:
+            const: end
+          sid:
+            type: string
+          outcome:
+            type: string
+            enum:
+            - clip
+            - dropped
+            - lost
+            description: 'clip: recorded as these; dropped: noise or too short, no recording; lost: the live copy
+              is incomplete.'
+          clips:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - offset_s
+              - dur_s
+              properties:
+                id:
+                  type: string
+                  description: For /api/v1/clips/{id}/audio.
+                offset_s:
+                  type: number
+                  description: Where the clip starts in the stream (may be slightly negative).
+                dur_s:
+                  type: number
+                  exclusiveMinimum: 0
+      - title: recording
+        description: 'A finished transmission of a picked channel that this listen was not sent whole live, ended
+          at most 60 s ago. Only on a listen opened with `recordings=true`. It carries no sound: fetch /api/v1/clips/{id}/audio.
+
+          '
+        required:
+        - type
+        - channel
+        - name
+        - id
+        - at
+        - dur_s
+        - from_s
+        - emergency
+        properties:
+          type:
+            const: recording
+          channel:
+            type: string
+            description: The channel's key.
+          name:
+            type: string
+          id:
+            type: string
+            description: For /api/v1/clips/{id}/audio. Never played twice.
+          at:
+            type: number
+            description: Unix seconds it was keyed.
+          dur_s:
+            type: number
+            minimum: 0
+            description: Its length; 0 when not known.
+          from_s:
+            type: number
+            minimum: 0
+            description: 'Play from here: this much of it was already sent live.'
+          emergency:
+            type: boolean
+      - title: alert
+        description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
+          alert.
+        required:
+        - type
+        - kind
+        - id
+        - at
+        properties:
+          type:
+            const: alert
+          kind:
+            type: string
+            description: dispatch, alarm or incoming_page; one the app does not know counts as an alert.
+          id:
+            type: string
+          at:
+            type: number
+      - title: status
+        description: Sent when either changes.
+        required:
+        - type
+        - live_available
+        properties:
+          type:
+            const: status
+          live_available:
+            type: boolean
+          waiting:
+            type: array
+            description: As on the `listen` line; [] when nothing waits any more.
+            items:
+              type: string
+      - title: close
+        description: The last line, when the hub ends the listen itself.
+        required:
+        - type
+        - reason
+        properties:
+          type:
+            const: close
+          reason:
+            type: string
+            enum:
+            - superseded
+            - handover
+            - lapsed
+            - revoked
+            - ended
+            - expired
+            description: 'superseded and ended: the app''s own doing, do not reopen. handover and lapsed: reopen
+              if the person still has Listen on. revoked: stop. expired (4 hours): stop and say so. An unknown reason
+              is read as handover.
+
+              '
     Me:
       type: object
       required:
@@ -3697,9 +6544,51 @@ components:
         tier:
           type: string
           description: The highest level the role reaches.
+        person_id:
+          type: string
+          description: 'This person''s id as others see them (`Person.id`), to find themselves in a list such as
+            `Incident.acknowledged`. With the `responders` feature.
+
+            '
         device_id:
           type: string
           description: This device's id (also `did` in the access token and `device_id` of the token response).
+        app_role:
+          type: string
+          description: 'The id of the person''s role in the app, from a list the admins keep (firefighter, chauffeur
+            and officer to start with), apart from `role` (the website''s). An id does not change when the role
+            is renamed. It comes with the `profiles` feature; read a missing value as firefighter. A role the app
+            does not know has no powers beyond a member''s: show `app_role_name`. Chauffeur and officer may do nothing
+            more than a member yet either.
+
+            '
+        app_role_name:
+          type: string
+          description: The role's name as the admins have it now, to show. Sent with `app_role`.
+        site_info:
+          type: object
+          description: 'What this person may add as site information (#1327) with no place read first, for an app
+            to keep for a building without signal. Absent while the `site_info` feature is off: read that as `add`
+            false. Only what this person may use is listed, and both lists are empty when `add` is false. A write
+            is checked again, so a permission taken away is refused (403) whatever the app has kept.
+
+            '
+          required:
+          - add
+          - point_kinds
+          - document_kinds
+          properties:
+            add:
+              type: boolean
+              description: May add points, photos and documents.
+            point_kinds:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiteKind'
+            document_kinds:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiteKind'
     Meta:
       type: object
       required:
@@ -3726,7 +6615,9 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice), all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
+            dispatching, area, listen_clips), all false while the hub's mobile switch is off. A flag the app does
+            not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -3737,10 +6628,33 @@ components:
           - string
           - 'null'
           description: The change log's epoch (opaque); null until there is one.
+    MyProfile:
+      type: object
+      description: 'The signed-in person''s own profile. `person` carries their company, rank and qualifications
+        as others see them; the home firehouse is that company''s `home` in `companies`.
+
+        '
+      required:
+      - person
+      - companies
+      - rev
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        companies:
+          type: array
+          description: The companies to choose from, in the order to show them. With none, the app leaves the choice
+            out.
+          items:
+            $ref: '#/components/schemas/Company'
+        rev:
+          $ref: '#/components/schemas/Rev'
     MyRig:
       type: object
-      description: 'The unit an admin tied the signed-in person to, and whether their app should send its location
-        now. The hub decides; the app never does.
+      description: 'The unit an admin tied the signed-in person to, or (by: choice, #1380) the one they said they
+        are getting, and whether their app should send its location now. The hub decides; the app never does. A
+        choice''s is sent only to the phone that picked it and said yes to sharing (docs/mobile-api.md section 6.2),
+        and only while the pick stands.
 
         '
       required:
@@ -3772,9 +6686,27 @@ components:
           type: string
           description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
             | off | not_in_rig (false). Which phone is chosen is this_phone''s to say. A client goes by `share`
-            and reads an unknown reason as none.
+            and reads an unknown reason as none. With response_location also: standby (true), no_firehouse | getting_other
+            | too_long (false).
 
             '
+        by:
+          type: string
+          description: 'Left out: tie.'
+        phase:
+          type: string
+          description: Only for a choice, decided by the hub (section 6.2). Read an unknown value as none.
+        ask:
+          type: boolean
+          description: 'Only for a choice. True: ask "Are you in <name>?" and send the answer with PUT /api/v1/me/rig/phone.
+            Left out: false.
+
+            '
+        place:
+          $ref: '#/components/schemas/DutyPlace'
+        incident_id:
+          type: string
+          description: 'Only for a choice: the call it was picked for.'
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -3813,7 +6745,8 @@ components:
           description: The units that were on it, by board code.
     Person:
       type: object
-      description: A member as others see them. Never an email. Later fields (qualifications) are added here.
+      description: A member as others see them. Never an email. company, rank and quals come with the `profiles`
+        feature and are left out when there is nothing to say.
       required:
       - id
       - name
@@ -3828,6 +6761,225 @@ components:
         callsign:
           type: string
           description: Empty for none.
+        company:
+          $ref: '#/components/schemas/CompanyRef'
+        rank:
+          $ref: '#/components/schemas/Title'
+        quals:
+          type: array
+          minItems: 1
+          description: Qualifications, in the admins' order. Show the short forms.
+          items:
+            $ref: '#/components/schemas/Title'
+    Place:
+      type: object
+      description: One thing the search found. The app shows `label`, with `detail` and `town` under it.
+      required:
+      - id
+      - kind
+      - label
+      - detail
+      - town
+      - lat
+      - lon
+      - approximate
+      properties:
+        id:
+          type: string
+          description: 'Opaque. Give it to `/api/v1/places/size-up`. Not for building or reading apart, and not
+            for keeping: one from before a hub update may answer 404, and the app then searches again.
+
+            '
+        kind:
+          type: string
+          description: address | place | intersection | milemarker | exit; clients must tolerate a value they do
+            not know.
+        label:
+          type: string
+          description: The address ("100 Example Ave"), the place's name, or the streets that cross.
+        detail:
+          type: string
+          description: A named place's street address; empty when none, and for the other kinds.
+        town:
+          type: string
+          description: Empty when not known.
+        lat:
+          type: number
+        lon:
+          type: number
+        approximate:
+          type: boolean
+          description: 'True when the point is estimated from the neighbouring house numbers. The app says so: the
+            hydrants'' distances and the building are then those around an estimate.
+
+            '
+    PlaceList:
+      type: object
+      required:
+      - items
+      - number_needed
+      - server_time
+      properties:
+        items:
+          type: array
+          description: Our district first, then the best match first. Empty when nothing matches.
+          items:
+            $ref: '#/components/schemas/Place'
+        number_needed:
+          type: boolean
+          description: 'True when `items` is empty because what was typed names only a street: a size-up needs a
+            house number, a cross street or a place''s name. The app asks for one.
+
+            '
+        server_time:
+          type: number
+    PlaceSizeUp:
+      type: object
+      description: 'The size-up of a place with no call: the same notes, points, water, building and earlier calls,
+        in the same shapes, as an incident''s detail (`premise`, `preplan`) and its size-up, so the app draws both
+        with one screen. As there, a part that is null is never "none": not known, or, named in `failed`, not read
+        this time. The rev is per role (what a role may not see is not in its hash).
+
+        '
+      required:
+      - place
+      - failed
+      - server_time
+      - rev
+      properties:
+        place:
+          $ref: '#/components/schemas/Place'
+        premise:
+          type: array
+          items:
+            $ref: '#/components/schemas/PremiseNote'
+        preplan:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreplanPoint'
+        hydrants:
+          $ref: '#/components/schemas/AroundHydrants'
+        building:
+          $ref: '#/components/schemas/AroundBuilding'
+        history:
+          $ref: '#/components/schemas/AroundHistory'
+        around:
+          $ref: '#/components/schemas/Around'
+        documents:
+          type:
+          - array
+          - 'null'
+          description: 'The building''s site documents, as on an incident''s size-up (#1256): admin-only ones to
+            admins alone. Empty: there are none. Null: the hub does not know, or could not read them (then in `failed`).
+            Absent: the hub does not send them.
+
+            '
+          items:
+            $ref: '#/components/schemas/SiteDocument'
+        failed:
+          type: array
+          description: The parts the hub could not read this time; ask again. Empty when all were read.
+          items:
+            type: string
+            description: premise | preplan | hydrants | building | history | around | documents; clients must tolerate
+              a value they do not know.
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    PremiseNote:
+      type: object
+      description: A premise note on a building (hazard, access, medical ...), as the reader's role may see it.
+      required:
+      - id
+      - category
+      - priority
+      - text
+      - label
+      - review_due
+      - expires_at
+      - updated_at
+      - nearby
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        priority:
+          type:
+          - integer
+          - 'null'
+        text:
+          type: string
+        label:
+          type: string
+        review_due:
+          type: boolean
+        expires_at:
+          type:
+          - number
+          - 'null'
+        updated_at:
+          type:
+          - number
+          - 'null'
+        nearby:
+          type: boolean
+    PreplanPoint:
+      type: object
+      description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
+      required:
+      - id
+      - kind
+      - label
+      - note
+      - lat
+      - lon
+      - level
+      - priority
+      - review_due
+      - nearby
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        note:
+          type: string
+        lat:
+          type:
+          - number
+          - 'null'
+        lon:
+          type:
+          - number
+          - 'null'
+        level:
+          type:
+          - string
+          - integer
+          - 'null'
+        priority:
+          type:
+          - integer
+          - 'null'
+        review_due:
+          type: boolean
+        nearby:
+          type: boolean
+    ProfileWrite:
+      type: object
+      description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
+        are the admins'': a body that names them changes nothing of them.
+
+        '
+      required:
+      - company
+      properties:
+        company:
+          description: A company's id from `companies`; null for none.
     PushChoices:
       type: object
       required:
@@ -3954,6 +7106,33 @@ components:
           enum:
           - critical
           - ordinary
+    QualCount:
+      type: object
+      description: 'Of those coming to a call, how many have one qualification. 0 says that nobody coming is marked
+        with it.
+
+        '
+      required:
+      - id
+      - short
+      - name
+      - coming
+      - to_station
+      properties:
+        id:
+          type: string
+        short:
+          type: string
+        name:
+          type: string
+        coming:
+          type: integer
+          minimum: 0
+          description: Items that are responding or arrived, with this qualification.
+        to_station:
+          type: integer
+          minimum: 0
+          description: Of those, the ones whose `to` is station.
     RadioRow:
       type: object
       description: 'One transmission in the radio log, on a call or on a channel. `unit` is the talker''s alias
@@ -4017,6 +7196,36 @@ components:
           type: number
         rev:
           type: string
+    Region:
+      type: object
+      description: 'A circle for the phone to watch (iOS region monitoring). The phone keeps what it finds to itself
+        but for what AreaReport carries.
+
+        '
+      required:
+      - id
+      - kind
+      - lat
+      - lon
+      - radius_m
+      properties:
+        id:
+          type: string
+          description: Stable. For kind firehouse it is the firehouse's id, the one `at` takes.
+        kind:
+          type: string
+          description: firehouse | area. A client does not watch a kind it does not know.
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        radius_m:
+          type: number
+          exclusiveMinimum: 0
     Response:
       type: object
       description: One member's current answer for one call.
@@ -4053,6 +7262,13 @@ components:
         updated_at:
           type: number
           description: 'When the person tapped, hub clock: show how old the answer is.'
+        auto:
+          type: boolean
+          description: 'True when this answer was sent by an automation. Only on the signed-in person''s own `mine`
+            and `current`, never on `items`: to others an answer is an answer. Left out otherwise, and without the
+            `auto_answers` feature.
+
+            '
     ResponseList:
       type: object
       description: 'Who has answered for one call. A member who is not listed has not been heard from: that is not
@@ -4103,6 +7319,14 @@ components:
             not_coming:
               type: integer
               minimum: 0
+        qual_counts:
+          type: array
+          description: 'One entry for each qualification that some active member has, in the admins'' order, counted
+            over `items`. Left out without the `profiles` feature, and when no member has a qualification.
+
+            '
+          items:
+            $ref: '#/components/schemas/QualCount'
         mine:
           $ref: '#/components/schemas/Response'
         rig_choice:
@@ -4130,7 +7354,8 @@ components:
           type: string
           description: 'applied: this is now the value. unchanged: this seq was applied before (a retry). superseded:
             a newer change (this phone''s or another of the person''s) stands; drop this one and show `current`.
-            Read an unknown value as superseded.
+            An automatic answer over one given by hand, or after a withdrawal, is superseded too, and so is a withdrawal
+            of an answer given by hand. Read an unknown value as superseded.
 
             '
         current:
@@ -4143,6 +7368,8 @@ components:
             area''s answers); null if none. The app counts on from it (its own counter may have started over).
 
             '
+        my_rig:
+          $ref: '#/components/schemas/MyRig'
         server_time:
           type: number
     ResponseWrite:
@@ -4159,6 +7386,18 @@ components:
           - responding
           - arrived
           - not_coming
+          - withdrawn
+          description: 'withdrawn takes back an automatic answer (Undo): by hand only, with no `auto`, `to`, `eta_s`,
+            `place` or `rig`. It is not "not coming": the person is then not listed or counted. It and `auto` come
+            with the `auto_answers` feature (#1334) and are refused (400) without it.
+
+            '
+        auto:
+          type: boolean
+          description: 'True: an automation sent this, not the person''s hand. Left out or false: by hand. It is
+            part of what a `seq` stood for. An automatic answer never replaces one given by hand.
+
+            '
         to:
           type: string
           enum:
@@ -4287,7 +7526,7 @@ components:
           type:
           - string
           - 'null'
-          description: The unit the person is tied to; null when to none.
+          description: The unit the person is tied to, or for a choice (#1380) the rig picked; null when neither.
         kept:
           type: boolean
           description: 'Whether the fix was taken. False with share true (too old, too inaccurate, too soon after
@@ -4298,14 +7537,20 @@ components:
         reason:
           type: string
           description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
-            | off | not_in_rig | no_phone | other_phone (false). A client goes by `share` and reads an unknown reason
-            as none.
+            | off | not_in_rig | no_phone | other_phone (false); with response_location also standby (true), no_firehouse
+            | getting_other | too_long (false). A client goes by `share` and reads an unknown reason as none.
 
             '
         every_s:
           type: number
           exclusiveMinimum: 0
           description: 'With share true, not required: send no oftener than this while moving (5 when left out).'
+        phase:
+          type: string
+          description: 'Only for a choice (#1380): as MyRig''s.'
+        ask:
+          type: boolean
+          description: 'Only for a choice: as MyRig''s.'
         server_time:
           type: number
     RigFixes:
@@ -4360,6 +7605,48 @@ components:
           - 'null'
           description: 'Its home firehouse; null when none is set for it: show it under every firehouse, marked
             as such.'
+    RigPerson:
+      type: object
+      description: A person getting a rig. Not a unit, and no part of any recommendation, status or time.
+      required:
+      - person
+      - rig
+      - incident_id
+      - place
+      - state
+      - lat
+      - lon
+      - at
+      - stale
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        rig:
+          $ref: '#/components/schemas/RigRef'
+        incident_id:
+          type: string
+        place:
+          $ref: '#/components/schemas/DutyPlace'
+        state:
+          type: string
+          description: Read an unknown value as other, and draw no marker for it.
+        lat:
+          type:
+          - number
+          - 'null'
+          description: 'Null at_firehouse: no place is served there.'
+        lon:
+          type:
+          - number
+          - 'null'
+        at:
+          type:
+          - number
+          - 'null'
+          description: When the place was true, hub clock; null with no place.
+        stale:
+          type: boolean
+          description: A place over 60 s old.
     RigPhoneResult:
       type: object
       required:
@@ -4380,7 +7667,9 @@ components:
           type: boolean
           description: 'True: use this phone for my rig. It takes over from any other, and undoes "not in the rig".
             False: this phone is not in the rig; the hub forgets the place it gave at once and takes none until
-            the unit is put on another call.
+            the unit is put on another call. For a choice (#1380) both are about that rig on that call: true says
+            "I''m in it", which counts only from a phone the hub has seen at the firehouse on this call; false always
+            wins: no phone of the person is asked or found in it again there, and the sharing ends.
 
             '
     RigPlace:
@@ -4427,7 +7716,7 @@ components:
     RigPlaces:
       type: object
       description: 'Every unit the console''s map draws, where it draws it. A unit it doesn''t draw (no known place)
-        is not listed. `rev` hashes `items`.
+        is not listed. `rev` hashes `items`, and `people` where there is one.
 
         '
       required:
@@ -4439,6 +7728,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RigPlace'
+        people:
+          type: array
+          description: 'Who is on the way to a firehouse for a rig, or at it (#1380). People, never units. Only
+            with the `response_location` feature, and not required.
+
+            '
+          items:
+            $ref: '#/components/schemas/RigPerson'
         server_time:
           type: number
         rev:
@@ -4456,6 +7753,539 @@ components:
         name:
           type: string
           description: Its board code, E60.
+    RigSharingResult:
+      type: object
+      required:
+      - rig_sharing
+      - server_time
+      properties:
+        rig_sharing:
+          type:
+          - string
+          - 'null'
+          description: As the snapshot's, after the tap; null for a person who is not asked.
+        my_rig:
+          $ref: '#/components/schemas/MyRig'
+        server_time:
+          type: number
+    RigSharingWrite:
+      type: object
+      description: A person's own tap. Never sent by the app by itself.
+      required:
+      - 'on'
+      additionalProperties: false
+      properties:
+        'on':
+          type: boolean
+          description: 'True: this phone may share its location while I am responding to a rig I picked. False:
+            none of my phones may; sharing ends at once.
+
+            '
+    Site:
+      type: object
+      required:
+      - building
+      - points
+      - documents
+      - kinds
+      - may
+      - failed
+      - server_time
+      - rev
+      properties:
+        building:
+          type: object
+          description: What the hub took the place to be.
+          required:
+          - label
+          - lat
+          - lon
+          - match
+          - outline
+          - choices
+          properties:
+            label:
+              type: string
+              description: Its address; empty when the hub knows none there.
+            lat:
+              type: number
+            lon:
+              type: number
+            match:
+              type: string
+              enum:
+              - address
+              - inside
+              - nearest
+              - none
+              description: 'How the building was found. address: the place''s address, its outline as the hub''s
+                maps light it. inside: the point is in the outline. nearest: the point is in no outline and this
+                is the closest, which may be the neighbour''s: something added with no `choice` is then filed by
+                its spot alone. none: no outline.
+
+                '
+            outline:
+              type:
+              - object
+              - 'null'
+              description: A GeoJSON Polygon or MultiPolygon (several buildings of one address), [lon, lat]; null
+                with none.
+              required:
+              - type
+              - coordinates
+              properties:
+                type:
+                  type: string
+                  enum:
+                  - Polygon
+                  - MultiPolygon
+                coordinates:
+                  type: array
+            choices:
+              type: array
+              description: Where something added here can be filed, to show before saving. Never empty.
+              items:
+                type: object
+                required:
+                - id
+                - label
+                - spot
+                properties:
+                  id:
+                    type: string
+                    description: 'Sent back as `site.choice`. Opaque: never read or kept beyond the add.'
+                  label:
+                    type: string
+                  spot:
+                    type: boolean
+                    description: 'True: filed by the spot alone, with no building ("Not on the map").'
+        points:
+          type:
+          - array
+          - 'null'
+          description: By priority, then kind. Null only when they could not be read (`points` is then in `failed`).
+          items:
+            $ref: '#/components/schemas/SitePoint'
+        documents:
+          type:
+          - array
+          - 'null'
+          description: 'Photos and documents, by kind, floor and title. Files and page pictures are those of `/api/v1/documents/{id}`
+            (#1256). Null: the hub has no document storage, or could not read them (then in `failed`).
+
+            '
+          items:
+            $ref: '#/components/schemas/SiteEntry'
+        kinds:
+          type: object
+          description: What may be added, by this person, in the order to offer it.
+          required:
+          - points
+          - documents
+          properties:
+            points:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiteKind'
+            documents:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiteKind'
+        may:
+          type: object
+          required:
+          - add
+          - change_any
+          - admin_only
+          properties:
+            add:
+              type: boolean
+              description: Show the add buttons.
+            change_any:
+              type: boolean
+              description: 'A dispatcher or admin: what others added too.'
+            admin_only:
+              type: boolean
+              description: 'An admin: may mark a document admin-only.'
+        failed:
+          type: array
+          items:
+            type: string
+            description: 'building | points | documents. building: its outline could not be read (match none).'
+        server_time:
+          type: number
+        rev:
+          $ref: '#/components/schemas/Rev'
+    SiteDocument:
+      type: object
+      description: A building's site document, as the console lists it on the incident (#459).
+      required:
+      - id
+      - kind
+      - title
+      - floor
+      - content_type
+      - bytes
+      - pages
+      - page_images
+      - plan_page
+      - admin_only
+      - nearby
+      - updated_at
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: 'floor_plan, site_plan, preplan, inspection, hazmat, contacts, photo or other. The app shows
+            a kind it does not know as other.
+
+            '
+        title:
+          type: string
+        floor:
+          type:
+          - string
+          - 'null'
+          description: 'As typed: "1", "B1", "Roof".'
+        content_type:
+          type: string
+          description: 'Of the file: application/pdf, image/png or image/jpeg.'
+        bytes:
+          type: integer
+          description: 'The file''s size: what a full download costs.'
+        pages:
+          type: integer
+          minimum: 1
+          description: A PDF's pages; 1 for a picture.
+        page_images:
+          type: boolean
+          description: 'The hub can make a picture of each page (GET /api/v1/documents/{id}/pages/{page}), a thumbnail
+            included (size=thumb of page 1). False: only the file.
+
+            '
+        plan_page:
+          type:
+          - integer
+          - 'null'
+          description: A floor or site plan made from a PDF, the page the console draws on the map, so the one to
+            open first.
+        admin_only:
+          type: boolean
+          description: Only admins are sent such a document.
+        nearby:
+          type: boolean
+          description: True when it is matched by place, not by the call's building, so it may be a neighbour's.
+        updated_at:
+          type: number
+          description: 'Unix seconds: last changed (title, kind, floor, page).'
+        lat:
+          type:
+          - number
+          - 'null'
+          description: 'Where on the map someone put it (a photo: where it was taken), with `lon`; null when nobody
+            did. Optional: a hub without `site_info` does not send it, nor the next three.
+
+            '
+        lon:
+          type:
+          - number
+          - 'null'
+        heading:
+          type:
+          - number
+          - 'null'
+          description: The way a photo faces, degrees clockwise from true north.
+        note:
+          type: string
+    SiteDocumentChange:
+      type: object
+      description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off
+        the map, and its direction with it. `heading` null: no direction.
+
+        '
+      required:
+      - version
+      additionalProperties: false
+      dependentRequired:
+        lat:
+        - lon
+        lon:
+        - lat
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        floor:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        note:
+          type: string
+          maxLength: 300
+        admin_only:
+          type: boolean
+          description: Admins only.
+        lat:
+          type:
+          - number
+          - 'null'
+          minimum: -90
+          maximum: 90
+        lon:
+          type:
+          - number
+          - 'null'
+          minimum: -180
+          maximum: 180
+        heading:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          exclusiveMaximum: 360
+    SiteDocumentResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          enum:
+          - saved
+          - removed
+          description: 'removed: it is gone, or no longer the person''s to see; there is no `document`.'
+        document:
+          $ref: '#/components/schemas/SiteEntry'
+        server_time:
+          type: number
+    SiteEntry:
+      description: A site document as `/api/v1/site` lists it.
+      allOf:
+      - $ref: '#/components/schemas/SiteDocument'
+      - type: object
+        required:
+        - version
+        - can_change
+        - lat
+        - lon
+        - heading
+        - note
+        properties:
+          version:
+            type: integer
+            minimum: 1
+            description: Goes up with every change, wherever it was made.
+          can_change:
+            type: boolean
+    SiteKind:
+      type: object
+      required:
+      - kind
+      - label
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+          description: What the app shows.
+    SitePoint:
+      type: object
+      description: A pre-plan point (#456), as this person may see it.
+      required:
+      - id
+      - kind
+      - label
+      - note
+      - lat
+      - lon
+      - level
+      - priority
+      - review_due
+      - nearby
+      - version
+      - can_change
+      - updated_at
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: One of `kinds.points`; a kind the app does not know is shown as other.
+        label:
+          type: string
+        note:
+          type: string
+        lat:
+          type: number
+        lon:
+          type: number
+        level:
+          type:
+          - string
+          - 'null'
+          description: 'The floor, as typed: "1", "B1", "Roof".'
+        priority:
+          type: integer
+          description: 1 high, 2 normal, 3 low.
+        review_due:
+          type: boolean
+        nearby:
+          type: boolean
+          description: Matched by place, not by the building, so it may be a neighbour's.
+        version:
+          type: integer
+          minimum: 1
+          description: Goes up with every change, wherever it was made. Send it back with one.
+        can_change:
+          type: boolean
+          description: This person may change or remove it.
+        updated_at:
+          type: number
+    SitePointAdd:
+      type: object
+      required:
+      - kind
+      - lat
+      - lon
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          description: From `kinds.points`.
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        site:
+          $ref: '#/components/schemas/SiteRef'
+        label:
+          type: string
+          maxLength: 60
+        note:
+          type: string
+          maxLength: 300
+        level:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        priority:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+    SitePointChange:
+      type: object
+      description: Only what is sent is changed. `lat` and `lon` go together.
+      required:
+      - version
+      additionalProperties: false
+      dependentRequired:
+        lat:
+        - lon
+        lon:
+        - lat
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        kind:
+          type: string
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        label:
+          type: string
+          maxLength: 60
+        note:
+          type: string
+          maxLength: 300
+        level:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        priority:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+    SitePointResult:
+      type: object
+      required:
+      - result
+      - server_time
+      properties:
+        result:
+          type: string
+          enum:
+          - saved
+          - removed
+          description: 'removed: it is gone, or no longer the person''s to see; there is no `point`.'
+        point:
+          $ref: '#/components/schemas/SitePoint'
+        server_time:
+          type: number
+    SiteRef:
+      type: object
+      description: 'Which building: a result of `/api/v1/places` (`place`), or a point on the map (`lat` and `lon`).
+        The app sends back what it opened `/api/v1/site` with.
+
+        '
+      oneOf:
+      - required:
+        - place
+        not:
+          anyOf:
+          - required:
+            - lat
+          - required:
+            - lon
+      - required:
+        - lat
+        - lon
+        not:
+          required:
+          - place
+      additionalProperties: false
+      properties:
+        place:
+          type: string
+          maxLength: 600
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        choice:
+          type: string
+          maxLength: 40
+          description: 'The id of one of `building.choices` as `/api/v1/site` gave them for this same `place` or
+            point. Without it the building found is taken, or the spot alone when there is none or only the nearest
+            one.
+
+            '
     SizeUp:
       type: object
       description: 'What the hub knows around a call that changes rarely: water, the building, and earlier calls
@@ -4467,9 +8297,6 @@ components:
         '
       required:
       - incident_id
-      - hydrants
-      - building
-      - history
       - failed
       - server_time
       - rev
@@ -4477,129 +8304,11 @@ components:
         incident_id:
           type: string
         hydrants:
-          type:
-          - object
-          - 'null'
-          description: Around the call's map point, removed ones never.
-          required:
-          - near
-          - out_of_service
-          properties:
-            near:
-              type: array
-              description: 'At most 5, whatever their status, the shortest hose lay first; those with no known lay
-                come after every one that has one, by straight line. Only those within 300 m in a straight line
-                are looked at. Empty: none that close, and the data does have hydrants in the call''s town.
-
-                '
-              items:
-                $ref: '#/components/schemas/Hydrant'
-            out_of_service:
-              type: array
-              description: Every one within 300 m that gives no water (out of service or dry), in the same order;
-                some are in `near` too.
-              items:
-                $ref: '#/components/schemas/Hydrant'
+          $ref: '#/components/schemas/AroundHydrants'
         building:
-          type:
-          - object
-          - 'null'
-          description: 'The building at the call''s map point, null when the county has none there. County records:
-            its height from aerial photos, the rest from the tax roll, for the lot the point is in (blank when the
-            building is not on that lot, or the roll''s records there differ). Dated, and not survey-accurate: the
-            app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
-
-            '
-          required:
-          - at_point
-          - height_ft
-          - height_as_of
-          - year_built
-          - living_area_sqft
-          - style
-          - use_code
-          - heat
-          - fuel
-          - record_as_of
-          properties:
-            at_point:
-              type: boolean
-              description: True when the call's map point is inside this building; false when it is only the nearest
-                one.
-            height_ft:
-              type:
-              - number
-              - 'null'
-            height_as_of:
-              type: string
-              description: When the height was measured, as the county words it; empty when not known.
-            year_built:
-              type:
-              - integer
-              - 'null'
-            living_area_sqft:
-              type:
-              - integer
-              - 'null'
-              description: The tax lot's, over every building on it. Null when the roll's record is one unit's (condos).
-            style:
-              type: string
-              description: As the tax roll words it; empty when not known, as the next three.
-            use_code:
-              type: string
-              description: 'New York State property class code (411: apartments).'
-            heat:
-              type: string
-            fuel:
-              type: string
-            record_as_of:
-              type: string
-              description: The tax roll's date, as the county words it; empty with no record.
+          $ref: '#/components/schemas/AroundBuilding'
         history:
-          type:
-          - object
-          - 'null'
-          description: 'The department''s calls at this building made before this one. Duplicate cards of a call,
-            this one''s too, are left out.
-
-            '
-          required:
-          - total
-          - recent
-          - past_year
-          properties:
-            total:
-              type: integer
-            recent:
-              type: array
-              description: The last 5, newest first.
-              items:
-                $ref: '#/components/schemas/PastCall'
-            past_year:
-              type: object
-              required:
-              - total
-              - false_alarms
-              - by_type
-              properties:
-                total:
-                  type: integer
-                false_alarms:
-                  type: integer
-                by_type:
-                  type: array
-                  description: Most frequent first.
-                  items:
-                    type: object
-                    required:
-                    - type
-                    - total
-                    properties:
-                      type:
-                        type: string
-                        description: The event type code (ALARM).
-                      total:
-                        type: integer
+          $ref: '#/components/schemas/AroundHistory'
         around:
           $ref: '#/components/schemas/Around'
         failed:
@@ -4607,7 +8316,21 @@ components:
           description: The parts the hub could not read this time; ask again. Empty when all were read.
           items:
             type: string
-            description: hydrants | building | history | around; clients must tolerate a value they do not know.
+            description: hydrants | building | history | around | documents; clients must tolerate a value they
+              do not know.
+        documents:
+          type:
+          - array
+          - 'null'
+          description: 'The building''s site documents, in the console''s order (by kind, then floor, then title).
+            Empty: there are none. Null: the hub does not know (no document storage), or could not read them (then
+            `documents` is in `failed`). Absent: the hub does not send documents (the `documents` feature is off),
+            and the app shows nothing about them. Unlike the rest of the size-up it depends on the role: admin-only
+            documents are sent to admins alone. The rev covers it.
+
+            '
+          items:
+            $ref: '#/components/schemas/SiteDocument'
         server_time:
           type: number
         rev:
@@ -4616,7 +8339,7 @@ components:
       type: object
       description: 'The screens'' first load: the open incidents (at most 200), the units, the alarms, the hub''s
         clock and the change log''s epoch (null until there is one). `rev` is a hash of the three lists'' item revs
-        (and of `my_rig` where there is one): if it is unchanged, so is everything here but `server_time`.
+        (and of `my_rig` and `dispatching` where there are any): if it is unchanged, so is everything here but `server_time`.
 
         '
       required:
@@ -4641,6 +8364,15 @@ components:
             $ref: '#/components/schemas/Alarm'
         my_rig:
           $ref: '#/components/schemas/MyRig'
+        rig_sharing:
+          type: string
+          description: 'Whether this phone shares its location while its person is responding to a rig they picked
+            (#1380). Left out for a person who is not asked which rig or is tied to one, and without the `response_location`
+            feature. unasked: ask once, after the first pick. Read an unknown value as off.
+
+            '
+        dispatching:
+          $ref: '#/components/schemas/Dispatching'
         server_time:
           type: number
         epoch:
@@ -4694,6 +8426,10 @@ components:
           properties:
             server_time:
               type: number
+        area:
+          type: object
+          description: Who is in the area changed (served with the `area` feature). Empty, and no id; refetch GET
+            /api/v1/area.
         close:
           type: object
           required:
@@ -4713,6 +8449,23 @@ components:
               description: Then the connection ends and the app reconnects (an unknown reason is read as stopping).
             server_time:
               type: number
+    Title:
+      type: object
+      description: A rank or a qualification, as the admins' list has it now. It gives no permission.
+      required:
+      - id
+      - short
+      - name
+      properties:
+        id:
+          type: string
+          description: 'Stable: it does not change when the title is reworded.'
+        short:
+          type: string
+          description: Shown beside a name, e.g. LT or ECC.
+        name:
+          type: string
+          description: The full name, e.g. Lieutenant.
     Unit:
       type: object
       description: A unit on the board.
@@ -4757,6 +8510,26 @@ components:
         status:
           type: string
           description: The status code now.
+        state:
+          type: string
+          enum:
+          - available
+          - dispatched
+          - responding
+          - on_scene
+          - out_of_service
+          - other
+          description: 'What that status means, by the hub''s settings now: group units by this, never by the code.
+            other: on a call or tied up some other way (acknowledged, staging), or a code the hub does not know.
+            Absent on an older hub.
+
+            '
+        status_name:
+          type: string
+          description: 'The status''s current name as the console shows it for this unit (another agency''s unit
+            may have its own word). Absent on an older hub.
+
+            '
         status_at:
           type:
           - number
@@ -4777,6 +8550,12 @@ components:
           type:
           - string
           - 'null'
+        assumed:
+          type: boolean
+          description: 'The unit is on its call only by the full department rule and nothing says it went: draw
+            it lighter. Left out otherwise.
+
+            '
         rev:
           $ref: '#/components/schemas/Rev'
     UnitPage:

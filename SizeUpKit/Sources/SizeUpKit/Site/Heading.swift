@@ -19,11 +19,10 @@ public enum Heading {
         ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Int((normal(degrees) / 45).rounded()) % 8]
     }
 
-    /// The compass as iOS gives it: nil while it says it can't be trusted (a negative accuracy). Its true north needs
-    /// the phone's position, and is negative without; magnetic north is then close enough to start the arrow from.
-    public static func compass(true trueNorth: Double, magnetic: Double, accuracy: Double) -> Double? {
-        guard accuracy >= 0 else { return nil }
-        let degrees = trueNorth >= 0 ? trueNorth : magnetic
-        return degrees >= 0 ? normal(degrees) : nil
+    /// Where the back camera points, from how the phone lies (Core Motion's rotation matrix, its x axis to north and z
+    /// up): right whichever way up the phone is held. Nil when it looks more down or up than anywhere.
+    public static func camera(m31: Double, m32: Double) -> Double? {
+        guard (m31 * m31 + m32 * m32).squareRoot() > 0.3 else { return nil }
+        return normal(atan2(m32, -m31) * 180 / .pi)
     }
 }

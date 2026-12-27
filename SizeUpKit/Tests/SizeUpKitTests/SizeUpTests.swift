@@ -110,3 +110,53 @@ func unit(_ name: String, _ status: String, _ times: [String: Double] = [:]) -> 
     #expect(call.facts[.protection]?.first?.nearby == "")
     #expect(call.facts[.access]?.first?.nearby == nil && call.facts[.occupants]?.first?.nearby == nil)
 }
+
+@Test func aRigTheHubOnlyAssumesIsMarked() throws {
+    var assumed = unit("E61", "DP")
+    assumed["assumed"] = true
+    let units = try call(["units": [unit("E60", "OS"), assumed]]).units
+    #expect(units.filter(\.isAssumed).map(\.name) == ["E61"])
+}
+
+private func page(_ at: Double, _ type: String = "STRU", text: String = "structure fire, 100 Example Avenue", nested: Bool = false,
+                  card: String? = nil) -> [String: Any] {
+    ["at": at, "type": type, "channel": "FG1", "text": text, "opened": false, "nested": nested, "incident_id": card as Any? ?? NSNull()]
+}
+
+private func line(_ id: String, _ at: Double, emergency: Bool = false) -> [String: Any] {
+    ["id": id, "at": at, "channel": "FG1", "text": "said", "unit": "", "emergency": emergency, "has_audio": true, "duration_s": 4,
+     "channel_key": NSNull(), "voice_at_s": NSNull()]
+}
+
+@Test func aCallsPagesReadOldestFirst() throws {
+    let call = try call(["pages": [page(20, "", text: "", nested: true, card: "1043"), page(10)]])
+    #expect(call.pages.map(\.about) == ["Structure fire · FG1", "FG1"])
+    #expect(call.pages.map(\.isUnconfirmed) == [false, true])
+    #expect(call.pages.map(\.other) == [nil, "1043"])
+    #expect(call.pages[1].words.isEmpty)
+}
+
+@Test func aHubThatDoesNotSayAndNoPageBothShowNothing() throws {
+    var json = try fixture("IncidentDetail")
+    json["pages"] = nil
+    #expect(SizeUp(try JSONDecoder().decode(Detail.self, from: JSONSerialization.data(withJSONObject: json))).pages.isEmpty)
+    #expect(try call(["pages": [Any]()]).pages.isEmpty)
+}
+
+@Test func aPageThatIsARadioLineIsListedOnce() throws {
+    let call = try call(["pages": [page(10), page(30)], "radio": [line("a", 10), line("b", 20), line("c", 30, emergency: true)]])
+    #expect(call.pages.map(\.recording?.id) == ["a", nil])
+    #expect(call.radio.besides(call.pages).map(\.id) == ["c", "b"])
+    // (all of them still play on, one into the next)
+    #expect(call.radio.map(\.id) == ["c", "b", "a"])
+}
+
+@Test func manyPagesAreFoldedToTheFirstAndTheOnePlaying() throws {
+    let two = try call(["pages": [page(10), page(20)]]).pages
+    #expect(!two.isFoldable && two.shown(isAll: false, playing: nil).count == 2)
+    let many = try call(["pages": [page(10), page(20), page(30), page(40)], "radio": [line("c", 30)]]).pages
+    #expect(many.isFoldable)
+    #expect(many.shown(isAll: false, playing: nil) == [many[0]])
+    #expect(many.shown(isAll: false, playing: "c") == [many[0], many[2]])
+    #expect(many.shown(isAll: true, playing: nil) == many)
+}

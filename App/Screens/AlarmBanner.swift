@@ -5,6 +5,8 @@ import SwiftUI
 struct Banners: View {
     /// The call on screen; nil for the list.
     var call: SizeUp.ID?
+    /// Over a document that fills the screen: what leads somewhere first puts it away.
+    var isOverDocument = false
     @Environment(LiveHub.self) private var live
 
     @Environment(Route.self) private var route
@@ -12,14 +14,16 @@ struct Banners: View {
     var body: some View {
         let urgent = live.alarms.filter(\.isUrgent)
         VStack(spacing: 0) {
-            ForEach(urgent.prefix(2)) { AlarmBanner(alarm: $0, isOnItsCall: $0.callID == call) }
+            ForEach(urgent.prefix(2)) { AlarmBanner(alarm: $0, isOnItsCall: $0.callID == call, isOverDocument: isOverDocument) }
             if urgent.count > 2 {
-                Button { route.sheet = .emergencies } label: {
+                Button { route.out { route.sheet = .emergencies } } label: {
                     Label("\(urgent.count - 2) more", systemImage: "chevron.down").font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 44).background(Color.critical, ignoresSafeAreaEdges: [])
                 }
                 .buttonStyle(.plain)
             }
+            if !isOverDocument { DispatchingBar() }
+            ListenBar()
             RigBanner()
             StaleBanner(call: call)
             UnsentBanner(call: call)
@@ -46,13 +50,14 @@ private struct UnsentBanner: View {
 
     var body: some View {
         if crew.isStuck {
-            ForEach(crew.allUnsent, id: \.self) { subject in
-                line("\(name(subject)) not sent yet. Tell them another way.").accessibilityElement(children: .combine)
+            // (an acknowledgement says it on its own row)
+            ForEach(crew.allUnsent.filter { if case .notice = $0 { false } else { true } }, id: \.self) { subject in
+                line("\(name(subject)) not sent yet. It goes when you have signal. If it's urgent, tell them another way.").accessibilityElement(children: .combine)
             }
         }
         ForEach(crew.lost.sorted { name($0) < name($1) }, id: \.self) { subject in
             Button { crew.seen(subject) } label: {
-                HStack { line("\(name(subject)) wasn't recorded. Tell them another way."); Image(systemName: "xmark").accessibilityHidden(true).padding(.trailing) }
+                HStack { line(words(subject)); Image(systemName: "xmark").accessibilityHidden(true).padding(.trailing) }
                     .background(Color.stale, ignoresSafeAreaEdges: []).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -67,9 +72,16 @@ private struct UnsentBanner: View {
             .background(Color.stale, ignoresSafeAreaEdges: [])
     }
 
+    private func words(_ subject: Statement.Subject) -> String {
+        guard case .notice(let id) = subject else { return "\(name(subject)) wasn't recorded. Tell them another way." }
+        let which = id == call ? "this" : live.listed(id)?.address ?? "it"
+        return crew.wasClosed(subject) ? "Not acknowledged: \(which) is closed." : "Not acknowledged: \(which) is a call now. Answer it."
+    }
+
     private func name(_ subject: Statement.Subject) -> String {
         switch subject {
         case .duty: "Your duty change"
+        case .notice: "Your acknowledgement"
         case .call(let id): id == call ? "Your answer" : live.listed(id).map { "Your answer for \($0.address)" } ?? "Your answer for a call"
         }
     }
@@ -91,10 +103,14 @@ struct EmergenciesScreen: View {
 private struct AlarmBanner: View {
     let alarm: Alarm
     let isOnItsCall: Bool
+    let isOverDocument: Bool
+    @Environment(Route.self) private var route
 
     var body: some View {
         Group {
-            if let call = alarm.callID, !isOnItsCall {
+            if let call = alarm.callID, isOverDocument {
+                Button { route.go(toCall: call) } label: { HStack { facts; Image(systemName: "chevron.right").accessibilityHidden(true) }.padded }.buttonStyle(.plain)
+            } else if let call = alarm.callID, !isOnItsCall {
                 NavigationLink(value: call) { HStack { facts; Image(systemName: "chevron.right").accessibilityHidden(true) }.padded }.buttonStyle(.plain)
             } else {
                 facts.padded

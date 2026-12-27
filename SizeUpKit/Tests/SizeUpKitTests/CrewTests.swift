@@ -10,7 +10,9 @@ private final class TinyHub: CrewHub {
         var mine: [String: Any]?
         var duty: [String: Any]?
         var isServingDuty = false
-        var isDown = false, isClosed = false, isBehind = false, isSlow = false
+        var isDown = false, isClosed = false, isBehind = false, isSlow = false, isLocked = false
+        var isHung = false, isSignedOut = false
+        var isNewer = false
         var sent: [Outbox.Change] = []
         var reads = 0
     }
@@ -18,12 +20,16 @@ private final class TinyHub: CrewHub {
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
     var sent: [Statement] { state.withLock { $0.sent.map(\.statement) } }
     var reads: Int { state.withLock { $0.reads } }
+    /// Of the last thing sent, how long ago it had been said.
+    var age: TimeInterval { state.withLock { $0.sent.last?.tap.age(at: .now) ?? -1 } }
 
     func coming(to call: String) async throws(HubFailure) -> Coming {
         let (isDown, mine) = state.withLock { state in
             state.reads += 1
             return (state.isDown, state.isBehind ? nil : state.mine.flatMap { try? JSONSerialization.data(withJSONObject: $0) })
         }
+        // (a request that doesn't give up when it is told to)
+        if state.withLock({ $0.isHung }) { await Task.detached { try? await Task.sleep(for: .seconds(2)) }.value }
         if isDown { throw .busy }
         do {
             var json = try fixture("ResponseList")
@@ -44,14 +50,20 @@ private final class TinyHub: CrewHub {
         } catch { throw .unexpected }
     }
 
+    func person() async throws(HubFailure) -> String? { nil }
+
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply {
         let (isDown, isClosed, isSlow) = state.withLock { state in
             state.sent.append(change)
             return (state.isDown, state.isClosed, state.isSlow)
         }
+        if state.withLock({ $0.isLocked }) { throw .phoneLocked }
+        if state.withLock({ $0.isSignedOut }) { throw .signInNeeded }
         if isSlow { try? await Task.sleep(for: .milliseconds(150)) }
         if isDown { throw .busy }
-        if isClosed { return .init(outcome: .refused, last: nil, standing: nil) }
+        if isClosed { return .init(outcome: .closed, last: nil, standing: nil) }
+        // (something said on another phone a minute ago)
+        if state.withLock({ $0.isNewer }) { return .init(outcome: .other(at: .now - 60, now: .now), last: nil, standing: nil) }
         guard case .answer(let answer, _, let getting) = change.statement else {
             do {
                 var json = try fixture("DutyResult")
@@ -92,6 +104,18 @@ private final class Shelf: OutboxStore {
 @MainActor private func until(_ what: () -> Bool) async -> Bool {
     for _ in 0..<300 { if what() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
     return false
+}
+
+/// What the phone was made to say. `expire` is iOS taking back the time it gave.
+@MainActor private final class Told {
+    var said: [String] = [], awake = 0, wakes: [Bool] = []
+    private var over: (@MainActor () -> Void)?
+    func expire() { over?() }
+    var phone: Crew.Phone {
+        Crew.Phone(stayAwake: { self.over = $0; self.awake += 1 }, rest: { self.over = nil }, tellUnsent: { self.said.append("lost") },
+                   takeBack: { self.said = [] }, tellWaiting: { self.said.append("waiting") }, tellClosed: { self.said.append("closed") },
+                   wake: { self.wakes.append($0) })
+    }
 }
 
 private let toStation = Statement.answer(.toStation, call: "1"), standDown = Statement.answer(.notComing, call: "1")
@@ -320,5 +344,277 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         let reads = hub.reads, most = 1 + Int((ContinuousClock.now - start) / .milliseconds(200))
         #expect(reads >= 2 && reads <= most)
         reading.cancel()
+    }
+
+    /// Tapped on the alert with no screen up: nothing else delivers it.
+    @Test func anAnswerFromAnAlertIsAtTheHubWhenItReturns() async {
+        let hub = TinyHub(), crew = crew(hub)
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(hub.sent == [.answer(.toScene, call: "1")] && crew.allUnsent.isEmpty && crew.lost.isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func anAnswerFromAnAlertThatDidNotGoSaysSo(isDown: Bool) async {
+        let hub = TinyHub()
+        hub.set { if isDown { $0.isDown = true } else { $0.isClosed = true } }
+        var told = 0
+        let phone = Crew.Phone(stayAwake: { _ in }, rest: {}, tellUnsent: { told += 1 }, takeBack: {})
+        let crew = crew(hub, phone: phone)
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(told == 1 && hub.sent.count == 1)
+        // (not reached: it waits; refused, as for a closed call: it is gone, and shown as not recorded)
+        #expect(crew.allUnsent == (isDown ? [.call("1")] : []) && crew.lost == (isDown ? [] : [.call("1")]))
+    }
+
+    /// Restarted and not unlocked since: neither the sign-in nor what waits can be read.
+    @Test func anAnswerBeforeTheFirstUnlockSaysItIsNotRecorded() async {
+        let hub = TinyHub(), store = Shelf()
+        hub.set { $0.isLocked = true }
+        store.state.withLock { $0.isLocked = true }
+        var told = 0
+        let phone = Crew.Phone(stayAwake: { _ in }, rest: {}, tellUnsent: { told += 1 }, takeBack: {})
+        await crew(hub, store, phone: phone).answerFromAlert(.toScene, call: "1")
+        #expect(told == 1)
+    }
+
+    @Test func toStationStillWaitingKeepsTheRigPickedForIt() async {
+        let hub = TinyHub(), crew = crew(hub), picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        crew.say(picked)
+        await crew.answerFromAlert(.toStation, call: "1")
+        #expect(hub.sent == [picked])
+    }
+
+    @Test func aFreshTapOnToStationStillWaitingIsANewTap() async throws {
+        let hub = TinyHub(), store = Shelf(), crew = crew(hub, store), picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        hub.set { $0.isDown = true }
+        crew.say(picked)
+        let old = try #require(store.state.withLock { $0.kept?.changes.first })
+        try await Task.sleep(for: .milliseconds(5))
+        await crew.answerFromAlert(.toStation, call: "1")
+        let new = try #require(store.state.withLock { $0.kept?.changes.first })
+        #expect(new.statement == picked && new.count > old.count && new.tap.clock > old.tap.clock)
+    }
+
+    @Test func toStationIsKeptAndTimeAskedForBeforeTheHubIsAsked() async {
+        let hub = TinyHub(), store = Shelf(), told = Told()
+        hub.set { $0.isHung = true }
+        let crew = crew(hub, store, phone: told.phone), started = ContinuousClock.now
+        crew.patience = .milliseconds(300)
+        let answering = Task { await crew.answerFromAlert(.toStation, call: "1") }
+        #expect(await until { told.awake == 1 })
+        #expect(store.state.withLock { $0.kept?.unsent(.call("1")) } == toStation && hub.sent.isEmpty)
+        await answering.value
+        // (not held by the request that doesn't give up)
+        #expect(started.duration(to: .now) < .seconds(1.5) && hub.sent == [toStation])
+    }
+
+    /// Ended while the hub was being asked: what was kept is compared when it goes, and the rig stays.
+    @Test func toStationKeptByAnAppThatWasEndedDoesNotDropTheRig() async throws {
+        let hub = TinyHub(), store = Shelf(), picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        let app = crew(hub), delivery = Task { await app.deliver() }
+        app.say(picked)
+        #expect(await until { hub.sent == [picked] })
+        delivery.cancel()
+        hub.set { $0.isHung = true }
+        let ended = crew(hub, store), answering = Task { await ended.answerFromAlert(.toStation, call: "1") }
+        #expect(await until { store.state.withLock { $0.kept?.unsent(.call("1")) } != nil })
+        // (what the keychain holds as the app is ended; it is read back as written there)
+        let left = Shelf(), kept = try JSONEncoder().encode(store.state.withLock { $0.kept })
+        try left.write(JSONDecoder().decode(Outbox.self, from: kept))
+        answering.cancel()
+        hub.set { $0.isHung = false }
+        let next = crew(hub, left), later = Task { await next.deliver() }
+        #expect(await until { next.mine("1") == .toStation && next.unsent(.call("1")) == nil })
+        #expect(hub.sent == [picked] && next.getting("1") != nil)
+        later.cancel()
+    }
+
+    @Test func whatIsSaidByHandWinsOverATapNotYetCompared() async {
+        let hub = TinyHub(), crew = crew(hub)
+        hub.set { $0.isHung = true }
+        crew.patience = .milliseconds(300)
+        let answering = Task { await crew.answerFromAlert(.toStation, call: "1") }
+        try? await Task.sleep(for: .milliseconds(50))
+        crew.say(standDown)
+        await answering.value
+        #expect(hub.sent == [standDown])
+    }
+
+    /// Kept before the keychain could be read, and merged when it can.
+    @Test func aTapOnAnAlertDoesNotTakeThePlaceOfTheSameAnswerWaiting() {
+        var kept = Outbox(), tapped = Outbox()
+        let picked = Statement.answer(.toStation, call: "1", getting: .init(place: "7", rig: "9"))
+        kept.say(picked)
+        tapped.say(toStation, isUncompared: true)
+        #expect(kept.adding(tapped).unsent(.call("1")) == picked)
+        #expect(Outbox().adding(tapped).changes.first?.isUncompared == true)
+    }
+
+    @Test func aWordAboutASignInThatEndedStays() async {
+        let hub = TinyHub(), told = Told(), crew = crew(hub, phone: told.phone)
+        hub.set { $0.isSignedOut = true }
+        await crew.answerFromAlert(.toScene, call: "1")
+        crew.forget()
+        #expect(told.said == ["lost"])
+        #expect(Crew.Phone.goingAtSignOut(["dispatch:1", Crew.Phone.notice]) == ["dispatch:1"])
+    }
+
+    @Test func aLaterStartStillSignedOutLeavesTheWord() async {
+        let hub = TinyHub(), store = Shelf(), told = Told()
+        hub.set { $0.isSignedOut = true }
+        let first = crew(hub, store, phone: told.phone)
+        await first.answerFromAlert(.toScene, call: "1")
+        first.forget()
+        crew(hub, store, phone: told.phone).forget()
+        #expect(told.said == ["lost"])
+    }
+
+    @Test func signedOutWithAnAnswerStillWaitingSaysItIsNotRecorded() async {
+        let hub = TinyHub(), told = Told(), crew = crew(hub, phone: told.phone)
+        hub.set { $0.isDown = true }
+        await crew.answerFromAlert(.toScene, call: "1")
+        crew.forget()
+        #expect(told.said == ["waiting", "lost"])
+    }
+
+    @Test func aSendThatFailedIsSaidOnce() async {
+        let hub = TinyHub(), told = Told(), crew = crew(hub, phone: told.phone)
+        hub.set { $0.isDown = true }
+        await crew.answerFromAlert(.toScene, call: "1")
+        told.expire()
+        #expect(told.said == ["waiting"])
+    }
+
+    @Test func aClosedCallIsSaidToBeClosed() async {
+        let hub = TinyHub(), told = Told(), crew = crew(hub, phone: told.phone)
+        hub.set { $0.isClosed = true }
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(told.said == ["closed"])
+    }
+
+    @Test func anAnswerFromAnAlertGoesOnceWithTheAppRunningToo() async {
+        let hub = TinyHub(), crew = crew(hub)
+        hub.set { $0.isSlow = true }
+        let delivery = Task { await crew.deliver() }
+        await crew.answerFromAlert(.toScene, call: "1")
+        #expect(hub.sent == [.answer(.toScene, call: "1")] && crew.allUnsent.isEmpty)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(hub.sent.count == 1)
+        delivery.cancel()
+    }
+
+    /// Said again it would replace the answer whole, and with it the rig picked in the app.
+    @Test func toStationAlreadySaidIsNotSaidAgain() async {
+        let hub = TinyHub()
+        await crew(hub).answerFromAlert(.toStation, call: "1")
+        await crew(hub).answerFromAlert(.toStation, call: "1")
+        #expect(hub.sent == [toStation])
+        await crew(hub).answerFromAlert(.notComing, call: "1")
+        #expect(hub.sent == [toStation, standDown])
+    }
+
+    @Test func anAnswerGoesWhenWhatIsSaidCannotBeRead() async {
+        let hub = TinyHub()
+        hub.set { $0.isBehind = true }
+        let crew = crew(hub)
+        crew.patience = .milliseconds(1)
+        await crew.answerFromAlert(.toStation, call: "1")
+        #expect(hub.sent == [toStation])
+    }
+
+    // MARK: sending with the app woken for it
+
+    /// Something said `ago` seconds ago and kept by an app that was ended before it could send it.
+    private func kept(_ statement: Statement, ago: TimeInterval) -> Shelf {
+        var outbox = Outbox()
+        let now = Tap.now
+        outbox.say(statement, at: .init(boot: now.boot, clock: now.clock - ago, wall: now.wall - ago))
+        let store = Shelf()
+        store.state.withLock { $0.kept = outbox }
+        return store
+    }
+
+    @Test func thePhoneIsAskedOnceForEachThingSaid() async {
+        let hub = TinyHub(), store = Shelf(), told = Told(), crew = crew(hub, store, phone: told.phone)
+        hub.set { $0.isDown = true }
+        #expect(await crew.tell(toStation) == .notSent)
+        #expect(await crew.tell(.answer(.toStation, call: "1")) == .notSent)
+        for _ in 0..<3 { _ = await crew.sendWaiting() }
+        #expect(told.wakes == [true, true])                     // (two things said, five failed tries and more)
+        // Not by the next run of the app either.
+        let next = Told(), woken = wired(hub, store, next)
+        #expect(await woken.sendWaiting() != nil)
+        #expect(next.wakes == [])
+        hub.set { $0.isDown = false }
+        #expect(await woken.sendWaiting() == nil)
+        #expect(next.wakes == [false] && next.said == [])
+    }
+
+    private func wired(_ hub: TinyHub, _ store: Shelf, _ told: Told) -> Crew {
+        Crew(hub: hub, store: store, phone: told.phone, settling: .milliseconds(400), spacing: .milliseconds(20))
+    }
+
+    @Test func nothingIsAskedOfAPhoneThatIsSignedOut() async {
+        let hub = TinyHub(), told = Told(), crew = wired(hub, Shelf(), told)
+        hub.set { $0.isSignedOut = true }
+        #expect(await crew.tell(toStation) == .notSent)
+        #expect(told.wakes == [])
+        hub.set { $0.isSignedOut = false; $0.isDown = true }
+        _ = await crew.sendWaiting()
+        crew.forget()
+        #expect(told.wakes.last == false)
+    }
+
+    @Test func aLateAnswerGoesWithItsAgeAndNothingPopsUp() async {
+        let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 3 * 3600), told)
+        #expect(await crew.sendWaiting() == nil)
+        #expect(hub.sent == [toStation] && abs(hub.age - 3 * 3600) < 5)
+        #expect(crew.mine("1") == .toStation && told.said == [])
+    }
+
+    @Test func aLateAnswerToAClosedCallIsDroppedAndSaid() async {
+        let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 3600), told)
+        hub.set { $0.isClosed = true }
+        #expect(await crew.sendWaiting() == nil)
+        #expect(told.said == ["closed"] && crew.lost == [.call("1")])
+    }
+
+    @Test func lateDutyDoesNotOverwriteWhatWasSetSince() async {
+        let hub = TinyHub(), told = Told(), crew = wired(hub, kept(.duty(isOn: true, until: nil), ago: 3600), told)
+        hub.set { $0.isNewer = true }
+        #expect(await crew.sendWaiting() == nil)
+        #expect(hub.sent.count == 1 && abs(hub.age - 3600) < 5)
+        #expect(told.said == [] && crew.lost.isEmpty)
+    }
+
+    @Test func whatWaitedOverADayIsNotSentByAWakeUp() async {
+        let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 25 * 3600), told)
+        #expect(await crew.sendWaiting() == nil)
+        #expect(hub.sent == [] && told.said == ["lost"])
+    }
+
+    /// The transfer that wakes the app is asked for once: after it, only this brings the app back.
+    @Test func aFailedTrySaysWhenToTryAgain() async {
+        let hub = TinyHub()
+        hub.set { $0.isDown = true }
+        #expect(await wired(hub, kept(toStation, ago: 30), Told()).sendWaiting() == .seconds(300))
+        let later = await wired(hub, kept(toStation, ago: 1200), Told()).sendWaiting()
+        #expect(later.map { $0 >= .seconds(1200) && $0 < .seconds(1210) } == true)
+        #expect(await wired(hub, kept(toStation, ago: 5 * 3600), Told()).sendWaiting() == .seconds(3600))
+    }
+
+    /// The lock screen's card shares the background refresh, and must not cancel it then.
+    @Test func theRefreshIsWantedWhileSomethingWaits() async {
+        let hub = TinyHub(), store = kept(toStation, ago: 30), crew = wired(hub, store, Told())
+        #expect(crew.mayBeWaiting)                                // (also in a new run, before anything is sent)
+        _ = await crew.sendWaiting()
+        #expect(!crew.mayBeWaiting)
+    }
+
+    @Test func notSentYetStandsWhileWhatWasKeptCantBeRead() async {
+        let hub = TinyHub(), store = kept(toStation, ago: 30), told = Told(), crew = wired(hub, store, told)
+        store.state.withLock { $0.isLocked = true }
+        told.said = ["waiting"]
+        #expect(await crew.sendWaiting() == .seconds(300))
+        #expect(told.said == ["waiting"] && crew.mayBeWaiting)
     }
 }

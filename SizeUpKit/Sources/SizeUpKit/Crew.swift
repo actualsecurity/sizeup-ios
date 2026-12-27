@@ -5,7 +5,16 @@ import Observation
 public protocol CrewHub: Sendable {
     func coming(to call: String) async throws(HubFailure) -> Coming
     func roster() async throws(HubFailure) -> Roster
+    func person() async throws(HubFailure) -> String?
     func send(_ change: Outbox.Change) async throws(HubFailure) -> HubClient.Reply
+    /// For an automation's answer: whether it may be sent at all, and the call as it is now.
+    func takesAutoAnswers() async throws(HubFailure) -> Bool
+    func sizeUp(_ call: String) async throws(HubFailure) -> SizeUp
+}
+
+public extension CrewHub {
+    func takesAutoAnswers() async throws(HubFailure) -> Bool { false }
+    func sizeUp(_ call: String) async throws(HubFailure) -> SizeUp { throw .notServed }
 }
 
 extension HubClient: CrewHub {}
@@ -31,13 +40,49 @@ public final class Crew {
         /// Asks iOS to let the app go on for a moment after it leaves the screen; the closure is called when that is over.
         var stayAwake: @MainActor (@escaping @MainActor () -> Void) -> Void
         var rest: @MainActor () -> Void
-        /// Tells the person that something they said isn't at the hub, when the app isn't on screen to show it; and takes that back.
+        /// Tells the person, when the app isn't on screen to show it, that something they said was not recorded; that it still
+        /// waits to be sent; or that the call they answered is closed. And takes that back.
         var tellUnsent: @MainActor () -> Void
+        var tellWaiting: @MainActor () -> Void
+        var tellClosed: @MainActor () -> Void
         var takeBack: @MainActor () -> Void
+        /// A notice was acknowledged after it had become a call: it wasn't recorded, and wants an answer.
+        var tellCallNow: @MainActor () -> Void
+        /// The rest of what a notification says of an acknowledgement, and takes back.
+        var tellAcknowledgement: @MainActor (Acknowledging) -> Void
+
+        public enum Acknowledging: Equatable, Sendable {
+            /// The notice was closed first: not recorded.
+            case closed
+            /// Tapped on an alert, and not sent yet: and why.
+            case waiting(HubFailure?)
+            /// Nothing waits any more: the word that it does goes.
+            case sent
+        }
+
+        /// True: something couldn't be sent, so the app is to be woken when there is a signal again. False: nothing waits.
+        var wake: @MainActor (Bool) -> Void
+        /// What became of an automation's answer, which is told on screen or not.
+        var auto: @MainActor (AutoAnswer.News) -> Void
+        /// The notification that says so. Signing out leaves it.
+        public nonisolated static let notice = "unsent"
+
+        /// Of the notifications on the phone, those that go when it is signed out.
+        public nonisolated static func goingAtSignOut(_ delivered: [String]) -> [String] {
+            delivered.filter { $0 != notice && $0 != AreaSession.notice }
+        }
 
         public init(stayAwake: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void, rest: @escaping @MainActor () -> Void,
-                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void) {
+                    tellUnsent: @escaping @MainActor () -> Void, takeBack: @escaping @MainActor () -> Void,
+                    tellWaiting: (@MainActor () -> Void)? = nil, tellClosed: (@MainActor () -> Void)? = nil,
+                    wake: (@MainActor (Bool) -> Void)? = nil, tellCallNow: @escaping @MainActor () -> Void = {},
+                    tellAcknowledgement: @escaping @MainActor (Acknowledging) -> Void = { _ in },
+                    auto: (@MainActor (AutoAnswer.News) -> Void)? = nil) {
+            self.tellAcknowledgement = tellAcknowledgement
             (self.stayAwake, self.rest, self.tellUnsent, self.takeBack) = (stayAwake, rest, tellUnsent, takeBack)
+            (self.tellWaiting, self.tellClosed, self.tellCallNow) = (tellWaiting ?? tellUnsent, tellClosed ?? tellUnsent, tellCallNow)
+            self.wake = wake ?? { _ in }
+            self.auto = auto ?? { _ in }
         }
 
         static let none = Phone(stayAwake: { _ in }, rest: {}, tellUnsent: {}, takeBack: {})
@@ -45,6 +90,8 @@ public final class Crew {
 
     public private(set) var coming: [String: Coming] = [:]
     public private(set) var roster: Roster?
+    /// The person's id as others see them; nil until the hub has said, or when it keeps no acknowledgements.
+    public var person: String? { outbox.person }
     /// Why it couldn't be read last time.
     public private(set) var comingFailure: [String: HubFailure] = [:]
     public private(set) var rosterFailure: HubFailure?
@@ -72,7 +119,22 @@ public final class Crew {
     @ObservationIgnored private let spacing: Duration
     @ObservationIgnored private var takenAt: [Statement.Subject: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var isLoaded = false
+    /// The person has been told that it is gone.
+    @ObservationIgnored private var isToldLost = false
+    /// Counts the sign-outs: what was asked for before one isn't taken after it.
+    @ObservationIgnored private var forgets = 0
+    /// Signed out while what was kept couldn't be read: who it was is dropped when it can be.
+    @ObservationIgnored private var isStranger = false
+    /// The longest to wait to hear what is said already, before an answer from an alert goes.
+    @ObservationIgnored var patience = Duration.seconds(4)
     @ObservationIgnored private var saved: Outbox?
+    /// What the phone was last told of `wake`; nil when nothing yet.
+    @ObservationIgnored private var isAwaiting: Bool?
+    /// Told when an automation's answer, or Undo, is said here and before it goes anywhere.
+    @ObservationIgnored public var saidNotByHand: @MainActor () -> Void = {}
+    /// Why the last automation's answer for a call was dropped, and the call in words as last read.
+    @ObservationIgnored private var refused: [String: AutoAnswer.Refusal] = [:]
+    @ObservationIgnored private var lines: [String: String] = [:]
     /// On their way to the hub now.
     @ObservationIgnored private var sending: [Outbox.Change: Task<HubFailure?, Never>] = [:]
     @ObservationIgnored private let tapped = Bell()
@@ -99,10 +161,56 @@ public final class Crew {
     public func unsent(_ subject: Statement.Subject) -> Statement? { outbox.unsent(subject) }
     public var allUnsent: [Statement.Subject] { outbox.changes.map(\.statement.subject) }
 
+    /// What the person said for a call that the hub doesn't have yet.
+    public func unsentAnswer(_ call: String) -> Statement.Answer? {
+        if case .answer(let answer, _, _) = unsent(.call(call)) { return answer }
+        return nil
+    }
+
     /// What the person last said for a call, whether the hub has it or not.
     public func mine(_ call: String) -> Statement.Answer? {
         if case .answer(let answer, _, _) = unsent(.call(call)) { return answer }
+        // (being taken back: nothing is shown as said)
+        if case .withdraw = unsent(.call(call)) { return nil }
         return answers[call]?.said
+    }
+
+    /// Undo said on this phone and not sent yet.
+    public func isWithdrawing(_ call: String) -> Bool {
+        if case .withdraw = unsent(.call(call)) { true } else { false }
+    }
+
+    /// Whether what stands of the person's own for this call was sent by an automation.
+    public func isAutomatic(_ call: String) -> Bool {
+        if let change = outbox.changes.first(where: { $0.statement.subject == .call(call) }) { return change.isAuto == true }
+        return answers[call]?.isAutomatic == true
+    }
+
+    // MARK: an automation's answer
+
+    /// Sends it, unless the person said something of this call by hand. Which call it is for is `QuickActions`' to find.
+    public func answerAutomatically(_ answer: Statement.Answer, call: SizeUp) async -> AutoAnswer.Sent {
+        let subject = Statement.Subject.call(call.id)
+        load()
+        guard !isWithdrawing(call.id) else { return .refused(.undone) }
+        guard !outbox.isByHand(subject) else { return .refused(.byHand) }
+        (refused[call.id], lines[call.id]) = (nil, call.line)
+        say(.answer(answer, call: call.id), isUncompared: false, isAuto: true)
+        _ = await send(subject)
+        if let why = refused[call.id] { return .refused(why) }
+        if unsent(subject) == nil { return .sent }
+        if outbox.isByHand(subject) { return .refused(.byHand) }
+        phone.auto(.waiting(answer, call: call.id, line: call.line))
+        return .waiting(why: sendFailure)
+    }
+
+    /// Undo. Nothing when what stands was said by hand.
+    public func undo(_ call: String) async {
+        load()
+        // (after the app was ended, nothing here may know that the one at the hub was an automation's: the hub does)
+        guard !outbox.isByHand(.call(call)) else { return }
+        _ = await tell(.withdraw(call: call))
+        if isWithdrawing(call) { phone.auto(.undoWaiting(call: call)) }
     }
 
     /// The firehouse and the rig the person last said they are going for, whether the hub has it or not.
@@ -121,6 +229,15 @@ public final class Crew {
         let place = getting.place.flatMap { id in choice?.firehouses.first { $0.id == id }?.name ?? (mine?.firehouse?.id == id ? mine?.firehouse?.name : nil) }
         let words = [rig, place].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    /// Why the last `send` didn't get it there.
+    public private(set) var sendFailure: HubFailure?
+
+    /// What an earlier run kept, without what is too old to go: for whoever looks before `deliver` has run.
+    public func readKept() {
+        load()
+        if dropOld() { phone.tellUnsent() }
     }
 
     /// What the hub has of the person's own duty: what the others see.
@@ -153,17 +270,106 @@ public final class Crew {
         return failure != .notServed && isServed != false
     }
 
-    public func say(_ statement: Statement) {
+    /// A notice this person has still to acknowledge. One on its way stays so until it has arrived.
+    public func isNew(_ call: SizeUp) -> Bool {
+        guard call.isNotice, call.isOpen, let person, !call.acknowledged.contains(where: { $0.person == person }) else { return false }
+        return unsent(.notice(call.id)) != nil || !outbox.isSaid(.notice(call.id))
+    }
+
+    public func say(_ statement: Statement) { say(statement, isUncompared: false) }
+
+    private func say(_ statement: Statement, isUncompared: Bool, isAuto: Bool = false) {
         load()
-        outbox.say(statement)
+        if case .acknowledge = statement, outbox.isSaid(statement.subject) { return }
+        outbox.say(statement, isUncompared: isUncompared, isAuto: isAuto)
+        switch statement {
+        case .answer(_, let call, _) where !isAuto: phone.auto(.byHand(call: call))
+        case .answer, .withdraw: saidNotByHand()
+        case .duty, .acknowledge: break
+        }
+        isToldLost = false
         save()
-        // (the phone goes back into the pocket right after the tap)
+        stayAwake()
+        tapped.ring()
+    }
+
+    /// (the phone goes back into the pocket right after the tap)
+    private func stayAwake() {
         phone.stayAwake { [weak self] in
             guard let self else { return }
-            if !outbox.changes.isEmpty { phone.tellUnsent() }
+            // (an acknowledgement still on its way is said on its row, and is no cause for alarm; it is still to be sent)
+            if !outbox.changes.isEmpty {
+                if outbox.changes.contains(where: { !$0.statement.subject.isNotice }) { phone.tellWaiting() }
+                awaitSignal()
+            }
             phone.rest()
         }
-        tapped.ring()
+    }
+
+    private func awaitSignal() {
+        guard outbox.watch() else { return }
+        save()
+        isAwaiting = true
+        phone.wake(true)
+    }
+
+    /// Something waits to be sent, or that can't be told yet.
+    public var mayBeWaiting: Bool {
+        load()
+        return (!isLoaded && store != nil) || !outbox.changes.isEmpty
+    }
+
+    /// iOS woke the app, maybe with no screen: sends what waits, saying nothing unless it can't ever be sent. While
+    /// something may still wait, how long from now to try again: as long as it has waited already, 5 minutes to an hour,
+    /// so that a hub that is down isn't stormed. Nil: nothing waits.
+    @discardableResult
+    public func sendWaiting() async -> Duration? {
+        load()
+        if dropOld() { tellLost() }
+        for subject in outbox.changes.map(\.statement.subject) { _ = await send(subject) }
+        save()
+        // (not while what was kept can't be read: the word that it hasn't gone stands)
+        if isLoaded || store == nil, isAllTold { phone.takeBack() }
+        guard mayBeWaiting else { return nil }
+        let waited = outbox.changes.map { $0.tap.age(at: .now) }.max() ?? 0
+        return .seconds(min(max(waited, 300), 3600))
+    }
+
+    /// Nothing for the word "your last answer or duty change" to be about.
+    private var isAllTold: Bool { outbox.lost.allSatisfy(\.isNotice) && outbox.changes.allSatisfy(\.statement.subject.isNotice) }
+
+    /// Acknowledged on an alert, maybe with no screen up. Not sent: it is kept, and the person is told so.
+    public func acknowledgeFromAlert(_ call: String) async {
+        say(.acknowledge(call: call))
+        if await send(.notice(call)) == .notSent { phone.tellAcknowledgement(.waiting(sendFailure)) }
+    }
+
+    /// What is asked of the person on a call's page.
+    public enum Ask: Equatable, Sendable { case answers, acknowledge, nothing }
+
+    /// `read`: the call, once it is read. `alertSaysNotice`: the alert it was opened from is a notice's, which is enough
+    /// before the hub has said who the person is, or anything else.
+    public func asks(_ call: String, read: SizeUp?, alertSaysNotice: Bool) -> Ask {
+        guard read.map({ $0.isNotice && (person != nil || alertSaysNotice) }) ?? alertSaysNotice else { return .answers }
+        if let read, !read.isOpen || read.acknowledged.contains(where: { $0.person == person }) { return .nothing }
+        return unsent(.notice(call)) == nil && outbox.isSaid(.notice(call)) ? .nothing : .acknowledge
+    }
+
+    public func wasClosed(_ subject: Statement.Subject) -> Bool { outbox.isClosed(subject) }
+
+    /// Drops what is too old to go. True: an answer or duty change among it, which is worth a word.
+    private func dropOld() -> Bool {
+        let old = outbox.dropOld()
+        guard !old.isEmpty else { return false }
+        save()
+        // (an acknowledgement goes without one, and takes the word that it waits with it)
+        if old.contains(where: \.subject.isNotice), !outbox.changes.contains(where: \.statement.subject.isNotice) { phone.tellAcknowledgement(.sent) }
+        return old.contains { !$0.subject.isNotice }
+    }
+
+    private func tellLost() {
+        isToldLost = true
+        phone.tellUnsent()
     }
 
     /// What became of something said from outside the screens, where nothing else would show it.
@@ -178,12 +384,19 @@ public final class Crew {
     /// Sends what still waits on `subject` now.
     public func send(_ subject: Statement.Subject) async -> Told {
         load()
+        sendFailure = nil
         // (twice: once more when this phone's count was behind the hub's)
         for _ in 0..<2 {
             guard let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
-            do throws(HubFailure) { try await deliver(change) } catch { break }
+            do throws(HubFailure) { try await deliver(change) } catch {
+                sendFailure = error
+                break
+            }
             save()
         }
+        // (all gone: no need to stay awake for it, or to say any more that something didn't go)
+        if isAllTold { phone.takeBack() }
+        if outbox.changes.isEmpty, lost.isEmpty { phone.rest() }
         if lost.contains(subject) { return .refused }
         return unsent(subject) == nil ? .sent : .notSent
     }
@@ -192,20 +405,80 @@ public final class Crew {
     public func seen(_ subject: Statement.Subject) {
         outbox.seen(subject)
         save()
-        if lost.isEmpty, outbox.changes.isEmpty { phone.takeBack() }
+        if isAllTold { phone.takeBack() }
     }
 
     /// Signed out: nothing goes on to whoever signs in next.
     public func forget() {
         load()
-        leftUnsent = !outbox.changes.isEmpty
+        forgets += 1
+        if !isLoaded, store != nil { isStranger = true }
+        phone.tellAcknowledgement(.sent)
+        leftUnsent = outbox.changes.contains { !$0.statement.subject.isNotice }
+        let hadSomething = !outbox.isEmpty
         outbox.forget()
         save()
+        // (also when the kept outbox couldn't be read)
+        phone.wake(false)
+        isAwaiting = false
         (coming, comingFailure, answers, takenAt) = ([:], [:], [:], [:])
         (roster, rosterFailure, duty, isServed) = (nil, nil, nil, nil)
         isStuck = false
-        phone.takeBack()
+        // (signed out with something still waiting: it is gone, and the person is left with that word)
+        // (nothing to forget, as at a later start still signed out: a word left before stays)
+        if leftUnsent { if !isToldLost { tellLost() } } else if hadSomething { phone.takeBack() }
         phone.rest()
+    }
+
+    // MARK: answering from an alert
+
+    /// An answer tapped on an alert, maybe with no screen up and nothing else of the app running. Returns once the hub has
+    /// it, or the person has been told that it doesn't.
+    public func answerFromAlert(_ answer: Statement.Answer, call: String) async {
+        let subject = Statement.Subject.call(call)
+        load()
+        // (a new answer replaces the last one whole: said again, "To station" would lose the rig picked in the app)
+        if answer == .toStation, let waiting = outbox.changes.first(where: { $0.statement.subject == subject }),
+           case .answer(.toStation, _, _) = waiting.statement, waiting.isAuto != true {
+            // (tapped now: with the old time, something newer from another device would win over it and nothing be said)
+            say(waiting.statement, isUncompared: waiting.isUncompared == true)
+        } else {
+            // (the tap is kept, and time asked for, before anything is waited for)
+            say(.answer(answer, call: call), isUncompared: answer == .toStation && unsent(subject) == nil)
+        }
+        // (twice at most: the hub may have it sent again under a higher count)
+        for _ in 0..<2 {
+            guard !Task.isCancelled, let change = outbox.changes.first(where: { $0.statement.subject == subject }) else { break }
+            do throws(HubFailure) { try await deliver(change) } catch {
+                save()
+                if unsent(subject) != nil {
+                    // (kept, it goes when the app next runs; not with the sign-in ended, nor when the phone couldn't keep it)
+                    let isKept = store == nil || saved == outbox
+                    if error == .signInNeeded || error == .accountInactive || !isKept { tellLost() } else { phone.tellWaiting() }
+                }
+                phone.rest()
+                tapped.ring()
+                return
+            }
+            save()
+        }
+        if isAllTold { phone.takeBack() }
+        phone.rest()
+    }
+
+    /// The person's answer as the hub has it, if it is this one. Nil too when that can't be told within `patience`.
+    private func said(_ answer: Statement.Answer, call: String) async -> Answer? {
+        guard let hub else { return nil }
+        // (not a task group: that would wait for a request that doesn't give up)
+        let heard = Bell()
+        var there: Answer?
+        let asking = Task {
+            there = (try? await hub.coming(to: call))?.mine
+            heard.ring()
+        }
+        _ = await heard.wait(since: Bell.Rings(), upTo: patience)
+        asking.cancel()
+        return there?.said == answer && there?.isAutomatic == false ? there : nil
     }
 
     /// Sends what was said until the hub has it. Runs whenever the app does, not only on screen.
@@ -214,10 +487,7 @@ public final class Crew {
         while !Task.isCancelled {
             let heard = tapped.rings
             load()
-            if !outbox.dropOld().isEmpty {
-                save()
-                phone.tellUnsent()
-            }
+            if dropOld() { tellLost() }
             var failure: HubFailure?
             for change in outbox.changes {
                 // (changed while the one before it was on its way)
@@ -231,8 +501,11 @@ public final class Crew {
             isStuck = failure == .unreachable || failures > 1
             if failure == nil {
                 if !outbox.changes.isEmpty { continue }          // under a new count, at once
-                if lost.isEmpty { phone.takeBack() }
+                if isAllTold { phone.takeBack() }
                 phone.rest()
+            } else if isAllTold, !outbox.changes.isEmpty {
+                // (only an acknowledgement still waits, which says so itself)
+                phone.takeBack()
             }
             // (after a deploy every phone tries again: not all in the same second)
             let wait = failure == nil ? Duration.seconds(3600) : .seconds(Double(min(2 * failures, 10)) + .random(in: 0...1))
@@ -249,23 +522,99 @@ public final class Crew {
         }
         sending[change] = going
         let failure = await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
-        if let failure { throw failure }
+        if let failure {
+            // (not with the sign-in ended: nothing would go)
+            if failure != .signInNeeded, failure != .accountInactive, outbox.changes.contains(change) { awaitSignal() }
+            throw failure
+        }
     }
 
     private func put(_ change: Outbox.Change) async throws(HubFailure) {
         guard let hub else { throw .signInNeeded }
+        // (here, so that it is compared also when it goes later, after the app was ended)
+        if change.isUncompared == true, case .answer(let answer, let call, _) = change.statement {
+            let there = await said(answer, call: call)
+            // (something said by hand meanwhile wins)
+            guard !Task.isCancelled, outbox.changes.contains(change) else { return }
+            if let there {
+                outbox.withdraw(change)
+                answers[call] = there
+                save()
+                ring(.call(call))
+                return
+            }
+        }
+        if change.isAuto == true, case .answer(let answer, let call, _) = change.statement {
+            let why = try await whyNot(answer, call: call)
+            guard !Task.isCancelled, outbox.changes.contains(change) else { return }
+            if let why {
+                outbox.withdraw(change)
+                drop(why, call: call)
+                save()
+                ring(.call(call))
+                return
+            }
+        }
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
-        if end == .lost { phone.tellUnsent() }
+        if change.isFinalWhenRefused { report(change, reply, end) }
+        else if end == .lost {
+            if subject.isNotice {
+                if reply.outcome == .closed { phone.tellAcknowledgement(.closed) } else { phone.tellCallNow() }
+            } else if reply.outcome == .closed { phone.tellClosed() } else { tellLost() }
+        }
+        if subject.isNotice, !outbox.changes.contains(where: \.statement.subject.isNotice) { phone.tellAcknowledgement(.sent) }
         switch (reply.standing, subject) {
         case (.answer(let answer), .call(let call)): answers[call] = answer
         case (.duty(let new), .duty): duty = new
         default: break
         }
         ring(subject)
+    }
+
+    /// The rules, read fresh each time it goes: it may have waited. Throws when that can't be told.
+    private func whyNot(_ answer: Statement.Answer, call: String) async throws(HubFailure) -> AutoAnswer.Refusal? {
+        guard let hub else { throw .signInNeeded }
+        guard try await hub.takesAutoAnswers() else { return .off }
+        let now: SizeUp
+        do throws(HubFailure) { now = try await hub.sizeUp(call) } catch {
+            if error == .noSuchCall { return .closed }
+            throw error
+        }
+        lines[call] = now.line
+        let list = try await hub.coming(to: call)
+        return AutoAnswer.refusal(answer, for: now, mine: list.mine)
+    }
+
+    private func drop(_ why: AutoAnswer.Refusal, call: String) {
+        refused[call] = why
+        phone.auto(.dropped(why, call: call, line: lines[call] ?? ""))
+    }
+
+    private func report(_ change: Outbox.Change, _ reply: HubClient.Reply, _ end: Outbox.End) {
+        guard end != .again else { return }
+        // (what stands: nothing when it was taken back, an automation's newer one from another phone, or by hand)
+        let over: AutoAnswer.Refusal = if case .answer(let there) = reply.standing {
+            there.map { $0.isAutomatic ? .notTaken : .byHand } ?? .undone
+        } else { .byHand }
+        let why: AutoAnswer.Refusal? = switch reply.outcome {
+        case .taken: nil
+        case .closed: .closed
+        case .notANotice: .notice
+        case .notTaken, .countUsed: .notTaken
+        case .refused: .off
+        case .other: over
+        }
+        switch change.statement {
+        case .answer(let answer, let call, _):
+            if let why { drop(why, call: call) }
+            else if outbox.unsent(.call(call)) == nil { phone.auto(.sent(answer, call: call, line: lines[call] ?? "")) }
+        case .withdraw(let call): phone.auto(why.map { .notUndone($0, call: call) } ?? .undone(call: call))
+        case .duty, .acknowledge: break
+        }
     }
 
     // MARK: what the hub says
@@ -283,6 +632,7 @@ public final class Crew {
         switch subject {
         case .call(let call): comingBells[call]?.ring()
         case .duty: rosterBell.ring()
+        case .notice: break                                        // (the list of calls says it, as it says all of a notice)
         }
     }
 
@@ -306,7 +656,9 @@ public final class Crew {
 
     /// Reads who is on duty until cancelled.
     public func followRoster() async {
+        var isPersonKnown = await readPerson()
         await read(.duty, on: rosterBell, every: .seconds(15)) { hub throws(HubFailure) in
+            if !isPersonKnown { isPersonKnown = await readPerson() }
             let asked = ContinuousClock.now, new = try await hub.roster()
             guard !Task.isCancelled else { return true }
             (roster, isServed) = (new, true)
@@ -318,6 +670,21 @@ public final class Crew {
             rosterFailure = failure
             if failure == .notServed { (roster, isServed) = (nil, false) }
         }
+    }
+
+    /// Whether the hub has said.
+    @discardableResult
+    private func readPerson() async -> Bool {
+        guard let hub else { return false }
+        load()
+        let before = forgets
+        do throws(HubFailure) {
+            let id = try await hub.person()
+            guard !Task.isCancelled, before == forgets else { return false }
+            outbox.person = id
+            save()
+            return true
+        } catch { return false }
     }
 
     /// `one` returns whether the answer can be relied on for the person's own.
@@ -353,11 +720,19 @@ public final class Crew {
         do {
             let kept = try store.read()
             isLoaded = true
-            if let kept { outbox = outbox == Outbox() ? kept : kept.adding(outbox) }
+            if var kept, isStranger {
+                kept.person = nil
+                outbox = outbox == Outbox() ? kept : kept.adding(outbox)
+            } else if let kept { outbox = outbox == Outbox() ? kept : kept.adding(outbox) }
         } catch {}                                               // (not unlocked yet: later)
     }
 
     private func save() {
+        // (only when the kept outbox is known: before the phone's first unlock something may well wait in it)
+        if isLoaded || store == nil, outbox.changes.isEmpty, isAwaiting != false {
+            isAwaiting = false
+            phone.wake(false)
+        }
         guard isLoaded, outbox != saved, let store else { return }
         if (try? store.write(outbox)) != nil { saved = outbox }
     }

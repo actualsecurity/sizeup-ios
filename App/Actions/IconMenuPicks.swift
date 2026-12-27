@@ -15,11 +15,15 @@ struct IconMenuPicks: ViewModifier {
             .onChange(of: next, initial: true) { _, action in
                 guard let action else { return }
                 IconMenu.shared.picked = nil
-                (said, route.sheet) = (nil, nil)                 // (nothing over the answer)
+                said = nil
+                route.out { route.sheet = nil }                  // (nothing over the answer, a plan neither)
                 Task {
-                    let done = await actions.run(action)
-                    if case .newest(let call) = done { route.go(toCall: call.id) }
-                    said = Said(done)
+                    let done = await actions.run(action)         // (sent at once, whatever is still going away)
+                    route.out {
+                        route.sheet = nil
+                        if case .newest(let call) = done { route.go(toCall: call.id) }
+                        said = Said(done)
+                    }
                 }
             }
             .alert(said?.title ?? "", isPresented: .init { said != nil } set: { if !$0 { said = nil } }, presenting: said) { _ in

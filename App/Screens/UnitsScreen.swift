@@ -61,13 +61,15 @@ private struct UnitRow: View {
         let layout = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         layout {
             VStack(alignment: .leading, spacing: 1) {
-                Text(unit.name).font(.title3.bold())
+                Text(unit.name).font(.title3).fontWeight(unit.isAssumed ? .regular : .bold)
+                    .foregroundStyle(unit.isAssumed ? Color.quiet : .primary)
+                    .accessibilityLabel(unit.isAssumed ? "\(unit.name), assumed" : unit.name)
                 if !unit.title.isEmpty { Text(unit.title).font(.subheadline).foregroundStyle(.quiet) }
                 if unit.isSpare { Text("Spare").font(.subheadline.bold()) }
             }
             if !isStacked { Spacer() }
             VStack(alignment: isStacked ? .leading : .trailing, spacing: 1) {
-                if !isSaidByHeading { Text(unit.status).font(.headline) }
+                if !isSaidByHeading { Text(unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary) }
                 if !unit.reason.isEmpty { Text(unit.reason).font(.subheadline).multilineTextAlignment(isStacked ? .leading : .trailing) }
                 if unit.state != .available, let since = unit.since { Text(since.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet) }
             }

@@ -22,18 +22,28 @@ NAMES = KIT / "Sources" / "SizeUpKit" / "Resources" / "names.json"
 EXAMPLES = KIT / "Tests" / "SizeUpKitTests" / "Fixtures"
 ROOT = "api/openapi/v1"
 # Designed and merged, but not served yet, so not in sizeup's openapi.yaml: the app is ready before the hub is.
-PENDING = {"/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incidents/{id}/response": "me-response",
+PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
+           "/api/v1/incidents/{id}/responders": "responders", "/api/v1/me/incidents/{id}/response": "me-response",
            "/api/v1/duty": "duty", "/api/v1/me/duty": "me-duty", "/api/v1/me/push": "me-push",
            "/api/v1/me/push-choices": "me-push-choices", "/api/v1/me/push-tests/{key}": "me-push-test",
+           "/api/v1/area": "area", "/api/v1/me/area": "me-area", "/api/v1/me/area/sharing": "me-area-sharing",
            "/api/v1/rigs": "rig-places",
            "/api/v1/me/rig/position": "me-rig-position", "/api/v1/me/rig/phone": "me-rig-phone",
-           "/api/v1/clips/{id}/audio": "clip-audio"}
+           "/api/v1/clips/{id}/audio": "clip-audio",
+           # (the listen itself is a stream of lines, read by hand: ListenLine)
+           "/api/v1/listen/{listen_id}/keep": "listen-keep", "/api/v1/listen/{listen_id}/end": "listen-end",
+           "/api/v1/me/profile": "me-profile", "/api/v1/me/rig/sharing": "me-rig-sharing"}
+# The same for one more method of a path that has others: skipped once sizeup has moved it into that path's own file.
+MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
+        ("AreaResult", "result"), ("AreaMine", "sharing"),
         ("PushState", "environment"), ("PushTest", "state"),
         ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
         ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
         ("IncomingPageDetailsResult", "result"),
+        ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("RigPerson", "state"),
+        ("Snapshot", "rig_sharing"), ("RigSharingResult", "rig_sharing"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
 # Prose the generator would copy into the client, and examples it does not use.
 DROP = {"example", "examples"}
@@ -80,12 +90,22 @@ def main() -> None:
     doc = walk(load(f"{ROOT}/openapi.yaml"), f"{ROOT}/openapi.yaml")
     for path, name in PENDING.items():
         doc["paths"].setdefault(path, walk(load(f"{ROOT}/paths/{name}.yaml"), f"{ROOT}/paths/{name}.yaml"))
+    for path, name in MORE:
+        file = f"{ROOT}/paths/{name}.yaml"
+        if git("ls-tree", "--name-only", sha, file):
+            for method, operation in walk(load(file), file).items():
+                doc["paths"][path].setdefault(method, operation)
     for schema, prop in OPEN:
         at = schemas[schema]
         for step in prop.split("."):                                  # (a list: what each of it has)
             at = at.get("items", at)["properties"][step]
         at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
+    # A rule between two fields, which the generator takes for the whole shape.
+    schemas["RigPerson"].pop("allOf", None)
+    # "None" is said as null, and the generator leaves a nil out of what it sends: any value, so that null is written.
+    company = schemas["ProfileWrite"]["properties"]["company"]
+    schemas["ProfileWrite"]["properties"]["company"] = {"description": company["description"]}
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))
