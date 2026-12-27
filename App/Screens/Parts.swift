@@ -16,6 +16,17 @@ struct Elapsed: View {
     }
 }
 
+extension Standing {
+    /// How long a notice has left, in a few words.
+    func left(now: Date) -> String {
+        switch end(now: now) {
+        case .open: String(localized: "No end time")
+        case .left(_, let minutes): String(localized: "\(Duration.seconds(minutes * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2))) left")
+        case .due(let until): String(localized: "Was due \(until.day(from: now))")
+        }
+    }
+}
+
 /// Shown while the hub can't be reached: the screen under it is the last thing known, not the present.
 struct StaleBanner: View {
     /// The call on screen; nil for the list.

@@ -1,4 +1,4 @@
-# sizeup 577fc4b95a1b4df963821bed7069e551101702bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup c7eb72fc1c1e78f5e429875b96f3f76b64ec04fc api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -5616,6 +5616,22 @@ components:
             an emergency, or on a type that is an emergency type. Not to be worked out from the type.
 
             '
+        notice_info:
+          description: 'Only on a notice (`notice` true) whose comments said what is out and until when, while it
+            is up. Left out otherwise, and dropped when the notice ends or becomes a call.
+
+            '
+          allOf:
+          - $ref: '#/components/schemas/NoticeInfo'
+        place_notices:
+          type: array
+          minItems: 1
+          description: 'The notices up at the same building as this event, itself not counted. Only on an open event;
+            left out when there are none. Show each above the call, with a way to the notice.
+
+            '
+          items:
+            $ref: '#/components/schemas/PlaceNotice'
         received_via:
           type: string
         priority:
@@ -6707,6 +6723,33 @@ components:
         incident_id:
           type: string
           description: 'Only for a choice: the call it was picked for.'
+    NoticeInfo:
+      type: object
+      description: 'What a notice that is up is about, as read from its comments by rules (docs/mobile-api.md, "A
+        notice that stays up"). None of the comments'' own words are in it.
+
+        '
+      required:
+      - what
+      - title
+      - until_at
+      - open_ended
+      properties:
+        what:
+          type: string
+          description: 'Alarm offline, System on test, Coverage and the like. Words to show, not a code: a client
+            never branches on it.'
+        title:
+          type: string
+          description: 'The words to show as the notice''s title: Alarm offline until 18:00.'
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock; the incident's until_at. Null with open_ended true.
+        open_ended:
+          type: boolean
+          description: 'No end time was given: it stays up until it is closed.'
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -6833,6 +6876,28 @@ components:
             '
         server_time:
           type: number
+    PlaceNotice:
+      type: object
+      description: A notice that is up at the same building as this event.
+      required:
+      - incident_id
+      - title
+      - until_at
+      - open_ended
+      properties:
+        incident_id:
+          type: string
+          description: 'The notice: GET /api/v1/incidents/{incident_id}.'
+        title:
+          type: string
+          description: Alarm offline until 18:00.
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock. Null with open_ended true.
+        open_ended:
+          type: boolean
     PlaceSizeUp:
       type: object
       description: 'The size-up of a place with no call: the same notes, points, water, building and earlier calls,

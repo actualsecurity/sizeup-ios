@@ -4,6 +4,11 @@ import SwiftUI
 /// One call: what can't wait on top, the rest in tabs, each in the order a responder needs it.
 struct SizeUpScreen: View {
     let id: SizeUp.ID
+    /// Opened at the building, from a notice's row.
+    var isForBuilding = false
+    /// In the path to a call's screen: that one.
+    static func building(_ id: SizeUp.ID) -> String { buildingPath + id }
+    fileprivate static let buildingPath = ":building:"
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(Alerts.self) private var alerts
@@ -102,6 +107,7 @@ struct SizeUpScreen: View {
         // (a mayday is over the page, never behind a sheet of it)
         .onChange(of: live.urgent) { old, new in if !new.isSubset(of: old) { isReadingHazards = false } }
         // (an alert or a link to this very call, already on screen, starts over at the size-up)
+        .onChange(of: isForBuilding, initial: true) { if isForBuilding { tab = .building } }
         .onChange(of: route.arrivals) { (tab, isChanging, isReadingHazards, photo) = (.sizeUp, false, false, nil) }
         .onChange(of: call?.whereabouts) { photo = nil }
         .onChange(of: Looked(tab: tab, urgent: urgent, remarks: isLoading ? nil : call?.remarks, notes: isLoading ? nil : notes), initial: true) { look() }
@@ -229,6 +235,8 @@ struct SizeUpScreen: View {
         if let call {
             switch tab {
             case .sizeUp:
+                // (first under the hazards)
+                ForEach(call.placeNotices) { PlaceNoticeCard(notice: $0) }
                 if isLoading { loading }
                 if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
                 map(call)
@@ -350,7 +358,12 @@ extension View {
     /// Opens a call's link. Each call is a screen of its own (`id`): one put in another's place would keep reading the other.
     func callDestination() -> some View {
         navigationDestination(for: SizeUp.ID.self) {
-            if $0 == NoticesScreen.path { NoticesScreen() } else { SizeUpScreen(id: $0).id($0) }
+            if $0.hasPrefix(SizeUpScreen.buildingPath) {
+                let id = String($0.dropFirst(SizeUpScreen.buildingPath.count))
+                SizeUpScreen(id: id, isForBuilding: true).id(id)
+            } else {
+                SizeUpScreen(id: $0).id($0)
+            }
         }
     }
 }
@@ -387,6 +400,36 @@ struct FactSections: View {
             let facts = call.facts[topic, default: []].filter { !$0.isHighPriority }
             if !facts.isEmpty { Section(title: LocalizedStringKey(topic.title)) { ForEach(facts) { FactRow(fact: $0, under: topic.title) } } }
         }
+    }
+}
+
+/// A notice up at this building: two lines, and the rest on a tap.
+private struct PlaceNoticeCard: View {
+    let notice: PlaceNotice
+    @Environment(LiveHub.self) private var live
+    @State private var isAll = false
+
+    /// The county's comment, which the notice itself has: it is in the list while it is up.
+    private var remarks: String { live.listed(notice.id)?.remarks ?? "" }
+
+    var body: some View {
+        Button { isAll.toggle() } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.standing.title).font(.headline).lineLimit(isAll ? nil : 1).minimumScaleFactor(0.8)
+                TimelineView(.periodic(from: .now, by: 5)) { tick in
+                    Text([notice.standing.left(now: live.now(tick.date)), remarks].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .lineLimit(isAll ? nil : 1)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // (not in the list, or not yet: without it the title stands alone)
+        .task(id: notice.id) { if live.listed(notice.id) == nil { await live.readCall(notice.id) } }
     }
 }
 

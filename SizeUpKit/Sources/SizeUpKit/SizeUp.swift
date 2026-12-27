@@ -99,6 +99,34 @@ extension [RadioLine] {
     }
 }
 
+/// What a notice that is up is about, and until when. The hub's words, to show: never branched on.
+public struct Standing: Hashable, Sendable {
+    public enum End: Equatable, Sendable {
+        /// No end time was given.
+        case open
+        case left(until: Date, minutes: Int)
+        /// Past its end, and still up.
+        case due(Date)
+    }
+
+    /// "Alarm offline until 18:00".
+    public let title: String
+    public let until: Date?
+
+    public func end(now: Date) -> End {
+        guard let until else { return .open }
+        // (the minute that has started is still left: never "0 min left" before the time)
+        return now < until ? .left(until: until, minutes: Int((until.timeIntervalSince(now) / 60).rounded(.up))) : .due(until)
+    }
+}
+
+/// A notice that is up at the same building as a call.
+public struct PlaceNotice: Hashable, Sendable, Identifiable {
+    /// The notice's own event.
+    public let id: String
+    public let standing: Standing
+}
+
 /// What a responder needs before getting on scene, in the order it is needed.
 ///
 /// Nothing the hub sent is ever left out: a category or kind this version of the app doesn't know lands in `.other`.
@@ -114,6 +142,10 @@ public struct SizeUp: Sendable, Identifiable {
     public let isOurs: Bool
     /// Of a type nobody responds to (a test, a notification), by the hub's say: listed apart. Never an emergency.
     public let isNotice: Bool
+    /// What it is about and until when, on a notice that says so. Nil from an older hub.
+    public let standing: Standing?
+    /// The notices up at this call's building.
+    public let placeNotices: [PlaceNotice]
     /// Who has acknowledged this notice, the earliest first.
     public let acknowledged: [Acknowledgement]
     public let kind, detail: String
@@ -165,7 +197,13 @@ extension SizeUp {
         acknowledged = (call.acknowledged ?? []).map {
             Acknowledgement(person: $0.person.id, name: $0.person.name.isEmpty ? $0.person.callsign : $0.person.name, at: Date(timeIntervalSince1970: $0.at))
         }
-        isOpen = !["closed", "dismissed"].contains(call.status)
+        let isOpen = !["closed", "dismissed"].contains(call.status)
+        self.isOpen = isOpen
+        let isNotice = call.notice == true && !call.emergency
+        standing = isNotice ? (call.noticeInfo?.value1).map { Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))) } : nil
+        placeNotices = isNotice || !isOpen ? [] : (call.placeNotices ?? []).map {
+            PlaceNotice(id: $0.incidentId, standing: Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))))
+        }
         isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
         kind = names.type(call._type)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
@@ -213,6 +251,7 @@ extension SizeUp {
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
         (isNotice, acknowledged, isOurs, pages) = (false, [], false, [])
+        (standing, placeNotices) = (nil, [])
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 
