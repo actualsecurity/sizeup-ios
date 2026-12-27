@@ -1,4 +1,4 @@
-# sizeup 6ef520bad2f8cbd6e2305a5469547ffcab0e2236 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 29b3111c101e3a8c0578feee060eface8ea508ba api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -4161,6 +4161,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/alert-times:
+    put:
+      operationId: putMyAlertTimes
+      summary: How long alerts took to reach this phone
+      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
+        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
+        after a day. The hub finds an item by the phone, push_id, rev and sent_at in its log of sends (a retry keeps
+        the rev and has a new sent_at), and each send counts once. It drops, without saying so, an item it does
+        not find, one of a drill or a test, and one with neither time or a time that makes no sense once clock_offset
+        is taken off (more than 2 s before sent_at, or over an hour after it). A time up to 2 s before counts as
+        sent_at, for clocks and iOS''s rounding, or the fastest alerts would be thrown away.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertTimesWrite'
+      responses:
+        '204':
+          description: Taken or dropped; the app forgets the items either way.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `alert_times` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -4343,6 +4407,56 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    AlertTimesWrite:
+      type: object
+      description: 'How long alerts took to reach this phone (docs/mobile-api.md section 4.3, #1431). Nobody and
+        no call is named.'
+      required:
+      - clock_offset
+      - items
+      additionalProperties: false
+      properties:
+        clock_offset:
+          type: number
+          description: The phone's clock minus the hub's server_time, seconds. The hub takes it off received_at
+            and delivered_at.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required:
+            - push_id
+            - rev
+            - sent_at
+            - received_at
+            - delivered_at
+            additionalProperties: false
+            properties:
+              push_id:
+                type: string
+                maxLength: 64
+                description: The payload's sizeup.id.
+              rev:
+                type: integer
+                minimum: 1
+                description: The payload's sizeup.rev.
+              sent_at:
+                type: number
+                description: The payload's sizeup.sent_at (hub's clock, unix seconds with milliseconds). Without
+                  one, not reported.
+              received_at:
+                description: 'Phone''s clock. When iOS woke the app for this alert: an upper bound on its arrival.
+                  Only kinds dispatch, emergency and aircraft carry content-available; never after a force quit
+                  or with Background App Refresh off.
+
+                  '
+              delivered_at:
+                description: 'Phone''s clock. iOS''s own date on the alert, still in Notification Center when the
+                  app next ran. None for one cleared or replaced. Not when anyone saw or heard it.
+
+                  '
     Area:
       type: object
       description: 'Who is in the area now. Only members inside, with a report that has not expired, are listed:
@@ -4879,6 +4993,9 @@ components:
                   type:
                     type: string
                     description: The event type code (ALARM).
+                  type_name:
+                    type: string
+                    description: The type's name in Settings now; left out when it has none.
                   total:
                     type: integer
     AroundHydrants:
@@ -4971,6 +5088,18 @@ components:
         status:
           type: string
           description: The unit's status code now.
+        status_name:
+          type: string
+          description: 'The status''s name now, as a Unit''s `status_name`. Left out for a code Settings doesn''t
+            have, and by an older hub.
+
+            '
+        status_role:
+          type: string
+          description: 'What the app sorts and colours by: free, dispatched, enroute, onscene or oos; "" for a status
+            with none. Read an unknown value as "". Left out as `status_name`.
+
+            '
         dispatched_at:
           type:
           - number
@@ -5608,6 +5737,15 @@ components:
           description: The event type code (STRU).
         subtype:
           type: string
+        type_name:
+          type: string
+          description: 'The type''s name in Settings now (a retired type''s too). Show this, not a name of the app''s
+            own. Left out when `type` is empty or has no name, and by an older hub.
+
+            '
+        subtype_name:
+          type: string
+          description: The subtype's name, as `type_name`.
         emergency:
           type: boolean
         notice:
@@ -5627,14 +5765,28 @@ components:
         place_notices:
           type: array
           minItems: 1
-          description: 'The notices up at the same building as this event, itself not counted. Only on an open event;
-            left out when there are none. Show each above the call, with a way to the notice.
+          description: 'The notices up at the same building as this event or, for a street notice, on the same street,
+            itself not counted. Only on an open event; left out when there are none. Show each above the call, with
+            a way to the notice.
 
             '
           items:
             $ref: '#/components/schemas/PlaceNotice'
+        route_notices:
+          type: array
+          minItems: 1
+          description: 'The street notices on the likely route of a rig going to this event, each with the rigs
+            it concerns; one already in `place_notices` is not repeated. Only on an open event; left out when there
+            are none. Not for everyone: an app shows one only when the person''s rig is in its `units`.
+
+            '
+          items:
+            $ref: '#/components/schemas/RouteNotice'
         received_via:
           type: string
+        received_via_name:
+          type: string
+          description: Its name in Settings, as `type_name`.
         priority:
           type:
           - integer
@@ -5660,6 +5812,9 @@ components:
           type: string
         disposition:
           type: string
+        disposition_name:
+          type: string
+          description: The disposition's name, as `type_name`.
         source:
           type: string
         created_at:
@@ -6633,8 +6788,8 @@ components:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
             rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
-            dispatching, area, listen_clips), all false while the hub's mobile switch is off. A flag the app does
-            not know is ignored.
+            dispatching, area, listen_clips, alert_times), all false while the hub's mobile switch is off. A flag
+            the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -6821,6 +6976,13 @@ components:
           description: The event type code (ALARM).
         subtype:
           type: string
+        type_name:
+          type: string
+          description: The type's name in Settings now; left out when it has none.
+        subtype_name:
+          type: string
+        disposition_name:
+          type: string
         disposition:
           type: string
           description: The disposition code; empty while the call is open.
@@ -6923,7 +7085,7 @@ components:
           type: number
     PlaceNotice:
       type: object
-      description: A notice that is up at the same building as this event.
+      description: A notice that is up at the same building as this event, or on the same street.
       required:
       - incident_id
       - title
@@ -6943,6 +7105,15 @@ components:
           description: Hub clock. Null with open_ended true.
         open_ended:
           type: boolean
+        why:
+          type: string
+          description: 'building: at the same building. street: a street notice (a road closed) on this event''s
+            street. Left out: building. Clients must tolerate a value they do not know: show the notice all the
+            same.'
+        place:
+          type: string
+          description: 'Where it is, in a few words: Example St at Sample Rd. Left out at the same building, or
+            when it is not known.'
     PlaceSizeUp:
       type: object
       description: 'The size-up of a place with no call: the same notes, points, water, building and earlier calls,
@@ -7920,6 +8091,42 @@ components:
             none of my phones may; sharing ends at once.
 
             '
+    RouteNotice:
+      type: object
+      description: 'A street notice (a road closed) that lies on the likely route of a rig going to this event (docs/mobile-api.md,
+        "A street notice").
+
+        '
+      required:
+      - incident_id
+      - title
+      - until_at
+      - open_ended
+      - units
+      properties:
+        incident_id:
+          type: string
+          description: 'The notice: GET /api/v1/incidents/{incident_id}.'
+        title:
+          type: string
+          description: Road closed until 18:00.
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock. Null with open_ended true.
+        open_ended:
+          type: boolean
+        place:
+          type: string
+          description: 'Where it is, in a few words: Example St at Sample Rd. Left out when it is not known.'
+        units:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: The rigs whose likely route it is on, by board code, as in units and the rig choice. Show
+            it only to a person whose rig is one of them.
     Site:
       type: object
       required:
@@ -8669,6 +8876,13 @@ components:
           type: string
           description: 'The status''s current name as the console shows it for this unit (another agency''s unit
             may have its own word). Absent on an older hub.
+
+            '
+        status_role:
+          type: string
+          description: 'The status''s role in Settings: free, dispatched, enroute, onscene or oos; "" for a status
+            with none. Read an unknown value as "". Left out for a code Settings doesn''t have, and by an older
+            hub.
 
             '
         status_at:

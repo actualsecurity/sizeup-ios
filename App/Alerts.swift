@@ -97,6 +97,13 @@ final class Alerts: NSObject {
                                 status: status, critical: critical)
     }
 
+    /// The hub's alerts still in Notification Center, each with iOS's own date on it.
+    nonisolated static func delivered() async -> [(AlertSend, Date)] {
+        await UNUserNotificationCenter.current().deliveredNotifications().compactMap { notification in
+            AlertSend(userInfo: notification.request.content.userInfo).map { ($0, notification.date) }
+        }
+    }
+
     /// Signed out: what the alerts said goes, on the lock screen too. All but the one that opened the app, if it isn't
     /// old, when it was the hub that ended the sign-in: someone may be on their way to it.
     func forget(keepingTapped: Bool) {

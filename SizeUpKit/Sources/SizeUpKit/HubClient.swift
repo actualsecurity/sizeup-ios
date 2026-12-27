@@ -49,6 +49,8 @@ public struct HubClient: Sendable {
     let hub: URL, credential: any Credential, session: URLSession
     /// For documents (Documents.swift): a page may be 20 seconds being drawn before a byte of it comes.
     let documents: any ClientTransport
+    /// Heard with each list of calls; shared by the copies of this client.
+    let clock = HubClock()
 
     public init(hub: URL, credential: any Credential, session: URLSession = .hub) {
         self.init(hub: hub, credential: credential, transport: URLSessionTransport(configuration: .init(session: session)), session: session,
@@ -90,10 +92,12 @@ public struct HubClient: Sendable {
 
     /// The open calls, newest first. Their facts are empty: `sizeUp` has them.
     public func board() async throws(HubFailure) -> Board {
+        let asked = Date.now
         let answer = try await reaching { try await api.getSnapshot() }
         switch answer {
         case .ok(let ok):
             let snapshot = try reading { try ok.body.json }
+            clock.heard(snapshot.serverTime, asked: asked, answered: .now)
             var mine = snapshot.myRig.map(MyRig.init)
             mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
             let units = Rig.board(snapshot.units)
