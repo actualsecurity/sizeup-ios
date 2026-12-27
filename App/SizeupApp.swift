@@ -72,7 +72,7 @@ struct SizeupApp: App {
         let sharer = RigSharer(client: hub.client)
         alerts.onNotInRig = { await sharer.say(inRig: false) }
         alerts.onAlreadyOut = { yes, question in
-            if yes { await sharer.sayYes(question.unit) } else { sharer.sayNo(question) }
+            if yes { await sharer.sayYes(question, fromNotice: true) } else { sharer.sayNo(question) }
         }
         _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)

@@ -8,6 +8,16 @@ struct RigBanner: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
+        banner
+        if let refusal = sharer.session.notShown {
+            Label([refusal.title, refusal.why?.words].compactMap { $0 }.joined(separator: " "), systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.bold())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(BannerLook())
+        }
+    }
+
+    @ViewBuilder private var banner: some View {
         let unsure = sharer.share.isUnsure && sharer.share.rig?.isShared == true && sharer.share.rig?.isThisPhone == true
         if sharer.share.removing != nil, sharer.share.removing != .sharing || sharer.share.rig != nil {
             // (until Sizeup has it: the person is told it hasn't yet)
@@ -28,8 +38,18 @@ struct RigBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
-                    wide("Yes") { await sharer.sayYes(rig.unit) }
-                    wide("No") { sharer.sayNo(RigNo(unit: rig.unit, calls: sharer.share.calls, at: .now)) }
+                    if let question = sharer.share.question(at: .now) {
+                        wide("Yes") { await sharer.sayYes(question) }
+                        wide("No") { sharer.sayNo(question) }
+                    }
+                    // (where it was before the question, it is still here: beside, so the banner is no taller)
+                    if sharer.share.offersOut {
+                        Button { Task { await sharer.say(inRig: false) } } label: {
+                            Text("Not in the rig").font(.subheadline).underline().multilineTextAlignment(.center).frame(width: 84)
+                                .frame(minHeight: 52).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             .modifier(BannerLook())
@@ -62,7 +82,7 @@ struct RigBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // (on the way there is nothing to say yet: "Not coming", or Settings, ends it)
-                if !(rig.isChoice && rig.phase == .onWay) {
+                if sharer.share.offersOut {
                     HStack(spacing: 8) {
                         if sharer.share.offersIn, !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
                         button("Not in the rig", inRig: false)
@@ -124,6 +144,23 @@ struct RigBanner: View {
         func body(content: Content) -> some View {
             content.padding(.horizontal).padding(.vertical, 8).foregroundStyle(.white)
                 .background(Color.drill, ignoresSafeAreaEdges: [])
+        }
+    }
+}
+
+extension RigRefusal {
+    var title: String { String(localized: "\(unit) isn't shown.") }
+}
+
+extension RigRefusal.Why {
+    var words: String {
+        switch self {
+        case .tooFar: String(localized: "Too far from the district.")
+        case .otherPhone: String(localized: "Another phone is giving its location.")
+        case .inQuarters: String(localized: "It's back in quarters.")
+        case .notOnCall: String(localized: "It isn't on a call.")
+        case .off: String(localized: "Rig location is off.")
+        case .gettingOther: String(localized: "You're getting another rig.")
         }
     }
 }

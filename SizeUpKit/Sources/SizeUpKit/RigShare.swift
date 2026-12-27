@@ -23,6 +23,8 @@ public struct MyRig: Equatable, Sendable {
     /// A crew already out in the rig (#1401): what the hub offers this phone, never seen at the firehouse; nil: nothing,
     /// or a word this version doesn't know.
     public var offer: RigOffer? = nil
+    /// Of a choice: the call it was picked for.
+    public var pickedFor: SizeUp.ID? = nil
 
     public init(unit: String, isShared: Bool, isThisPhone: Bool?, reason: String) {
         (self.unit, self.isShared, self.isThisPhone, self.reason) = (unit, isShared, isThisPhone, reason)
@@ -78,7 +80,7 @@ public enum RigOffer: String, Sendable {
 /// "No" to that question, for one rig on one call: kept on the phone only, and never said to the hub.
 public struct RigNo: Codable, Equatable, Sendable {
     public let unit: String
-    /// The calls the rig was on; empty when the app didn't know of one.
+    /// The call it was asked for: a pick's own, a tied rig's calls; empty when none was known.
     public let calls: Set<SizeUp.ID>
     public let at: Date
 
@@ -87,7 +89,8 @@ public struct RigNo: Codable, Equatable, Sendable {
     }
 
     public func covers(_ unit: String, _ calls: Set<SizeUp.ID>) -> Bool {
-        self.unit == unit && (self.calls.isEmpty || calls.isEmpty || !self.calls.isDisjoint(with: calls))
+        // (no call known is its own case: it never stands for one that is)
+        self.unit == unit && (self.calls.isEmpty ? calls.isEmpty : !self.calls.isDisjoint(with: calls))
     }
 }
 
@@ -168,17 +171,32 @@ public struct RigShare: Sendable {
     /// What to offer of the rig now: nothing unless this phone is reading where it is. After a no, the question is only offered.
     public var offer: RigOffer? {
         guard isReading, let rig, let offer = rig.offer else { return nil }
-        return offer == .ask && noes.contains { $0.covers(rig.unit, calls) } ? .open : offer
+        return offer == .ask && noes.contains { $0.covers(rig.unit, about) } ? .open : offer
+    }
+
+    /// The call a question of the rig is about: a pick's own, else what the board has the unit on, or none.
+    public var about: Set<SizeUp.ID> {
+        rig?.isChoice == true ? Set([rig?.pickedFor].compactMap { $0 }) : calls
     }
 
     /// Whether the question is on the screen: the hub's asking, or their own tap on the quiet offer.
     public var isAsking: Bool {
         guard let rig, let offer else { return false }
-        return offer == .ask || offer == .open && opened?.covers(rig.unit, calls) == true
+        return offer == .ask || offer == .open && opened?.covers(rig.unit, about) == true
+    }
+
+    public func question(at now: Date) -> RigNo? {
+        rig.map { RigNo(unit: $0.unit, calls: about, at: now) }
+    }
+
+    /// Where "Not in the rig" is beside what is said of the rig: everywhere but a pick still on its way.
+    public var offersOut: Bool {
+        guard let rig else { return false }
+        return !(rig.isChoice && rig.phase == .onWay)
     }
 
     public mutating func askMyself(at now: Date) {
-        if let rig, offer == .open { opened = RigNo(unit: rig.unit, calls: calls, at: now) }
+        if let rig, offer == .open { opened = RigNo(unit: rig.unit, calls: about, at: now) }
     }
 
     public mutating func saidNo(_ no: RigNo) {
@@ -189,7 +207,8 @@ public struct RigShare: Sendable {
     /// The person's yes, about to be sent: what was asked before it is not taken any more. Returns its number.
     public mutating func saidYes() -> Int {
         taps += 1
-        if let rig { noes.removeAll { $0.covers(rig.unit, calls) } }
+        let about = about
+        if let rig { noes.removeAll { $0.covers(rig.unit, about) } }
         return taps
     }
 
@@ -236,6 +255,9 @@ public struct RigShare: Sendable {
         // (no longer on offer: a tap on it is forgotten)
         if rig?.offer != .ask, rig?.offer != .open { opened = nil }
         noes.removeAll { now.timeIntervalSince($0.at) > ($0.calls.isEmpty ? Self.stale : Self.longest) }
+        // (a no said with no call known is over once one is)
+        let about = about
+        if let unit = rig?.unit, !about.isEmpty { noes.removeAll { $0.unit == unit && $0.calls.isEmpty } }
         (isLost, answeredAt) = (false, now)
         notice(since: before)
         settle(was: was, at: now)

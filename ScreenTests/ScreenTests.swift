@@ -1892,6 +1892,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("100 Example Ave").isHittable)
         XCTAssert(app.buttons["Directions"].isHittable)
         XCTAssertFalse(app.buttons["Not in the rig"].exists)
+        let asking = app.buttons["Directions"].frame.minY
         attach("rig-ask")
 
         // No: nothing is sent, and it stays on offer.
@@ -1920,8 +1921,13 @@ final class ScreenTests: XCTestCase {
         attach("rig-too-far")
 
         // Yes to another rig's question.
-        serve(mine("E98", "ask"))
+        serve(mine("E98", "ask", phase: "at_firehouse"))
         XCTAssert(text("Are you in E98 now?").waitForExistence(timeout: 30))
+        // At the firehouse "Not in the rig" was there: it still is, and the banner is no taller for it.
+        XCTAssert(app.buttons["Not in the rig"].isHittable)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        XCTAssertLessThanOrEqual(app.buttons["Directions"].frame.minY, asking + 1)
+        attach("rig-ask-firehouse")
         let taken = mine("E98", "", phase: "in_rig")
         hub.answer("/me/rig/phone", ["my_rig": taken, "server_time": Date.now.timeIntervalSince1970 + 1])
         app.buttons["Yes"].tap()

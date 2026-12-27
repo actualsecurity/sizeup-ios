@@ -13,17 +13,22 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
-    private static let held = "rigHold", removing = "rigRemoval", noes = "rigNoes"
+    private static let held = "rigHold", removing = "rigRemoval", noes = "rigNoes", asked = "rigAsked"
 
     init(client: HubClient?) {
         session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
                              removing: UserDefaults.standard.string(forKey: Self.removing).flatMap(RigRemoval.init),
-                             noes: UserDefaults.standard.data(forKey: Self.noes).flatMap { try? JSONDecoder().decode([RigNo].self, from: $0) } ?? [])
+                             noes: UserDefaults.standard.data(forKey: Self.noes).flatMap { try? JSONDecoder().decode([RigNo].self, from: $0) } ?? [],
+                             standing: UserDefaults.standard.data(forKey: Self.asked).flatMap { try? JSONDecoder().decode(RigNo.self, from: $0) })
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
         session.shown = { ShownNotice.tell($0) }
-        session.asked = { OutNotice.ask($0) }
+        session.asked = {
+            UserDefaults.standard.set($0.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.asked)
+            OutNotice.ask($0)
+        }
+        session.refused = { if $0.fromNotice || UIApplication.shared.applicationState != .active { OutNotice.refused($0) } }
         look()
     }
 
@@ -42,15 +47,15 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     /// Their yes to "Are you in <rig> now?", on the screen or on the notification. It is never sent late: iOS's time
     /// running out drops it, and off the screen they are told that it didn't go.
-    func sayYes(_ rig: String) async {
-        let sending = Task { await session.sayYes(rig) }
+    func sayYes(_ question: RigNo, fromNotice: Bool = false) async {
+        let sending = Task { await session.sayYes(question, fromNotice: fromNotice) }
         var background = UIBackgroundTaskIdentifier.invalid
         let end = {
             if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
             background = .invalid
         }
         background = UIApplication.shared.beginBackgroundTask { sending.cancel(); end() }
-        if await !sending.value { OutNotice.unsent() }
+        if await !sending.value, fromNotice || UIApplication.shared.applicationState != .active { OutNotice.unsent() }
         end()
     }
 

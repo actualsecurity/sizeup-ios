@@ -545,5 +545,6 @@ extension MyRig {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
         (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
         offer = rig.inRigOffer.flatMap(RigOffer.init)
+        pickedFor = rig.incidentId
     }
 }

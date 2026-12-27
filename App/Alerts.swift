@@ -317,8 +317,21 @@ enum OutNotice {
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
+    /// These two are said with the app open too: what was tapped was the notification, not the screen.
     @MainActor static func unsent() {
-        tell("rig-unsent", title: String(localized: "Your yes wasn't sent"), body: String(localized: "Open Sizeup."))
+        post("rig-unsent", String(localized: "Your yes wasn't sent"), String(localized: "Open Sizeup."))
+    }
+
+    @MainActor static func refused(_ refusal: RigRefusal) {
+        post("rig-refused", refusal.title, refusal.why?.words ?? String(localized: "Open Sizeup."))
+    }
+
+    private static func post(_ id: String, _ title: String, _ body: String) {
+        let content = UNMutableNotificationContent()
+        (content.title, content.body) = (title, body)
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 }
 
