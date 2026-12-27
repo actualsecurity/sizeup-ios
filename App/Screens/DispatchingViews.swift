@@ -21,14 +21,33 @@ struct DispatchingBar: View {
     }
 }
 
-/// On Calls while 60 Control dispatches, as on any other day: one quiet line.
-struct DispatchingLine: View {
+/// The middle of the bar on Calls. Always there: adding and taking it away leaves the system's small title over the
+/// large one. So it says the title itself, once the large one has scrolled away.
+struct CallsTop: View {
+    let isSixtyControl: Bool
+    let isScrolled: Bool
+
     var body: some View {
-        DispatchingSays { words, isOld in
-            Label(words, systemImage: isOld ? "wifi.exclamationmark" : "antenna.radiowaves.left.and.right")
-                .font(.footnote)
-                .foregroundStyle(.quiet)
+        if isSixtyControl {
+            DispatchingTop()
+        } else if isScrolled {
+            Text("Calls").font(.headline).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        } else {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
         }
+    }
+}
+
+/// In the middle of the top of Calls while 60 Control dispatches, as on any other day: a few quiet words. Shrinks before
+/// it is cut off, and never pushes a button out.
+private struct DispatchingTop: View {
+    var body: some View {
+        Text("Dispatch: 60 Control")
+            .font(.footnote)
+            .foregroundStyle(.quiet)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
