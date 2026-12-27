@@ -101,7 +101,10 @@ struct ItemRow<Row: View>: View {
 
     private func remove(_ item: SiteRecorded) {
         guard let hub = additions.hub else { return }
-        Task { await site.changes.remove(item, at: place, from: hub) }
+        Task {
+            await site.changes.remove(item, at: place, from: hub)
+            if site.changes.removals[item.target]?.problem == .refused(.notAllowed) { additions.askAgain() }
+        }
     }
 }
 
@@ -220,7 +223,10 @@ struct EditSiteScreen: View {
             } else {
                 BigButton(title: edit.before == nil ? "Save" : "Save mine", symbol: "checkmark") {
                     guard let hub = additions.hub else { return }
-                    Task { await site.changes.save(target, to: hub) }
+                    Task {
+                        await site.changes.save(target, to: hub)
+                        if site.changes.edits[target]?.problem == .refused(.notAllowed) { additions.askAgain() }
+                    }
                 }
             }
         }

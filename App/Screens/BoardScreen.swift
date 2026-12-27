@@ -90,12 +90,6 @@ struct BoardScreen: View {
                 ToolbarItem(placement: .principal) { CallsTop(isSixtyControl: isSixtyControl, isScrolled: isScrolled) }
             }
             .toolbar {
-                let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
-                // (also when the person chose it: this is where they see it)
-                let isOn = canCome && [AlertChoices.Kind.dispatch, .prealert, .emergency].allSatisfy { line.standing?.choices[$0] != .off }
-                Button(isOn ? "Alerts" : canCome ? "Some alerts are off" : "Alerts are off", systemImage: isOn ? "bell.fill" : "bell.slash.fill") { route.sheet = .alertSettings }.tint(isOn ? .primary : .critical)
-            }
-            .toolbar {
                 if listener.isOffered {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Listen", systemImage: "dot.radiowaves.left.and.right") { route.sheet = .listen }.tint(.primary)
@@ -104,7 +98,8 @@ struct BoardScreen: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu("More", systemImage: "ellipsis.circle") {
+                    let isOff = line.summary(phoneAllows: alerts.permission?.allows) == .off
+                    Menu {
                         if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
                         if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
                         if additions.mayAdd {
@@ -113,8 +108,16 @@ struct BoardScreen: View {
                                 route.sheet = .site
                             }
                         }
-                        Button("Settings", systemImage: "gearshape") { route.sheet = .settings }
+                        Button(isOff ? "Settings · alerts are off" : "Settings", systemImage: "gearshape") { route.sheet = .settings }
+                    } label: {
+                        // (a dot only where no alert can come: not for what the person chose)
+                        Image(systemName: "ellipsis.circle")
+                            .overlay(alignment: .topTrailing) {
+                                if isOff { Circle().fill(Color.critical).frame(width: 9, height: 9).offset(x: 3, y: -3) }
+                            }
                     }
+                    .accessibilityLabel("More")
+                    .accessibilityValue(isOff ? "Alerts are off" : "")
                     .tint(.primary)
                 }
             }
