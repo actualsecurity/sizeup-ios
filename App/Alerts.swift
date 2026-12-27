@@ -147,7 +147,8 @@ final class Alerts: NSObject {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.userInfo = ["sizeup": facts]
+        // (`aps.category` as a push has it: the app knows a notice's alert by it)
+        content.userInfo = ["sizeup": facts, "aps": ["category": facts["category"] as? String ?? ""]]
         content.categoryIdentifier = facts["category"] as? String ?? ""
         content.sound = Self.mayBeCritical ? .defaultCriticalSound(withAudioVolume: 1) : .default
         content.interruptionLevel = Self.mayBeCritical ? .critical : .timeSensitive

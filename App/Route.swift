@@ -17,6 +17,8 @@ final class Route {
     /// The calls opened on the Calls tab.
     var calls: [SizeUp.ID] = []
     var sheet: Sheet?
+    /// A notice whose alert was tapped, until the list of calls has its row open.
+    var notice: SizeUp.ID?
     /// A call tapped on the lock screen, until the screens are there to show it.
     var linked: SizeUp.ID?
     /// Goes up when an alert or a link brings the person to a call, so that its screen starts over even when already there.
@@ -36,7 +38,7 @@ final class Route {
     }
 
     func reset() {
-        (place, calls, sheet, linked, isViewing, next) = (.calls, [], nil, nil, false, nil)
+        (place, calls, sheet, notice, linked, isViewing, next) = (.calls, [], nil, nil, nil, false, nil)
         leave += 1
     }
 
@@ -69,6 +71,14 @@ final class Route {
         }
     }
 
+    /// A notice has no page to open: its row on the list of calls, opened.
+    func go(toNotice id: SizeUp.ID) {
+        out { [self] in
+            (sheet, place, calls, notice) = (nil, .calls, [], id)
+            arrivals += 1
+        }
+    }
+
     /// Brought to the front: whatever is over it, a camera or a picker, gets out of the way.
     func show(_ sheet: Sheet) {
         out { [self] in
@@ -77,10 +87,10 @@ final class Route {
         }
     }
 
-    /// To the alert's call, or to the alert itself while it has none.
+    /// To the alert's call or notice, or to the alert itself while it has none.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
-            go(toCall: call)
+            if alert.isNotice { go(toNotice: call) } else { go(toCall: call) }
         } else {
             show(.alert(alert))
         }

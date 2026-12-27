@@ -26,12 +26,23 @@ public struct Rig: Hashable, Sendable, Identifiable {
     public let callIDs: [SizeUp.ID]
     /// On its call only by the full department rule, and nothing says it went: shown lighter.
     public let isAssumed: Bool
+    /// One of the department's own, on its own board. "DPT" and a number is not a rig.
+    public let isOurs: Bool
+}
+
+extension SizeUp {
+    /// Our rigs that went and haven't cleared: not one put on by the full department rule alone.
+    public func ours(of board: [Rig]) -> [UnitOnCall] {
+        let ours = Set(board.filter(\.isOurs).map(\.id))
+        return units.filter { ours.contains($0.id) && !$0.isAssumed && $0.progress != .clear }
+    }
 }
 
 extension Rig {
     init(_ unit: Components.Schemas.Unit, names: Names) {
         isAssumed = unit.assumed ?? false
         id = unit.id
+        isOurs = unit.board == "main" && unit.name.wholeMatch(of: /DPT\d+/) == nil
         name = unit.name
         title = unit.title
         kind = unit.kind

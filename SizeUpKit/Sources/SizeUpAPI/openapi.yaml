@@ -1,4 +1,4 @@
-# sizeup 577fc4b95a1b4df963821bed7069e551101702bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 6ef520bad2f8cbd6e2305a5469547ffcab0e2236 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2656,11 +2656,12 @@ paths:
       operationId: putMyResponse
       summary: My answer for a call
       description: 'Sets the signed-in person''s own answer, replacing the one before. Nothing on the incident,
-        its units or its chronology changes. Safe to send again: see `seq`. One phone''s changes are ordered by
-        `seq`; two phones of one person by when each was tapped (`age_s`). A retry is recognised before anything
-        else, so it answers 200 even if the call has closed since. With the `auto_answers` feature (#1334) an automation
-        may answer (`auto`) and the person may withdraw that answer (`withdrawn`): an answer by hand always wins
-        (docs/mobile-api.md 10.3).
+        its units or its chronology changes, except with the `chief_cars` feature for a person tied to a chief''s
+        car who has allowed location (`my_unit`), and then only after the answer is saved. Safe to send again: see
+        `seq`. One phone''s changes are ordered by `seq`; two phones of one person by when each was tapped (`age_s`).
+        A retry is recognised before anything else, so it answers 200 even if the call has closed since. With the
+        `auto_answers` feature (#1334) an automation may answer (`auto`) and the person may withdraw that answer
+        (`withdrawn`): an answer by hand always wins (docs/mobile-api.md 10.3).
 
         '
       parameters:
@@ -3381,8 +3382,8 @@ paths:
       description: 'The consent for location from the rig choice (#1380, docs/mobile-api.md section 6.2). Only on
         the person''s own tap. Yes is for the phone that says it; no takes back every phone of the person and ends
         sharing at once. Sent again it changes nothing. A person who is not asked (tied to a unit, or neither a
-        driver nor an officer) gets rig_sharing null and nothing is shared. Served only with the `response_location`
-        feature.
+        driver nor an officer) gets rig_sharing null and nothing is shared; with `chief_cars` a person tied to a
+        chief''s car is asked (section 10.3). Served only with the `response_location` feature.
 
         '
       requestBody:
@@ -5616,6 +5617,22 @@ components:
             an emergency, or on a type that is an emergency type. Not to be worked out from the type.
 
             '
+        notice_info:
+          description: 'Only on a notice (`notice` true) whose comments said what is out and until when, while it
+            is up. Left out otherwise, and dropped when the notice ends or becomes a call.
+
+            '
+          allOf:
+          - $ref: '#/components/schemas/NoticeInfo'
+        place_notices:
+          type: array
+          minItems: 1
+          description: 'The notices up at the same building as this event, itself not counted. Only on an open event;
+            left out when there are none. Show each above the call, with a way to the notice.
+
+            '
+          items:
+            $ref: '#/components/schemas/PlaceNotice'
         received_via:
           type: string
         priority:
@@ -6686,8 +6703,9 @@ components:
           type: string
           description: 'Not required: why. on_call | returning (share true); in_quarters | not_on_call | not_tied
             | off | not_in_rig (false). Which phone is chosen is this_phone''s to say. A client goes by `share`
-            and reads an unknown reason as none. With response_location also: standby (true), no_firehouse | getting_other
-            | too_long (false).
+            and reads an unknown reason as none. With `rig_follow` also, after "Responding with the rig", too_far
+            and no_place (false). With response_location also: standby (true), no_firehouse | getting_other | too_long
+            (false).
 
             '
         by:
@@ -6699,14 +6717,84 @@ components:
         ask:
           type: boolean
           description: 'Only for a choice. True: ask "Are you in <name>?" and send the answer with PUT /api/v1/me/rig/phone.
-            Left out: false.
+            Left out: false. With `rig_follow` it is true only when this phone and the rig are apart, for a tied
+            phone too: "Still in <name>?".
 
             '
         place:
           $ref: '#/components/schemas/DutyPlace'
         incident_id:
           type: string
-          description: 'Only for a choice: the call it was picked for.'
+          description: 'Only for a choice: the call it was picked for. With `rig_follow` for a tied phone too, and
+            it moves to the call the rig is put on next while this phone is in it.
+
+            '
+    MyUnit:
+      type: object
+      description: 'Only with the `chief_cars` feature, and only about the signed-in person''s own answer: the unit
+        that answer puts on the call, their own car (to the scene) or the rig they picked (to the station), and
+        what became of it. Written by the hub after the answer is saved, so it follows the answer by a moment (docs/mobile-api.md
+        section 10.3).
+
+        '
+      required:
+      - id
+      - name
+      - state
+      properties:
+        id:
+          type: string
+          description: The unit's id.
+        name:
+          type: string
+          description: Its board code.
+        state:
+          type: string
+          enum:
+          - waiting
+          - 'on'
+          - not_put
+          - 'off'
+          description: 'waiting: not put on yet (still being written, or a picked rig until the person''s phone
+            is at the firehouse). on: it is on the call, by this answer or already. not_put: it won''t be, see `why`.
+            off: the app put it on and took it off again after a changed answer. Read an unknown value as not_put.
+
+            '
+        why:
+          type: string
+          description: 'Only with not_put: no_location (this phone has not been allowed to share its location) |
+            busy (on another open call) | out_of_service | too_late (the answer reached the hub too long after the
+            tap) | call_over | removed (the radio, the county or a person took it off this call) | failed. An unknown
+            value is no reason given.
+
+            '
+    NoticeInfo:
+      type: object
+      description: 'What a notice that is up is about, as read from its comments by rules (docs/mobile-api.md, "A
+        notice that stays up"). None of the comments'' own words are in it.
+
+        '
+      required:
+      - what
+      - title
+      - until_at
+      - open_ended
+      properties:
+        what:
+          type: string
+          description: 'Alarm offline, System on test, Coverage and the like. Words to show, not a code: a client
+            never branches on it.'
+        title:
+          type: string
+          description: 'The words to show as the notice''s title: Alarm offline until 18:00.'
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock; the incident's until_at. Null with open_ended true.
+        open_ended:
+          type: boolean
+          description: 'No end time was given: it stays up until it is closed.'
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -6833,6 +6921,28 @@ components:
             '
         server_time:
           type: number
+    PlaceNotice:
+      type: object
+      description: A notice that is up at the same building as this event.
+      required:
+      - incident_id
+      - title
+      - until_at
+      - open_ended
+      properties:
+        incident_id:
+          type: string
+          description: 'The notice: GET /api/v1/incidents/{incident_id}.'
+        title:
+          type: string
+          description: Alarm offline until 18:00.
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock. Null with open_ended true.
+        open_ended:
+          type: boolean
     PlaceSizeUp:
       type: object
       description: 'The size-up of a place with no call: the same notes, points, water, building and earlier calls,
@@ -7259,6 +7369,12 @@ components:
           $ref: '#/components/schemas/DutyPlace'
         rig:
           $ref: '#/components/schemas/RigRef'
+        by_hub:
+          type: boolean
+          description: 'True when the hub wrote this answer itself: the person was in a rig that was put on this
+            call, and came with it (#1401). Left out otherwise, and without the `rig_follow` feature.
+
+            '
         updated_at:
           type: number
           description: 'When the person tapped, hub clock: show how old the answer is.'
@@ -7329,6 +7445,8 @@ components:
             $ref: '#/components/schemas/QualCount'
         mine:
           $ref: '#/components/schemas/Response'
+        my_unit:
+          $ref: '#/components/schemas/MyUnit'
         rig_choice:
           $ref: '#/components/schemas/RigChoice'
         last_seq:
@@ -7370,6 +7488,8 @@ components:
             '
         my_rig:
           $ref: '#/components/schemas/MyRig'
+        my_unit:
+          $ref: '#/components/schemas/MyUnit'
         server_time:
           type: number
     ResponseWrite:
@@ -7422,9 +7542,10 @@ components:
         rig:
           type: string
           maxLength: 32
-          description: 'Optional, only with responding to the station: the rig''s id, from `rig_choice.rigs`. Taken
-            also when the rig has left since. Not kept, and the answer stands, when the hub does not know it or
-            does not ask this person. It changes nothing of the unit.
+          description: 'Optional, with responding to the station: the rig''s id, from `rig_choice.rigs`. With the
+            `rig_follow` feature also with responding to the scene ("Responding with the rig", #1401): from `rig_choice.scene_rigs`.
+            Taken also when the rig has left since. Not kept, and the answer stands, when the hub does not know
+            it or does not ask this person. It changes nothing of the unit.
 
             '
         seq:
@@ -7461,6 +7582,22 @@ components:
       - places
       - rigs
       properties:
+        from_list:
+          type: boolean
+          description: 'Only with the `driver_lists` feature. True: an admin gave this person a list of the rigs
+            they drive, and `rigs` holds only those of it that can be taken now, so it may be empty. Left out: false,
+            everyone is offered all.
+
+            '
+        scene_rigs:
+          type: array
+          description: 'Only with the `rig_follow` feature (#1401): the rigs this person can answer "Responding
+            with the rig" for, to the scene: of their driver list (else of all the department''s apparatus), those
+            available, in quarters or already on this call in any status. Left out: the app doesn''t offer it.
+
+            '
+          items:
+            $ref: '#/components/schemas/RigOption'
         places:
           type: array
           description: In the order to show them. One with no rig in `rigs` can still be gone to.
@@ -7469,7 +7606,9 @@ components:
         rigs:
           type: array
           description: 'The department''s apparatus that is available or in quarters and on no call, or dispatched
-            to this call and not out yet; those first, spares last. Who else is getting one is in `items`.
+            to this call and not out yet; those first, spares last. Who else is getting one is in `items`. For a
+            person with a driver list (`from_list`) only those on it (and the unit they are tied to), of any kind
+            of the department''s own.
 
             '
           items:
@@ -8368,7 +8507,9 @@ components:
           type: string
           description: 'Whether this phone shares its location while its person is responding to a rig they picked
             (#1380). Left out for a person who is not asked which rig or is tied to one, and without the `response_location`
-            feature. unasked: ask once, after the first pick. Read an unknown value as off.
+            feature. With `chief_cars`, also there for a person tied to a chief''s car, whose answers need it (section
+            10.3). unasked: ask once, up front, on the Calls screen when no call of ours is open, before any pick.
+            Read an unknown value as off.
 
             '
         dispatching:
