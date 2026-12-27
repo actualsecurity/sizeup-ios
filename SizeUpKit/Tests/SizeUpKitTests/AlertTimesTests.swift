@@ -40,7 +40,7 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
     var time = at(5)
     let hub = TimesHub()
     let file = KeptFile<AlertTimes.Kept>(FileManager.default.temporaryDirectory.appending(path: "times-\(UUID().uuidString)/alert-times.json"))
-    lazy var times = run()
+    lazy var times: AlertTimes = run()
 
     /// The app as started anew: only the file is left.
     func run() -> AlertTimes { AlertTimes(hub: hub, file: file, now: { [unowned self] in time }) }

@@ -81,7 +81,7 @@ struct SizeupApp: App {
         // (kept between runs only with a real sign-in, like the layers)
         let times = AlertTimes(hub: hub.client, file: hub.outbox == nil ? nil : KeptFile(URL.applicationSupportDirectory.appending(path: "alert-times.json")))
         // (never before an answer or a duty change that still waits)
-        let tellTimes: @MainActor () async -> Void = {
+        let tellTimes: @MainActor @Sendable () async -> Void = {
             times.saw(delivered: await Alerts.delivered())
             if !crew.mayBeWaiting, !auto.session.mayBeWaiting { await times.send() }
         }
@@ -151,9 +151,9 @@ struct SizeupApp: App {
 }
 
 /// How long alerts took to reach this phone (`AlertTimes`): what notes it, and the telling.
-struct AlertTiming {
+struct AlertTiming: Sendable {
     let times: AlertTimes
-    let tell: @MainActor () async -> Void
+    let tell: @MainActor @Sendable () async -> Void
 }
 
 extension EnvironmentValues {
