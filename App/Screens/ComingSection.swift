@@ -55,7 +55,8 @@ struct MyAnswer: View {
                 if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             }
             if isAskedForRig, crew.mine(call) == .toStation { rigButton }
-            if sharer.share.consent == .unasked, sharer.share.removing == nil, crew.getting(call)?.rig != nil { RigQuestion() }
+            // (for this call: they picked the rig here, or the board has it on it)
+            if sharer.share.isShownOnTheWay, crew.getting(call)?.rig != nil || sharer.share.rig?.calls?.contains(call) == true { onTheWay }
         }
         .disabled(isSettling)
         .onDisappear { touch(false) }
@@ -70,6 +71,20 @@ struct MyAnswer: View {
             if isGone { settle() }
         }
         .onChange(of: isChanging) { _, isChanging in if isChanging { settle() } }
+    }
+
+    /// Said quietly; the way to stop it is behind it.
+    private var onTheWay: some View {
+        Button { route.sheet = .settings } label: {
+            HStack {
+                Image(systemName: "location.fill").accessibilityHidden(true)
+                Text("You're shown on your way")
+                Spacer()
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .font(.subheadline).foregroundStyle(.quiet).frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private var sending: String { crew.isStuck ? String(localized: "Not sent yet") : String(localized: "Sending") }

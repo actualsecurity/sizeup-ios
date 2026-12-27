@@ -12,18 +12,30 @@ struct BoardScreen: View {
     @Environment(Listener.self) private var listener
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
+    @Environment(RigSharer.self) private var sharer
 
     @State private var possible: [PossibleCall] = []
+    @State private var place = QuietPlace()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
+            let ask = rigAsk
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
+                // (asked in a quiet moment only; answered, it is gone for good)
+                switch ask {
+                case .share: RigQuestion().listRowSeparator(.hidden)
+                case .allow: RigAllowQuestion().listRowSeparator(.hidden)
+                case .always: RigAlwaysQuestion().listRowSeparator(.hidden)
+                case .off: RigRefusedCard().listRowSeparator(.hidden)
+                case nil: EmptyView()
+                }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 // (under every call, never above one)
                 ForEach(live.calls.notices.filter(crew.isNew)) { call in
                     NavigationLink(value: call.id) { CallRow(call: call) }.listRowSeparator(.hidden, edges: .bottom)
@@ -52,7 +64,7 @@ struct BoardScreen: View {
                 }
             }
             .listStyle(.plain)
-            .overlay { if isEmpty, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, ask == nil, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -71,6 +83,7 @@ struct BoardScreen: View {
             .onChange(of: incoming.list?.heard) { look() }
             .onChange(of: live.calls.map(\.id)) { look() }
             .onChange(of: incoming.shownInBar) { look() }
+            .onChange(of: phase) { if phase == .background { place.left() } }
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
@@ -85,24 +98,35 @@ struct BoardScreen: View {
                 }
             }
             .toolbar {
-                // (no menu with nothing in it)
-                if incoming.canSend || live.canLookUp || additions.mayAdd {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu("More", systemImage: "ellipsis.circle") {
-                            if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
-                            if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
-                            if additions.mayAdd {
-                                Button("Site information", systemImage: "building.2") {
-                                    site.path = []
-                                    route.sheet = .site
-                                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("More", systemImage: "ellipsis.circle") {
+                        if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
+                        if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
+                        if additions.mayAdd {
+                            Button("Site information", systemImage: "building.2") {
+                                site.path = []
+                                route.sheet = .site
                             }
                         }
-                        .tint(.primary)
+                        Button("Settings", systemImage: "gearshape") { route.sheet = .settings }
                     }
+                    .tint(.primary)
                 }
             }
         }
+    }
+
+    /// What is said about location, when its moment is here.
+    private var rigAsk: RigAsk? {
+        guard place.isPlaced else { return nil }
+        return RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAllowOffered: sharer.isAllowOffered,
+                      isAlwaysOffered: sharer.isAlwaysOffered, isOffClosed: sharer.isOffClosed,
+                      isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet)
+    }
+
+    /// Nothing of ours open, no mayday, and no warning of a call of any kind.
+    private var isQuiet: Bool {
+        possible.isEmpty && !incoming.isWarned && incoming.word == nil && !live.calls.calls.contains(where: \.isOurs) && !live.alarms.contains(where: \.isUrgent)
     }
 
     /// No call to list, and nothing else in the list's place.
@@ -112,6 +136,8 @@ struct BoardScreen: View {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
                                    except: incoming.shownInBar)
         if now != possible { possible = now }
+        place.look(isQuiet: isQuiet, isRead: live.boardAsOf != nil && !live.isBoardOld(at: .now),
+                   rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + live.alarms.map { "\($0.id)" }, at: .now)
     }
 
     @ViewBuilder private var nothing: some View {

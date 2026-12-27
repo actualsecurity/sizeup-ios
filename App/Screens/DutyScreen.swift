@@ -43,7 +43,7 @@ struct DutyScreen: View {
 }
 
 /// The way to duty by itself. Nothing where the hub doesn't do it.
-private struct AutoDutyRow: View {
+struct AutoDutyRow: View {
     @Environment(AutoDuty.self) private var auto
     @State private var isShown = false
 
