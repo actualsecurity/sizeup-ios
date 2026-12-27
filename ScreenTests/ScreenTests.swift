@@ -64,6 +64,13 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5), line: line)
     }
 
+    /// What VoiceOver reads of "…" after its name: nothing, or that alerts are off.
+    private func assertMoreSays(_ value: String, line: UInt = #line) {
+        let says = value.isEmpty ? NSPredicate(format: "exists == true AND (value == nil OR value == '')") : NSPredicate(format: "value == %@", value)
+        let more = app.buttons["More"]
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: more)], timeout: 10), .completed, "\(String(describing: more.value))", line: line)
+    }
+
     /// The menu is always there, for Settings: what it must not offer is `item`.
     private func menuLacks(_ item: String, line: UInt = #line) {
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
@@ -2522,7 +2529,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
         _ = try alertOnScreen(["after": 2.0])                    // (so that alerts are allowed)
         // All on: no dot, and nothing said beside Alerts.
-        XCTAssert(app.buttons["More"].wait(for: \.value as? String, toEqual: "", timeout: 10))
+        assertMoreSays("")
         keep("alerts-on-calls")
         openSettings()
         XCTAssertEqual(alertsRow.label, "Alerts")
@@ -2562,7 +2569,7 @@ final class ScreenTests: XCTestCase {
         _ = try alertOnScreen(["after": 2.0])
         // Chosen by the person: said quietly in Settings, and no dot.
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
-        XCTAssert(app.buttons["More"].wait(for: \.value as? String, toEqual: "", timeout: 10))
+        assertMoreSays("")
         keep("alerts-some-off-calls")
         openSettings()
         XCTAssert(alertsRow.label.contains("Some off"), alertsRow.label)
@@ -2577,7 +2584,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
         open()
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
-        XCTAssert(app.buttons["More"].wait(for: \.value as? String, toEqual: "Alerts are off", timeout: 10))
+        assertMoreSays("Alerts are off")
         keep("alerts-off-calls")
         app.buttons["More"].tap()
         XCTAssert(app.buttons["Settings · alerts are off"].waitForExistence(timeout: 5))

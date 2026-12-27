@@ -7,17 +7,18 @@ on:
     branches: [main]
     paths: [App/**, Widget/**, Config/**, Sizeup.xcodeproj/**, SizeUpKit/Sources/**, SizeUpKit/Package.*]
   workflow_dispatch:
-  # A change to how builds are sent is tried without sending anything, and so is a pull request that names screen tests.
-  # (A Mac's minutes cost, so not every pull request.)
+  # Every pull request is checked, but one that changes only documents. Nothing is sent from here, and no job of it has a secret.
   pull_request:
-    paths: [.github/workflows/testflight.yml, Tools/testflight.sh, Tools/screens.txt]
+    paths-ignore: ['**.md']
 
 permissions:
   contents: read
 
-# One at a time. Of the merges that wait, only the newest is built: it holds the others.
+# One at a time. Of the merges that wait, only the newest is built: it holds the others. A pull request's newer
+# commit stops the run of the one before it.
 concurrency:
   group: testflight-${{ github.event_name == 'pull_request' && github.ref || 'send' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
