@@ -240,7 +240,8 @@ private struct NoticeRow: View {
                 if let standing = call.standing {
                     TimelineView(.periodic(from: .now, by: 5)) { tick in Text(standing.left(now: live.now(tick.date))).monospacedDigit() }
                 }
-                if crew.isNew(call) { Text("Not acknowledged").font(.subheadline.bold()) }
+                // (open, the button under it says so)
+                if !isOpen, crew.isNew(call) { Text("Not acknowledged").font(.subheadline.bold()) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: isOpen ? "chevron.up" : "chevron.down").foregroundStyle(.quiet).accessibilityHidden(true)
