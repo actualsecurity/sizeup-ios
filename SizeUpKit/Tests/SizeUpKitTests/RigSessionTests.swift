@@ -537,6 +537,28 @@ func aRigNotMovedIsSaid(_ reason: String) {
     #expect(share.notMoved == nil)
 }
 
+/// A tie is asked and told as a pick is (#1401).
+@Test func aTiedPhoneApartFromItsRigIsAsked() {
+    var share = RigShare()
+    share.location = .granted
+    let now = Date.now
+    share.heard(MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call"), at: now)
+    #expect(share.rig?.asks == false)
+    share.answered(share: true, reason: "on_call", kept: false, asks: true, at: now)
+    #expect(share.rig?.asks == true)
+    let offered = share.offersIn
+    #expect(offered)
+    share.answered(share: true, reason: "on_call", at: now)
+    #expect(share.rig?.asks == false)
+}
+
+@Test(arguments: [true, false])
+func aTiedPhoneTooFarIsToldOnItsOwnPhoneOnly(_ isThisPhone: Bool) {
+    var share = RigShare()
+    share.heard(MyRig(unit: "E99", isShared: false, isThisPhone: isThisPhone, reason: "too_far"), at: .now)
+    #expect((share.notMoved?.why == "too_far") == isThisPhone)
+}
+
 private func inRig() -> (RigShare, Date) {
     var share = RigShare()
     share.location = .granted

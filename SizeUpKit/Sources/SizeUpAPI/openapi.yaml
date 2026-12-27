@@ -1,4 +1,4 @@
-# sizeup b21ef761487c577cb8e364c4afee4a50dfe1be9d api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 557fb7ecf86bd0606a7c9d30ef226c78deb83423 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -5617,6 +5617,33 @@ components:
             an emergency, or on a type that is an emergency type. Not to be worked out from the type.
 
             '
+        notice_info:
+          description: 'Only on a notice (`notice` true) whose comments said what is out and until when, while it
+            is up. Left out otherwise, and dropped when the notice ends or becomes a call.
+
+            '
+          allOf:
+          - $ref: '#/components/schemas/NoticeInfo'
+        place_notices:
+          type: array
+          minItems: 1
+          description: 'The notices up at the same building as this event or, for a street notice, on the same street,
+            itself not counted. Only on an open event; left out when there are none. Show each above the call, with
+            a way to the notice.
+
+            '
+          items:
+            $ref: '#/components/schemas/PlaceNotice'
+        route_notices:
+          type: array
+          minItems: 1
+          description: 'The street notices on the likely route of a rig going to this event, each with the rigs
+            it concerns; one already in `place_notices` is not repeated. Only on an open event; left out when there
+            are none. Not for everyone: an app shows one only when the person''s rig is in its `units`.
+
+            '
+          items:
+            $ref: '#/components/schemas/RouteNotice'
         received_via:
           type: string
         priority:
@@ -6617,8 +6644,8 @@ components:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
             rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
-            dispatching, area, listen_clips), all false while the hub's mobile switch is off. A flag the app does
-            not know is ignored.
+            dispatching, area, listen_clips, alert_times), all false while the hub's mobile switch is off. A flag
+            the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -6700,9 +6727,9 @@ components:
           description: Only for a choice, decided by the hub (section 6.2). Read an unknown value as none.
         ask:
           type: boolean
-          description: 'Only for a choice. True: ask "Are you in <name>?" and send the answer with PUT /api/v1/me/rig/phone.
-            Left out: false. With `rig_follow` it is true only when this phone and the rig are apart, for a tied
-            phone too: "Still in <name>?".
+          description: 'Only for a choice, and with `rig_follow` a tie. True: ask "Are you in <name>?" and send
+            the answer with PUT /api/v1/me/rig/phone. Left out: false. With `rig_follow` it is true only when this
+            phone and the rig are apart, for a tied phone too: "Still in <name>?".
 
             '
         place:
@@ -6715,10 +6742,11 @@ components:
             '
     MyUnit:
       type: object
-      description: 'Only with the `chief_cars` feature, and only about the signed-in person''s own answer: the unit
-        that answer puts on the call, their own car (to the scene) or the rig they picked (to the station), and
-        what became of it. Written by the hub after the answer is saved, so it follows the answer by a moment (docs/mobile-api.md
-        section 10.3).
+      description: 'Only with the `chief_cars` or `rig_follow` feature, and only about the signed-in person''s own
+        answer: the unit that answer puts on the call, and what became of it. With `rig_follow`, the rig of "Responding
+        with the rig" (to the scene), for anyone; with `chief_cars`, a chief''s own car (to the scene) or the rig
+        they picked (to the station). Written by the hub after the answer is saved, so it follows the answer by
+        a moment (docs/mobile-api.md section 10.3).
 
         '
       required:
@@ -6747,6 +6775,33 @@ components:
             value is no reason given.
 
             '
+    NoticeInfo:
+      type: object
+      description: 'What a notice that is up is about, as read from its comments by rules (docs/mobile-api.md, "A
+        notice that stays up"). None of the comments'' own words are in it.
+
+        '
+      required:
+      - what
+      - title
+      - until_at
+      - open_ended
+      properties:
+        what:
+          type: string
+          description: 'Alarm offline, System on test, Coverage and the like. Words to show, not a code: a client
+            never branches on it.'
+        title:
+          type: string
+          description: 'The words to show as the notice''s title: Alarm offline until 18:00.'
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock; the incident's until_at. Null with open_ended true.
+        open_ended:
+          type: boolean
+          description: 'No end time was given: it stays up until it is closed.'
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -6873,6 +6928,37 @@ components:
             '
         server_time:
           type: number
+    PlaceNotice:
+      type: object
+      description: A notice that is up at the same building as this event, or on the same street.
+      required:
+      - incident_id
+      - title
+      - until_at
+      - open_ended
+      properties:
+        incident_id:
+          type: string
+          description: 'The notice: GET /api/v1/incidents/{incident_id}.'
+        title:
+          type: string
+          description: Alarm offline until 18:00.
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock. Null with open_ended true.
+        open_ended:
+          type: boolean
+        why:
+          type: string
+          description: 'building: at the same building. street: a street notice (a road closed) on this event''s
+            street. Left out: building. Clients must tolerate a value they do not know: show the notice all the
+            same.'
+        place:
+          type: string
+          description: 'Where it is, in a few words: Example St at Sample Rd. Left out at the same building, or
+            when it is not known.'
     PlaceSizeUp:
       type: object
       description: 'The size-up of a place with no call: the same notes, points, water, building and earlier calls,
@@ -7619,7 +7705,7 @@ components:
           description: 'Only for a choice (#1380): as MyRig''s.'
         ask:
           type: boolean
-          description: 'Only for a choice: as MyRig''s.'
+          description: As MyRig's.
         incident_id:
           type:
           - string
@@ -7859,6 +7945,42 @@ components:
             none of my phones may; sharing ends at once.
 
             '
+    RouteNotice:
+      type: object
+      description: 'A street notice (a road closed) that lies on the likely route of a rig going to this event (docs/mobile-api.md,
+        "A street notice").
+
+        '
+      required:
+      - incident_id
+      - title
+      - until_at
+      - open_ended
+      - units
+      properties:
+        incident_id:
+          type: string
+          description: 'The notice: GET /api/v1/incidents/{incident_id}.'
+        title:
+          type: string
+          description: Road closed until 18:00.
+        until_at:
+          type:
+          - number
+          - 'null'
+          description: Hub clock. Null with open_ended true.
+        open_ended:
+          type: boolean
+        place:
+          type: string
+          description: 'Where it is, in a few words: Example St at Sample Rd. Left out when it is not known.'
+        units:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: The rigs whose likely route it is on, by board code, as in units and the rig choice. Show
+            it only to a person whose rig is one of them.
     Site:
       type: object
       required:

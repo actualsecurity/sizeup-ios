@@ -18,10 +18,18 @@ struct BoardScreen: View {
     @State private var place = QuietPlace()
     @Environment(\.scenePhase) private var phase
 
+    /// 60 Control dispatches, and that was heard just now: with no signal nobody knows.
+    @State private var isSixtyControl = false
+    /// The large title has gone under the bar.
+    @State private var isScrolled = false
+    /// The notices whose rows are open.
+    @State private var openNotices: Set<SizeUp.ID> = []
+
     var body: some View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
             let ask = rigAsk
+            ScrollViewReader { list in
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
@@ -36,13 +44,6 @@ struct BoardScreen: View {
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
                 if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
-                // (under every call, never above one)
-                ForEach(live.calls.notices.filter(crew.isNew)) { call in
-                    NavigationLink(value: call.id) { CallRow(call: call) }.listRowSeparator(.hidden, edges: .bottom)
-                    // (the line under it as wide as the others, not from where the button's word starts)
-                    AcknowledgeButton(call: call.id).padding(.bottom, 8).alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                }
-                if live.dispatching?.who == .sixtyControl { DispatchingLine().listRowSeparator(.hidden) }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -50,20 +51,21 @@ struct BoardScreen: View {
                 // (below the calls: it can wait for them)
                 NotSentRow()
                 SignInAgainRow()
-                let notices = live.calls.notices.filter { !crew.isNew($0) }
+                // (the one place for notices: last, under everything)
+                let notices = live.calls.notices
                 if !notices.isEmpty {
-                    NavigationLink(value: NoticesScreen.path) {
-                        HStack {
-                            Text("Notices")
-                            Spacer()
-                            Text("\(notices.count)").monospacedDigit()
+                    SwiftUI.Section {
+                        ForEach(notices) { call in
+                            NoticeRow(call: call, isOpen: openNotices.contains(call.id)) { openNotices.formSymmetricDifference([call.id]) }.id(call.id)
                         }
-                        .font(.subheadline).foregroundStyle(.quiet).frame(minHeight: 44)
-                        .accessibilityElement(children: .combine)
-                    }
+                    } header: { ListHeading(title: "Notices") }
                 }
             }
             .listStyle(.plain)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { isScrolled = $1 }
+            // (a notice's alert was tapped: its row, opened and in view)
+            .task(id: route.notice) { await show(route.notice, in: list) }
+            }
             .overlay { if isEmpty, ask == nil, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
@@ -84,6 +86,9 @@ struct BoardScreen: View {
             .onChange(of: live.calls.map(\.id)) { look() }
             .onChange(of: incoming.shownInBar) { look() }
             .onChange(of: phase) { if phase == .background { place.left() } }
+            .toolbar {
+                ToolbarItem(placement: .principal) { CallsTop(isSixtyControl: isSixtyControl, isScrolled: isScrolled) }
+            }
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
@@ -116,6 +121,23 @@ struct BoardScreen: View {
         }
     }
 
+    private func show(_ id: SizeUp.ID?, in list: ScrollViewProxy) async {
+        guard let id else { return }
+        openNotices.insert(id)
+        // (the list may be from before the alert, or the notice a call by now)
+        if !live.calls.notices.contains(where: { $0.id == id }) { await live.readBoard() }
+        guard !Task.isCancelled else { return }
+        guard live.calls.notices.contains(where: { $0.id == id }) else {
+            route.notice = nil
+            return route.go(toCall: id)
+        }
+        // (once the row is laid out as open)
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        withAnimation { list.scrollTo(id, anchor: .top) }
+        route.notice = nil
+    }
+
     /// What is said about location, when its moment is here.
     private var rigAsk: RigAsk? {
         guard place.isPlaced else { return nil }
@@ -136,6 +158,7 @@ struct BoardScreen: View {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
                                    except: incoming.shownInBar)
         if now != possible { possible = now }
+        isSixtyControl = live.dispatching?.who == .sixtyControl && live.boardFailure == nil && !live.isBoardOld(at: .now)
         place.look(isQuiet: isQuiet, isRead: live.boardAsOf != nil && !live.isBoardOld(at: .now),
                    rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + live.alarms.map { "\($0.id)" }, at: .now)
     }
@@ -197,24 +220,73 @@ private struct SignInAgainRow: View {
     }
 }
 
-/// The open events of types nobody responds to.
-struct NoticesScreen: View {
-    /// Its place on a path of calls: no call has such an id.
-    static let path = ":notices"
+/// A notice: in a line or three, and the rest of it under them on a tap. It has no page of its own.
+private struct NoticeRow: View {
+    let call: SizeUp
+    let isOpen: Bool
+    let toggle: () -> Void
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let notices = live.calls.notices.filter { !crew.isNew($0) }
-        List {
-            ForEach(notices) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: toggle) { head }
+                .buttonStyle(.plain)
+                // (never "closed": a road may be)
+                .accessibilityValue(isOpen ? "expanded" : "collapsed")
+            if isOpen { rest }
         }
-        .listStyle(.plain)
-        .overlay { if notices.isEmpty { ContentUnavailableView("No notices", systemImage: "checkmark.circle") } }
-        .safeAreaInset(edge: .top, spacing: 0) { Banners() }
-        .navigationTitle("Notices")
-        .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await live.readBoard() }
+        .padding(.vertical, 6)
+    }
+
+    private var spot: String { call.address.isEmpty ? call.place : call.address }
+
+    private var head: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(call.standing?.title ?? call.title).font(.headline)
+                // (a closed road may have only a name, or only its crossing)
+                if !spot.isEmpty { Text(spot).font(.title3.weight(.semibold)) }
+                if !call.crossStreets.isEmpty { Text(call.crossStreets).foregroundStyle(.quiet) }
+                if let standing = call.standing {
+                    TimelineView(.periodic(from: .now, by: 5)) { tick in Text(standing.left(now: live.now(tick.date))).monospacedDigit() }
+                }
+                // (open, the button under it says so)
+                if !isOpen, crew.isNew(call) { Text("Not acknowledged").font(.subheadline.bold()) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: isOpen ? "chevron.up" : "chevron.down").foregroundStyle(.quiet).accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var rest: some View {
+        if !call.remarks.isEmpty { Text(call.remarks).font(.title3).textSelection(.enabled) }
+        if crew.isNew(call) { AcknowledgeButton(call: call.id) }
+        if crew.person != nil { AcknowledgedSection(call: call) }
+        ForEach(call.ours(of: live.units)) { unit in
+            Text("\(unit.name) · \(unit.status)").font(.title3.bold())
+        }
+        if let directions = call.directions {
+            wide("Directions", "arrow.triangle.turn.up.right.diamond.fill") { openURL(directions) }
+        }
+        // (plans, hydrant notes, earlier calls: what the building has)
+        if call.hasBuilding {
+            NavigationLink(value: SizeUpScreen.building(call.id)) { Label("Building information", systemImage: "building.2.fill").font(.headline).frame(minHeight: 44) }
+        }
+    }
+
+    private func wide(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }
 

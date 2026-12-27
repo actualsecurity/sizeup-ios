@@ -1017,84 +1017,123 @@ final class ScreenTests: XCTestCase {
         return event
     }
 
-    private var line: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Notices")).firstMatch }
-
-    func testNoticesStandUnderTheCallsAndOutOfTheirNumber() throws {
-        var fire = try StubHub.example("IncidentDetail")
-        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
-        try board([try notice("2001", "200 Test Rd"), fire, try notice("2002", "400 Sample Ct")])
-        open()
-        XCTAssert(line.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(line.frame.height, 44)
-        XCTAssert(text("100 Example Ave").exists)
-        XCTAssertFalse(text("200 Test Rd").exists)
-        XCTAssertEqual(app.tabBars.buttons["Calls"].value as? String, "1 item")
-        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
-        try audit()
-        keep("notices-and-a-call")
-        line.tap()
-        XCTAssert(text("200 Test Rd").waitForExistence(timeout: 5))
-        XCTAssert(text("400 Sample Ct").exists)
-        XCTAssertFalse(text("100 Example Ave").exists)
-        try audit()
-        text("200 Test Rd").tap()
-        XCTAssert(app.navigationBars["26-0002001"].waitForExistence(timeout: 10), "not on the event")
-    }
-
     /// Who has this phone, as the hub names them: with it, a notice wants acknowledging.
     private func signInAsMember() {
         hub.answer("/me", ["email": "alex@example.org", "name": "Alex Sample", "role": "member", "tier": "app", "device_id": "d", "person_id": "me"])
     }
 
-    func testANewNoticeStandsUnderTheCallsUntilItIsAcknowledged() throws {
+    /// An event as the list has it while a notice is up: with what is out, and until when.
+    private func upNotice() throws -> (notice: StubHub.JSON, until: TimeInterval) {
+        var event = try notice("2001", "200 Test Rd")
+        let until = Date.now.timeIntervalSince1970 + 7230
+        (event["remarks"], event["lat"], event["lon"]) = ("Company working on the panel", 41.0, -73.6)
+        event["notice_info"] = ["what": "Alarm offline", "title": "Alarm offline until later", "until_at": until, "open_ended": false]
+        return (event, until)
+    }
+
+    private func row(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch }
+
+    func testANoticeSitsUnderTheCallsAndOpensInPlace() throws {
         signInAsMember()
         var fire = try StubHub.example("IncidentDetail")
         fire["created_at"] = Date.now.timeIntervalSince1970 - 200
-        let event = try notice("2001", "200 Test Rd"), now = Date.now.timeIntervalSince1970
+        let event = try upNotice().notice, now = Date.now.timeIntervalSince1970
         try board([event, fire])
         var seen = event
         seen["acknowledged"] = [["person": ["id": "me", "name": "Alex Sample", "callsign": ""], "at": now]]
         hub.answer("/me/incidents/2001/acknowledgement", ["incident_id": "2001", "result": "applied", "at": now, "server_time": now, "last_seq": 1])
-        hub.answer("/incidents/2001", seen, after: "/me/incidents/2001/acknowledgement")
+        hub.answer("/snapshot", ["incidents": [seen, fire], "units": [Any](), "alarms": [Any](), "server_time": now, "epoch": NSNull(), "rev": "1a1b2c3d4e5f6a7b"],
+                   after: "/me/incidents/2001/acknowledgement")
         open()
-        let button = app.buttons["Acknowledge"]
-        XCTAssert(button.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-        XCTAssertGreaterThan(button.frame.minY, text("100 Example Ave").frame.maxY)
-        XCTAssertEqual(app.tabBars.buttons["Calls"].value as? String, "1 item")
-        try audit()
-        keep("new-notice-under-a-call")
-        button.tap()
-        XCTAssert(line.waitForExistence(timeout: 10))
-        XCTAssertFalse(button.exists)
-        XCTAssertEqual(hub.sent("/me/incidents/2001/acknowledgement").count, 1)
-        keep("acknowledged")
-        line.tap()
-        text("200 Test Rd").tap()
-        XCTAssert(text("Acknowledged").waitForExistence(timeout: 10))
-        keep("notice-page")
-        XCTAssert(text("You").waitForExistence(timeout: 10))
+        let notice = row("Alarm offline")
+        XCTAssert(notice.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(notice.frame.height, 44)
+        XCTAssertGreaterThan(notice.frame.minY, text("100 Example Ave").frame.maxY)
+        XCTAssert(notice.label.contains("2 hr"), notice.label)
+        XCTAssertFalse(app.buttons["Acknowledge"].exists)
+        keep("notice-row")
+        notice.tap()
+        XCTAssert(app.buttons["Acknowledge"].waitForExistence(timeout: 5))
+        XCTAssert(text("Company working on the panel").exists)
+        XCTAssert(app.buttons["Directions"].exists)
         XCTAssertFalse(app.buttons["To station"].exists)
-        XCTAssertFalse(button.exists)
+        try audit()
+        keep("notice-row-open")
+        app.buttons["Acknowledge"].tap()
+        XCTAssert(text("You").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/incidents/2001/acknowledgement").count, 1)
+        XCTAssert(reach("Building information"))
+        keep("notice-row-acknowledged")
     }
 
-    func testOnlyANewNoticeIsARowUnderNoOpenCalls() throws {
+    func testACallOnScreenFollowsTheNoticesAtItsBuilding() throws {
+        let (alarm, until) = try upNotice()
+        var sprinkler = try notice("2002", "200 Test Rd")
+        sprinkler["remarks"] = "Valve closed for repairs"
+        sprinkler["notice_info"] = ["what": "Sprinkler offline", "title": "Sprinkler offline", "until_at": NSNull(), "open_ended": true]
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        // The call as it reads with these notices up at its building, and the notices in the list beside it.
+        func now(_ notices: [StubHub.JSON]) throws {
+            var call = fire
+            call["server_time"] = Date.now.timeIntervalSince1970
+            if !notices.isEmpty {
+                call["place_notices"] = notices.map { one in
+                    let info = one["notice_info"] as? StubHub.JSON ?? [:]
+                    return ["incident_id": one["id"] ?? "", "title": info["title"] ?? "", "until_at": info["until_at"] ?? NSNull(), "open_ended": info["open_ended"] ?? true]
+                }
+            }
+            hub.answer("/incidents/1042", call)
+            try board([call] + notices)
+        }
+        try now([])
+        open("1042")
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        let first = row("Alarm offline"), second = row("Sprinkler offline")
+        XCTAssertFalse(first.exists)
+        // Both appear, with what the county wrote.
+        try now([alarm, sprinkler])
+        XCTAssert(first.waitForExistence(timeout: 20))
+        XCTAssert(second.waitForExistence(timeout: 5))
+        XCTAssert(first.label.contains("Company working on the panel"), first.label)
+        XCTAssert(second.label.contains("No end time") && second.label.contains("Valve closed"), second.label)
+        XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+        XCTAssertLessThanOrEqual(first.frame.maxY, second.frame.minY)
+        keep("call-with-two-notices-here")
+        // One changes: its new end, already past, and its new words.
+        var later = alarm
+        later["remarks"] = "Panel still down"
+        later["notice_info"] = ["what": "Alarm offline", "title": "Alarm offline until noon", "until_at": until - 8000, "open_ended": false]
+        try now([later, sprinkler])
+        XCTAssert(row("Alarm offline until noon").waitForExistence(timeout: 20))
+        let changed = NSPredicate(format: "label CONTAINS 'Was due' AND label CONTAINS 'Panel still down'")
+        XCTAssert(app.buttons.matching(changed).firstMatch.waitForExistence(timeout: 20), first.label)
+        keep("call-with-a-changed-notice")
+        // One ends, then the other.
+        try now([sprinkler])
+        XCTAssert(first.waitForNonExistence(timeout: 20))
+        XCTAssert(second.exists)
+        try now([])
+        XCTAssert(second.waitForNonExistence(timeout: 20))
+        XCTAssert(text("100 Example Ave").exists)
+    }
+
+    func testANoticesAlertOpensCallsWithItsRowOpen() throws {
         signInAsMember()
-        try board([try notice("2001", "200 Test Rd")])
-        open()
+        try board([try upNotice().notice])
+        try alertOnScreen(["id": "dispatch:2001", "incident": "2001", "category": "notice", "after": 3.0]).tap()
         XCTAssert(app.buttons["Acknowledge"].waitForExistence(timeout: 10))
-        XCTAssert(text("No open calls").exists)
-        XCTAssertFalse(line.exists)
-        try audit()
-        keep("only-a-new-notice")
+        XCTAssert(app.navigationBars["Calls"].exists)
+        XCTAssert(text("Company working on the panel").exists)
+        keep("notice-from-its-alert")
     }
 
     func testWithOnlyNoticesThereAreNoOpenCallsAndAnEmergencyIsNeverOne() throws {
         try board([try notice("2001", "200 Test Rd"), try notice("2002", "400 Sample Ct")])
         open()
-        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssert(text("200 Test Rd").waitForExistence(timeout: 10))
         XCTAssert(text("No open calls").exists)
-        XCTAssertGreaterThanOrEqual(line.frame.minY, text("No open calls").frame.maxY)
+        XCTAssertGreaterThanOrEqual(text("200 Test Rd").frame.minY, text("No open calls").frame.maxY)
         XCTAssertNotEqual(app.tabBars.buttons["Calls"].value as? String, "2 items")
         try audit()
         keep("only-notices")
@@ -1102,7 +1141,7 @@ final class ScreenTests: XCTestCase {
         try board([try notice("2001", "200 Test Rd", emergency: true), try notice("2002", "400 Sample Ct")])
         XCTAssert(text("200 Test Rd").waitForExistence(timeout: 15))
         XCTAssertFalse(text("No open calls").exists)
-        XCTAssert(line.exists)
+        XCTAssert(text("400 Sample Ct").exists)
     }
 
     private func keep(_ name: String) {
@@ -1116,7 +1155,13 @@ final class ScreenTests: XCTestCase {
         fire["created_at"] = Date.now.timeIntervalSince1970 - 200
         func dispatching(_ mode: String, _ label: String, alarms: [StubHub.JSON] = []) {
             let now = Date.now.timeIntervalSince1970
-            hub.answer("/snapshot", ["incidents": [fire], "units": [StubHub.JSON](), "alarms": alarms, "server_time": now,
+            // (calls enough to scroll by)
+            let more = (1...4).map { n in
+                var call = fire
+                (call["id"], call["address"]) = ("\(2000 + n)", "\(n)00 Sample Ct")
+                return call
+            }
+            hub.answer("/snapshot", ["incidents": [fire] + more, "units": [StubHub.JSON](), "alarms": alarms, "server_time": now,
                                      "dispatching": ["mode": mode, "label": label, "since": now - 3600], "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
         }
         dispatching("60control", "60 Control is dispatching")
@@ -1124,19 +1169,36 @@ final class ScreenTests: XCTestCase {
                                       "server_time": Date.now.timeIntervalSince1970, "rev": "0a1b2c3d4e5f6a7b"])
         hub.startTelling()
         open()
-        let line = text("60 Control is dispatching"), bar = text("PCFD is dispatching")
-        XCTAssert(line.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
+        let top = app.staticTexts["Dispatch: 60 Control"], bar = text("PCFD is dispatching")
+        XCTAssert(top.waitForExistence(timeout: 10))
+        let more = app.buttons["More"], bell = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch
+        // In the bar, between its buttons, over neither.
+        func isInTheBar(line: UInt = #line) {
+            XCTAssertLessThan(abs(top.frame.midY - more.frame.midY), 12, line: line)
+            XCTAssertGreaterThanOrEqual(top.frame.minX, more.frame.maxX, line: line)
+            XCTAssertLessThanOrEqual(top.frame.maxX, bell.frame.minX, line: line)
+        }
+        isInTheBar()
         XCTAssertFalse(bar.exists)
         try audit()
         keep("dispatching-60control")
+        app.swipeUp()
+        isInTheBar()
+        keep("dispatching-60control-scrolled")
+        app.swipeDown()
+        app.swipeDown()
         dispatching("pcfd", "PCFD is dispatching")
         hub.tell("dispatching")
         XCTAssert(bar.waitForExistence(timeout: 10))
-        XCTAssertFalse(line.exists)
+        XCTAssert(top.waitForNonExistence(timeout: 5))
         XCTAssertLessThanOrEqual(bar.frame.maxY, text("100 Example Ave").frame.minY)
         try audit()
         keep("dispatching-pcfd")
+        // Scrolled, the title takes the middle of the bar. (By the picture: the system keeps unseen titles in the tree.)
+        app.swipeUp()
+        keep("dispatching-pcfd-scrolled")
+        app.swipeDown()
+        app.swipeDown()
         app.tabBars.buttons["Units"].tap()
         XCTAssert(bar.waitForExistence(timeout: 5))
         app.tabBars.buttons["Calls"].tap()

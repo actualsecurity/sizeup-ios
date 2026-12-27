@@ -16,7 +16,8 @@ public struct MyRig: Equatable, Sendable {
     public var isChoice = false
     /// Of a choice only, as the hub decides it; nil: none, or a word this version doesn't know.
     public var phase: RigPhase? = nil
-    /// Of a choice: the hub asks "Are you in it?".
+    /// The hub asks whether they are in it: of a choice "Are you in it?", and with a hub that takes people along "Still
+    /// in it?", of a tie too.
     public var asks = false
     /// Of a choice: the firehouse they are going to or were at.
     public var place: String? = nil
@@ -154,7 +155,7 @@ public struct RigShare: Sendable {
     /// Whether to offer "I'm in the rig" beside what is said of the rig.
     public var offersIn: Bool {
         guard let rig else { return false }
-        return rig.isChoice ? rig.asks || rig.phase == .left : !isCounted && isOut
+        return rig.isChoice ? rig.asks || rig.phase == .left : rig.asks || !isCounted && isOut
     }
 
     /// The answer to a place names the call the rig is on.
@@ -177,7 +178,9 @@ public struct RigShare: Sendable {
 
     /// Why their "Responding with the rig" moved no rig: "too_far" or "no_place"; nil: nothing to say.
     public var notMoved: (unit: String, why: String)? {
-        guard let rig, rig.isChoice, !rig.isShared, removing == nil, !isHeld, ["too_far", "no_place"].contains(rig.reason) else { return nil }
+        // (of a tie, only on the phone that is the rig's: the word is about its place)
+        guard let rig, rig.isChoice || rig.isThisPhone == true, !rig.isShared, removing == nil, !isHeld,
+              ["too_far", "no_place"].contains(rig.reason) else { return nil }
         return (rig.unit, rig.reason)
     }
 
@@ -260,7 +263,8 @@ public struct RigShare: Sendable {
         rig.isShared = share
         rig.reason = reason
         // (no more shared and no word of a phase: it is in none)
-        if rig.isChoice { (rig.phase, rig.asks) = (share ? phase ?? rig.phase : phase, asks) }
+        if rig.isChoice { rig.phase = share ? phase ?? rig.phase : phase }
+        rig.asks = asks
         if share && kept { isCounted = true }
         if reason == "other_phone" { rig.isThisPhone = false }
         if reason == "no_phone" { rig.isThisPhone = nil }
