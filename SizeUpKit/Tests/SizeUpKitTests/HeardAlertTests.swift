@@ -81,7 +81,7 @@ private func detail(_ changes: [String: Any] = [:]) async throws -> (HeardDetail
     let (read, fake) = try await detail()
     #expect(read.radio.map(\.id) == ["example-2", "example-1"])          // (the latest first)
     #expect(read.heard.map(\.id) == ["example-1"] && read.after.map(\.id) == ["example-2"])
-    #expect(read.radio.allSatisfy(\.hasAudio))
+    #expect(read.radio.map(\.hasAudio) == [true, true])
     let plane = try #require(read.aircraft.first)
     #expect(plane.name == "N100EX · C560" && plane.whereabouts == "4.2 NM from HPN · 1,400 ft" && plane.match == "ADS-B match 92%" && plane.asOf != nil)
     #expect(read.following == .init(channel: "60 Control", key: "p25:county:301") && read.moved == nil && read.isRadioOpen)
@@ -145,6 +145,9 @@ private func detail(_ changes: [String: Any] = [:]) async throws -> (HeardDetail
         let facts: [String: Any] = ["at": 1.0, "id": "aircraft:7", "kind": "aircraft"].merging(changes) { $1 }
         return try #require(PushAlert(title: "", body: "", userInfo: ["sizeup": facts])).isHeard
     }
-    #expect(try isHeard([:]) && isHeard(["id": "radio:55", "kind": "radio"]) && isHeard(["id": "aircraft:squawk-7"]))
-    #expect(try !isHeard(["test": true]) && !isHeard(["id": "test:55", "kind": "radio"]) && !isHeard(["id": "prealert:5", "kind": "prealert"]))
+    for changes in [[:], ["id": "radio:55", "kind": "radio"], ["id": "aircraft:squawk-7"]] as [[String: Any]] { #expect(try isHeard(changes)) }
+    for changes in [["test": true], ["id": "test:55", "kind": "radio"], ["id": "prealert:5", "kind": "prealert"]] as [[String: Any]] {
+        let isOne = try isHeard(changes)
+        #expect(!isOne)
+    }
 }
