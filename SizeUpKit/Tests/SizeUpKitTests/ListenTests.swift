@@ -727,12 +727,13 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
 }
 
 @Test @MainActor func withNothingLiveRecordingsThatCanComeAreNotSilence() async {
-    var timing = Listener.Timing.quick
-    timing.giveUp = .milliseconds(100)
-    let (listener, line, speaker) = await listening(timing: timing, hears: ["a": .after, "b": .after])
-    speaker.did = []
+    // (no short `giveUp`: the time until the stream is open counts towards it, and a slow machine gave up there. Not
+    // heard would warn within `warnEvery` of here, long before it gives up: a slow machine can't fail this)
+    let (listener, line, speaker) = await listening(hears: ["a": .after, "b": .after])
     line.say(.status(isLive: false, waiting: []))
-    try? await Task.sleep(for: .milliseconds(300))
+    await until { !listener.isLive }
+    speaker.did = []
+    try? await Task.sleep(for: .milliseconds(500))
     #expect(listener.isOn && listener.isHeard && !speaker.did.contains("warn"))
     line.clips = ["r1": wav(901)]
     speaker.isPrompt = false
