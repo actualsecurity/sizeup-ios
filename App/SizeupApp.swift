@@ -69,7 +69,9 @@ struct SizeupApp: App {
         // (not sent now: it is kept, and the row and the call's page say so)
         alerts.onAcknowledge = { call in await crew.acknowledgeFromAlert(call) }
         _alerts = State(initialValue: alerts)
-        _sharer = State(initialValue: RigSharer(client: hub.client))
+        let sharer = RigSharer(client: hub.client)
+        alerts.onNotInRig = { await sharer.say(inRig: false) }
+        _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
         AlertAddress.woken = {
             listener.makeWay()           // (an alert that wakes the app turns the live radio down too)
@@ -166,7 +168,7 @@ private struct Root: View {
         }
         .task { await account.followEnds() }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
-        .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, asOf: asOf) } }
+        .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf) } }
         // (the person may have been in Settings)
         .onChange(of: phase) { if phase == .active { sharer.look() } }
     }
@@ -199,16 +201,19 @@ private struct Root: View {
         }
         // (here, not on the tabs: a tap that starts the app comes before the sign-in has been read)
         .onOpenURL { if let id = LockedCall.call(in: $0) { route.linked = id } }
-        .onAppear { account.makeWay = {
-            crew.forget()
-            incoming.forget()
-            Task { await auto.forget() }
-            // (their additions stay: it may be the same person, on a sign-in the hub named anew)
-            additions.signedOut()
-            own.forget()
-            site.reset()
-            forget(keepingTapped: false)
-        } }
+        .onAppear {
+            account.lastWord = { sharer.session.lastWord() }
+            account.makeWay = {
+                crew.forget()
+                incoming.forget()
+                Task { await auto.forget() }
+                // (their additions stay: it may be the same person, on a sign-in the hub named anew)
+                additions.signedOut()
+                own.forget()
+                site.reset()
+                forget(keepingTapped: false)
+            }
+        }
         .onChange(of: account.sessionEnds, initial: true) { if account.state != .unknown { alerts.warn(before: account.sessionEnds) } }
         // (iOS takes none before the person has allowed them)
         .onChange(of: alerts.permission?.isOn) { if account.state == .signedIn { alerts.warn(before: account.sessionEnds) } }

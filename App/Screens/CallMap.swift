@@ -9,6 +9,8 @@ struct CallMap: UIViewRepresentable {
     var rigs: [RigMark] = []
     /// Drawn where they fall in the view; they never widen it.
     var firehouses: [Firehouse] = []
+    /// On their way to a firehouse for one of these rigs: drawn where they fall in the view, never widening it.
+    var people: [RigPerson] = []
     /// Photos of the place, each with the way it faces. A tap on one opens it.
     var photos: [SiteRecord.Photo] = []
     var onPhoto: (String) -> Void = { _ in }
@@ -46,6 +48,11 @@ struct CallMap: UIViewRepresentable {
         let isRigNews = rigs != last.rigs
         last.rigs = rigs
         move(rigs, on: map, last)
+        if people != last.people {
+            map.removeAnnotations(map.annotations?.filter { $0 is PersonAnnotation } ?? [])
+            last.people = people
+            map.addAnnotations(people.map(PersonAnnotation.init))
+        }
         last.onPhoto = onPhoto
         if photos != last.photos {
             map.removeAnnotations(map.annotations?.filter { $0 is PhotoAnnotation } ?? [])
@@ -192,6 +199,7 @@ struct CallMap: UIViewRepresentable {
         var photos: [SiteRecord.Photo] = []
         var onPhoto: (String) -> Void = { _ in }
         var rigs: [RigMark] = []
+        var people: [RigPerson] = []
         var hasButton = false
         /// The person moved the map: leave it where they put it.
         var isTheirs = false
@@ -209,6 +217,7 @@ struct CallMap: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? {
             if let rig = annotation as? RigAnnotation { return RigView(rig.mark) }
+            if let person = annotation as? PersonAnnotation { return PersonView(person.person) }
             if let photo = annotation as? PhotoAnnotation { return PhotoMark(heading: photo.heading) }
             guard let pin = (annotation as? PinAnnotation)?.pin else { return nil }
             if case .hydrant(let sign) = pin.sign, let hydrant = pin.hydrant { return HydrantMark(sign, color: UIColor(hydrant.color)) }
@@ -304,6 +313,43 @@ struct CallMap: UIViewRepresentable {
             }
         }
     }
+}
+
+final class PersonAnnotation: MLNPointAnnotation {
+    let person: RigPerson
+
+    init(_ person: RigPerson) {
+        self.person = person
+        super.init()
+        coordinate = person.point.coordinate
+        title = person.name
+        subtitle = String(localized: "On the way for \(person.rig)")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+}
+
+/// A person, never a rig: a small pale round dot with no words on it, under the rigs and everything that matters more.
+private final class PersonView: MLNAnnotationView {
+    init(_ person: RigPerson) {
+        super.init(reuseIdentifier: nil)
+        frame = CGRect(x: 0, y: 0, width: 22, height: 22)
+        layer.cornerRadius = 11
+        layer.borderWidth = 2
+        layer.borderColor = UIColor.systemIndigo.cgColor
+        backgroundColor = .white
+        alpha = person.isStale ? 0.45 : 0.8
+        let image = UIImageView(frame: bounds)
+        image.contentMode = .center
+        image.image = UIImage(systemName: "figure.walk", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        image.tintColor = .systemIndigo
+        addSubview(image)
+        layer.zPosition = 0.8
+        isAccessibilityElement = true
+        accessibilityLabel = String(localized: "\(person.name), on the way for \(person.rig)")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 }
 
 /// A rig's mark: not a PinAnnotation, which is redrawn whole when the call's notes change.

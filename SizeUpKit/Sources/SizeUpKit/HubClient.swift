@@ -37,8 +37,10 @@ public struct HubClient: Sendable {
         public let alarms: [Alarm]
         public let units: [Rig]
         public let asOf: Date
-        /// Nil for a person tied to no rig, and from a hub without rigs.
+        /// Nil for a person tied to no rig and sharing none they picked, and from a hub without rigs.
         public var myRig: MyRig? = nil
+        /// Nil for a person who isn't asked whether to share.
+        public var rigSharing: RigConsent? = nil
         /// Nil from a hub that doesn't say who is dispatching.
         public var dispatching: Dispatching? = nil
     }
@@ -94,11 +96,18 @@ public struct HubClient: Sendable {
             let snapshot = try reading { try ok.body.json }
             var mine = snapshot.myRig.map(MyRig.init)
             mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
+            let units = Rig.board(snapshot.units)
+            mine?.isOut = switch units.first(where: { $0.id == snapshot.myRig?.unitId })?.state {
+            case .onCall(let progress)?: progress == .responding || progress == .onScene
+            case nil: nil
+            default: false
+            }
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
-                         units: Rig.board(snapshot.units),
+                         units: units,
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
                          myRig: mine,
+                         rigSharing: snapshot.rigSharing.map { RigConsent(rawValue: $0) ?? .off },
                          dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
@@ -108,14 +117,15 @@ public struct HubClient: Sendable {
     }
 
     /// Sends my rig's place. The answer says whether to go on.
-    public func send(_ fix: RigFix, age: TimeInterval) async throws(HubFailure) -> (share: Bool, reason: String) {
+    public func send(_ fix: RigFix, age: TimeInterval) async throws(HubFailure) -> RigReply {
         let one = Components.Schemas.RigFix(lat: fix.latitude, lon: fix.longitude, ageS: age, heading: fix.heading < 0 ? nil : fix.heading,
                                             speed: fix.speed < 0 ? nil : min(fix.speed, 100), accuracy: fix.accuracy)
         let answer = try await reaching { try await api.putMyRigPosition(body: .json(.init(fixes: [one]))) }
         switch answer {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
-            return (said.share, said.reason ?? "")
+            return RigReply(share: said.share, reason: said.reason ?? "", kept: said.kept,
+                            phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false)
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed
@@ -141,6 +151,23 @@ public struct HubClient: Sendable {
         }
     }
 
+    /// The person's yes or no to sharing their location while responding to a rig they picked.
+    public func rigSharing(_ on: Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) {
+        let answer = try await reaching { try await api.putMyRigSharing(body: .json(.init(on: on))) }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.rigSharing.map { RigConsent(rawValue: $0) ?? .off }, said.myRig.map(MyRig.init),
+                    Date(timeIntervalSince1970: said.serverTime))
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .badRequest: throw .unexpected
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
     /// The person's tap: no phone of theirs stands in for their rig (the one that did, whichever it was).
     public func removeRigPhone() async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
         let answer = try await reaching { try await api.deleteMyRigPhone() }
@@ -157,10 +184,12 @@ public struct HubClient: Sendable {
     }
 
     /// Where each unit is now. Nil when nothing has moved since the answer marked `since`.
-    public func rigs(since: String?) async throws(HubFailure) -> (places: [RigPlace], mark: String?)? {
+    public func rigs(since: String?) async throws(HubFailure) -> (places: [RigPlace], people: [RigPerson], mark: String?)? {
         let answer = try await reaching { try await api.getRigPlaces(headers: .init(ifNoneMatch: since)) }
         switch answer {
-        case .ok(let ok): return (try reading { try ok.body.json }.items.map(RigPlace.init), ok.headers.eTag)
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.items.map(RigPlace.init), (said.people ?? []).compactMap(RigPerson.init), ok.headers.eTag)
         case .notModified: return nil
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
@@ -511,5 +540,6 @@ struct BearerToken: ClientMiddleware {
 extension MyRig {
     init(_ rig: Components.Schemas.MyRig) {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
+        (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
     }
 }

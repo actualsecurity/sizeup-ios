@@ -17,6 +17,8 @@ final class Account {
     private(set) var person = 0
     /// Has the app forget all it knows of the one before.
     @ObservationIgnored var makeWay: @MainActor () -> Void = {}
+    /// Starts sending what may not be lost by signing out; returns the wait for it, nil when there is nothing.
+    @ObservationIgnored var lastWord: @MainActor () -> (@MainActor () async -> Void)? = { nil }
     private let signIn: SignIn?
 
     init(hub: Hub) {
@@ -87,7 +89,10 @@ final class Account {
     }
 
     func signOut() async {
+        // (taken before the app forgets, and sent while the sign-in still works; the screen doesn't wait for it)
+        let last = lastWord()
         (state, failure, sessionEnds) = (.signedOut, nil, nil)
+        await last?()
         await signIn?.signOut()
     }
 }
