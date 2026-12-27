@@ -74,6 +74,13 @@ func unit(_ name: String, _ status: String, _ times: [String: Double] = [:]) -> 
     #expect(call.critical.count == facts.filter(\.isHighPriority).count)
 }
 
+@Test func aNoteWithNoKindIsASiteNoteAndOneWithAKindKeepsItsName() throws {
+    let call = try call(["premise": [note(1, "other", 2, "one"), note(2, "", 2, "two"), note(3, "hazard", 2, "three"), note(4, "access", 2, "four")]])
+    #expect(call.facts[.other]?.map(\.title) == ["Site note", "Site note"])
+    #expect(call.facts[.hazards]?.map(\.title) == ["Hazard"])
+    #expect(call.facts[.access]?.map(\.title) == ["Access"])
+}
+
 @Test func aPointsLabelIsNotSaidTwice() throws {
     let call = try call(["preplan": [item(1, "gas_shutoff", nil, label: "Gas shutoff", note: "Side D"),
                                      item(2, "gas_shutoff", nil, label: "Main valve", note: "Basement")]])

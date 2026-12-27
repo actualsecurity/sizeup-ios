@@ -158,6 +158,8 @@ final class ScreenTests: XCTestCase {
         open("1042")
         show("Building")
         XCTAssert(reach("Example first floor"))
+        XCTAssert(app.staticTexts["Documents"].exists)
+        keepShot("words-call-documents")
         try audit()
         text("Example first floor").tap()
         // The plan's page first.
@@ -2586,6 +2588,7 @@ final class ScreenTests: XCTestCase {
     func testAnAddressIsLookedUpWithNoCallAndANewCallIsOneTapAway() throws {
         try openLookUp()
         try audit()
+        XCTAssert(app.navigationBars["Look up an address"].staticTexts["Look up an address"].exists)
         keepShot("lookup-search")
         text("100 Example Ave").tap()
         XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
@@ -2693,6 +2696,12 @@ final class ScreenTests: XCTestCase {
         press("Save")
         XCTAssert(app.buttons["Add plan"].waitForExistence(timeout: 10))
         XCTAssertFalse(text("Not sent yet").exists)
+        // The points are the pre-plan; plans and photos stand together, the plans first.
+        XCTAssert(reach("Floor plan"))
+        XCTAssert(reach("Rear door"))
+        XCTAssert(app.staticTexts["Documents"].exists)
+        XCTAssertFalse(app.staticTexts["Photos"].exists || app.staticTexts["Plans"].exists)
+        keepShot("words-site-documents")
     }
 
     private func choose(_ action: String, of name: String) {
@@ -2828,7 +2837,7 @@ final class ScreenTests: XCTestCase {
         openSite("on", call: "1042", isFresh: false)
         show("Building")
         press("Site information")
-        XCTAssert(reach("Points"))
+        XCTAssert(reach("Pre-plan"))
         XCTAssert(reach("Elevator"))
         XCTAssertFalse(text("Not sent yet").exists)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Elevator'")).count, 1)
