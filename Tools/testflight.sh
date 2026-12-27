@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds the app as it is on main and sends it to TestFlight, for our own testers only.
 # --check: builds it the same way, unsigned, and sends nothing.
+# (temporary, to run this pull request's check: taken out before merging)
 set -euo pipefail
 cd "${0:A:h}/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
