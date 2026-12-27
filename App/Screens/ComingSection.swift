@@ -127,7 +127,8 @@ struct MyAnswer: View {
 
     /// What became of the unit the person's answer puts on the call (#1422).
     @ViewBuilder private var myUnit: some View {
-        if !isUnsent, let unit = crew.coming[call]?.myUnit {
+        // (on the call, with the rig they answered with: the line above has said it)
+        if !isUnsent, let unit = crew.coming[call]?.myUnit, !(unit.state == "on" && unit.name == myRigName) {
             Text(unit.line).font(.subheadline.bold())
         }
     }

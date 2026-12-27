@@ -2138,6 +2138,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/incidents/1042/response", result)
         var after = list
         (after["mine"], after["items"], after["server_time"]) = (said, [said], now + 1)
+        after["my_unit"] = ["id": "5", "name": "L99", "state": "on"] as StubHub.JSON
         hub.answer("/incidents/1042/responders", after, after: "/me/incidents/1042/response")
         app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
         open("1042")
@@ -2150,15 +2151,17 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].isHittable)
         attach("rig-with")
 
-        // One tap says it: to the scene, with the rig. The rig is on this call: there is nothing more to say of it.
-        serve(mine("on_call"))
+        // One tap says it: to the scene, with the rig. The rig is on this call, which the answer's line has said.
+        // (served after the tap: the banner it brings must not move the button from under it)
         answer("Responding with L99")
+        serve(mine("on_call"))
         XCTAssert(text("Your answer: Responding with L99").waitForExistence(timeout: 15))
         XCTAssert(text("You're in L99").waitForExistence(timeout: 15))
         let sent = hub.sent("/me/incidents/1042/response")
         XCTAssertEqual(sent.first?["to"] as? String, "scene")
         XCTAssertEqual(sent.first?["rig"] as? String, "5")
         XCTAssert(app.buttons["Directions"].isHittable)
+        XCTAssertFalse(text("L99 is on the call").exists)
         attach("rig-with-said")
 
         // A rig on another call stays there, and that is said under the answer.
@@ -2180,10 +2183,12 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Not in the rig"].exists)
         XCTAssert(app.buttons["I'm in the rig"].exists)
         XCTAssert(app.buttons["Directions"].isHittable)
-        // (the stand-in hub says no more on its own: a newer board and a word of it keep the picture current)
-        serve(mine("on_call", asks: true, phase: "left"))
-        hub.tell("dispatching")
-        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Updating.")).firstMatch.waitForNonExistence(timeout: 15))
+        // The answer can be changed with the question up.
+        XCTAssert(app.buttons["Change"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        // (the stand-in's clock stands still, so "Updating" comes and goes, and what it moves is deaf for a moment:
+        // the picture is taken between)
+        let updating = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Updating.")).firstMatch
+        for _ in 0..<60 where updating.exists || !app.buttons["Change"].isEnabled { Thread.sleep(forTimeInterval: 0.3) }
         attach("rig-still")
 
         serve(mine("too_far", share: false))
