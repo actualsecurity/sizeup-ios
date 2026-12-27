@@ -15,6 +15,9 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
         UIApplication.shared.registerForRemoteNotifications()
     }
 
+    /// Told of every alert the app hears of, on screen or not, before anything is read for it.
+    static var arrived: (@MainActor (_ isOnScreen: Bool) -> Void)?
+
     /// What an alert has the app do while it is off screen. Set as the app starts: iOS may start it for an alert, with no
     /// screen at all.
     static var woken: (@MainActor () async -> Void)?
@@ -22,6 +25,7 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
     /// An alert that asks for it (`content-available`) wakes the app, or starts it. Not after the person force-quit it, and
     /// not with Background App Refresh off.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        Self.arrived?(application.applicationState == .active)
         guard application.applicationState != .active, let woken = Self.woken else { return .noData }
         let work = Task { await woken() }
         // (iOS ends an app that takes over 30 seconds)

@@ -23,6 +23,6 @@ let package = Package(
             dependencies: ["SizeUpAPI", "SizeUpLock", .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession")],
             resources: [.process("Resources")]
         ),
-        .testTarget(name: "SizeUpKitTests", dependencies: ["SizeUpKit", "SizeUpAPI"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "SizeUpKitTests", dependencies: ["SizeUpKit", "SizeUpAPI", "SizeUpLock"], resources: [.copy("Fixtures")]),
     ]
 )

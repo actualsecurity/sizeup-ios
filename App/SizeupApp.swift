@@ -21,6 +21,7 @@ struct SizeupApp: App {
     @State private var site = SiteSession()
     @State private var layers: HubLayers
     @State private var own: OwnProfile
+    private let widget: HomeWidget
     private let actions: QuickActions
 
     init() {
@@ -73,9 +74,14 @@ struct SizeupApp: App {
         alerts.onNotInRig = { await sharer.say(inRig: false) }
         _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
+        let widget = HomeWidget(client: hub.client, crew: crew)
+        self.widget = widget
+        AlertAddress.arrived = { isOnScreen in widget.markOld(isDrawn: isOnScreen) }
         AlertAddress.woken = {
             listener.makeWay()           // (an alert that wakes the app turns the live radio down too)
-            await lock.readAgain()
+            async let card: Void = lock.readAgain()
+            async let home: Void = widget.readAgain()
+            _ = await (card, home)
             await auto.resume()
         }
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
@@ -119,6 +125,7 @@ struct SizeupApp: App {
                 .environment(additions)
                 .environment(site)
                 .environment(layers)
+                .environment(\.homeWidget, widget)
                 .tint(.accentColor)
         }
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock, auto] in
@@ -147,6 +154,7 @@ private struct Root: View {
     @Environment(SiteSession.self) private var site
     @Environment(HubLayers.self) private var layers
     @Environment(OwnProfile.self) private var own
+    @Environment(\.homeWidget) private var widget
     @Environment(\.scenePhase) private var phase
 
     /// (in two parts: one is more than the compiler takes)
@@ -191,6 +199,7 @@ private struct Root: View {
                 radio.stop()
                 listener.makeWay()
                 incoming.hearNews()
+                widget?.markOld(isDrawn: true)
                 Task { await auto.resume() }
             }
             listener.onEmergency = { radio.stop() }
@@ -229,6 +238,7 @@ private struct Root: View {
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
+            widget?.clear()
             Task { await auto.forget(isForced: account.failure != nil) }
             layers.forget()
             route.linked = nil
@@ -247,6 +257,7 @@ private struct Root: View {
         address.drop()
         lock.end()
         layers.forget()
+        widget?.clear()
         sharer.forget()
         live.forget()
         radio.forget()
@@ -363,6 +374,7 @@ private struct Tabs: View {
             Text("They were never sent.")
         }
         .modifier(LockScreenUpkeep())
+        .modifier(HomeWidgetUpkeep())
         // (the menu on the icon offers the one that would change something; also as the app goes, for a duty that ran out)
         .onChange(of: onDuty, initial: true) { offerInMenu() }
         .onChange(of: phase) { if phase == .background { offerInMenu() } }
