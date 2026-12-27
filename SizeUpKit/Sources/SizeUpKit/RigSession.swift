@@ -128,6 +128,13 @@ public final class RigSession {
         await tell()
     }
 
+    /// The quiet "I'm in <rig>": nothing is sent, the question says first what a yes does.
+    public func askMyself() {
+        share.askMyself(at: now())
+        unsentYes = nil
+        changed()
+    }
+
     /// "No": nothing is sent. It is remembered for that rig and call, and the offer stays, quietly.
     public func sayNo(_ question: RigNo) {
         share.saidNo(question)

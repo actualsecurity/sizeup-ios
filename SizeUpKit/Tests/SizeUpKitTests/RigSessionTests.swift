@@ -614,3 +614,29 @@ private func offering(_ offer: RigOffer?) -> MyRig {
     session.location = .off
     #expect(session.share.offer == nil)
 }
+
+@Test @MainActor func theQuietOfferAsksBeforeAnythingIsSent() async {
+    let (hub, clock) = (OutHub(), Clock())
+    let session = session(hub, clock)
+    var asked: [RigNo?] = []
+    session.asked = { asked.append($0) }
+    session.heard(offering(.open), asOf: start)
+    #expect(!session.share.isAsking)
+    session.askMyself()
+    #expect(session.share.isAsking && asked.isEmpty)      // (their own tap: no notification of it)
+    #expect(await hub.yeses == 0)
+    session.sayNo(RigNo(unit: "E99", calls: session.share.calls, at: clock.now))
+    #expect(!session.share.isAsking && session.share.offer == .open)
+    // gone and offered again: quiet, not still asking
+    session.askMyself()
+    session.heard(offering(nil), asOf: start + 1)
+    session.heard(offering(.open), asOf: start + 2)
+    #expect(!session.share.isAsking)
+    session.askMyself()
+    await hub.fail(.unreachable)
+    #expect(await session.sayYes("E99") == false)
+    #expect(session.share.isAsking && session.unsentYes == .unreachable)
+    await hub.fail(nil)
+    #expect(await session.sayYes("E99"))
+    #expect(!session.share.isAsking)
+}

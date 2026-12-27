@@ -1903,6 +1903,16 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].isHittable)
         attach("rig-open")
 
+        // The quiet offer asks the same before anything is sent, and a no goes back to it.
+        app.buttons["I'm in L99"].tap()
+        XCTAssert(text("Yes puts L99 where this phone is, on everyone's map.").waitForExistence(timeout: 5))
+        XCTAssert(text("Are you in L99 now?").exists)
+        XCTAssert(app.buttons["Yes"].exists)
+        XCTAssertTrue(hub.sent("/me/rig/phone").isEmpty)
+        app.buttons["No"].tap()
+        XCTAssert(app.buttons["I'm in L99"].waitForExistence(timeout: 5))
+        XCTAssertTrue(hub.sent("/me/rig/phone").isEmpty)
+
         serve(mine("L99", "too_far"))
         XCTAssert(text("Too far from the district to put L99 on the map").waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["I'm in L99"].exists)

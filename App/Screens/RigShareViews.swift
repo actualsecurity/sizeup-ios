@@ -17,7 +17,7 @@ struct RigBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(BannerLook())
-        } else if let rig = sharer.share.rig, sharer.share.offer == .ask {
+        } else if let rig = sharer.share.rig, sharer.share.isAsking {
             // (in the banner's place: one question at a time)
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -51,7 +51,7 @@ struct RigBanner: View {
                         }
                         .underline().frame(minHeight: 44)
                     } else if sharer.share.offer == .open {
-                        Button("I'm in \(rig.unit)") { Task { await sharer.sayYes(rig.unit) } }.underline().frame(minHeight: 44)
+                        Button("I'm in \(rig.unit)") { sharer.session.askMyself() }.underline().frame(minHeight: 44)
                             .disabled(sharer.session.isBusy)
                         unsent
                     } else if sharer.share.offer == .tooFar {

@@ -124,6 +124,8 @@ public struct RigShare: Sendable {
     /// The calls the last board showed the rig on.
     public private(set) var calls: Set<SizeUp.ID> = []
     public private(set) var noes: [RigNo]
+    /// Their tap on the quiet offer: the question is put before anything is sent.
+    private var opened: RigNo?
     /// The hub hasn't answered for too long while sharing: reading has stopped, as the phone can't learn that the share ended.
     public private(set) var isLost = false
     public var location = RigLocation.unasked
@@ -169,7 +171,18 @@ public struct RigShare: Sendable {
         return offer == .ask && noes.contains { $0.covers(rig.unit, calls) } ? .open : offer
     }
 
+    /// Whether the question is on the screen: the hub's asking, or their own tap on the quiet offer.
+    public var isAsking: Bool {
+        guard let rig, let offer else { return false }
+        return offer == .ask || offer == .open && opened?.covers(rig.unit, calls) == true
+    }
+
+    public mutating func askMyself(at now: Date) {
+        if let rig, offer == .open { opened = RigNo(unit: rig.unit, calls: calls, at: now) }
+    }
+
     public mutating func saidNo(_ no: RigNo) {
+        opened = nil
         noes = (noes.filter { $0 != no } + [no]).suffix(8)
     }
 
@@ -220,6 +233,8 @@ public struct RigShare: Sendable {
         // (no phone is set for the rig, or this one no longer is: there is nothing left to take off)
         if !isTelling, removing != .sharing, said == nil || said?.isThisPhone == nil || removing == .own && said?.isThisPhone == false { removing = nil }
         weigh(at: now)
+        // (no longer on offer: a tap on it is forgotten)
+        if rig?.offer != .ask, rig?.offer != .open { opened = nil }
         noes.removeAll { now.timeIntervalSince($0.at) > ($0.calls.isEmpty ? Self.stale : Self.longest) }
         (isLost, answeredAt) = (false, now)
         notice(since: before)
