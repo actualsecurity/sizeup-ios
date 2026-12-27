@@ -9,9 +9,9 @@
 	<key>SizeupDoorSecret</key>
 	<string>$(SIZEUP_DOOR_SECRET)</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Suggests the firehouse you're at when you go on duty. If you set this phone to your rig, sends where the phone is only while the rig is on a call or returning. When you add to a building, puts the pin where you are: only the spot you set is sent. If you turn on automatic duty, sends only which firehouse you're at and whether you're in the department's area.</string>
+	<string>Suggests the firehouse you're at when you go on duty. If you share your location while responding, or set this phone to your rig, sends where the phone is only during a call. When you add to a building, puts the pin where you are: only the spot you set is sent. If you turn on automatic duty, sends only which firehouse you're at and whether you're in the department's area.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Only if you turn on automatic duty: puts you on duty at a firehouse and shows you as in the area, also with the app closed. For that, only the answer is sent, never where you are.</string>
+	<string>For automatic duty, if you turn it on: puts you on duty at a firehouse and shows you as in the area, also with the app closed; only that is sent, never where you are. Sharing your location while responding, if you say yes, sends where you are during a call only.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Takes photos and scans plans of a building, to add to what's known about it.</string>
 	<!-- Only what iOS itself brings (https, a hash): no export papers. -->

@@ -24,6 +24,10 @@ public final class RegionWatch: RegionWatching {
         load()
     }
 
+    /// Holding it asks iOS for "Always" (first "While Using", where it hasn't asked), while the app is in front and iOS
+    /// still may.
+    public static func askAlways() -> CLServiceSession { CLServiceSession(authorization: .always) }
+
     /// False before the first unlock: nothing is saved over what can't be read.
     @discardableResult private func load() -> Bool {
         if !isLoaded {
@@ -68,8 +72,7 @@ public final class RegionWatch: RegionWatching {
     /// Watches what was kept. Does nothing when the person never said yes.
     public func resume() async {
         guard load(), !presence.regions.isEmpty else { return }
-        // (asks for "Always" when the app is in front and iOS still may)
-        if session == nil { session = CLServiceSession(authorization: .always) }
+        if session == nil { session = Self.askAlways() }
         let monitor = await opened()
         let wanted = Dictionary(presence.regions.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         for key in await monitor.identifiers {

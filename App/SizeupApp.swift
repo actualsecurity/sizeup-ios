@@ -318,6 +318,7 @@ private struct Tabs: View {
             case .incoming: IncomingScreen()
             case .lookUp: LookUpScreen()
             case .listen: ListenScreen()
+            case .settings: SettingsScreen()
             case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
             }

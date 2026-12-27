@@ -5,15 +5,24 @@ import UIKit
 
 /// The CoreLocation and iOS side of `RigSession`. Location is on only while the hub wants this phone's places and answers.
 ///
-/// "While Using" is all it asks: a share starts with the app on screen, and iOS lets it go on with the screen locked.
+/// A share starts with the app on screen, and iOS lets it go on with the screen locked: "While Using" is enough for
+/// that. "Always" is asked with the person's yes to sharing (`askAlways`); nothing here starts a share without the app.
 @Observable @MainActor
 final class RigSharer: NSObject, CLLocationManagerDelegate {
     let session: RigSession
+    /// iOS allows "Always".
+    private(set) var isAlways = false
+    /// The person has said yes or no to sharing: not asked again on this phone.
+    private(set) var isAnswered = UserDefaults.standard.bool(forKey: answered)
+    /// "Always" has been asked for, or put off: not offered again.
+    private(set) var isAlwaysOffered = UserDefaults.standard.bool(forKey: offered)
+    /// Held while iOS may still have its question up.
+    @ObservationIgnored private var always: CLServiceSession?
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
-    private static let held = "rigHold", removing = "rigRemoval"
+    private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", offered = "rigAlwaysOffered"
 
     init(client: HubClient?) {
         session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
@@ -45,7 +54,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     /// The person's yes or no to sharing their location while responding.
     func agree(_ on: Bool) async {
-        if on { ask() }
+        if on { askAlways() } else { always = nil }
         await deliver(mustArrive: !on) { await session.agree(on) }
     }
 
@@ -68,10 +77,28 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         if Self.made == nil, manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
     }
 
-    func forget() { session.forget() }
+    /// The same, on to "Always". Only from the person's tap.
+    func askAlways() {
+        offerNoMore()
+        if Self.made == nil { always = RegionWatch.askAlways() }
+    }
+
+    /// "Not now" to "Always", or it has been asked.
+    func offerNoMore() {
+        isAlwaysOffered = true
+        UserDefaults.standard.set(true, forKey: Self.offered)
+    }
+
+    func forget() {
+        session.forget()
+        // (the next person on this phone has said nothing yet)
+        (isAnswered, isAlwaysOffered, always) = (false, false, nil)
+        for key in [Self.answered, Self.offered] { UserDefaults.standard.removeObject(forKey: key) }
+    }
 
     func look() {
         let status = manager.authorizationStatus
+        isAlways = Self.made != nil || status == .authorizedAlways
         session.location = Self.made != nil ? .granted
             : status == .notDetermined ? .unasked
             : status != .authorizedWhenInUse && status != .authorizedAlways ? .off
@@ -82,7 +109,10 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     private func apply() {
         UserDefaults.standard.set(share.held.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.held)
         UserDefaults.standard.set(share.removing?.rawValue, forKey: Self.removing)
-        if share.isSending, share.location == .unasked, UIApplication.shared.applicationState == .active { ask() }
+        if share.consent == .on || share.consent == .off, !isAnswered {
+            isAnswered = true
+            UserDefaults.standard.set(true, forKey: Self.answered)
+        }
         let wants = share.isReading
         guard wants != isReading else { return }
         isReading = wants

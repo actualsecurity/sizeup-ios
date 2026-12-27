@@ -12,18 +12,26 @@ struct BoardScreen: View {
     @Environment(Listener.self) private var listener
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
+    @Environment(RigSharer.self) private var sharer
 
     @State private var possible: [PossibleCall] = []
 
     var body: some View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
+            let ask = rigAsk
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 RigRow()
+                // (asked in a quiet moment only; answered, it is gone for good)
+                switch ask {
+                case .share: RigQuestion().listRowSeparator(.hidden)
+                case .always: RigAlwaysQuestion().listRowSeparator(.hidden)
+                case nil: EmptyView()
+                }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 // (under every call, never above one)
                 ForEach(live.calls.notices.filter(crew.isNew)) { call in
                     NavigationLink(value: call.id) { CallRow(call: call) }.listRowSeparator(.hidden, edges: .bottom)
@@ -52,7 +60,7 @@ struct BoardScreen: View {
                 }
             }
             .listStyle(.plain)
-            .overlay { if isEmpty, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, ask == nil, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -85,24 +93,29 @@ struct BoardScreen: View {
                 }
             }
             .toolbar {
-                // (no menu with nothing in it)
-                if incoming.canSend || live.canLookUp || additions.mayAdd {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu("More", systemImage: "ellipsis.circle") {
-                            if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
-                            if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
-                            if additions.mayAdd {
-                                Button("Site information", systemImage: "building.2") {
-                                    site.path = []
-                                    route.sheet = .site
-                                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("More", systemImage: "ellipsis.circle") {
+                        if live.canLookUp { Button("Look up an address", systemImage: "magnifyingglass") { route.sheet = .lookUp } }
+                        if incoming.canSend { Button("Send incoming call", systemImage: "megaphone") { route.sheet = .incoming } }
+                        if additions.mayAdd {
+                            Button("Site information", systemImage: "building.2") {
+                                site.path = []
+                                route.sheet = .site
                             }
                         }
-                        .tint(.primary)
+                        Button("Settings", systemImage: "gearshape") { route.sheet = .settings }
                     }
+                    .tint(.primary)
                 }
             }
         }
+    }
+
+    /// The one question about location, when its moment is here: nothing of ours open, no mayday, and alerts asked about.
+    private var rigAsk: RigAsk? {
+        RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAlwaysOffered: sharer.isAlwaysOffered,
+               isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false,
+               isQuiet: possible.isEmpty && !live.calls.calls.contains(where: \.isOurs) && !live.alarms.contains(where: \.isUrgent))
     }
 
     /// No call to list, and nothing else in the list's place.

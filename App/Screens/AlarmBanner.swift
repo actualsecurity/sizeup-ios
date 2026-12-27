@@ -10,6 +10,7 @@ struct Banners: View {
     @Environment(LiveHub.self) private var live
 
     @Environment(Route.self) private var route
+    @Environment(RigSharer.self) private var sharer
 
     var body: some View {
         let urgent = live.alarms.filter(\.isUrgent)
@@ -24,7 +25,8 @@ struct Banners: View {
             }
             if !isOverDocument { DispatchingBar() }
             ListenBar()
-            RigBanner()
+            // (only on the way there is nothing to do: the call's page says it in a line)
+            if !sharer.share.isShownOnTheWay { RigBanner() }
             StaleBanner(call: call)
             UnsentBanner(call: call)
         }
