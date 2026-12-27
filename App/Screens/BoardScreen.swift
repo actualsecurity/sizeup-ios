@@ -226,17 +226,22 @@ private struct NoticeRow: View {
         VStack(alignment: .leading, spacing: 12) {
             Button(action: toggle) { head }
                 .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? "open" : "closed")
+                // (never "closed": a road may be)
+                .accessibilityValue(isOpen ? "expanded" : "collapsed")
             if isOpen { rest }
         }
         .padding(.vertical, 6)
     }
 
+    private var spot: String { call.address.isEmpty ? call.place : call.address }
+
     private var head: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(call.standing?.title ?? call.title).font(.headline)
-                Text(call.address).font(.title3.weight(.semibold))
+                // (a closed road may have only a name, or only its crossing)
+                if !spot.isEmpty { Text(spot).font(.title3.weight(.semibold)) }
+                if !call.crossStreets.isEmpty { Text(call.crossStreets).foregroundStyle(.quiet) }
                 if let standing = call.standing {
                     TimelineView(.periodic(from: .now, by: 5)) { tick in Text(standing.left(now: live.now(tick.date))).monospacedDigit() }
                 }
@@ -262,7 +267,9 @@ private struct NoticeRow: View {
             wide("Directions", "arrow.triangle.turn.up.right.diamond.fill") { openURL(directions) }
         }
         // (plans, hydrant notes, earlier calls: what the building has)
-        NavigationLink(value: SizeUpScreen.building(call.id)) { Label("Building information", systemImage: "building.2.fill").font(.headline).frame(minHeight: 44) }
+        if call.hasBuilding {
+            NavigationLink(value: SizeUpScreen.building(call.id)) { Label("Building information", systemImage: "building.2.fill").font(.headline).frame(minHeight: 44) }
+        }
     }
 
     private func wide(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {

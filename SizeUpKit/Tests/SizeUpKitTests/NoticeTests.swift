@@ -52,6 +52,18 @@ struct StandingTests {
         #expect(notice.isNotice && notice.standing == nil && notice.placeNotices.isEmpty)
     }
 
+    @Test func aClosedRoadHasNoBuildingAndMayHaveNowhereToGo() throws {
+        let road = try event(changes: ["notice": true, "address": "Example Ave", "cross_street": "Sample St", "place": "", "lat": NSNull(), "lon": NSNull(),
+                                       "notice_info": ["what": "Road closed", "title": "Road closed", "until_at": NSNull(), "open_ended": true]])
+        #expect(road.standing?.title == "Road closed")
+        #expect(!road.hasBuilding && road.point == nil)
+        #expect(try !event(changes: ["address": "1st St & Sample St", "place": ""]).hasBuilding)
+        for address in ["100 Example Ave", "12A Example Ave", "10-12 Example Ave", "12 1/2 Example Ave"] {
+            #expect(try event(changes: ["address": address, "place": ""]).hasBuilding, "\(address)")
+        }
+        #expect(try event(changes: ["address": "Example Ave", "place": "Example School"]).hasBuilding)
+    }
+
     @Test func timeLeftIsNeverNegative() {
         let until = Date(timeIntervalSince1970: 5000), standing = Standing(title: "", until: until)
         #expect(standing.end(now: until - 90) == .left(until: until, minutes: 2))

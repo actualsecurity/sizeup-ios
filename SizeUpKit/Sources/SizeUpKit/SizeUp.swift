@@ -164,6 +164,9 @@ public struct SizeUp: Sendable, Identifiable {
     /// Oldest first. Empty also when the hub doesn't say: either way there is nothing to show.
     public let pages: [CallPage]
 
+    /// There is a building to know about: a house number, or a named place. A closed road or a crossing has neither.
+    public var hasBuilding: Bool { !place.isEmpty || street.prefixMatch(of: /\d+[A-Za-z]?(-\d+[A-Za-z]?)?\s/) != nil }
+
     /// Every high-priority fact, hazards first: what the screen shows before anything has to be opened.
     public var critical: [Fact] {
         Topic.allCases.flatMap { facts[$0, default: []].filter(\.isHighPriority) }
