@@ -15,6 +15,8 @@ struct BoardScreen: View {
     @Environment(RigSharer.self) private var sharer
 
     @State private var possible: [PossibleCall] = []
+    @State private var place = QuietPlace()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         @Bindable var route = route
@@ -26,7 +28,9 @@ struct BoardScreen: View {
                 // (asked in a quiet moment only; answered, it is gone for good)
                 switch ask {
                 case .share: RigQuestion().listRowSeparator(.hidden)
+                case .allow: RigAllowQuestion().listRowSeparator(.hidden)
                 case .always: RigAlwaysQuestion().listRowSeparator(.hidden)
+                case .off: RigRefusedCard().listRowSeparator(.hidden)
                 case nil: EmptyView()
                 }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
@@ -79,6 +83,7 @@ struct BoardScreen: View {
             .onChange(of: incoming.list?.heard) { look() }
             .onChange(of: live.calls.map(\.id)) { look() }
             .onChange(of: incoming.shownInBar) { look() }
+            .onChange(of: phase) { if phase == .background { place.left() } }
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
@@ -111,11 +116,17 @@ struct BoardScreen: View {
         }
     }
 
-    /// The one question about location, when its moment is here: nothing of ours open, no mayday, and alerts asked about.
+    /// What is said about location, when its moment is here.
     private var rigAsk: RigAsk? {
-        RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAlwaysOffered: sharer.isAlwaysOffered,
-               isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false,
-               isQuiet: possible.isEmpty && !live.calls.calls.contains(where: \.isOurs) && !live.alarms.contains(where: \.isUrgent))
+        guard place.isPlaced else { return nil }
+        return RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAllowOffered: sharer.isAllowOffered,
+                      isAlwaysOffered: sharer.isAlwaysOffered, isOffClosed: sharer.isOffClosed,
+                      isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet)
+    }
+
+    /// Nothing of ours open, no mayday, and no warning of a call of any kind.
+    private var isQuiet: Bool {
+        possible.isEmpty && !incoming.isWarned && incoming.word == nil && !live.calls.calls.contains(where: \.isOurs) && !live.alarms.contains(where: \.isUrgent)
     }
 
     /// No call to list, and nothing else in the list's place.
@@ -125,6 +136,8 @@ struct BoardScreen: View {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
                                    except: incoming.shownInBar)
         if now != possible { possible = now }
+        place.look(isQuiet: isQuiet, isRead: live.boardAsOf != nil && !live.isBoardOld(at: .now),
+                   rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + live.alarms.map { "\($0.id)" }, at: .now)
     }
 
     @ViewBuilder private var nothing: some View {

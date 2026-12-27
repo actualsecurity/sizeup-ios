@@ -14,15 +14,18 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     private(set) var isAlways = false
     /// The person has said yes or no to sharing: not asked again on this phone.
     private(set) var isAnswered = UserDefaults.standard.bool(forKey: answered)
-    /// "Always" has been asked for, or put off: not offered again.
+    /// Of the cards after a yes, each offered once: location at all, "Always", and that the iPhone refuses it.
+    private(set) var isAllowOffered = UserDefaults.standard.bool(forKey: allowOffered)
     private(set) var isAlwaysOffered = UserDefaults.standard.bool(forKey: offered)
-    /// Said yes, and "Always" is next once iOS has "While Using".
-    @ObservationIgnored private var wantsAlways = false
+    private(set) var isOffClosed = UserDefaults.standard.bool(forKey: offClosed)
+    /// iOS's questions under way.
+    @ObservationIgnored private var asking: Task<Void, Never>?
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
     private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", offered = "rigAlwaysOffered"
+    private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed"
 
     init(client: HubClient?) {
         session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
@@ -54,7 +57,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     /// The person's yes or no to sharing their location while responding.
     func agree(_ on: Bool) async {
-        if on { askAlways() } else { wantsAlways = false }
+        if on { askAlways() } else { asking?.cancel() }
         await deliver(mustArrive: !on) { await session.agree(on) }
     }
 
@@ -77,14 +80,32 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         if Self.made == nil, manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
     }
 
-    /// iOS's questions up to "Always", in the order it takes them: "While Using", then "Change to Always". Only from the
-    /// person's tap. Each is shown once: after that only iOS Settings can change it.
+    /// The same, on to "Always" (`AlwaysLocation`). Only from the person's tap.
     func askAlways() {
+        allowNoMore()
         offerNoMore()
         guard Self.made == nil else { return }
-        wantsAlways = true
-        ask()
-        look()
+        asking?.cancel()
+        asking = Task { [weak self] in
+            await AlwaysLocation.ask()
+            self?.look()
+        }
+    }
+
+    /// "Continue" to "Always": where iOS has asked that already, only its Settings can.
+    func continueToAlways() {
+        if Self.made == nil, AlwaysLocation.isAsked, share.location != .unasked, let settings = URL(string: UIApplication.openSettingsURLString) {
+            offerNoMore()
+            UIApplication.shared.open(settings)
+        } else {
+            askAlways()
+        }
+    }
+
+    /// "Continue" or "Not now" to location at all.
+    func allowNoMore() {
+        isAllowOffered = true
+        UserDefaults.standard.set(true, forKey: Self.allowOffered)
     }
 
     /// "Not now" to "Always", or it has been asked.
@@ -93,22 +114,27 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.set(true, forKey: Self.offered)
     }
 
+    /// "Close" on the card that says the iPhone doesn't allow location.
+    func closeOff() {
+        isOffClosed = true
+        UserDefaults.standard.set(true, forKey: Self.offClosed)
+    }
+
+    /// Signed out: the next person on this phone has said nothing yet.
+    func forgetAnswers() {
+        asking?.cancel()
+        (isAnswered, isAllowOffered, isAlwaysOffered, isOffClosed) = (false, false, false, false)
+        for key in [Self.answered, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
     func forget() {
         session.forget()
-        // (the next person on this phone has said nothing yet)
-        (isAnswered, isAlwaysOffered, wantsAlways) = (false, false, false)
-        for key in [Self.answered, Self.offered] { UserDefaults.standard.removeObject(forKey: key) }
+        forgetAnswers()
     }
 
     func look() {
         let status = manager.authorizationStatus
         isAlways = Self.made != nil || status == .authorizedAlways
-        // (refused: nothing more is asked, also if they allow it later in iOS Settings)
-        if status == .denied || status == .restricted { wantsAlways = false }
-        if wantsAlways, status == .authorizedWhenInUse {
-            wantsAlways = false
-            manager.requestAlwaysAuthorization()
-        }
         session.location = Self.made != nil ? .granted
             : status == .notDetermined ? .unasked
             : status != .authorizedWhenInUse && status != .authorizedAlways ? .off

@@ -224,6 +224,7 @@ private struct Root: View {
             crew.forget()
             incoming.forget()
             own.forget()
+            sharer.forgetAnswers()
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()

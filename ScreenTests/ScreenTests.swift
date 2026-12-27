@@ -1073,13 +1073,11 @@ final class ScreenTests: XCTestCase {
         hub.answer("/snapshot", snapshot(mine), after: "/me/rig/phone")
         app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
         open()
-        openSettings()
+        // (the rig is on a call with no phone of its own: the row is on the list of calls)
         XCTAssert(app.buttons["Use this phone"].waitForExistence(timeout: 10))
         XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
         try audit()
         app.buttons["Use this phone"].tap()
-        XCTAssert(app.buttons["Stop using this phone"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
         XCTAssert(text("Sharing E60's location").waitForExistence(timeout: 15))
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
         let start = Date.now

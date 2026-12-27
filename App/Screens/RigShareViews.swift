@@ -6,6 +6,7 @@ import SwiftUI
 struct RigBanner: View {
     @Environment(RigSharer.self) private var sharer
     @Environment(Route.self) private var route
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let unsure = sharer.share.isUnsure && sharer.share.rig?.isShared == true && sharer.share.rig?.isThisPhone == true
@@ -26,9 +27,19 @@ struct RigBanner: View {
                         Button("I'm in the rig") { Task { await sharer.say(inRig: true) } }.underline().frame(minHeight: 44)
                     } else if sharer.share.isLost {
                         Text("No connection. Sharing stopped.").font(.subheadline)
+                    } else if sharer.share.location == .unasked {
+                        // (the app can still ask: its own Settings has the button, and may be open already)
+                        if route.sheet == .settings {
+                            Text("Location isn't allowed yet").font(.subheadline)
+                        } else {
+                            Button("Location isn't allowed yet. Open Settings") { route.out { route.sheet = .settings } }
+                                .underline().frame(minHeight: 44)
+                        }
                     } else if sharer.share.location != .granted {
-                        Button("Location isn't allowed. Open Settings") { route.out { route.sheet = .settings } }
-                            .underline().frame(minHeight: 44)
+                        Button(sharer.share.location == .off ? "Location is off. Open iOS Settings" : "Precise Location is off. Open iOS Settings") {
+                            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                        }
+                        .underline().frame(minHeight: 44)
                     } else if let detail = detail(rig) {
                         Text(detail).font(.subheadline)
                     }
@@ -114,20 +125,56 @@ struct RigQuestion: View {
     }
 }
 
-/// Once, of a person who said yes before "Always" was asked for.
+/// Once, of a person who said yes on a phone iOS never asked.
+struct RigAllowQuestion: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        RigCard(title: "Allow location?", words: "You share your location while responding. iOS asks next.",
+                yes: "Continue") {
+            sharer.allowNoMore()
+            sharer.ask()
+        } no: { sharer.allowNoMore() }
+    }
+}
+
+/// Once, of a person who said yes and has only "While Using".
 struct RigAlwaysQuestion: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
+        RigCard(title: "Allow location “Always”?", words: "You share your location while responding. iOS asks next.",
+                yes: "Continue") { sharer.continueToAlways() } no: { sharer.offerNoMore() }
+    }
+}
+
+/// A yes that the iPhone doesn't let through: said until closed.
+struct RigRefusedCard: View {
+    @Environment(RigSharer.self) private var sharer
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        RigCard(title: "This iPhone doesn't allow location", words: nil, yes: "Open iOS Settings") {
+            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+        } no: { sharer.closeOff() }
+    }
+}
+
+private struct RigCard: View {
+    let title: LocalizedStringKey
+    let words: LocalizedStringKey?
+    let yes: LocalizedStringKey
+    let act: () -> Void
+    let no: () -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Allow location “Always”?").font(.headline)
-            Text("You share your location while responding. iOS asks next.")
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.headline)
+            if let words { Text(words).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 8) {
-                Button { sharer.askAlways() } label: { Text("Continue").frame(maxWidth: .infinity, minHeight: 44) }
+                Button(action: act) { Text(yes).frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
-                Button { sharer.offerNoMore() } label: { Text("Not now").frame(maxWidth: .infinity, minHeight: 44) }
+                Button(action: no) { Text(words == nil ? "Close" : "Not now").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.bordered).tint(.primary)
             }
             .font(.headline)
@@ -204,7 +251,7 @@ private struct LocationAllowed: View {
         case .unasked:
             Text("iOS hasn't asked about location yet")
             if isShared { Button("Allow location") { sharer.askAlways() }.bold().frame(minHeight: 44) }
-        case .off: wrong("Location is off in iOS Settings")
+        case .off: wrong("This iPhone doesn't allow location")
         case .imprecise: wrong("Precise Location is off")
         case .granted: Text(sharer.isAlways ? "iOS allows location: Always" : "iOS allows location: While Using the App")
         }
@@ -225,20 +272,36 @@ private struct LocationAllowed: View {
     }
 }
 
-/// On the list of calls, for a person set to a rig: the one tap that says this phone is in it again.
+/// On the list of calls, for a person tied to a rig: what is needed while it is out.
 struct RigRow: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, sharer.share.removing == nil, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true),
-           rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("You're not in \(rig.unit)").font(.headline)
-                Button { Task { await sharer.say(inRig: true) } } label: { Text("I'm in the rig").frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.borderedProminent).font(.headline).disabled(sharer.session.isBusy)
-                if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+        if let rig = sharer.share.rig, sharer.share.removing == nil, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
+            if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("You're not in \(rig.unit)").font(.headline)
+                    Button { Task { await sharer.say(inRig: true) } } label: { Text("I'm in the rig").frame(maxWidth: .infinity, minHeight: 44) }
+                        .buttonStyle(.borderedProminent).font(.headline).disabled(sharer.session.isBusy)
+                    failure
+                }
+                .padding(.vertical, 8)
+            } else if !rig.isChoice, rig.isShared, rig.isThisPhone != true {
+                // (on a call or returning, and no place of it comes from the person's own phone)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(rig.isThisPhone == false ? "Another phone shares \(rig.unit)'s location" : "No phone shares \(rig.unit)'s location").font(.subheadline)
+                        Spacer()
+                        Button("Use this phone") { Task { await sharer.say(inRig: true) } }
+                            .buttonStyle(.borderedProminent).font(.subheadline.bold()).frame(minHeight: 44).disabled(sharer.session.isBusy)
+                    }
+                    failure
+                }
             }
-            .padding(.vertical, 8)
         }
+    }
+
+    @ViewBuilder private var failure: some View {
+        if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
     }
 }
