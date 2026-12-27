@@ -30,6 +30,8 @@ final class AutoDuty {
         session = AreaSession(hub: client, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         waited = session.isUnsent
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
+        // (from the "Turn on" tap only)
+        real?.ask = { await AlwaysLocation.ask() }
         // (turned off or narrowed in Settings, also while the app is closed)
         changes.changed = { [weak self] in Task { await self?.look() } }
         manager.delegate = changes
@@ -52,7 +54,8 @@ final class AutoDuty {
         noteWaiting()
     }
 
-    /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then.
+    /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then
+    /// (`AlwaysLocation`).
     func turnOn() async {
         await session.turnOn()
         noteWaiting()

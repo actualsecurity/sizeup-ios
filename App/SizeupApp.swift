@@ -233,6 +233,7 @@ private struct Root: View {
             crew.forget()
             incoming.forget()
             own.forget()
+            sharer.forgetAnswers()
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
@@ -329,6 +330,7 @@ private struct Tabs: View {
             case .incoming: IncomingScreen()
             case .lookUp: LookUpScreen()
             case .listen: ListenScreen()
+            case .settings: SettingsScreen()
             case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
             }

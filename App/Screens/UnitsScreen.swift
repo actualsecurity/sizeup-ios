@@ -10,9 +10,9 @@ struct UnitsScreen: View {
             List {
                 let onCalls = live.units.filter { if case .onCall = $0.state { true } else { false } }
                 if !onCalls.isEmpty { SwiftUI.Section { ForEach(onCalls) { OnCallRow(unit: $0) } } header: { ListHeading(title: "On calls") } }
+                group("Available", live.units.filter { $0.state == .available })
                 group("Other", live.units.filter { $0.state == .other })
                 group("Out of service", live.units.filter { $0.state == .outOfService })
-                group("Available", live.units.filter { $0.state == .available })
             }
             .listStyle(.plain)
             .overlay {

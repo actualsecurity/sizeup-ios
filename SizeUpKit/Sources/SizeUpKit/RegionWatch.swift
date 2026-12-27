@@ -24,6 +24,10 @@ public final class RegionWatch: RegionWatching {
         load()
     }
 
+    /// Holding it asks iOS for "Always" (first "While Using", where it hasn't asked), while the app is in front and iOS
+    /// still may.
+    public static func askAlways() -> CLServiceSession { CLServiceSession(authorization: .always) }
+
     /// False before the first unlock: nothing is saved over what can't be read.
     @discardableResult private func load() -> Bool {
         if !isLoaded {
@@ -45,31 +49,18 @@ public final class RegionWatch: RegionWatching {
         await resume()
     }
 
-    /// Waits while iOS has its question for "Always" up. Not for ever: what it allows is looked at again anyway.
+    /// iOS's questions, asked by the app: the session below has been seen to ask nothing by itself.
+    public var ask: @MainActor () async -> Void = {}
+
     public func answered() async {
-        guard let session else { return }
-        let manager = CLLocationManager()
-        guard manager.authorizationStatus != .authorizedAlways || manager.accuracyAuthorization != .fullAccuracy else { return }
-        let waiting = Task {
-            // (the first word can be from before iOS has put the question up)
-            try? await Task.sleep(for: .seconds(1))
-            do {
-                for try await word in session.diagnostics where !word.authorizationRequestInProgress { break }
-            } catch {}
-        }
-        let limit = Task {
-            try? await Task.sleep(for: .seconds(60))
-            waiting.cancel()
-        }
-        await waiting.value
-        limit.cancel()
+        guard session != nil else { return }
+        await ask()
     }
 
     /// Watches what was kept. Does nothing when the person never said yes.
     public func resume() async {
         guard load(), !presence.regions.isEmpty else { return }
-        // (asks for "Always" when the app is in front and iOS still may)
-        if session == nil { session = CLServiceSession(authorization: .always) }
+        if session == nil { session = Self.askAlways() }
         let monitor = await opened()
         let wanted = Dictionary(presence.regions.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         for key in await monitor.identifiers {
