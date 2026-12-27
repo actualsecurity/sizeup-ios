@@ -41,7 +41,7 @@ struct RigBanner: View {
                 // (on the way there is nothing to say yet: "Not coming", or Settings, ends it)
                 if !(rig.isChoice && rig.phase == .onWay) {
                     HStack(spacing: 8) {
-                        if isAskedIn(rig), !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
+                        if sharer.share.offersIn, !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
                         button("Not in the rig", inRig: false)
                     }
                 }
@@ -75,11 +75,6 @@ struct RigBanner: View {
 
     private func isPlaceUsed(_ rig: MyRig) -> Bool {
         rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : sharer.share.isCounted
-    }
-
-    /// Whether "I'm in the rig" is worth offering: not once it is taken as said.
-    private func isAskedIn(_ rig: MyRig) -> Bool {
-        rig.isChoice ? rig.asks || rig.phase == .atFirehouse || rig.phase == .left : !sharer.share.isCounted
     }
 
     private func button(_ title: LocalizedStringKey, inRig: Bool) -> some View {

@@ -96,9 +96,15 @@ public struct HubClient: Sendable {
             let snapshot = try reading { try ok.body.json }
             var mine = snapshot.myRig.map(MyRig.init)
             mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
+            let units = Rig.board(snapshot.units)
+            mine?.isOut = switch units.first(where: { $0.id == snapshot.myRig?.unitId })?.state {
+            case .onCall(let progress)?: progress == .responding || progress == .onScene
+            case nil: nil
+            default: false
+            }
             return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
-                         units: Rig.board(snapshot.units),
+                         units: units,
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
                          myRig: mine,
                          rigSharing: snapshot.rigSharing.map { RigConsent(rawValue: $0) ?? .off },
