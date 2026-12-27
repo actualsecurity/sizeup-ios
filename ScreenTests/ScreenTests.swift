@@ -533,6 +533,8 @@ final class ScreenTests: XCTestCase {
         roster["server_time"] = now
         roster["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""], "since": now - 60, "until": now + 7200]]
         hub.answer("/incidents/1042", call)
+        roster["mine"] = ["on": true, "since": now - 60, "until": now + 7200, "updated_at": now - 60,
+                          "place": ["id": "example-engine-1", "name": "Example Engine Co. 1"]]
         hub.answer("/duty", roster)
         try board([call, other])
 
@@ -557,6 +559,8 @@ final class ScreenTests: XCTestCase {
         XCTAssert(widget("Example Ave").exists)
         XCTAssert(widget("oxygen").exists)
         XCTAssert(widget("L31").exists)
+        XCTAssert(widget("300 Example Ave").exists)
+        XCTAssert(widget("+1 more").exists)
 
         var alarm = try StubHub.example("Alarm")
         (alarm["what"], alarm["level"], alarm["channel"], alarm["drill"]) = ("mayday", "urgent", "Example TAC", false)
@@ -564,9 +568,20 @@ final class ScreenTests: XCTestCase {
         look("widget-mayday")
         XCTAssert(widget("MAYDAY").exists)
 
-        try board([])
-        look("widget-duty")
+        // A notice is nobody's call.
+        var notice = other
+        (notice["id"], notice["address"], notice["notice"]) = ("1044", "500 Example Ave", true)
+        try board([notice])
+        look("widget-notice")
         XCTAssert(widget("No open calls").exists)
+        XCTAssertFalse(widget("500 Example Ave").exists)
+        XCTAssert(widget("Example Engine Co. 1").exists)
+
+        (roster["items"], roster["mine"]) = ([StubHub.JSON](), ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now, "place": NSNull()])
+        hub.answer("/duty", roster)
+        try board([])
+        look("widget-nobody")
+        XCTAssert(widget("Nobody on duty").exists)
 
         try board([call])
         app.activate()

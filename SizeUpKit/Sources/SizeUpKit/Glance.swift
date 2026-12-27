@@ -25,7 +25,7 @@ extension Glance {
                 coming: coming[call.id]?.onTheWay ?? before?.coming)
         }
         let now = asOf.timeIntervalSince1970
-        self.init(asOf: now, calls: first, more: open.count - first.count, alarm: alarms.first(where: \.isUrgent).map(LockedCall.Alarm.init),
+        self.init(asOf: now, calls: first, more: open.count - first.count, alarm: alarms.first(where: \.isUrgent).map(LockedCard.Alarm.init),
                   duty: roster?.onDuty(at: asOf.addingTimeInterval(clockAhead)).map {
                       Member(name: $0.member.name, until: $0.until.map { $0.timeIntervalSince1970 - clockAhead })
                   },

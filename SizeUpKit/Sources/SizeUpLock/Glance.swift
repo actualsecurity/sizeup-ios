@@ -55,7 +55,7 @@ public struct Glance: Codable, Equatable, Sendable {
     /// Open calls that aren't among them.
     public var more: Int
     /// A mayday, an emergency button or an aircraft emergency: it takes the first place.
-    public var alarm: LockedCall.Alarm?
+    public var alarm: LockedCard.Alarm?
     /// Who is on duty; nil when that isn't known.
     public var duty: [Member]?
     public var mine: Mine?
@@ -63,7 +63,7 @@ public struct Glance: Codable, Equatable, Sendable {
     public var alertAt: Double?
     public var isBehindAnAlert: Bool { alertAt.map { asOf <= $0 } ?? false }
 
-    public init(asOf: Double, calls: [Call], more: Int = 0, alarm: LockedCall.Alarm? = nil, duty: [Member]? = nil, mine: Mine? = nil) {
+    public init(asOf: Double, calls: [Call], more: Int = 0, alarm: LockedCard.Alarm? = nil, duty: [Member]? = nil, mine: Mine? = nil) {
         (self.asOf, self.calls, self.more, self.alarm, self.duty, self.mine) = (asOf, calls, more, alarm, duty, mine)
     }
 

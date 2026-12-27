@@ -128,7 +128,7 @@ private struct DutyPart: View {
 }
 
 private struct AlarmStrip: View {
-    let alarm: LockedCall.Alarm
+    let alarm: LockedCard.Alarm
     let isSmall: Bool
 
     var body: some View {

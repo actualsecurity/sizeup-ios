@@ -171,11 +171,11 @@ Neither works after a force-quit, or with Background App Refresh off (Alerts say
 
 ## The Home Screen widget
 
-Small and medium: the open call (type, address as the alert shows it, how long ago), else who is on duty and your own duty; a mayday is first. It can be behind and never stands in for the alert. It always says from when it is; after 10 minutes it says Open to update and never that there are no calls, and after 2 hours it shows nothing else. `Glance.showsAddress` turns the address off.
+Small and medium: the open call (type, address as the alert shows it, how long ago), else who is on duty, your own duty and the firehouse you are on at; a mayday is first. A notice never shows as a call. It can be behind and never stands in for the alert. It always says from when it is; after 10 minutes it says Open to update and never that there are no calls, and after 2 hours it shows nothing else. `Glance.showsAddress` turns the address off.
 
-It has no sign-in and uses no network. The app leaves it a copy (`Glance`, `App/HomeWidget.swift`) in a folder the two share, while it runs and when an alert wakes it, only while the widget is placed, and removes it at sign-out. An alert that wakes the app marks the copy old until something newer is read. **By default the hazard, units and names on duty show in Today View and StandBy on a locked phone.** They are marked `privacySensitive`, which hides them only for someone who has switched off that access while locked (Settings, Face ID & Passcode).
+It has no sign-in and uses no network. The app leaves it a copy (`Glance`, `App/HomeWidget.swift`) in a folder the two share, while it runs and when an alert wakes it, only while the widget is placed, and removes it at sign-out. An alert that wakes the app marks the copy old until something newer is read. **By default the hazard, units and names on duty show in Today View and StandBy on a locked phone.** They are marked `privacySensitive`, which hides them only for someone who has switched off that access while locked (Settings, Face ID & Passcode); `Glance.hidesWithLockedAccessOff` is the one switch.
 
-**Once, with Apple:** the shared folder is the app group `group.<bundle ID>`. Register it at developer.apple.com (Identifiers, App Groups) and turn App Groups on, with that group, for the app's ID and the widget's. Running on a phone from Xcode does the same. Until then TestFlight builds go out without it, with a warning, and the widget only says Open to update.
+**Once, with Apple:** the shared folder is the app group `group.<bundle ID>`. Register it at developer.apple.com (Identifiers, App Groups) and turn App Groups on, with that group, for the app's ID and the widget's. Running on a phone from Xcode does the same. `Tools/testflight.sh` says on its last line whether a build went with the shared folder or without; without it the widget only says Open to update.
 
 ## The incoming-page button
 
