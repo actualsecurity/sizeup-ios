@@ -2186,10 +2186,16 @@ final class ScreenTests: XCTestCase {
         // The answer can be changed with the question up.
         XCTAssert(app.buttons["Change"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
         // (the stand-in's clock stands still, so "Updating" comes and goes, and what it moves is deaf for a moment:
-        // the picture is taken between)
-        let updating = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Updating.")).firstMatch
-        for _ in 0..<60 where updating.exists || !app.buttons["Change"].isEnabled { Thread.sleep(forTimeInterval: 0.3) }
-        attach("rig-still")
+        // the picture is taken between two moves)
+        var picture: XCUIScreenshot?
+        for _ in 0..<80 where picture == nil {
+            let before = app.buttons["Change"].isEnabled
+            let shot = app.screenshot()
+            if before, app.buttons["Change"].isEnabled { picture = shot } else { Thread.sleep(forTimeInterval: 0.3) }
+        }
+        let still = XCTAttachment(screenshot: try XCTUnwrap(picture))
+        (still.name, still.lifetime) = ("rig-still", .keepAlways)
+        add(still)
 
         serve(mine("too_far", share: false))
         XCTAssert(text("Too far from the district to put L99 on the map").waitForExistence(timeout: 40))
