@@ -243,6 +243,125 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(text("possible call").exists)
     }
 
+    /// The list of calls with what was heard, and one call that has nothing to do with it.
+    private func heardBoard(_ alerts: [StubHub.JSON], alarms: [StubHub.JSON] = [], calls: [StubHub.JSON] = []) throws {
+        let now = Date.now.timeIntervalSince1970
+        let other = try StubHub.example("Incident").merging(["id": "1041", "address": "7 Sample Rd", "created_at": now - 600]) { $1 }
+        hub.answer("/snapshot", ["incidents": calls + [other], "units": [Any](), "alarms": alarms, "prealerts": alerts, "server_time": now,
+                                 "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
+    }
+
+    /// The spec's airport alert, open since three minutes ago.
+    private func heardAlert(_ changes: StubHub.JSON = [:]) throws -> StubHub.JSON {
+        try StubHub.example("Prealert").filter { !["ended_at", "end_code", "end_text"].contains($0.key) }
+            .merging(["status": "open", "at": Date.now.timeIntervalSince1970 - 180]) { $1 }.merging(changes) { $1 }
+    }
+
+    /// The same with its radio: `more` came after what the spec has.
+    private func heardDetail(_ changes: StubHub.JSON = [:], more: [StubHub.JSON] = []) throws -> StubHub.JSON {
+        let now = Date.now.timeIntervalSince1970
+        var detail = try StubHub.example("PrealertDetail").merging(try heardAlert()) { $1 }.merging(["server_time": now]) { $1 }
+        var said = try XCTUnwrap(detail["transmissions"] as? [StubHub.JSON])
+        (said[0]["at"], said[1]["at"]) = (now - 180, now - 90)
+        detail["transmissions"] = said + more
+        var plane = try XCTUnwrap((detail["aircraft_words"] as? [StubHub.JSON])?.first)
+        plane["as_of"] = now - 60
+        detail["aircraft_words"] = [plane]
+        return detail.merging(changes) { $1 }
+    }
+
+    func testAnAirportAlertStandsAboveTheCallsAndOpensWithItsRadio() throws {
+        let now = Date.now.timeIntervalSince1970, key = "p25:county:301", id = "00000000-0000-0000-0000-000000000000"
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["media": true, "listen": true], "server_time": now, "epoch": NSNull()])
+        var channels = try StubHub.example("ChannelList"), items = try XCTUnwrap(channels["items"] as? [StubHub.JSON])
+        items.append(items[0].merging(["key": key, "name": "60 Control"]) { $1 })
+        channels["items"] = items
+        hub.answer("/channels", channels)
+        hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": [key]])
+        hub.onAir([#"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":["\#(key)"],"refused":[],"waiting":[],"server_time":1}"#])
+        app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        hub.recording("example-1", seconds: 30)
+        try heardBoard([try heardAlert()])
+        hub.answer("/prealerts/*", try heardDetail())
+        open()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "HPN Alert 1")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 10))
+        XCTAssert(row.label.contains("flaps") && row.label.contains("60 Control"), row.label)
+        XCTAssertGreaterThanOrEqual(row.frame.height, 56)
+        XCTAssertLessThan(row.frame.maxY, text("7 Sample Rd").frame.minY)
+        keep("heard-above-calls")
+        try audit()
+        row.tap()
+        XCTAssert(text("N100EX").waitForExistence(timeout: 10))
+        XCTAssert(text("ADS-B match 92%").exists && text("1,400 ft").exists)
+        keep("heard-open")
+        XCTAssert(reach("What raised the alert"))
+        XCTAssert(reach("Citation with a flaps problem"))
+        XCTAssert(text("Car 1 has the message").exists)
+        // What is said next comes by itself.
+        let next = try XCTUnwrap(try StubHub.example("PrealertDetail")["transmissions"] as? [StubHub.JSON])[1]
+        hub.answer("/prealerts/*", try heardDetail(more: [next.merging(["id": "example-3", "at": Date.now.timeIntervalSince1970, "text": "Crash trucks are standing by"]) { $1 }]))
+        XCTAssert(text("Crash trucks are standing by").waitForExistence(timeout: 12))
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play recording, 60 Control")).firstMatch
+        for _ in 0..<6 where !play.isHittable { app.swipeUp(velocity: .slow) }
+        play.tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pause recording")).firstMatch.waitForExistence(timeout: 10))
+        keep("heard-radio")
+        try audit()
+        for _ in 0..<6 where !app.buttons["Listen live"].isHittable { app.swipeDown(velocity: .slow) }
+        app.buttons["Listen live"].tap()
+        XCTAssert(app.buttons["Stop listening"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.listens, 1)
+        app.buttons["Stop listening"].firstMatch.tap()
+        // Closed, it is still there; with its call on the list, that is.
+        app.buttons["Done"].tap()
+        XCTAssert(row.waitForExistence(timeout: 5))
+        XCTAssert(row.isHittable)
+        try heardBoard([try heardAlert(["incident_id": "1042"])], calls: [try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave"]) { $1 }])
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
+        XCTAssertFalse(row.exists)
+    }
+
+    func testAnEndedAlertSaysHowItEndedAndIsFoundBelowTheCalls() throws {
+        let now = Date.now.timeIntervalSince1970
+        let ended: StubHub.JSON = ["status": "ended", "ended_at": now - 5, "end_code": "landed", "end_text": "Aircraft landed"]
+        let said = try alarm("7", ["what": "aircraft emergency", "source": "adsb", "incident_id": NSNull(), "ack_at": now, "ack_by": "ADS-B: over"])
+        let old = try heardAlert(["id": "radio:4", "source": "intel", "source_name": "Example Police", "title": "Example Police · Smoke reported · Sampletown", "about": "Example Ave", "near_incident_id": "1041",
+                                  "at": now - 7200, "status": "expired", "ended_at": now - 3600, "end_code": "expired", "end_text": "Expired"])
+        try heardBoard([try heardAlert(ended.merging(["alarm_id": "7"]) { $1 }), old], alarms: [said])
+        hub.answer("/prealerts/*", try heardDetail(ended.merging(["radio_open": false, "place": ["label": "Example Rd", "town": "Sampletown", "lat": 41.0, "lon": -73.6, "radius_m": 400, "approximate": true]]) { $1 }))
+        open()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Aircraft landed")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 10))
+        // Said once: not as an alarm too. And the older one is folded away.
+        XCTAssertFalse(text("Radio and aircraft notices").exists || text("Smoke reported").exists)
+        row.tap()
+        XCTAssert(text("N100EX").waitForExistence(timeout: 10))
+        XCTAssert(text("Aircraft landed").exists)
+        keep("heard-ended")
+        try audit()
+        app.buttons["Done"].tap()
+        let fold = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "last 24 hours")).firstMatch
+        XCTAssert(fold.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(fold.frame.minY, text("7 Sample Rd").frame.maxY)
+        fold.tap()
+        XCTAssert(text("Smoke reported").waitForExistence(timeout: 5))
+        keep("heard-earlier")
+        try audit()
+    }
+
+    func testAnAircraftAlertOpensWhatWasHeardAndItsOwnWordsWithoutIt() throws {
+        // (an older hub: neither in the list nor on its own)
+        // (an aircraft's emergency goes out under its alarm's id)
+        try openAlert(["id": "aircraft:squawk-7", "kind": "aircraft"])
+        XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
+        XCTAssert(text("Alert from").waitForExistence(timeout: 5) && text("12 Example St").exists)
+        hub.answer("/prealerts/*", try heardDetail())
+        try heardBoard([try heardAlert(["alarm_id": "7"])])
+        XCTAssert(text("N100EX").waitForExistence(timeout: 40))
+        XCTAssertFalse(text("Alert from").exists)
+    }
+
     func testAnIncomingCallIsSentByHoldingAndCancelledWithOneTap() throws {
         let now = Date.now.timeIntervalSince1970
         var sent = try StubHub.example("IncomingPageResult"), page = try XCTUnwrap(sent["page"] as? StubHub.JSON)

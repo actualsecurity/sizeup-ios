@@ -43,6 +43,8 @@ public struct HubClient: Sendable {
         public var rigSharing: RigConsent? = nil
         /// Nil from a hub that doesn't say who is dispatching.
         public var dispatching: Dispatching? = nil
+        /// Nil from a hub that has none, or couldn't read them this time: what was known stays.
+        public var heardAlerts: HeardAlerts? = nil
     }
 
     let api: Client
@@ -108,7 +110,8 @@ public struct HubClient: Sendable {
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
                          myRig: mine,
                          rigSharing: snapshot.rigSharing.map { RigConsent(rawValue: $0) ?? .off },
-                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) })
+                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) },
+                         heardAlerts: snapshot.prealerts.map { HeardAlerts(items: $0.map(HeardAlert.init), asOf: Date(timeIntervalSince1970: snapshot.serverTime)) })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected

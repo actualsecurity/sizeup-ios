@@ -45,6 +45,14 @@ public struct PushAlert: Hashable, Sendable, Identifiable {
         return number.isEmpty ? nil : String(number)
     }
 
+    /// It is about something heard or seen (`HeardAlert`). Which one, the list says: `HeardAlerts.id(for:)`.
+    public var isHeard: Bool {
+        (kind == .aircraft || kind == .radio) && !isTest && id.wholeMatch(of: /(aircraft|radio):[0-9]{1,12}|aircraft:squawk-.+/) != nil
+    }
+
+    /// Before the alarm's id, where the alert goes by that.
+    static let squawk = "aircraft:squawk-"
+
     /// Of one alert, the later change; of two, the one that began later.
     public func isNewer(than other: PushAlert) -> Bool { id == other.id ? rev >= other.rev : at >= other.at }
 }

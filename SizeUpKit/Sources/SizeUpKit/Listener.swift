@@ -176,6 +176,8 @@ public final class Listener {
     public private(set) var channels: [LiveChannel] = []
     /// What is listened to, or will be.
     public private(set) var picked: Set<String>
+    /// The person's own picks, while one channel alone is listened to: they are back when that stops.
+    @ObservationIgnored private var usual: Set<String>?
     /// Picked, and not streaming now: dispatch needs the capacity.
     public private(set) var waiting: Set<String> = []
     /// Asked for and not given, or taken away since.
@@ -300,10 +302,12 @@ public final class Listener {
         if isPicked {
             guard listened.count < Self.most else { return }
             picked.insert(channel)
+            usual?.insert(channel)
         } else {
             picked.remove(channel)
+            usual?.remove(channel)
         }
-        store.set(picked.sorted(), forKey: Self.key)
+        store.set((usual ?? picked).sorted(), forKey: Self.key)
         guard isOn, state != .interrupted else { return }
         if !isPicked { drop([channel]) }
         if listened.isEmpty { stop() } else { connect() }
@@ -321,6 +325,29 @@ public final class Listener {
         do { try speaker.begin() } catch { return stopped = .noSound }
         connect()
         watch()
+    }
+
+    /// Whether that channel is there to be heard, live or right after.
+    public func canHear(_ channel: String) -> Bool { isOffered && channels.contains { $0.id == channel && $0.hear?.isSilent != true } }
+
+    /// One channel and no other, until it is stopped. What the person has picked stays theirs.
+    public func listen(only channel: String) {
+        guard canHear(channel) else { return }
+        let others = picked.subtracting([channel])
+        if usual == nil { usual = picked }
+        picked = [channel]
+        if !isOn {
+            start()
+            if !isOn { backToUsual() }                           // (the phone gave no sound)
+        } else if state != .interrupted {
+            drop(others)
+            connect()
+        }
+    }
+
+    private func backToUsual() {
+        if let usual { picked = usual }
+        usual = nil
     }
 
     /// Stopped by the person, or for `because`: then it is said, out loud and as a notification.
@@ -343,6 +370,7 @@ public final class Listener {
         }
         // (with the headphones gone, nothing may sound out loud)
         speaker.end(isToned: because != nil && because != .outputLost)
+        backToUsual()
     }
 
     /// The reason it stopped has been read.

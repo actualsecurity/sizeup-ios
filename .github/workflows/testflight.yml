@@ -7,16 +7,18 @@ on:
     branches: [main]
     paths: [App/**, Widget/**, Config/**, Sizeup.xcodeproj/**, SizeUpKit/Sources/**, SizeUpKit/Package.*]
   workflow_dispatch:
-  # A change to how builds are sent is tried without sending anything. (A Mac's minutes cost, so not every pull request.)
+  # Every pull request is checked, but one that changes only documents. Nothing is sent from here, and no job of it has a secret.
   pull_request:
-    paths: [.github/workflows/testflight.yml, Tools/testflight.sh]
+    paths-ignore: ['**.md']
 
 permissions:
   contents: read
 
-# One at a time. Of the merges that wait, only the newest is built: it holds the others.
+# One at a time. Of the merges that wait, only the newest is built: it holds the others. A pull request's newer
+# commit stops the run of the one before it.
 concurrency:
   group: testflight-${{ github.event_name == 'pull_request' && github.ref || 'send' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -27,6 +29,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: Tools/test.sh
       - run: Tools/testflight.sh --check
+
+  # The screen tests named in Tools/screens.txt, with their pictures. They bring their own made-up hub: no secrets here.
+  screens:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which tests
+        id: named
+        run: |
+          tests=$(grep -xE 'test[A-Za-z0-9_]+' Tools/screens.txt 2>/dev/null | tr '\n' ' ' || true)
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "To run: ${tests:-none}"
+      - name: Screen tests
+        if: steps.named.outputs.tests != ''
+        env:
+          TESTS: ${{ steps.named.outputs.tests }}
+        run: Tools/test-screens.sh $TESTS
+      - name: Pictures
+        if: ${{ !cancelled() && steps.named.outputs.tests != '' }}
+        run: |
+          for result in .build/xcode/Logs/Test/*.xcresult; do
+            xcrun xcresulttool export attachments --path "$result" --output-path .build/pictures
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.named.outputs.tests != '' }}
+        with:
+          name: screens
+          path: .build/pictures
+          include-hidden-files: true # (.build is one)
+          if-no-files-found: ignore
+          retention-days: 5
 
   send:
     if: github.event_name != 'pull_request'

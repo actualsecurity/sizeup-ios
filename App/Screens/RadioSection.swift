@@ -5,11 +5,8 @@ import SwiftUI
 struct RadioSection: View {
     let lines: [RadioLine]
     let pages: [CallPage]
-    @State private var isAll = false
     @State private var isAllPages = false
-    private let first = 6
     @Environment(RadioPlayer.self) private var radio
-    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         let others = lines.besides(pages)
@@ -24,25 +21,48 @@ struct RadioSection: View {
                     }
                 }
             }
-            if !others.isEmpty {
-                Section(title: "Radio") {
-                    ForEach(isAll ? others : Array(others.prefix(first))) { line in
-                        Line(line: line, lines: lines)
-                    }
-                    if others.count > first {
-                        Button(isAll ? "Show fewer" : "Show all \(others.count)") { isAll.toggle() }.frame(minHeight: 44)
-                    }
-                }
-            }
-            if !others.isEmpty || pages.contains(where: { !$0.words.isEmpty }) {
-                Text("Automatic transcript. It may be wrong.").font(.footnote).foregroundStyle(.quiet)
+            if !others.isEmpty { RadioLines(title: "Radio", lines: others, all: lines) }
+            if !others.isEmpty || pages.contains(where: { !$0.words.isEmpty }) { TranscriptNote() }
+        }
+        .modifier(RadioUpkeep(lines: lines))
+    }
+}
+
+/// Some of what was said, the latest first, folded to the first few. `all`: what a recording plays on through.
+struct RadioLines: View {
+    let title: LocalizedStringKey
+    let lines: [RadioLine]
+    let all: [RadioLine]
+    @State private var isAll = false
+    private let first = 6
+
+    var body: some View {
+        Section(title: title) {
+            ForEach(isAll ? lines : Array(lines.prefix(first))) { Line(line: $0, lines: all) }
+            if lines.count > first {
+                Button(isAll ? "Show fewer" : "Show all \(lines.count)") { isAll.toggle() }.frame(minHeight: 44)
             }
         }
-        .onChange(of: lines) { radio.update(lines) }
-        .task(id: phase == .active) {
-            // (until the hub has said whether there are recordings to be had)
-            while phase == .active, !Task.isCancelled, await !radio.look() { try? await Task.sleep(for: .seconds(10)) }
-        }
+    }
+}
+
+struct TranscriptNote: View {
+    var body: some View { Text("Automatic transcript. It may be wrong.").font(.footnote).foregroundStyle(.quiet) }
+}
+
+/// For the screen that has the lines: the player goes on to new ones, and knows whether there are recordings.
+struct RadioUpkeep: ViewModifier {
+    let lines: [RadioLine]
+    @Environment(RadioPlayer.self) private var radio
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: lines) { radio.update(lines) }
+            .task(id: phase == .active) {
+                // (until the hub has said whether there are recordings to be had)
+                while phase == .active, !Task.isCancelled, await !radio.look() { try? await Task.sleep(for: .seconds(10)) }
+            }
     }
 }
 

@@ -8,9 +8,12 @@ final class Route {
     enum Sheet: Hashable, Identifiable {
         case alertSettings, emergencies, incoming, lookUp, listen, settings, site
         case alert(PushAlert)
+        /// Heard or seen, with no call yet; and its alert, when that was tapped.
+        case heard(PushAlert.ID, PushAlert?)
         /// Which rig the person is getting for a call.
         case rigs(SizeUp.ID)
-        var id: Self { self }
+        /// (one that was heard is one screen, however it was opened)
+        var id: AnyHashable { if case .heard(let id, _) = self { AnyHashable(id) } else { AnyHashable(self) } }
     }
 
     var place = Place.calls
@@ -87,10 +90,12 @@ final class Route {
         }
     }
 
-    /// To the alert's call or notice, or to the alert itself while it has none.
+    /// To the alert's call or notice, or to what was heard, or to the alert itself while it has none of these.
     func go(to alert: PushAlert) {
         if let call = alert.callID {
             if alert.isNotice { go(toNotice: call) } else { go(toCall: call) }
+        } else if alert.isHeard {
+            show(.heard(alert.id, alert))
         } else {
             show(.alert(alert))
         }

@@ -392,6 +392,30 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(listener.state == .off)
 }
 
+@Test @MainActor func oneChannelAloneLeavesThePersonsPicksAsTheyWere() async {
+    let (listener, line, _) = await listening(["a"])
+    #expect(!listener.canHear("x"))
+    listener.listen(only: "b")
+    await until { line.asked.count == 2 }
+    #expect(line.asked[1].channels == ["b"] && listener.picked == ["b"])
+    listener.stop()
+    #expect(listener.picked == ["a"])
+    // From silence too; and what is picked meanwhile is theirs.
+    listener.listen(only: "b")
+    await until { line.asked.count == 3 }
+    #expect(line.asked[2].channels == ["b"])
+    listener.pick("b", true)
+    listener.stop()
+    #expect(listener.picked == ["a", "b"])
+}
+
+@Test @MainActor func aChannelThatCantBeHeardIsNotOfferedAlone() async {
+    let (listener, _, _) = await listening(["a"], hears: ["a": .live, "b": .noReceiver])
+    #expect(listener.canHear("a") && !listener.canHear("b"))
+    listener.listen(only: "b")
+    #expect(listener.picked == ["a"])
+}
+
 @Test @MainActor func aTransmissionWhoseEndNeverComesHoldsNothingUp() async {
     let store = UserDefaults(suiteName: UUID().uuidString)!
     let (line, speaker) = (Line(), Silent())
