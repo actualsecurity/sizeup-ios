@@ -46,6 +46,23 @@ final class ScreenTests: XCTestCase {
         return text(part).exists
     }
 
+    /// "…" on the list of calls, then Settings.
+    private func openSettings(line: UInt = #line) {
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
+        app.buttons["More"].tap()
+        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 5), line: line)
+        app.buttons["Settings"].tap()
+        XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5), line: line)
+    }
+
+    /// The menu is always there, for Settings: what it must not offer is `item`.
+    private func menuLacks(_ item: String, line: UInt = #line) {
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
+        app.buttons["More"].tap()
+        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 5), line: line)
+        XCTAssertFalse(app.buttons[item].exists, line: line)
+    }
+
     /// Everything but the map, whose street names and attribution button are not ours to draw.
     private func audit(textSizes: Bool = false, line: UInt = #line) throws {
         // A call's tabs are at the bottom: what is under them is looked at once scrolled clear of them, half a page at a
@@ -278,7 +295,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/cancellation")
         open()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
+        menuLacks("Send incoming call")
     }
 
     func testTheSenderSaysWhatAnIncomingCallMayBe() throws {
@@ -1056,6 +1073,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/snapshot", snapshot(mine), after: "/me/rig/phone")
         app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
         open()
+        // (the rig is on a call with no phone of its own: the row is on the list of calls)
         XCTAssert(app.buttons["Use this phone"].waitForExistence(timeout: 10))
         XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
         try audit()
@@ -1085,12 +1103,13 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/rig/phone", ["my_rig": none, "server_time": now + 1])
         hub.answer("/snapshot", snapshot(none), after: "/me/rig/phone")
         open()
+        XCTAssert(text("100 Example Ave").waitForNonExistence(timeout: 10))
+        openSettings()
         XCTAssert(text("This phone is E60's").waitForExistence(timeout: 10))
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch.tap()
         XCTAssert(app.buttons["Stop using this phone"].waitForExistence(timeout: 5))
         attach("rig-settings")
         app.buttons["Stop using this phone"].tap()
-        XCTAssert(text("No phone gives its location").waitForExistence(timeout: 5))
+        XCTAssert(text("No phone shares E60's location yet").waitForExistence(timeout: 5))
         XCTAssert(app.buttons["Use this phone"].exists)
         XCTAssertEqual(hub.sent("/me/rig/phone").count, 1)
         attach("rig-settings-none")
@@ -1296,7 +1315,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Pump test").exists && text("E61").exists)
         XCTAssertFalse(text("X9").exists)
         // Each under its own heading, from the top.
-        let order = ["On calls", "Engine 60", "Other", "Chief of Department", "Out of service", "Ladder 31", "Available", "Engine 61"]
+        let order = ["On calls", "Engine 60", "Available", "Engine 61", "Other", "Chief of Department", "Out of service", "Ladder 31"]
         let tops = order.map { text($0).frame.minY }
         XCTAssertEqual(tops, tops.sorted(), "\(order)")
         try audit()
@@ -1317,11 +1336,11 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Units"].tap()
         XCTAssert(text("Responding").waitForExistence(timeout: 10))
         try audit(textSizes: true)
-        XCTAssert(reach("Pump test"))
-        // (the audit's word on the headings is not taken, below: about 20 points of text at the standard size)
-        XCTAssertGreaterThan(app.staticTexts["Out of service"].firstMatch.frame.height, 45)
         XCTAssert(reach("E61"))
+        // (the audit's word on the headings is not taken, below: about 20 points of text at the standard size)
         XCTAssertGreaterThan(app.staticTexts["Available"].firstMatch.frame.height, 45)
+        XCTAssert(reach("Pump test"))
+        XCTAssertGreaterThan(app.staticTexts["Out of service"].firstMatch.frame.height, 45)
     }
 
     /// The notification that `SIZEUP_ALERT` makes the app get, as iOS shows it. `meanwhile` happens before it comes.
@@ -1382,7 +1401,7 @@ final class ScreenTests: XCTestCase {
     }
 
     private func signOut() {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch.tap()
+        openSettings()
         XCTAssert(reach("Sign out"))
         app.buttons["Sign out"].firstMatch.tap()
         let sure = app.buttons.matching(identifier: "Sign out")
@@ -1812,133 +1831,144 @@ final class ScreenTests: XCTestCase {
         attach("rig-picked")
     }
 
-    func testARiderIsAskedOnceAboutSharingAndCanSayNotInTheRig() throws {
+    func testLocationIsAskedOnceThenIsInSettingsAndARigIsPickedWithNoQuestion() throws {
         let now = Date.now.timeIntervalSince1970
-        func snapshot(_ sharing: String, _ rig: Any) -> StubHub.JSON {
+        let units = try [("1", "E60", "Engine 60", "AV"), ("3", "L31", "Ladder 31", "OS"), ("5", "C1", "Chief of Department", "NR")].map {
+            try StubHub.example("Unit").merging(["id": $0.0, "name": $0.1, "title": $0.2, "status": $0.3, "board": "main", "incident_ids": [], "out_of_service": ""]) { $1 }
+        }
+        func serve(_ sharing: String, calls: [StubHub.JSON], rig: Any = NSNull()) {
+            hub.answer("/snapshot", ["incidents": calls, "units": units, "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
+                                     "rev": UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(), "my_rig": rig, "rig_sharing": sharing])
+        }
+        let mine: StubHub.JSON = ["unit_id": "5", "name": "L99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
+                                  "phase": "on_way", "incident_id": "1042"]
+        try openAnsweringSetUp(asksRig: true)
+        hub.answer("/me/rig/position", ["share": true, "unit_id": "5", "kept": true, "reason": "on_call", "phase": "on_way", "server_time": now])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        // (alerts are asked about first: this has iOS ask, and the answer is yes)
+        app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "id": "dispatch:1", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 900, "after": 600.0] as StubHub.JSON), as: UTF8.self)
+        // (as on a phone that was never asked, whatever an earlier test left)
+        app.launchArguments = ["-rigAnswered", "NO", "-rigAlwaysOffered", "NO"]
+        let question = app.staticTexts["Share your location while responding?"]
+
+        // Not while a call of ours is open.
+        serve("unasked", calls: boardCalls)
+        open()
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(question.waitForExistence(timeout: 3))
+
+        // In a quiet moment; closed with no answer, it is there at the next opening.
+        app.terminate()
+        serve("unasked", calls: [])
+        app.launch()
+        XCTAssert(question.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        XCTAssert(question.waitForExistence(timeout: 10))
+        attach("settings-first-ask")
+        try audit()
+        hub.answer("/me/rig/sharing", ["rig_sharing": "on", "my_rig": NSNull(), "server_time": Date.now.timeIntervalSince1970 + 1])
+        app.buttons["Share"].tap()
+        serve("on", calls: [])
+        XCTAssert(question.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
+
+        // Answered: gone for good, and the switch in Settings shows it.
+        app.terminate()
+        app.launchArguments = []
+        serve("on", calls: boardCalls)
+        app.launch()
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        XCTAssertFalse(question.exists)
+        openSettings()
+        let share = app.switches["Share my location while responding"]
+        XCTAssert(share.waitForExistence(timeout: 5))
+        XCTAssertEqual(share.value as? String, "1")
+        XCTAssert(text("iOS allows location: Always").exists)
+        attach("settings-page")
+        try audit()
+        app.buttons["Done"].tap()
+
+        // Units: out of service last.
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Pump").waitForExistence(timeout: 1) || text("Ladder 31").waitForExistence(timeout: 10))
+        let order = ["Available", "Engine 60", "Other", "Chief of Department", "Out of service", "Ladder 31"]
+        let tops = order.map { text($0).frame.minY }
+        XCTAssertEqual(tops, tops.sorted(), "\(order)")
+        attach("settings-units")
+
+        // A rig picked: no question, one quiet line, and the way to stop behind it.
+        app.tabBars.buttons["Calls"].tap()
+        text("100 Example Ave").tap()
+        var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+        var said = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        (said["status"], said["to"], said["place"], said["rig"]) = ("responding", "station", NSNull(), NSNull())
+        (result["current"], items[0], list["mine"], list["server_time"]) = (said, said, said, Date.now.timeIntervalSince1970)
+        list["items"] = items
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        answer("To station")
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        (said["place"], said["rig"]) = (["id": "example-ladder-2", "name": "Example Ladder Co. 2"] as StubHub.JSON, ["id": "5", "name": "L99"] as StubHub.JSON)
+        (result["current"], items[0], list["mine"], list["server_time"]) = (said, said, said, Date.now.timeIntervalSince1970 + 1)
+        list["items"] = items
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
+        serve("on", calls: boardCalls, rig: mine)
+        let line = app.buttons["You're shown on your way"]
+        XCTAssert(line.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Share"].exists)
+        XCTAssertFalse(question.exists)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        attach("settings-rig-picked")
+        // (it has just moved what is under a finger: nothing there takes a tap at once)
+        XCTAssert(line.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        // (this call is old by now, and its "Updating" bar comes and goes: a tap just as that moves the page is not taken)
+        for _ in 0..<3 where !share.exists {
+            line.tap()
+            _ = share.waitForExistence(timeout: 3)
+        }
+        XCTAssert(share.exists)
+        hub.answer("/me/rig/sharing", ["rig_sharing": "off", "my_rig": NSNull(), "server_time": Date.now.timeIntervalSince1970 + 2])
+        share.switches.firstMatch.tap()
+        let start = Date.now
+        while hub.sent("/me/rig/sharing").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, false)
+    }
+
+    func testARiderCanSayNotInTheRig() throws {
+        let now = Date.now.timeIntervalSince1970
+        func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {
             ["incidents": boardCalls, "units": [], "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
-             "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig, "rig_sharing": sharing,
+             "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig, "rig_sharing": "on",
              "dispatching": ["mode": "pcfd", "label": "PCFD is dispatching", "since": now - 3600] as StubHub.JSON]
         }
         let shown: StubHub.JSON = ["unit_id": "5", "name": "L99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
                                    "phase": "in_rig", "incident_id": "1042"]
         var out = shown
         (out["share"], out["reason"]) = (false, "not_in_rig")
-        try openAnsweringSetUp(asksRig: true)
-        var list = try StubHub.example("ResponseList")
-        var mine = try XCTUnwrap(try StubHub.example("ResponseResult")["current"] as? StubHub.JSON)
-        (mine["status"], mine["to"], mine["rig"]) = ("responding", "station", ["id": "5", "name": "L99"])
-        list["items"] = [mine]
-        list["mine"] = mine
-        list["server_time"] = now
-        hub.answer("/incidents/1042/responders", list)
-        hub.answer("/snapshot", snapshot("unasked", NSNull()))
-        hub.answer("/me/rig/sharing", ["rig_sharing": "on", "my_rig": shown, "server_time": now + 1])
-        hub.answer("/snapshot", snapshot("on", shown), after: "/me/rig/sharing")
+        hub.answer("/snapshot", snapshot(shown))
         hub.answer("/me/rig/position", ["share": true, "unit_id": "5", "kept": true, "reason": "on_call", "phase": "in_rig", "server_time": now])
         app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
         open("1042")
-        XCTAssert(app.buttons["Share"].waitForExistence(timeout: 10))
-        XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
-        attach("rig-question")
-        app.buttons["Share"].tap()
-        XCTAssert(text("You're in L99").waitForExistence(timeout: 5))
+        XCTAssert(text("You're in L99").waitForExistence(timeout: 10))
         XCTAssert(text("This phone gives its location during the call").exists)
         // With our own dispatching's bar above it, the call is still there to read without scrolling.
         XCTAssertLessThanOrEqual(text("PCFD is dispatching").frame.maxY, text("You're in L99").frame.minY)
         XCTAssert(text("100 Example Ave").isHittable)
         XCTAssert(app.buttons["Directions"].isHittable)
-        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
-        XCTAssertFalse(app.buttons["Share"].exists)
         attach("rig-shown")
         hub.answer("/me/rig/phone", ["my_rig": out, "server_time": now + 2])
-        hub.answer("/snapshot", snapshot("on", out), after: "/me/rig/phone")
+        hub.answer("/snapshot", snapshot(out), after: "/me/rig/phone")
         app.buttons["Not in the rig"].tap()
         XCTAssert(text("You're in L99").waitForNonExistence(timeout: 5))
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
-    }
-
-    func testACrewAlreadyOutIsAskedAndCanSayNoOrYesOrIsTooFar() throws {
-        let now = Date.now.timeIntervalSince1970
-        func mine(_ name: String, _ offer: String, phase: String = "on_way") -> StubHub.JSON {
-            var rig: StubHub.JSON = ["unit_id": "5", "name": name, "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
-                                     "phase": phase, "incident_id": "1042"]
-            if !offer.isEmpty { rig["in_rig_offer"] = offer }
-            return rig
-        }
-        func serve(_ rig: StubHub.JSON) {
-            hub.answer("/snapshot", ["incidents": boardCalls, "units": [], "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
-                                     "rev": UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(), "my_rig": rig, "rig_sharing": "on",
-                                     "dispatching": ["mode": "pcfd", "label": "PCFD is dispatching", "since": now - 3600] as StubHub.JSON])
-            var reply: StubHub.JSON = ["share": true, "unit_id": "5", "kept": false, "reason": "on_call", "phase": rig["phase"] ?? "on_way", "server_time": now]
-            reply["in_rig_offer"] = rig["in_rig_offer"]
-            hub.answer("/me/rig/position", reply)
-        }
-        try openAnsweringSetUp(asksRig: true)
-        var list = try StubHub.example("ResponseList")
-        var said = try XCTUnwrap(try StubHub.example("ResponseResult")["current"] as? StubHub.JSON)
-        (said["status"], said["to"], said["rig"]) = ("responding", "station", ["id": "5", "name": "L99"])
-        list["items"] = [said]
-        list["mine"] = said
-        list["server_time"] = now
-        hub.answer("/incidents/1042/responders", list)
-        serve(mine("L99", "ask"))
-        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
-        open("1042")
-
-        // Asked, under our own dispatching's bar, with the call still there to read and to drive to.
-        XCTAssert(text("Are you in L99 now?").waitForExistence(timeout: 10))
-        XCTAssert(text("Yes puts L99 where this phone is, on everyone's map.").exists)
-        XCTAssertLessThanOrEqual(text("PCFD is dispatching").frame.maxY, text("Are you in L99 now?").frame.minY)
-        XCTAssert(text("100 Example Ave").isHittable)
-        XCTAssert(app.buttons["Directions"].isHittable)
-        XCTAssertFalse(app.buttons["Not in the rig"].exists)
-        attach("rig-ask")
-
-        // No: nothing is sent, and it stays on offer.
-        app.buttons["No"].tap()
-        XCTAssert(app.buttons["I'm in L99"].waitForExistence(timeout: 5))
-        XCTAssertFalse(text("Are you in L99 now?").exists)
-        XCTAssertTrue(hub.sent("/me/rig/phone").isEmpty)
-        XCTAssert(text("100 Example Ave").isHittable)
-        XCTAssert(app.buttons["Directions"].isHittable)
-        attach("rig-open")
-
-        // The quiet offer asks the same before anything is sent, and a no goes back to it.
-        app.buttons["I'm in L99"].tap()
-        XCTAssert(text("Yes puts L99 where this phone is, on everyone's map.").waitForExistence(timeout: 5))
-        XCTAssert(text("Are you in L99 now?").exists)
-        XCTAssert(app.buttons["Yes"].exists)
-        XCTAssertTrue(hub.sent("/me/rig/phone").isEmpty)
-        app.buttons["No"].tap()
-        XCTAssert(app.buttons["I'm in L99"].waitForExistence(timeout: 5))
-        XCTAssertTrue(hub.sent("/me/rig/phone").isEmpty)
-
-        serve(mine("L99", "too_far"))
-        XCTAssert(text("Too far from the district to put L99 on the map").waitForExistence(timeout: 30))
-        XCTAssertFalse(app.buttons["I'm in L99"].exists)
-        XCTAssert(app.buttons["Directions"].isHittable)
-        attach("rig-too-far")
-
-        // Yes to another rig's question.
-        serve(mine("E98", "ask", phase: "at_firehouse"))
-        XCTAssert(text("Are you in E98 now?").waitForExistence(timeout: 30))
-        // At the firehouse too the question is Yes or No; No brings back the banner with "Not in the rig".
-        XCTAssertFalse(app.buttons["Not in the rig"].exists)
-        app.buttons["No"].tap()
-        XCTAssert(app.buttons["Not in the rig"].waitForExistence(timeout: 5))
-        XCTAssert(app.buttons["Directions"].isHittable)
-        attach("rig-open-firehouse")
-        app.buttons["I'm in E98"].tap()
-        XCTAssert(text("Are you in E98 now?").waitForExistence(timeout: 5))
-        let taken = mine("E98", "", phase: "in_rig")
-        hub.answer("/me/rig/phone", ["my_rig": taken, "server_time": Date.now.timeIntervalSince1970 + 1])
-        app.buttons["Yes"].tap()
-        serve(taken)
-        XCTAssert(text("You're in E98").waitForExistence(timeout: 10))
-        XCTAssertEqual(hub.sent("/me/rig/phone").count, 1)
-        XCTAssertEqual(hub.sent("/me/rig/phone").first?["already_out"] as? Bool, true)
-        XCTAssertEqual(hub.sent("/me/rig/phone").first?["in_rig"] as? Bool, true)
-        attach("rig-yes")
     }
 
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
@@ -2040,7 +2070,7 @@ final class ScreenTests: XCTestCase {
         person["company"] = ["id": "example-ladder-co", "name": "Example Ladder Co."]
         moved["person"] = person
         open()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch.tap()
+        openSettings()
         XCTAssert(reach("Lieutenant · Engine Company Chauffeur"))
         XCTAssert(reach("Example Engine Co. 1"))
         try audit()
@@ -2060,8 +2090,7 @@ final class ScreenTests: XCTestCase {
         meta(profiles: false)
         hub.answer("/me/profile", try StubHub.example("MyProfile"))
         open()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch.tap()
-        XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
+        openSettings()
         sleep(2)
         XCTAssertFalse(text("Company").exists)
     }
@@ -2394,7 +2423,7 @@ final class ScreenTests: XCTestCase {
     func testNothingOfLookUpShowsWhereTheHubHasNone() throws {
         open()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["More"].exists)
+        menuLacks("Look up an address")
     }
 
     // MARK: site information (a debug build's stand-in: no hub serves it yet)
@@ -2663,7 +2692,7 @@ final class ScreenTests: XCTestCase {
         press("Stairs")
         press("Save")
         press("Close")
-        press("Alerts")
+        openSettings()
         XCTAssert(reach("Sign out"))
         app.buttons["Sign out"].firstMatch.tap()
         XCTAssert(text("1 thing you added isn't sent yet").waitForExistence(timeout: 5))
@@ -2688,7 +2717,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["Site information"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
+        menuLacks("Site information")
     }
 
     func testACallsBuildingTabHasTheSiteButtonAndItsPhotos() throws {
@@ -2707,7 +2736,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["Site information"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
+        menuLacks("Site information")
     }
 
     func testNoOpenCalls() throws {

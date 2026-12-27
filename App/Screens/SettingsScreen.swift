@@ -1,0 +1,52 @@
+import SizeUpKit
+import SwiftUI
+
+/// What the person has set, behind "…" on the list of calls. Alerts have their own screen, behind the bell.
+struct SettingsScreen: View {
+    @Environment(Account.self) private var account
+    @Environment(SiteAdditions.self) private var additions
+    @Environment(OwnProfile.self) private var own
+    @Environment(Route.self) private var route
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSigningOut = false
+
+    private var unsent: Int { additions.unsent }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                RigSettingsSection()
+                SwiftUI.Section {
+                    AutoDutyRow()
+                    Button { route.sheet = .alertSettings } label: {
+                        HStack {
+                            Text("Alerts").font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                CompanySection()
+                if account.canSignOut {
+                    SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
+                }
+            }
+            .confirmationDialog("Sign out of Sizeup?", isPresented: $isSigningOut, titleVisibility: .visible) {
+                Button(unsent == 0 ? "Sign out" : "Sign out and delete", role: .destructive) {
+                    additions.forget()
+                    Task { await account.signOut() }
+                }
+            } message: {
+                Text((unsent == 0 ? "" : "\(unsent == 1 ? "1 thing you added isn't" : "\(unsent) things you added aren't") sent yet. Signing out deletes \(unsent == 1 ? "it" : "them"). ")
+                     + "This phone gets no calls or alerts until you sign in again.")
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .task { await own.read() }
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .callDestination()
+            .toolbar { Button("Done") { dismiss() }.tint(.primary) }
+        }
+    }
+}

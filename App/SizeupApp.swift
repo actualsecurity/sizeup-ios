@@ -71,9 +71,6 @@ struct SizeupApp: App {
         _alerts = State(initialValue: alerts)
         let sharer = RigSharer(client: hub.client)
         alerts.onNotInRig = { await sharer.say(inRig: false) }
-        alerts.onAlreadyOut = { yes, question in
-            if yes { await sharer.sayYes(question, fromNotice: true) } else { sharer.sayNo(question) }
-        }
         _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
         AlertAddress.woken = {
@@ -227,6 +224,7 @@ private struct Root: View {
             crew.forget()
             incoming.forget()
             own.forget()
+            sharer.forgetAnswers()
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
             lock.end()
@@ -321,6 +319,7 @@ private struct Tabs: View {
             case .incoming: IncomingScreen()
             case .lookUp: LookUpScreen()
             case .listen: ListenScreen()
+            case .settings: SettingsScreen()
             case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
             }

@@ -20,11 +20,6 @@ public struct MyRig: Equatable, Sendable {
     public var asks = false
     /// Of a choice: the firehouse they are going to or were at.
     public var place: String? = nil
-    /// A crew already out in the rig (#1401): what the hub offers this phone, never seen at the firehouse; nil: nothing,
-    /// or a word this version doesn't know.
-    public var offer: RigOffer? = nil
-    /// Of a choice: the call it was picked for.
-    public var pickedFor: SizeUp.ID? = nil
 
     public init(unit: String, isShared: Bool, isThisPhone: Bool?, reason: String) {
         (self.unit, self.isShared, self.isThisPhone, self.reason) = (unit, isShared, isThisPhone, reason)
@@ -38,10 +33,9 @@ public struct RigReply: Sendable {
     public var kept = true
     public var phase: RigPhase? = nil
     public var asks = false
-    public var offer: RigOffer? = nil
 
-    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false, offer: RigOffer? = nil) {
-        (self.share, self.reason, self.kept, self.phase, self.asks, self.offer) = (share, reason, kept, phase, asks, offer)
+    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false) {
+        (self.share, self.reason, self.kept, self.phase, self.asks) = (share, reason, kept, phase, asks)
     }
 }
 
@@ -70,28 +64,6 @@ public struct RigHold: Codable, Equatable, Sendable {
 
 public enum RigPhase: String, Sendable {
     case onWay = "on_way", atFirehouse = "at_firehouse", left, inRig = "in_rig"
-}
-
-/// "Are you in <rig> now?": asked at once, offered quietly, or neither because the phone is too far away.
-public enum RigOffer: String, Sendable {
-    case ask, open, tooFar = "too_far"
-}
-
-/// "No" to that question, for one rig on one call: kept on the phone only, and never said to the hub.
-public struct RigNo: Codable, Equatable, Sendable {
-    public let unit: String
-    /// The call it was asked for: a pick's own, a tied rig's calls; empty when none was known.
-    public let calls: Set<SizeUp.ID>
-    public let at: Date
-
-    public init(unit: String, calls: Set<SizeUp.ID>, at: Date) {
-        (self.unit, self.calls, self.at) = (unit, calls, at)
-    }
-
-    public func covers(_ unit: String, _ calls: Set<SizeUp.ID>) -> Bool {
-        // (no call known is its own case: it never stands for one that is)
-        self.unit == unit && (self.calls.isEmpty ? calls.isEmpty : !self.calls.isDisjoint(with: calls))
-    }
 }
 
 /// Whether this phone shares its location while its person responds to a rig they picked; nil where they aren't asked.
@@ -125,10 +97,7 @@ public struct RigShare: Sendable {
     /// Of a tied rig, as the last board had it.
     private var isOut = false
     /// The calls the last board showed the rig on.
-    public private(set) var calls: Set<SizeUp.ID> = []
-    public private(set) var noes: [RigNo]
-    /// Their tap on the quiet offer: the question is put before anything is sent.
-    private var opened: RigNo?
+    private var calls: Set<SizeUp.ID> = []
     /// The hub hasn't answered for too long while sharing: reading has stopped, as the phone can't learn that the share ended.
     public private(set) var isLost = false
     public var location = RigLocation.unasked
@@ -150,74 +119,20 @@ public struct RigShare: Sendable {
     static let lost: TimeInterval = 600
     /// An unsent "not in the rig" whose call can't be told is good for this long.
     static let stale: TimeInterval = 3600
-    /// No call is still the same one after this long.
-    static let longest: TimeInterval = 12 * 3600
     /// A rig with no new place to send still asks the hub this often.
     static let ask: TimeInterval = 120
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
-    public init(held: RigHold? = nil, removing: RigRemoval? = nil, noes: [RigNo] = []) {
-        (self.held, self.removing, self.noes) = (held, removing, noes)
+    public init(held: RigHold? = nil, removing: RigRemoval? = nil) {
+        (self.held, self.removing) = (held, removing)
         pending = held?.isUnsure == false ? false : nil
     }
 
     /// Whether to offer "I'm in the rig" beside what is said of the rig.
     public var offersIn: Bool {
-        guard let rig, rig.offer == nil else { return false }     // (the hub's offer says it instead)
-        return rig.isChoice ? rig.asks || rig.phase == .left : !isCounted && isOut
-    }
-
-    /// What to offer of the rig now: nothing unless this phone is reading where it is. After a no, the question is only offered.
-    public var offer: RigOffer? {
-        guard isReading, let rig, let offer = rig.offer else { return nil }
-        return offer == .ask && noes.contains { $0.covers(rig.unit, about) } ? .open : offer
-    }
-
-    /// The call a question of the rig is about: a pick's own, else what the board has the unit on, or none.
-    public var about: Set<SizeUp.ID> {
-        rig?.isChoice == true ? Set([rig?.pickedFor].compactMap { $0 }) : calls
-    }
-
-    /// Whether the question is on the screen: the hub's asking, or their own tap on the quiet offer.
-    public var isAsking: Bool {
-        guard let rig, let offer else { return false }
-        return offer == .ask || offer == .open && opened?.covers(rig.unit, about) == true
-    }
-
-    public func question(at now: Date) -> RigNo? {
-        rig.map { RigNo(unit: $0.unit, calls: about, at: now) }
-    }
-
-    /// Where "Not in the rig" is beside what is said of the rig: everywhere but a pick still on its way.
-    public var offersOut: Bool {
         guard let rig else { return false }
-        return !(rig.isChoice && rig.phase == .onWay)
-    }
-
-    public mutating func askMyself(at now: Date) {
-        if let rig, offer == .open { opened = RigNo(unit: rig.unit, calls: about, at: now) }
-    }
-
-    public mutating func saidNo(_ no: RigNo) {
-        opened = nil
-        noes = (noes.filter { $0 != no } + [no]).suffix(8)
-    }
-
-    /// The person's yes, about to be sent: what was asked before it is not taken any more. Returns its number.
-    public mutating func saidYes() -> Int {
-        taps += 1
-        let about = about
-        if let rig { noes.removeAll { $0.covers(rig.unit, about) } }
-        return taps
-    }
-
-    /// The hub's answer to that yes.
-    public mutating func taken(tap: Int, _ said: MyRig?, asOf: Date, at now: Date) {
-        guard tap == taps else { return }
-        tapAsOf = asOf
-        saidIn = said?.phase == .inRig
-        heard(said, at: now)
+        return rig.isChoice ? rig.asks || rig.phase == .left : !isCounted && isOut
     }
 
     public var isHeld: Bool { held != nil }
@@ -252,12 +167,6 @@ public struct RigShare: Sendable {
         // (no phone is set for the rig, or this one no longer is: there is nothing left to take off)
         if !isTelling, removing != .sharing, said == nil || said?.isThisPhone == nil || removing == .own && said?.isThisPhone == false { removing = nil }
         weigh(at: now)
-        // (no longer on offer: a tap on it is forgotten)
-        if rig?.offer != .ask, rig?.offer != .open { opened = nil }
-        noes.removeAll { now.timeIntervalSince($0.at) > ($0.calls.isEmpty ? Self.stale : Self.longest) }
-        // (a no said with no call known is over once one is)
-        let about = about
-        if let unit = rig?.unit, !about.isEmpty { noes.removeAll { $0.unit == unit && $0.calls.isEmpty } }
         (isLost, answeredAt) = (false, now)
         notice(since: before)
         settle(was: was, at: now)
@@ -290,12 +199,11 @@ public struct RigShare: Sendable {
 
     /// The hub's answer to a place.
     public mutating func answered(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false,
-                                  offer: RigOffer? = nil, at now: Date) {
+                                  at now: Date) {
         guard var rig else { return }
         if isLost && share { return }     // (only a fresh read of the rig starts it again)
         rig.isShared = share
         rig.reason = reason
-        rig.offer = share ? offer : nil
         // (no more shared and no word of a phase: it is in none)
         if rig.isChoice { (rig.phase, rig.asks) = (share ? phase ?? rig.phase : phase, asks) }
         if share && kept { isCounted = true }

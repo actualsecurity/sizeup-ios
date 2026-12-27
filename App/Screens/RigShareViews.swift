@@ -5,19 +5,10 @@ import SwiftUI
 /// can't. It never says a rig is being shared before this phone counts for it.
 struct RigBanner: View {
     @Environment(RigSharer.self) private var sharer
+    @Environment(Route.self) private var route
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        banner
-        if let refusal = sharer.session.notShown {
-            Label([refusal.title, refusal.why?.words].compactMap { $0 }.joined(separator: " "), systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline.bold())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(BannerLook())
-        }
-    }
-
-    @ViewBuilder private var banner: some View {
         let unsure = sharer.share.isUnsure && sharer.share.rig?.isShared == true && sharer.share.rig?.isThisPhone == true
         if sharer.share.removing != nil, sharer.share.removing != .sharing || sharer.share.rig != nil {
             // (until Sizeup has it: the person is told it hasn't yet)
@@ -27,25 +18,6 @@ struct RigBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(BannerLook())
-        } else if let rig = sharer.share.rig, sharer.share.isAsking {
-            // (in the banner's place: one question at a time)
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Are you in \(rig.unit) now?", systemImage: "questionmark.circle.fill").font(.headline)
-                    Text("Yes puts \(rig.unit) where this phone is, on everyone's map.").font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    unsent
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    if let question = sharer.share.question(at: .now) {
-                        wide("Yes") { await sharer.sayYes(question) }
-                        wide("No") { sharer.sayNo(question) }
-                    }
-                }
-            }
-            .modifier(BannerLook())
-            .disabled(sharer.session.isBusy)
         } else if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -56,25 +28,25 @@ struct RigBanner: View {
                     } else if sharer.share.isLost {
                         Text("No connection. Sharing stopped.").font(.subheadline)
                     } else if sharer.share.location == .unasked {
-                        Button("Allow location") { sharer.ask() }.underline().frame(minHeight: 44)
+                        // (the app can still ask: its own Settings has the button, and may be open already)
+                        if route.sheet == .settings {
+                            Text("Location isn't allowed yet").font(.subheadline)
+                        } else {
+                            Button("Location isn't allowed yet. Open Settings") { route.out { route.sheet = .settings } }
+                                .underline().frame(minHeight: 44)
+                        }
                     } else if sharer.share.location != .granted {
-                        Button(sharer.share.location == .off ? "Allow location in Settings" : "Turn on Precise Location") {
+                        Button(sharer.share.location == .off ? "Location is off. Open iOS Settings" : "Precise Location is off. Open iOS Settings") {
                             if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
                         }
                         .underline().frame(minHeight: 44)
-                    } else if sharer.share.offer == .open {
-                        Button("I'm in \(rig.unit)") { sharer.session.askMyself() }.underline().frame(minHeight: 44)
-                            .disabled(sharer.session.isBusy)
-                        unsent
-                    } else if sharer.share.offer == .tooFar {
-                        Text("Too far from the district to put \(rig.unit) on the map").font(.subheadline)
                     } else if let detail = detail(rig) {
                         Text(detail).font(.subheadline)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // (on the way there is nothing to say yet: "Not coming", or Settings, ends it)
-                if sharer.share.offersOut {
+                if !(rig.isChoice && rig.phase == .onWay) {
                     HStack(spacing: 8) {
                         if sharer.share.offersIn, !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
                         button("Not in the rig", inRig: false)
@@ -112,20 +84,8 @@ struct RigBanner: View {
         rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : sharer.share.isCounted
     }
 
-    /// Their yes didn't get there: it isn't kept, so it is theirs to tap again.
-    @ViewBuilder private var unsent: some View {
-        if let failure = sharer.session.unsentYes {
-            Label(failure == .unreachable ? "No connection. Your yes wasn't sent." : "Your yes wasn't sent.", systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline.bold())
-        }
-    }
-
     private func button(_ title: LocalizedStringKey, inRig: Bool) -> some View {
-        wide(title) { await sharer.say(inRig: inRig) }
-    }
-
-    private func wide(_ title: LocalizedStringKey, _ tap: @escaping () async -> Void) -> some View {
-        Button { Task { await tap() } } label: {
+        Button { Task { await sharer.say(inRig: inRig) } } label: {
             Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                 .background(.white, in: .rect(cornerRadius: 10)).foregroundStyle(Color.drill)
         }
@@ -140,24 +100,7 @@ struct RigBanner: View {
     }
 }
 
-extension RigRefusal {
-    var title: String { String(localized: "\(unit) isn't shown.") }
-}
-
-extension RigRefusal.Why {
-    var words: String {
-        switch self {
-        case .tooFar: String(localized: "Too far from the district.")
-        case .otherPhone: String(localized: "Another phone is giving its location.")
-        case .inQuarters: String(localized: "It's back in quarters.")
-        case .notOnCall: String(localized: "It isn't on a call.")
-        case .off: String(localized: "Rig location is off.")
-        case .gettingOther: String(localized: "You're getting another rig.")
-        }
-    }
-}
-
-/// Asked once, after the first rig picked in an answer: whether this phone may share where it is while responding.
+/// Asked once, on the list of calls: whether this phone may share where it is while responding.
 struct RigQuestion: View {
     @Environment(RigSharer.self) private var sharer
 
@@ -171,7 +114,7 @@ struct RigQuestion: View {
                 Button { Task { await sharer.agree(true) } } label: { Text("Share").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent)
                 Button { Task { await sharer.agree(false) } } label: { Text("Don't share").frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.bordered).tint(.primary)
             }
             .font(.headline)
             if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
@@ -182,35 +125,102 @@ struct RigQuestion: View {
     }
 }
 
-/// In Settings, for a person set to a rig: which phone stands in for it, and the way to take that back.
+/// Once, of a person who said yes on a phone iOS never asked.
+struct RigAllowQuestion: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        RigCard(title: "Allow location?", words: "You share your location while responding. iOS asks next.",
+                yes: "Continue") {
+            sharer.allowNoMore()
+            sharer.ask()
+        } no: { sharer.allowNoMore() }
+    }
+}
+
+/// Once, of a person who said yes and has only "While Using".
+struct RigAlwaysQuestion: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        RigCard(title: "Allow location “Always”?", words: "You share your location while responding. iOS asks next.",
+                yes: "Continue") { sharer.continueToAlways() } no: { sharer.offerNoMore() }
+    }
+}
+
+/// A yes that the iPhone doesn't let through: said until closed.
+struct RigRefusedCard: View {
+    @Environment(RigSharer.self) private var sharer
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        RigCard(title: "This iPhone doesn't allow location", words: nil, yes: "Open iOS Settings") {
+            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+        } no: { sharer.closeOff() }
+    }
+}
+
+private struct RigCard: View {
+    let title: LocalizedStringKey
+    let words: LocalizedStringKey?
+    let yes: LocalizedStringKey
+    let act: () -> Void
+    let no: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            if let words { Text(words).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 8) {
+                Button(action: act) { Text(yes).frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent)
+                Button(action: no) { Text(words == nil ? "Close" : "Not now").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.bordered).tint(.primary)
+            }
+            .font(.headline)
+        }
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: 12))
+    }
+}
+
+/// In Settings: whether the person shares their location, or which phone stands in for their rig, and what iOS allows.
 struct RigSettingsSection: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
         if let consent = sharer.share.consent {
-            SwiftUI.Section("Rig") {
+            let isOn = sharer.share.removing != .sharing && consent == .on
+            SwiftUI.Section {
                 Toggle("Share my location while responding", isOn: Binding(
-                    get: { sharer.share.removing != .sharing && consent == .on },
-                    set: { on in Task { await sharer.agree(on) } }))
+                    get: { isOn }, set: { on in Task { await sharer.agree(on) } }))
                     .frame(minHeight: 44)
+                Text("On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map.")
+                    .font(.subheadline).foregroundStyle(.quiet)
                 if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
                 if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
-            }
+                LocationAllowed(isShared: isOn)
+            } header: { ListHeading(title: "Location") }
             .disabled(sharer.session.isBusy)
         } else if let rig = sharer.share.rig, !rig.isChoice {
-            SwiftUI.Section("Rig") {
+            SwiftUI.Section {
                 Text(rig.unit).font(.headline)
                 if sharer.share.removing != nil {
                     Text("Waiting for a connection to take the phone off.")
                 } else {
                     switch rig.isThisPhone {
-                    case true?: Label("Its location comes from this phone", systemImage: "location")
-                    case false?: Text("Its location comes from your other phone")
-                    case nil: Text("No phone gives its location")
+                    case true?:
+                        Label("This phone is \(rig.unit)'s", systemImage: "location")
+                        Text("Open the app on a call to share its location.").foregroundStyle(.quiet)
+                    case false?: Text("Another phone shares \(rig.unit)'s location")
+                    case nil: Text("No phone shares \(rig.unit)'s location yet")
                     }
                 }
                 if rig.isThisPhone != true || sharer.share.removing != nil {
-                    Button("Use this phone") { Task { await sharer.say(inRig: true) } }.bold().frame(minHeight: 44)
+                    Text("Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
+                        .font(.subheadline).foregroundStyle(.quiet)
+                    Button(rig.isThisPhone == false ? "Use this phone instead" : "Use this phone") { Task { await sharer.say(inRig: true) } }
+                        .bold().frame(minHeight: 44)
                 }
                 if rig.isThisPhone != nil, sharer.share.removing == nil {
                     Button(rig.isThisPhone == true ? "Stop using this phone" : "Stop using the other phone", role: .destructive) {
@@ -223,39 +233,75 @@ struct RigSettingsSection: View {
                 } else if let failure = sharer.session.failure {
                     Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical)
                 }
-            }
+                LocationAllowed(isShared: rig.isThisPhone == true && sharer.share.removing == nil)
+            } header: { ListHeading(title: "Location") }
             .disabled(sharer.session.isBusy)
         }
     }
 }
 
-/// On the list of calls, for a person set to a rig: the one tap that sets this phone for it.
+/// What iOS really allows, and the way to where only iOS can change it.
+private struct LocationAllowed: View {
+    let isShared: Bool
+    @Environment(RigSharer.self) private var sharer
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        switch sharer.share.location {
+        case .unasked:
+            Text("iOS hasn't asked about location yet")
+            if isShared { Button("Allow location") { sharer.askAlways() }.bold().frame(minHeight: 44) }
+        case .off: wrong("This iPhone doesn't allow location")
+        case .imprecise: wrong("Precise Location is off")
+        case .granted: Text(sharer.isAlways ? "iOS allows location: Always" : "iOS allows location: While Using the App")
+        }
+        if isShared {
+            // (true of "Always" too: nothing starts a share while the app is closed)
+            Text("Sharing starts when you open the app on a call, and goes on with the screen locked. Answering from the lock screen starts none.")
+                .font(.subheadline).foregroundStyle(.quiet)
+        }
+        if sharer.share.location != .unasked {
+            if !isShared { Text("To take the permission back, use iOS Settings.").font(.subheadline).foregroundStyle(.quiet) }
+            Button("Open iOS Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func wrong(_ text: LocalizedStringKey) -> some View {
+        Label { Text(text).font(.headline) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+    }
+}
+
+/// On the list of calls, for a person tied to a rig: what is needed while it is out.
 struct RigRow: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, sharer.share.removing == nil, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true),
-           !rig.isChoice || rig.reason == "not_in_rig" || sharer.share.isHeld {
-            VStack(alignment: .leading, spacing: 8) {
-                if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
+        if let rig = sharer.share.rig, sharer.share.removing == nil, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
+            if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("You're not in \(rig.unit)").font(.headline)
-                    button("I'm in the rig")
-                } else if rig.isThisPhone == true {
-                    Label("This phone is \(rig.unit)'s", systemImage: "location").font(.headline)
-                    Text("Open the app on a call to share its location.").foregroundStyle(.quiet)
-                } else {
-                    Text(rig.isThisPhone == false ? "Another phone shares \(rig.unit)'s location" : "No phone shares \(rig.unit)'s location yet").font(.headline)
-                    Text("Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
-                    button(rig.isThisPhone == false ? "Use this phone instead" : "Use this phone")
+                    Button { Task { await sharer.say(inRig: true) } } label: { Text("I'm in the rig").frame(maxWidth: .infinity, minHeight: 44) }
+                        .buttonStyle(.borderedProminent).font(.headline).disabled(sharer.session.isBusy)
+                    failure
                 }
-                if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+                .padding(.vertical, 8)
+            } else if !rig.isChoice, rig.isShared, rig.isThisPhone != true {
+                // (on a call or returning, and no place of it comes from the person's own phone)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(rig.isThisPhone == false ? "Another phone shares \(rig.unit)'s location" : "No phone shares \(rig.unit)'s location").font(.subheadline)
+                        Spacer()
+                        Button("Use this phone") { Task { await sharer.say(inRig: true) } }
+                            .buttonStyle(.borderedProminent).font(.subheadline.bold()).frame(minHeight: 44).disabled(sharer.session.isBusy)
+                    }
+                    failure
+                }
             }
-            .padding(.vertical, 8)
         }
     }
 
-    private func button(_ title: LocalizedStringKey) -> some View {
-        Button { Task { await sharer.say(inRig: true) } } label: { Text(title).frame(maxWidth: .infinity, minHeight: 44) }
-            .buttonStyle(.borderedProminent).font(.headline).disabled(sharer.session.isBusy)
+    @ViewBuilder private var failure: some View {
+        if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
     }
 }

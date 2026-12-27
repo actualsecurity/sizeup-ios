@@ -42,7 +42,7 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
         ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
         ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
         ("IncomingPageDetailsResult", "result"),
-        ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("MyRig", "in_rig_offer"), ("RigFixResult", "in_rig_offer"), ("RigPerson", "state"),
+        ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("RigPerson", "state"),
         ("Snapshot", "rig_sharing"), ("RigSharingResult", "rig_sharing"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
 # Prose the generator would copy into the client, and examples it does not use.
@@ -103,7 +103,6 @@ def main() -> None:
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
     # A rule between two fields, which the generator takes for the whole shape.
     schemas["RigPerson"].pop("allOf", None)
-    schemas["RigPhoneWrite"].pop("dependentSchemas", None)
     # "None" is said as null, and the generator leaves a nil out of what it sends: any value, so that null is written.
     company = schemas["ProfileWrite"]["properties"]["company"]
     schemas["ProfileWrite"]["properties"]["company"] = {"description": company["description"]}

@@ -22,8 +22,6 @@ final class Alerts: NSObject {
     @ObservationIgnored var onCall: @MainActor (SizeUp.ID) -> Void = { _ in }
     @ObservationIgnored var onAcknowledge: @MainActor (SizeUp.ID) async -> Void = { _ in }
     @ObservationIgnored var onNotInRig: @MainActor () async -> Void = {}
-    /// Yes or no on the "Are you in <rig> now?" notification.
-    @ObservationIgnored var onAlreadyOut: @MainActor (Bool, RigNo) async -> Void = { _, _ in }
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -54,7 +52,7 @@ final class Alerts: NSObject {
     override init() {
         super.init()
         center.delegate = self
-        center.setNotificationCategories([Self.answers, Self.acknowledging, AutoNotice.category, ShownNotice.category, OutNotice.category])
+        center.setNotificationCategories([Self.answers, Self.acknowledging, AutoNotice.category, ShownNotice.category])
     }
 
     /// The answers the hub's alert of an open call offers (`aps.category`). They work on a locked phone and an Apple Watch:
@@ -284,57 +282,6 @@ enum ShownNotice {
     }
 }
 
-/// "Are you in <rig> now?" (#1401), for a phone that was never seen at the firehouse.
-enum OutNotice {
-    static let yes = "inRigYes", no = "inRigNo"
-    private static let id = "rig-ask"
-
-    static var category: UNNotificationCategory {
-        UNNotificationCategory(identifier: "already-out", actions: [
-            UNNotificationAction(identifier: yes, title: "Yes", options: [], icon: UNNotificationActionIcon(systemImageName: "checkmark")),
-            UNNotificationAction(identifier: no, title: "No", options: [], icon: UNNotificationActionIcon(systemImageName: "xmark"))],
-                               intentIdentifiers: [])
-    }
-
-    static func isIt(_ notification: UNNotificationContent) -> Bool { notification.categoryIdentifier == "already-out" }
-
-    static func question(_ notification: UNNotificationContent) -> RigNo? {
-        guard let unit = notification.userInfo["rig"] as? String else { return nil }
-        return RigNo(unit: unit, calls: Set(notification.userInfo["calls"] as? [String] ?? []), at: .now)
-    }
-
-    /// Nil: nothing is asked any more, so the question goes.
-    @MainActor static func ask(_ question: RigNo?) {
-        let center = UNUserNotificationCenter.current()
-        guard let question else { return center.removeDeliveredNotifications(withIdentifiers: [id]) }
-        let content = UNMutableNotificationContent()
-        content.title = String(localized: "Are you in \(question.unit) now?")
-        content.body = String(localized: "Yes puts \(question.unit) where this phone is, on everyone's map.")
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
-        content.categoryIdentifier = "already-out"
-        content.userInfo = ["rig": question.unit, "calls": Array(question.calls)]
-        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
-    }
-
-    /// These two are said with the app open too: what was tapped was the notification, not the screen.
-    @MainActor static func unsent() {
-        post("rig-unsent", String(localized: "Your yes wasn't sent"), String(localized: "Open Sizeup."))
-    }
-
-    @MainActor static func refused(_ refusal: RigRefusal) {
-        post("rig-refused", refusal.title, refusal.why?.words ?? String(localized: "Open Sizeup."))
-    }
-
-    private static func post(_ id: String, _ title: String, _ body: String) {
-        let content = UNMutableNotificationContent()
-        (content.title, content.body) = (title, body)
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
-    }
-}
-
 extension IncomingButton.Phone {
     /// The same for the incoming-page button.
     static let this: IncomingButton.Phone = {
@@ -364,8 +311,7 @@ extension Alerts: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
         MainActor.assumeIsolated { onArrival() }
-        // (the app on screen is asking it already: one question at a time)
-        show(OutNotice.isIt(notification.request.content) ? [.list, .sound] : [.banner, .list, .sound])
+        show([.banner, .list, .sound])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -378,7 +324,6 @@ extension Alerts: UNUserNotificationCenterDelegate {
         nonisolated(unsafe) let done = done
         // (UserNotifications calls this on the main thread)
         let ours = content.userInfo[AutoNotice.call] as? String, isUndo = response.actionIdentifier == AutoNotice.undo
-        let isOutAsk = OutNotice.isIt(content), question = OutNotice.question(content)
         MainActor.assumeIsolated {
             if let ours {
                 guard isUndo else {
@@ -387,15 +332,6 @@ extension Alerts: UNUserNotificationCenterDelegate {
                 }
                 Task {
                     await onUndo(ours)
-                    done()
-                }
-                return
-            }
-            if isOutAsk {
-                // (tapped itself, it only opens the app, which asks)
-                guard action == OutNotice.yes || action == OutNotice.no, let question else { return done() }
-                Task {
-                    await onAlreadyOut(action == OutNotice.yes, question)
                     done()
                 }
                 return

@@ -1,4 +1,4 @@
-# sizeup f9e36c3232e7294e61c67e75db8460d03b94c05c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 577fc4b95a1b4df963821bed7069e551101702bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -6702,14 +6702,6 @@ components:
             Left out: false.
 
             '
-        in_rig_offer:
-          type: string
-          description: '#1401, a phone never seen at the firehouse (docs/mobile-api.md section 6.2). ask: ask "Are
-            you in <name> now?" at once; open: offer it quietly; too_far: offer nothing and say why. Only the yes
-            to it sends already_out. Left out, or a value this app doesn''t know: nothing. Served only with the
-            `rig_already_out` feature.
-
-            '
         place:
           $ref: '#/components/schemas/DutyPlace'
         incident_id:
@@ -7559,9 +7551,6 @@ components:
         ask:
           type: boolean
           description: 'Only for a choice: as MyRig''s.'
-        in_rig_offer:
-          type: string
-          description: '#1401: as MyRig''s.'
         server_time:
           type: number
     RigFixes:
@@ -7681,14 +7670,6 @@ components:
             the unit is put on another call. For a choice (#1380) both are about that rig on that call: true says
             "I''m in it", which counts only from a phone the hub has seen at the firehouse on this call; false always
             wins: no phone of the person is asked or found in it again there, and the sharing ends.
-
-            '
-        already_out:
-          type: boolean
-          description: '#1401. True, with in_rig true: the person''s yes to "Are you in <rig> now?", offered by
-            in_rig_offer. It counts without the phone having been seen at the firehouse, within FOLLOW_NEAR_M of
-            the call or the district. Sent only then: a hub without the `rig_already_out` feature refuses the field.
-            Left out: false.
 
             '
     RigPlace:
