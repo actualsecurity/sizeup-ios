@@ -251,6 +251,8 @@ private struct PinSheet: View {
         NavigationStack {
             VStack(spacing: 12) {
                 Text("Move the map until the cross is on it.").font(.headline)
+                // (the hub has no way to file a changed one under another building)
+                Text("It stays with its building. For another building, remove it and add it again.").padding(.horizontal)
                 SiteMap(look: .init(point: from ?? place.point, zoom: 19), outline: building?.outline ?? []) { point, _ in spot = point }
                     .overlay { Crosshair() }
                 BigButton(title: "Use this spot", symbol: "checkmark") {

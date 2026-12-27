@@ -281,6 +281,77 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["More"].waitForExistence(timeout: 3))
     }
 
+    func testTheSenderSaysWhatAnIncomingCallMayBe() throws {
+        let now = Date.now.timeIntervalSince1970
+        var sent = try StubHub.example("IncomingPageResult"), page = try XCTUnwrap(sent["page"] as? StubHub.JSON)
+        page["sources"] = [["kind": "button", "at": now, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
+        page["delivery"] = ["state": "handed_off", "phones": 24]
+        page["details"] = ["type": "STRU", "type_name": "Structure fire", "note": ""]
+        sent["page"] = page
+        let types = [("ALARM", "Alarm"), ("STRU", "Structure fire"), ("MVA", "MVA"), ("INVEST", "Investigation"), ("HAZARD", "Hazard"),
+                     ("RESCUE", "Rescue"), ("BRUSH", "Brush fire"), ("SERVICE", "Service")].map { ["code": $0.0, "name": $0.1] }
+        var list: StubHub.JSON = ["items": [StubHub.JSON](), "can_raise": true, "cooldown_until": NSNull(), "types": types, "server_time": now,
+                                  "rev": "0a1b2c3d4e5f6a7b"]
+        hub.answer("/incoming-page", list)
+        hub.answer("/me/incoming-pages/*", sent)
+        list["items"] = [page]
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*")
+        page["details"] = ["type": "STRU", "type_name": "Structure fire", "note": "Smoke showing"]
+        hub.answer("/me/incoming-pages/*/details", ["result": "saved", "page": page, "server_time": now])
+        list["items"] = [page]
+        hub.answer("/incoming-page", list, after: "/me/incoming-pages/*/details")
+        open()
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        app.buttons["More"].tap()
+        app.buttons["Send incoming call"].tap()
+        XCTAssert(app.buttons["Structure fire"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Brush fire"].exists)
+        app.buttons["More…"].tap()
+        XCTAssert(app.buttons["Brush fire"].waitForExistence(timeout: 5))
+        app.buttons["Structure fire"].tap()
+        XCTAssert(app.buttons["Structure fire"].isSelected)
+        try audit()
+        attach("details-before")
+        app.buttons["Send incoming call"].press(forDuration: 1.5)
+        XCTAssert(text("Sent to 24 phones").waitForExistence(timeout: 10))
+        let pressed = try XCTUnwrap(hub.sent("/me/incoming-pages/*").first)
+        XCTAssertEqual(pressed["type"] as? String, "STRU")
+        XCTAssertNil(pressed["note"])
+        // Nothing new to say yet.
+        XCTAssertFalse(app.buttons["Update everyone"].isEnabled)
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Rough details'")).firstMatch
+        XCTAssert(note.waitForExistence(timeout: 5))
+        note.tap()
+        note.typeText("Smoke showing")
+        // Return puts the keyboard away, and the button is in reach.
+        note.typeText("\n")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssert(app.buttons["Update everyone"].isHittable)
+        attach("details-after")
+        app.buttons["Update everyone"].tap()
+        XCTAssert(app.buttons["Update everyone"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["Update everyone"].wait(for: \.isEnabled, toEqual: false, timeout: 10))
+        let said = try XCTUnwrap(hub.sent("/me/incoming-pages/*/details").first)
+        XCTAssertEqual(said["type"] as? String, "STRU")
+        XCTAssertEqual(said["note"] as? String, "Smoke showing")
+    }
+
+    func testAnAlertOfAnIncomingCallShowsWhatItsSenderSaid() throws {
+        let now = Date.now.timeIntervalSince1970
+        var page = try XCTUnwrap(try StubHub.example("IncomingPageResult")["page"] as? StubHub.JSON)
+        page["sources"] = [["kind": "button", "at": now, "by": ["id": "12", "name": "Casey Example", "callsign": ""], "cancelled_at": NSNull()]]
+        page["my_key"] = NSNull()
+        page["details"] = ["type": "STRU", "type_name": "Structure fire", "note": "Smoke on the second floor"]
+        // Someone who may not send one.
+        hub.answer("/incoming-page", ["items": [page], "can_raise": false, "cooldown_until": NSNull(), "types": [StubHub.JSON](), "server_time": now,
+                                      "rev": "0a1b2c3d4e5f6a7b"])
+        try openAlert(["id": "prealert:318", "kind": "prealert"])
+        XCTAssert(text("Smoke on the second floor").waitForExistence(timeout: 10))
+        XCTAssert(text("Casey Example sent it at").exists)
+        try audit()
+        attach("details-alert")
+    }
+
     /// The app's icon pressed and held, and one of what it offers picked.
     private func pickFromTheIcon(_ name: String, line: UInt = #line) {
         let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -690,7 +761,8 @@ final class ScreenTests: XCTestCase {
 
     func testListeningGoesOnAwayFromTheAppAndSaysWhenItIsLost() throws {
         let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
-        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        // (opened while the hub changes over: it gives no answer yet)
+        hub.answer("/meta", [:])
         hub.answer("/channels", try StubHub.example("ChannelList"))
         hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": ["fm:Example Fire"]])
         // (a transmission with no sound in it, and the app plays none under test)
@@ -701,7 +773,9 @@ final class ScreenTests: XCTestCase {
         ])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
         open()
-        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Listen"].waitForExistence(timeout: 3))
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 20), "asked once, and never again")
         app.buttons["Listen"].tap()
         let channel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Example Fire")).firstMatch
         XCTAssert(channel.waitForExistence(timeout: 10))
@@ -728,6 +802,57 @@ final class ScreenTests: XCTestCase {
         keep("listen-lost")
         app.buttons["Stop listening"].tap()
         XCTAssertFalse(app.buttons["Stop listening"].waitForExistence(timeout: 2))
+    }
+
+    func testEveryChannelSaysHowItIsHeardAndARecordingNeverPassesForLive() throws {
+        let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
+        func channel(_ key: String, _ name: String, _ group: String, _ hear: String, why: String? = nil) -> StubHub.JSON {
+            var one: StubHub.JSON = ["key": key, "name": name, "group": group, "system_label": group, "service": "fire",
+                                     "ours": group == "Ours", "live": false, "busy": false, "last_heard_at": NSNull(), "hear": hear]
+            one["hear_why"] = why
+            return one
+        }
+        let keys = ["fm:Example Fire", "p25:example:1", "p25:example:2", "airband:Example Tower"]
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/channels", ["live_available": true, "server_time": now, "rev": "1", "items": [
+            channel(keys[0], "Example Fire", "Ours", "live"), channel(keys[1], "Example Fire Ground", "County", "after"),
+            channel(keys[2], "Example Police", "County", "live"), channel(keys[3], "Example Tower", "Airband", "none", why: "no_receiver"),
+        ]])
+        hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": keys])
+        hub.recording("clip-1", seconds: 40)
+        let list = keys.map { "\"\($0)\"" }.joined(separator: ",")
+        hub.onAir([
+            #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":[\#(list)],"refused":[],"waiting":["p25:example:2"],"server_time":\#(now)}"#,
+            #"{"type":"recording","channel":"p25:example:1","name":"Example Fire Ground","id":"clip-1","at":\#(now - 45),"dur_s":40,"from_s":0,"emergency":false}"#,
+        ])
+        app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        open()
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 30))
+        app.buttons["Listen"].tap()
+        for name in ["Example Fire", "Example Fire Ground", "Example Police", "Example Tower"] {
+            let row = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
+            XCTAssert(row.waitForExistence(timeout: 10))
+            // (a pick stays on the phone from an earlier run)
+            if !row.isSelected { row.tap() }
+        }
+        app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
+        XCTAssert(text("recorded").waitForExistence(timeout: 15))
+        XCTAssert(text("Playing").exists)
+        XCTAssert(text("No receiver").exists)
+        XCTAssert(text("1 of 4 plays after each transmission").exists)
+        try audit()
+        keep("live-channels")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
+        XCTAssert(text("recorded").exists)
+        keep("live-playing")
+        app.buttons["Stop listening"].tap()
+        // (the picks stay on the phone: the next test starts with none)
+        app.buttons["Listen"].tap()
+        for name in ["Example Fire", "Example Fire Ground", "Example Police", "Example Tower"] {
+            let row = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
+            if row.isSelected { row.tap() }
+        }
     }
 
     /// An invented event of a type nobody responds to.
@@ -832,6 +957,60 @@ final class ScreenTests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = (name, .keepAlways)
         add(shot)
+    }
+
+    func testWhoIsDispatchingIsSaidAndOursHasABarOnEveryTab() throws {
+        var fire = try StubHub.example("IncidentDetail")
+        fire["created_at"] = Date.now.timeIntervalSince1970 - 200
+        func dispatching(_ mode: String, _ label: String, alarms: [StubHub.JSON] = []) {
+            let now = Date.now.timeIntervalSince1970
+            hub.answer("/snapshot", ["incidents": [fire], "units": [StubHub.JSON](), "alarms": alarms, "server_time": now,
+                                     "dispatching": ["mode": mode, "label": label, "since": now - 3600], "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
+        }
+        dispatching("60control", "60 Control is dispatching")
+        hub.answer("/incoming-page", ["items": [StubHub.JSON](), "can_raise": true, "cooldown_until": NSNull(),
+                                      "server_time": Date.now.timeIntervalSince1970, "rev": "0a1b2c3d4e5f6a7b"])
+        hub.startTelling()
+        open()
+        let line = text("60 Control is dispatching"), bar = text("PCFD is dispatching")
+        XCTAssert(line.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
+        XCTAssertFalse(bar.exists)
+        try audit()
+        keep("dispatching-60control")
+        dispatching("pcfd", "PCFD is dispatching")
+        hub.tell("dispatching")
+        XCTAssert(bar.waitForExistence(timeout: 10))
+        XCTAssertFalse(line.exists)
+        XCTAssertLessThanOrEqual(bar.frame.maxY, text("100 Example Ave").frame.minY)
+        try audit()
+        keep("dispatching-pcfd")
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(bar.waitForExistence(timeout: 5))
+        app.tabBars.buttons["Calls"].tap()
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        XCTAssert(bar.exists)
+        keep("dispatching-call")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        app.buttons["More"].tap()
+        app.buttons["Send incoming call"].tap()
+        XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
+        XCTAssert(bar.exists)
+        keep("dispatching-incoming")
+        app.buttons["Done"].tap()
+        // A mayday is above it.
+        dispatching("pcfd", "PCFD is dispatching", alarms: [try alarm("1")])
+        hub.tell("dispatching")
+        let mayday = text("Mayday · E60 P1")
+        XCTAssert(mayday.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(bar.frame.minY, mayday.frame.maxY)
+        keep("dispatching-mayday")
+        // With no signal it is the last that was heard.
+        hub.goDown()
+        XCTAssert(text("PCFD is dispatching · last known").waitForExistence(timeout: 30))
+        keep("dispatching-no-signal")
     }
 
     func testVeryLargeTextIsNotCutOff() throws {
@@ -1637,7 +1816,8 @@ final class ScreenTests: XCTestCase {
         let now = Date.now.timeIntervalSince1970
         func snapshot(_ sharing: String, _ rig: Any) -> StubHub.JSON {
             ["incidents": boardCalls, "units": [], "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
-             "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig, "rig_sharing": sharing]
+             "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig, "rig_sharing": sharing,
+             "dispatching": ["mode": "pcfd", "label": "PCFD is dispatching", "since": now - 3600] as StubHub.JSON]
         }
         let shown: StubHub.JSON = ["unit_id": "5", "name": "L99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
                                    "phase": "in_rig", "incident_id": "1042"]
@@ -1663,6 +1843,10 @@ final class ScreenTests: XCTestCase {
         app.buttons["Share"].tap()
         XCTAssert(text("You're in L99").waitForExistence(timeout: 5))
         XCTAssert(text("This phone gives its location during the call").exists)
+        // With our own dispatching's bar above it, the call is still there to read without scrolling.
+        XCTAssertLessThanOrEqual(text("PCFD is dispatching").frame.maxY, text("You're in L99").frame.minY)
+        XCTAssert(text("100 Example Ave").isHittable)
+        XCTAssert(app.buttons["Directions"].isHittable)
         XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
         XCTAssertFalse(app.buttons["Share"].exists)
         attach("rig-shown")
@@ -2206,6 +2390,61 @@ final class ScreenTests: XCTestCase {
         let item = app.buttons[action].firstMatch
         XCTAssert(item.waitForExistence(timeout: 5))
         item.tap()
+    }
+
+    /// Drags the map so that what is under its cross moves east.
+    private func moveEast(_ times: Int) {
+        let map = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Map of the place'")).firstMatch
+        XCTAssert(map.waitForExistence(timeout: 10))
+        for _ in 0..<times {
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)), withVelocity: 300, thenHoldForDuration: 0.3)
+        }
+    }
+
+    func testAnotherPlaceIsChosenOnTheMapWithoutLosingWhatWasTyped() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        press("Add point")
+        press("Gas shutoff")
+        press("B1")
+        XCTAssert(reach("100 Example Ave"))
+        for _ in 0..<3 { app.swipeDown() }
+        press("Change building")
+        XCTAssert(app.buttons["Choose on the map"].waitForExistence(timeout: 5))
+        attach("site-place-after")
+        press("Choose on the map")
+        XCTAssert(app.buttons["Choose this spot"].waitForExistence(timeout: 10))
+        moveEast(1)
+        XCTAssert(text("200 Example Ave").waitForExistence(timeout: 10))
+        attach("site-place-map")
+        press("Choose this spot")
+        XCTAssert(text("200 Example Ave").waitForExistence(timeout: 10))
+        attach("site-place-chosen")
+        press("Save")
+        // (on the page of the building it went to)
+        XCTAssert(reach("Gas shutoff · Floor B1"))
+        XCTAssert(reach("200 Example Ave"))
+    }
+
+    func testAPinDraggedIntoTheNextBuildingAsksWhichOne() throws {
+        openSite("on")
+        openSiteFromTheMenu()
+        goWhereIAm()
+        press("Add photo")
+        press("Take photo")
+        XCTAssert(text("100 Example Ave").waitForExistence(timeout: 10))
+        moveEast(4)
+        XCTAssert(text("The pin is on another building").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Save"].exists)
+        attach("site-place-other")
+        press("200 Example Ave")
+        XCTAssert(app.buttons["Save"].waitForExistence(timeout: 10))
+        XCTAssertFalse(text("The pin is on another building").exists)
+        XCTAssert(text("200 Example Ave").exists)
+        press("Save")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
     }
 
     func testSomethingRecordedIsChangedAndRemoved() throws {

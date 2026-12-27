@@ -5,6 +5,8 @@ import SwiftUI
 struct BuildingPick: View {
     let building: SiteBuilding
     let choice: SiteChoice?
+    /// Opens the full map, where the place itself can be changed.
+    var onMap: (() -> Void)?
     let pick: (SiteChoice) -> Void
     @State private var isChanging = false
 
@@ -14,7 +16,9 @@ struct BuildingPick: View {
                 HStack {
                     Label(choice.name, systemImage: choice.spot ? "mappin" : "building.2.fill").font(.title3.bold())
                     Spacer(minLength: 0)
-                    if building.choices.count > 1 { Button("Change") { isChanging = true }.buttonStyle(.bordered).frame(minHeight: 44) }
+                    if building.choices.count > 1 || onMap != nil {
+                        Button("Change") { isChanging = true }.buttonStyle(.bordered).frame(minHeight: 44).accessibilityLabel("Change building")
+                    }
                 }
             } else {
                 Text("Which building?").font(.title2.bold())
@@ -26,9 +30,21 @@ struct BuildingPick: View {
                         pick(one)
                     }
                 }
+                if let onMap {
+                    ChooseOnMapButton {
+                        isChanging = false
+                        onMap()
+                    }
+                }
             }
         }
     }
+}
+
+private struct ChooseOnMapButton: View {
+    let action: () -> Void
+
+    var body: some View { BigButton(title: "Choose on the map", symbol: "map", isProminent: false, action: action) }
 }
 
 extension SiteChoice {
@@ -44,35 +60,84 @@ struct PlaceName: View {
     }
 }
 
-/// On a page that adds something: the building it goes to, read for where it was begun and said before Save.
+/// On a page that adds something: the building it goes to, read for its place and said before Save.
 struct BuildingCheck: View {
     let sort: SiteDraft.Sort
     @Binding var lookup: SiteLookup
+    /// The person has to say which building before it can be saved.
+    @Binding var isAsking: Bool
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
+    /// The pin is inside another building than the one taken.
+    @State private var other: (spot: Point, choice: SiteChoice)?
+    /// The one the person said no to.
+    @State private var passed: String?
+    @State private var isOnMap = false
+
+    private struct Place: Hashable { let id: String?, place: SitePlace? }
+    private struct Pin: Hashable { let spot: Point?, choice: String?, isKnown: Bool }
 
     var body: some View {
+        let draft = additions.drafts[sort]
         VStack(alignment: .leading, spacing: 8) {
             if lookup == .reading {
                 Label("Checking the building…", systemImage: "building.2").font(.headline)
             } else if lookup == .unchecked {
-                if let choice = additions.drafts[sort]?.choice {
+                if let choice = draft?.choice {
                     Label(choice.name, systemImage: "building.2.fill").font(.title3.bold())
                 } else {
                     Label("Couldn't check the building. The app will ask before sending.", systemImage: "wifi.exclamationmark").font(.headline)
                 }
+                ChooseOnMapButton { isOnMap = true }
             }
-            if let building = lookup.building, let draft = additions.drafts[sort] {
-                BuildingPick(building: building, choice: draft.choice) { one in
-                    site.picks[draft.place] = one
-                    additions.choose(one, at: draft.place)
-                }
-                if draft.choice?.spot == true {
-                    PlaceName(name: .init { additions.drafts[sort]?.buildingName ?? "" } set: { name in additions.edit(sort) { $0.buildingName = name } })
+            if let building = lookup.building, let draft {
+                if let other, other.spot == draft.spot {
+                    Text("The pin is on another building. Which is it?").font(.title3.bold())
+                    BigButton(title: other.choice.name, symbol: "building.2.fill", isProminent: false) { relocate(to: other.spot) }
+                    BigButton(title: "Keep \(draft.choice?.name ?? "")", symbol: "arrow.uturn.backward", isProminent: false) {
+                        passed = other.choice.id
+                        ask(nil)
+                    }
+                } else {
+                    BuildingPick(building: building, choice: draft.choice, onMap: { isOnMap = true }) { one in
+                        site.picks[draft.place] = one
+                        additions.choose(one, at: draft.place)
+                    }
+                    if draft.choice?.spot == true {
+                        PlaceName(name: .init { additions.drafts[sort]?.buildingName ?? "" } set: { name in additions.edit(sort) { $0.buildingName = name } })
+                    }
                 }
             }
         }
-        .task(id: additions.drafts[sort]?.id) { await read() }
+        .task(id: Place(id: draft?.id, place: draft?.place)) { await read() }
+        .task(id: Pin(spot: draft?.spot, choice: draft?.choice?.id, isKnown: lookup.building != nil)) { await lookUnderPin() }
+        .fullScreenCover(isPresented: $isOnMap) {
+            if let draft { ChooseOnMap(from: draft.spot) { relocate(to: $0.point, address: $0.address) } }
+        }
+    }
+
+    private func relocate(to point: Point, address: String = "") {
+        ask(nil)
+        passed = nil
+        guard let old = additions.drafts[sort]?.place else { return }
+        lookup = .reading
+        if let new = additions.relocate(sort, to: point, address: address) { site.moved(from: old, to: new) }
+    }
+
+    private func ask(_ question: (spot: Point, choice: SiteChoice)?) {
+        other = question
+        isAsking = question != nil
+    }
+
+    private func lookUnderPin() async {
+        ask(nil)
+        guard let draft = additions.drafts[sort], let building = lookup.building else { return }
+        if draft.isBeyondReach { return relocate(to: draft.spot) }
+        // (not for every place the map passes over)
+        guard draft.isOff(building), (try? await Task.sleep(for: .milliseconds(700))) != nil,
+              let under = (try? await additions.hub?.record(at: SitePlace(draft.spot)))?.building, !Task.isCancelled,
+              let one = draft.otherBuilding(at: under), one.id != passed else { return }
+        ask((draft.spot, one))
     }
 
     /// Asked again by itself, after longer each time, while the page is up.

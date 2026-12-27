@@ -8,12 +8,24 @@ extension HubClient: LiveRadio {
         }
     }
 
+    private static func hear(_ hear: String?, _ why: String?) -> LiveChannel.Hear? {
+        switch (hear, why) {
+        case ("live", _): .live
+        case ("after", _): .after
+        case ("none", "no_receiver"): .noReceiver
+        case ("none", "station_away"): .stationAway
+        case ("none", _): .cannot
+        default: nil
+        }
+    }
+
     public func liveChannels() async throws(HubFailure) -> [LiveChannel] {
         switch try await reaching({ try await api.listChannels() }) {
         case .ok(let ok):
             return try reading { try ok.body.json }.items.map {
                 LiveChannel(id: $0.key, name: $0.name, group: $0.group, isOurs: $0.ours,
-                            isFirst: $0.ours && ["fire", "ems"].contains($0.service))
+                            isFirst: $0.ours && ["fire", "ems"].contains($0.service),
+                            hear: Self.hear($0.hear, $0.hearWhy))
             }
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
@@ -24,11 +36,12 @@ extension HubClient: LiveRadio {
     }
 
     /// The stream of lines is read by hand: it lasts as long as the listen. `busy`: too many are listening.
-    public func listen(to channels: [String], first: [String], have: [String]) -> AsyncThrowingStream<ListenLine, any Error> {
+    public func listen(to channels: [String], first: [String], have: [String],
+                       since: Date?) -> AsyncThrowingStream<ListenLine, any Error> {
         AsyncThrowingStream { lines in
             let task = Task {
                 do throws(HubFailure) {
-                    try await read(listenRequest(to: channels, first: first, have: have)) { lines.yield($0) }
+                    try await read(listenRequest(to: channels, first: first, have: have, since: since)) { lines.yield($0) }
                     lines.finish()
                 } catch { lines.finish(throwing: error) }
             }
@@ -36,11 +49,14 @@ extension HubClient: LiveRadio {
         }
     }
 
-    func listenRequest(to channels: [String], first: [String], have: [String]) async throws(HubFailure) -> URLRequest {
+    func listenRequest(to channels: [String], first: [String], have: [String], since: Date?) async throws(HubFailure) -> URLRequest {
         let token = try await credential.token(insteadOf: nil)
         var address = URLComponents(url: hub.appending(path: "api/v1/listen"), resolvingAgainstBaseURL: false)!
         address.queryItems = channels.map { URLQueryItem(name: "channel", value: $0) }
             + first.map { URLQueryItem(name: "priority", value: $0) } + have.map { URLQueryItem(name: "have", value: $0) }
+            // (a hub that doesn't send them ignores both)
+            + [URLQueryItem(name: "recordings", value: "true")]
+            + (since.map { [URLQueryItem(name: "since", value: String(format: "%.1f", $0.timeIntervalSince1970))] } ?? [])
         // (a plus is left as it is, and the hub would read a space)
         address.percentEncodedQuery = address.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: address.url!)

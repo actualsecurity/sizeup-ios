@@ -134,4 +134,6 @@ extension Color {
     static let good = Color(red: 0.10, green: 0.45, blue: 0.22)
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
     static let drill = Color(red: 0.16, green: 0.32, blue: 0.62)
+    /// PCFD is dispatching: neither an alarm's red, a drill's blue nor the yellow of old news.
+    static let ourDispatch = Color(red: 0.36, green: 0.16, blue: 0.56)
 }

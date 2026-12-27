@@ -187,7 +187,8 @@ final class StubHub: @unchecked Sendable {
             }
             let json = answers[path] ?? answers[bare] ?? answers[shape] ?? answers[path.split(separator: "/").dropLast().map { "/" + $0 }.joined() + "/*"]
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
-            let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
+            // (Xcode 26.6 does not see that only this queue ever has it)
+            nonisolated(unsafe) let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
             guard let delay = delays[path] else { return send(answer, on: connection) }
             queue.asyncAfter(deadline: .now() + delay) { [self] in send(answer, on: connection) }
         }

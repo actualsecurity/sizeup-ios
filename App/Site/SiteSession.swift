@@ -50,6 +50,11 @@ final class SiteSession {
         path.append(step)
     }
 
+    /// Another place was chosen on the map: its page stands where the old one's did.
+    func moved(from old: SitePlace, to new: SitePlace) {
+        path = path.map { $0 == .place(old) ? .place(new) : $0 }
+    }
+
     /// Back to the place's page, once saved.
     func done(_ step: Step) {
         if path.last == step { path.removeLast() }

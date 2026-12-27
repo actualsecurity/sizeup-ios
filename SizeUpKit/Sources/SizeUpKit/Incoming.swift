@@ -20,6 +20,11 @@ public struct CallDetails: Codable, Hashable, Sendable {
     }
 }
 
+public struct CallType: Hashable, Sendable, Identifiable {
+    public let code, name: String
+    public var id: String { code }
+}
+
 /// One warning that a call is coming: the station phone ringing, the incoming-page button, or both.
 public struct PreAlert: Hashable, Sendable, Identifiable {
     /// An unknown one reads as over.
@@ -87,6 +92,8 @@ public struct IncomingList: Sendable {
     public let canSend: Bool
     /// After a cancel a press raises nothing for this long, from when the list was read.
     public let wait: TimeInterval
+    /// What a sender may say it is, the usual ones first. Empty: this hub takes no details.
+    public let types: [CallType]
     /// The hub's time of saying this, and this phone's own count from when it was heard (which no clock setting moves).
     public let asOf: Date
     public var heard = ContinuousClock.now
@@ -119,6 +126,17 @@ public struct CancelAnswer: Sendable {
     public let page: PreAlert?
 }
 
+public struct DetailsAnswer: Sendable {
+    public enum Result: Sendable {
+        case saved
+        /// The warning ended first: nothing changed.
+        case over
+        case notSaved
+    }
+    public let result: Result
+    public let page: PreAlert?
+}
+
 extension HubClient {
     public func incoming() async throws(HubFailure) -> IncomingList {
         switch try await reaching({ try await api.getIncomingPages() }) {
@@ -126,6 +144,7 @@ extension HubClient {
             let list = try reading { try ok.body.json }
             return IncomingList(items: list.items.map(PreAlert.init), canSend: list.canRaise,
                                 wait: list.cooldownUntil.map { max(0, $0 - list.serverTime) } ?? 0,
+                                types: (list.types ?? []).map { CallType(code: $0.code, name: $0.name) },
                                 asOf: Date(timeIntervalSince1970: list.serverTime))
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
@@ -137,8 +156,10 @@ extension HubClient {
     }
 
     /// Throws when it can't be told whether the hub has it: ask again with the same key.
-    public func press(key: String, age: TimeInterval, isAnotherCall: Bool) async throws(HubFailure) -> PressAnswer {
-        let body = Components.Schemas.IncomingPageRaise(ageS: age, anotherCall: isAnotherCall)
+    public func press(key: String, age: TimeInterval, isAnotherCall: Bool, details: CallDetails?) async throws(HubFailure) -> PressAnswer {
+        // (a hub that takes no details refuses a press that has them: left out altogether when there are none)
+        let body = Components.Schemas.IncomingPageRaise(ageS: age, anotherCall: isAnotherCall, _type: details?.type,
+                                                        note: details.flatMap { $0.note.isEmpty ? nil : $0.note })
         switch try await reaching({ try await api.putMyIncomingPage(path: .init(key: key), body: .json(body)) }) {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
@@ -150,7 +171,30 @@ extension HubClient {
             }
             return PressAnswer(result: result, page: said.page.map(PreAlert.init))
         case .conflict: return PressAnswer(result: .tooLate, page: nil)
+        // (what it may be never keeps a warning from going out: a hub gone back to an older version takes no details)
+        case .badRequest where details != nil: return try await press(key: key, age: age, isAnotherCall: isAnotherCall, details: nil)
         case .badRequest: return PressAnswer(result: .refused, page: nil)
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// All of what the sender says now: empty takes back what was said.
+    public func describePress(key: String, details: CallDetails) async throws(HubFailure) -> DetailsAnswer {
+        let body = Components.Schemas.IncomingPageDetailsWrite(_type: details.type, note: details.note)
+        switch try await reaching({ try await api.putMyIncomingPageDetails(path: .init(key: key), body: .json(body)) }) {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            let result: DetailsAnswer.Result = switch said.result {
+            case "saved": .saved
+            case "already_ended": .over
+            default: .notSaved
+            }
+            return DetailsAnswer(result: result, page: said.page.map(PreAlert.init))
+        case .badRequest: return DetailsAnswer(result: .notSaved, page: nil)
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed

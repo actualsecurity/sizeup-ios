@@ -41,7 +41,7 @@ struct RigBanner: View {
                 // (on the way there is nothing to say yet: "Not coming", or Settings, ends it)
                 if !(rig.isChoice && rig.phase == .onWay) {
                     HStack(spacing: 8) {
-                        if isAskedIn(rig) { button("I'm in the rig", inRig: true) }
+                        if isAskedIn(rig), !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
                         button("Not in the rig", inRig: false)
                     }
                 }

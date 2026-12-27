@@ -13,6 +13,7 @@ final class LiveHub {
     private(set) var myRig: MyRig?
     private(set) var rigSharing: RigConsent?
     private(set) var people: [RigPerson] = []
+    private(set) var dispatching: Dispatching?
     /// Where the units are, while a call's map is on screen.
     private(set) var places: [RigPlace] = []
     private var placesMark: String?
@@ -82,6 +83,7 @@ final class LiveHub {
     func forget() {
         (calls, alarms, units, myRig) = ([], [], [], nil)
         (rigSharing, people) = (nil, [])
+        dispatching = nil
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
         (boardAsOf, boardReadAt, boardFailure) = (nil, nil, nil)
@@ -186,6 +188,7 @@ final class LiveHub {
             boardBell.ring(isUrgent: true)
             callBells[id]?.ring(isUrgent: true)
         case .changed("alarm", _): boardBell.ring(isUrgent: true)
+        case .changed("dispatching", _): boardBell.ring(isUrgent: true)
         // (sixty people answer within a minute: nobody reads a whole call again for that)
         case .changed("responders", let call): crew.hear(call: call)
         case .changed("duty", _): crew.hear(call: nil)
@@ -291,6 +294,7 @@ final class LiveHub {
             alarms = board.alarms
             units = board.units
             (myRig, rigSharing) = (board.myRig, board.rigSharing)
+            dispatching = board.dispatching
             boardAsOf = board.asOf
             boardReadAt = .now
             boardFailure = nil

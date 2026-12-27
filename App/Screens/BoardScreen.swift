@@ -30,6 +30,7 @@ struct BoardScreen: View {
                     // (the line under it as wide as the others, not from where the button's word starts)
                     AcknowledgeButton(call: call.id).padding(.bottom, 8).alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 }
+                if live.dispatching?.who == .sixtyControl { DispatchingLine().listRowSeparator(.hidden) }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }

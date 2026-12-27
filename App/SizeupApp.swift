@@ -272,6 +272,16 @@ private struct Root: View {
     }
 }
 
+/// What is asked once when the app comes to the front: the hub may be changing over just then, and a button that waits
+/// for the answer would stay away.
+@MainActor private func untilAnswered(_ ask: () async -> Bool) async {
+    var wait = 2.0
+    while await !ask(), !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(wait))
+        wait = min(wait * 2, 30)
+    }
+}
+
 private struct Tabs: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
@@ -319,7 +329,7 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await live.listen() } }
         .task(id: phase == .active) { if phase == .active { await live.followLookUp() } }
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
-        .task(id: phase == .active) { if phase == .active { await listener.look() } }
+        .task(id: phase == .active) { if phase == .active { await untilAnswered { await listener.look() } } }
         .task { await crew.deliver() }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
@@ -329,7 +339,7 @@ private struct Tabs: View {
         .task(id: phase == .active) {
             guard phase == .active else { return }
             additions.wake()
-            await additions.look()
+            await untilAnswered { await additions.look() }
         }
         .task { await additions.deliver() }
         // (never removed without a word: the phone may have changed hands, or not)

@@ -11,8 +11,8 @@ struct MyAnswer: View {
     @Environment(LiveHub.self) private var live
     @Environment(Route.self) private var route
 
-    /// A driver or an officer going to the station says which rig too.
     @Environment(RigSharer.self) private var sharer
+    /// A driver or an officer going to the station says which rig too.
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 

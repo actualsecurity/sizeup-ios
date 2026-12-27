@@ -1,4 +1,4 @@
-# sizeup 20c7524e4cfa691044584dcc613f1b8619c5413b api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 577fc4b95a1b4df963821bed7069e551101702bb api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1422,9 +1422,10 @@ paths:
         networks leaves a stale stream open). The global cap is a 429 `too_many_streams`. A client that cannot keep
         up is closed and resumes by its id. Every stream ends with `max_age` within 30 minutes of opening: the app
         reconnects within 5 s, with a fresh access token, and resumes by its id. Kinds: incident, unit, alarm (an
-        item of GET /api/v1/alarms; an empty rev: no longer listed). After `close` stopping, handover, epoch_changed
-        or max_age, a 409 or a 503, wait a random 0 to 5 s before reconnecting (every phone got it at once). Served
-        only while the `stream` feature is on.
+        item of GET /api/v1/alarms; an empty rev: no longer listed) and, with the `dispatching` feature, dispatching
+        (id `current`: read the snapshot again). After `close` stopping, handover, epoch_changed or max_age, a 409
+        or a 503, wait a random 0 to 5 s before reconnecting (every phone got it at once). Served only while the
+        `stream` feature is on.
 
         '
       parameters:
@@ -1532,12 +1533,13 @@ paths:
         and only then, the station streams those channels. Nothing is stored: the recording is the clip.
 
         The lease is renewed by `/api/v1/listen/{listen_id}/keep`, every `keep_every_s`. It lapses `lease_s` after
-        the last renewal, and `lease_s` after the connection drops. Dispatch comes first: a channel only phones
-        are listening to is streamed only while the station has room beside what the consoles hear; else it is named
-        in `waiting`. A device has one listen: opening another ends the older one (`close`, `superseded`), which
-        is how channels are changed and how a new network takes over. A person has at most 2, the hub at most 60
-        (429 `too_many_streams`). A hub short of memory refuses new listens (503 `busy`) and drops none. A HEAD
-        opens nothing. No line for 12 seconds means the connection is dead.
+        the last renewal, and `lease_s` after the connection drops. Dispatch comes first: the station streams only
+        so many transmissions at once, and a channel only phones are listening to ranks under every one a console
+        hears. One that has had no slot to get for a while is named in `waiting`. A device has one listen: opening
+        another ends the older one (`close`, `superseded`), which is how channels are changed and how a new network
+        takes over. A person has at most 2, the hub at most 60 (429 `too_many_streams`). A hub short of memory refuses
+        new listens (503 `busy`) and drops none. A HEAD opens nothing. No line for 12 seconds means the connection
+        is dead.
 
         With `recordings=true` (and the `listen_clips` feature on), a `recording` line names each finished transmission
         of a picked channel that was not sent whole live: fetch it at `/api/v1/clips/{id}/audio`. Without it none
@@ -3326,8 +3328,7 @@ paths:
       description: 'Only on the person''s own tap (#1392, docs/mobile-api.md section 6.1). Leaves my rig with no
         phone, at any time: from the chosen phone or any other of the same person. The place it gave and what the
         hub noted of it at the firehouse go at once; the tie to the unit stays. Sent again, or by a person tied
-        to no unit, it changes nothing. No body. Served with the `rigs` feature, once its handler is in; an older
-        hub answers not_found.
+        to no unit, it changes nothing. No body. Served with the `rigs` feature; an older hub answers not_found.
 
         '
       responses:
@@ -3337,6 +3338,72 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RigPhoneResult'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/rig/sharing:
+    put:
+      operationId: putMyRigSharing
+      summary: Share my location while responding, or not
+      description: 'The consent for location from the rig choice (#1380, docs/mobile-api.md section 6.2). Only on
+        the person''s own tap. Yes is for the phone that says it; no takes back every phone of the person and ends
+        sharing at once. Sent again it changes nothing. A person who is not asked (tied to a unit, or neither a
+        driver nor an officer) gets rig_sharing null and nothing is shared. Served only with the `response_location`
+        feature.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RigSharingWrite'
+      responses:
+        '200':
+          description: My sharing and my rig as they now are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RigSharingResult'
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: No signed-in device (unauthorized).
           content:
@@ -4083,72 +4150,6 @@ paths:
         '503':
           description: 'Deploy handover (updating), busy or unavailable, with Retry-After: send the same request
             again.'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/v1/me/rig/sharing:
-    put:
-      operationId: putMyRigSharing
-      summary: Share my location while responding, or not
-      description: 'The consent for location from the rig choice (#1380, docs/mobile-api.md section 6.2). Only on
-        the person''s own tap. Yes is for the phone that says it; no takes back every phone of the person and ends
-        sharing at once. Sent again it changes nothing. A person who is not asked (tied to a unit, or neither a
-        driver nor an officer) gets rig_sharing null and nothing is shared. Served only with the `response_location`
-        feature.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RigSharingWrite'
-      responses:
-        '200':
-          description: My sharing and my rig as they now are.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RigSharingResult'
-        '400':
-          description: A body that is not the schema's (bad_request).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy or unavailable, with Retry-After.
           content:
             application/json:
               schema:
@@ -5039,7 +5040,11 @@ components:
           - incident
           - unit
           - alarm
-          description: An unknown kind is read as other and ignored.
+          - dispatching
+          description: 'An unknown kind is read as other and ignored. `dispatching` (id `current`, with the `dispatching`
+            feature): who is dispatching changed; read the snapshot again.
+
+            '
         id:
           type: string
         rev:
@@ -5206,6 +5211,29 @@ components:
           - 'null'
           minimum: 0
           description: How many phones it is queued for or was handed off for; null if not known.
+    Dispatching:
+      type: object
+      description: 'Who is dispatching the department (#1398): the mode a dispatcher or admin set in the console.
+        Department-wide, the same for every signed-in person. It never says who switched it.
+
+        '
+      required:
+      - mode
+      - label
+      properties:
+        mode:
+          type: string
+          description: 60control (60 Control dispatching) or pcfd (PCFD dispatching). A client ignores the whole
+            object for a mode it doesn't know.
+        label:
+          type: string
+          description: The words to show, as they are.
+        since:
+          type: number
+          description: 'Unix seconds of the switch to this mode. Not required: left out when the hub has no record
+            of a switch (the mode was never changed).
+
+            '
     Duty:
       type: object
       description: The signed-in person's own duty.
@@ -6587,8 +6615,9 @@ components:
         features:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
-            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location),
-            all false while the hub's mobile switch is off. A flag the app does not know is ignored.
+            rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
+            dispatching, area, listen_clips), all false while the hub's mobile switch is off. A flag the app does
+            not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -8310,7 +8339,7 @@ components:
       type: object
       description: 'The screens'' first load: the open incidents (at most 200), the units, the alarms, the hub''s
         clock and the change log''s epoch (null until there is one). `rev` is a hash of the three lists'' item revs
-        (and of `my_rig` where there is one): if it is unchanged, so is everything here but `server_time`.
+        (and of `my_rig` and `dispatching` where there are any): if it is unchanged, so is everything here but `server_time`.
 
         '
       required:
@@ -8342,6 +8371,8 @@ components:
             feature. unasked: ask once, after the first pick. Read an unknown value as off.
 
             '
+        dispatching:
+          $ref: '#/components/schemas/Dispatching'
         server_time:
           type: number
         epoch:

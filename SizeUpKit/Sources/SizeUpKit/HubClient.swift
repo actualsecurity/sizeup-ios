@@ -41,6 +41,8 @@ public struct HubClient: Sendable {
         public var myRig: MyRig? = nil
         /// Nil for a person who isn't asked whether to share.
         public var rigSharing: RigConsent? = nil
+        /// Nil from a hub that doesn't say who is dispatching.
+        public var dispatching: Dispatching? = nil
     }
 
     let api: Client
@@ -99,7 +101,8 @@ public struct HubClient: Sendable {
                          units: Rig.board(snapshot.units),
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
                          myRig: mine,
-                         rigSharing: snapshot.rigSharing.map { RigConsent(rawValue: $0) ?? .off })
+                         rigSharing: snapshot.rigSharing.map { RigConsent(rawValue: $0) ?? .off },
+                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected

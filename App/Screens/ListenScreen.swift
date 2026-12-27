@@ -53,6 +53,7 @@ struct LiveRadioView: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
             } else {
+                if let room { Text(room).font(.subheadline.bold()) }
                 if listener.listened.count >= Listener.most {
                     Text("Up to \(Listener.most) channels at once.").foregroundStyle(.quiet)
                 }
@@ -69,6 +70,14 @@ struct LiveRadioView: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+    }
+
+    /// Said once: how many of the picked channels there was no room to stream.
+    private var room: String? {
+        guard listener.isOn, listener.playsRecordings else { return nil }
+        let count = listener.listened.filter { listener.waiting.contains($0.id) }.count
+        guard count > 0 else { return nil }
+        return "Too many to stream them all. \(count) of \(listener.listened.count) \(count == 1 ? "plays" : "play") after each transmission."
     }
 
     /// Ours first, then as the hub has them.
@@ -91,10 +100,15 @@ struct LiveRadioView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(channel.name).font(.headline)
                     if isRefused { Text("Not available").font(.subheadline.bold()) }
-                    else if isWaiting { Text("Not live right now").font(.subheadline.bold()) }
+                    else if let words = channel.hear?.words { Text(words).font(.subheadline.bold()) }
+                    else if isWaiting {
+                        Text(listener.playsRecordings ? "Plays after each transmission" : "Not live right now").font(.subheadline.bold())
+                    }
                 }
                 Spacer()
-                if isTalking { Label("Talking", systemImage: "waveform").font(.subheadline.bold()) }
+                if isTalking {
+                    Label(listener.speaking?.recordedAt == nil ? "Talking" : "Playing", systemImage: "waveform").font(.subheadline.bold())
+                }
             }
             .frame(minHeight: 44)
             .contentShape(.rect)
@@ -143,7 +157,7 @@ struct ListenBar: View {
     }
 
     private var isHeard: Bool {
-        [.on, .connecting].contains(listener.state) && listener.isLive
+        listener.isHeard || listener.state == .connecting && listener.isLive
             && (listener.listened.isEmpty || listener.unheard.count < listener.listened.count)
     }
     private var words: String { listener.isOn ? ListenState.words(listener).0 : "Live radio stopped. \(listener.stopped?.words ?? "")" }
@@ -158,6 +172,19 @@ private struct ListenState: View {
         Label(words, systemImage: image)
     }
 
+    /// A recording: its channel and when it was said, so it never passes for live.
+    private static func played(_ heard: Listener.Heard) -> String {
+        let time = heard.recordedAt?.formatted(date: .omitted, time: .shortened) ?? ""
+        return (heard.isEmergency ? "Emergency · " : "") + "\(heard.name) · recorded \(time)"
+    }
+
+    /// Why none of them is heard, when it is the same for all.
+    private static func silence(_ channels: [LiveChannel]) -> String {
+        let why = Set(channels.map { $0.hear?.isSilent == true ? $0.hear?.words : nil })
+        if why.count == 1, let words = why.first ?? nil { return words + "." }
+        return "Not live."
+    }
+
     static func words(_ listener: Listener) -> (String, String) {
         switch listener.state {
         case .off: ("Not listening", "speaker.slash")
@@ -165,13 +192,16 @@ private struct ListenState: View {
         case .lost: ("No connection. You're not hearing the radio.", "wifi.slash")
         case .full: ("Too many listening. You're not hearing the radio.", "exclamationmark.triangle.fill")
         case .interrupted: ("Paused while the phone is in use", "pause.fill")
-        case .on where !listener.isLive: ("Live radio is down. Check the recordings.", "exclamationmark.triangle.fill")
+        case .on where listener.speaking?.recordedAt != nil:
+            (played(listener.speaking!), listener.speaking!.isEmergency ? "exclamationmark.triangle.fill" : "play.circle")
+        case .on where !listener.isLive && !listener.recordingsCanCome: ("Live radio is down. Check the recordings.", "exclamationmark.triangle.fill")
         case .on where !listener.listened.isEmpty && listener.unheard.count == listener.listened.count:
-            ("Not live. You're not hearing the radio.", "exclamationmark.triangle.fill")
+            (silence(listener.unheard) + " You're not hearing the radio.", "exclamationmark.triangle.fill")
         case .on where listener.isHeld: ("Quiet while a recording plays", "speaker.slash")
         case .on where listener.hasSkipped: ("Skipped ahead to stay live", "forward.fill")
         case .on where !listener.unheard.isEmpty && listener.speaking == nil:
             ("Not heard: \(listener.unheard.map(\.name).joined(separator: ", "))", "exclamationmark.triangle.fill")
+        case .on where !listener.isLive && listener.speaking == nil: ("Nothing live. Recordings play as they come.", "play.circle")
         case .on:
             if let speaking = listener.speaking {
                 (speaking.isEmergency ? "Emergency · \(speaking.name)" : listener.behind.map { "\(speaking.name) · \($0) s behind" } ?? speaking.name,
