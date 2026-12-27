@@ -42,14 +42,6 @@ struct RigBanner: View {
                         wide("Yes") { await sharer.sayYes(question) }
                         wide("No") { sharer.sayNo(question) }
                     }
-                    // (where it was before the question, it is still here: beside, so the banner is no taller)
-                    if sharer.share.offersOut {
-                        Button { Task { await sharer.say(inRig: false) } } label: {
-                            Text("Not in the rig").font(.subheadline).underline().multilineTextAlignment(.center).frame(width: 84)
-                                .frame(minHeight: 52).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
             }
             .modifier(BannerLook())

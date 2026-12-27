@@ -724,8 +724,10 @@ private func tied(_ offer: RigOffer?, calls: Set<SizeUp.ID>) -> MyRig {
     mine.phase = .atFirehouse
     session.heard(mine, asOf: start + 1)
     #expect(session.share.offersOut)
+    #expect(session.share.isAsking)                        // (which is Yes or No only)
     session.sayNo(question())
-    #expect(session.share.offersOut)
+    // No leads back to the banner, with "Not in the rig" where it was.
+    #expect(!session.share.isAsking && session.share.offer == .open && session.share.offersOut && session.share.isSending)
     session.heard(tied(.ask, calls: ["1042"]), asOf: start + 2)
     #expect(session.share.offersOut)
 }
