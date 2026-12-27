@@ -1857,6 +1857,72 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
+    func testACrewAlreadyOutIsAskedAndCanSayNoOrYesOrIsTooFar() throws {
+        let now = Date.now.timeIntervalSince1970
+        func mine(_ name: String, _ offer: String, phase: String = "on_way") -> StubHub.JSON {
+            var rig: StubHub.JSON = ["unit_id": "5", "name": name, "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
+                                     "phase": phase, "incident_id": "1042"]
+            if !offer.isEmpty { rig["in_rig_offer"] = offer }
+            return rig
+        }
+        func serve(_ rig: StubHub.JSON) {
+            hub.answer("/snapshot", ["incidents": boardCalls, "units": [], "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
+                                     "rev": UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(), "my_rig": rig, "rig_sharing": "on",
+                                     "dispatching": ["mode": "pcfd", "label": "PCFD is dispatching", "since": now - 3600] as StubHub.JSON])
+            var reply: StubHub.JSON = ["share": true, "unit_id": "5", "kept": false, "reason": "on_call", "phase": rig["phase"] ?? "on_way", "server_time": now]
+            reply["in_rig_offer"] = rig["in_rig_offer"]
+            hub.answer("/me/rig/position", reply)
+        }
+        try openAnsweringSetUp(asksRig: true)
+        var list = try StubHub.example("ResponseList")
+        var said = try XCTUnwrap(try StubHub.example("ResponseResult")["current"] as? StubHub.JSON)
+        (said["status"], said["to"], said["rig"]) = ("responding", "station", ["id": "5", "name": "L99"])
+        list["items"] = [said]
+        list["mine"] = said
+        list["server_time"] = now
+        hub.answer("/incidents/1042/responders", list)
+        serve(mine("L99", "ask"))
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open("1042")
+
+        // Asked, under our own dispatching's bar, with the call still there to read and to drive to.
+        XCTAssert(text("Are you in L99 now?").waitForExistence(timeout: 10))
+        XCTAssert(text("Yes puts L99 where this phone is, on everyone's map.").exists)
+        XCTAssertLessThanOrEqual(text("PCFD is dispatching").frame.maxY, text("Are you in L99 now?").frame.minY)
+        XCTAssert(text("100 Example Ave").isHittable)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        XCTAssertFalse(app.buttons["Not in the rig"].exists)
+        attach("rig-ask")
+
+        // No: nothing is sent, and it stays on offer.
+        app.buttons["No"].tap()
+        XCTAssert(app.buttons["I'm in L99"].waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Are you in L99 now?").exists)
+        XCTAssertTrue(hub.sent("/me/rig/phone").isEmpty)
+        XCTAssert(text("100 Example Ave").isHittable)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        attach("rig-open")
+
+        serve(mine("L99", "too_far"))
+        XCTAssert(text("Too far from the district to put L99 on the map").waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["I'm in L99"].exists)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        attach("rig-too-far")
+
+        // Yes to another rig's question.
+        serve(mine("E98", "ask"))
+        XCTAssert(text("Are you in E98 now?").waitForExistence(timeout: 30))
+        let taken = mine("E98", "", phase: "in_rig")
+        hub.answer("/me/rig/phone", ["my_rig": taken, "server_time": Date.now.timeIntervalSince1970 + 1])
+        app.buttons["Yes"].tap()
+        serve(taken)
+        XCTAssert(text("You're in E98").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/rig/phone").count, 1)
+        XCTAssertEqual(hub.sent("/me/rig/phone").first?["already_out"] as? Bool, true)
+        XCTAssertEqual(hub.sent("/me/rig/phone").first?["in_rig"] as? Bool, true)
+        attach("rig-yes")
+    }
+
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
         try openAnswering()
         hub.goDown()

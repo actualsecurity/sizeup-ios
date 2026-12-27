@@ -483,3 +483,134 @@ func theBoardSaysWhetherATiedRigIsOut(status: String, isOut: Bool) async throws 
     let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: board))
     #expect(try await fake.client().board().myRig?.isOut == isOut)
 }
+
+// MARK: already out in the rig (#1401)
+
+/// Takes the yes, or doesn't; counts what it was sent.
+private actor OutHub {
+    var yeses = 0, reads = 0
+    var failing: HubFailure?
+    var offered: RigOffer? = .ask
+    func fail(_ with: HubFailure?) { failing = with }
+    func offer(_ what: RigOffer?) { offered = what }
+    func yes() throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        yeses += 1
+        if let failing { throw failing }
+        return (choice(.inRig), start + 1)
+    }
+    func read() throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        reads += 1
+        if let failing { throw failing }
+        return (offering(offered), start)
+    }
+}
+
+private func offering(_ offer: RigOffer?) -> MyRig {
+    var rig = choice(.onWay)
+    (rig.offer, rig.calls) = (offer, ["1042"])
+    return rig
+}
+
+@MainActor private func reopened(_ hub: OutHub, _ clock: Clock, _ noes: [RigNo]) -> RigSession { session(hub, clock, noes: noes) }
+
+@MainActor private func session(_ hub: OutHub, _ clock: Clock, noes: [RigNo] = []) -> RigSession {
+    let made = RigSession(hub: .init(tell: { _ throws(HubFailure) in throw .unexpected },
+                                     send: { _, _ throws(HubFailure) in throw .unreachable },
+                                     read: { () throws(HubFailure) in try await hub.read() },
+                                     yes: { () throws(HubFailure) in try await hub.yes() }),
+                          noes: noes, now: { clock.now })
+    made.location = .granted
+    return made
+}
+
+@Test @MainActor func nothingIsSentOrAskedWithoutTheHubsOffer() async {
+    let (hub, clock) = (OutHub(), Clock())
+    let session = session(hub, clock)
+    var asked: [RigNo?] = []
+    session.asked = { asked.append($0) }
+    session.heard(offering(nil), asOf: start)
+    #expect(session.share.offer == nil && asked.isEmpty)
+    await hub.offer(nil)
+    #expect(await session.sayYes("E99") == false)
+    #expect(await hub.yeses == 0)
+}
+
+@Test @MainActor func theYesGoesOnceAndTheirOwnWordIsNotToldBack() async {
+    let (hub, clock) = (OutHub(), Clock())
+    let session = session(hub, clock)
+    var asked: [RigNo?] = [], shown: [String?] = []
+    (session.asked, session.shown) = ({ asked.append($0) }, { shown.append($0) })
+    session.heard(offering(.ask), asOf: start)
+    session.heard(offering(.ask), asOf: start)          // asked of once, however often it is read
+    #expect(asked.count == 1 && asked[0]?.unit == "E99")
+    #expect(await session.sayYes("E99"))
+    #expect(await hub.yeses == 1)
+    #expect(asked.count == 2 && asked[1] == nil)
+    #expect(shown.compactMap { $0 }.isEmpty && session.share.offer == nil)
+}
+
+@Test(arguments: [HubFailure.unreachable, .busy]) @MainActor func aYesThatDidNotGoIsNeverSentLater(_ why: HubFailure) async {
+    let (hub, clock) = (OutHub(), Clock())
+    let session = session(hub, clock)
+    session.heard(offering(.ask), asOf: start)
+    await hub.fail(why)
+    #expect(await session.sayYes("E99") == false)
+    #expect(session.unsentYes == why && session.share.pending == nil && !session.isBusy)
+    await hub.fail(nil)
+    await session.insist {}
+    session.heard(offering(.ask), asOf: start + 60)
+    session.tick()
+    await settle()
+    #expect(await hub.yeses == 1)
+}
+
+@Test @MainActor func aYesOnANotificationAsksTheHubFirstAndIsDroppedWhenThatIsSlow() async {
+    let (hub, clock) = (OutHub(), Clock())
+    let woken = session(hub, clock)
+    #expect(await woken.sayYes("E99"))                   // nothing heard yet: read, then sent
+    #expect(await hub.reads == 1)
+    #expect(await hub.yeses == 1)
+    let read = RigSession(hub: .init(tell: { _ throws(HubFailure) in throw .unexpected }, send: { _, _ throws(HubFailure) in throw .unreachable },
+                                     read: { () throws(HubFailure) in
+                                         await MainActor.run { clock.now += 60 }
+                                         return try await hub.read()
+                                     },
+                                     yes: { () throws(HubFailure) in try await hub.yes() }), now: { clock.now })
+    read.location = .granted
+    #expect(await read.sayYes("E99") == false)
+    #expect(await hub.yeses == 1)
+}
+
+@Test @MainActor func aNoSendsNothingAndIsRememberedForThatRigAndCall() async {
+    let (hub, clock) = (OutHub(), Clock())
+    let session = session(hub, clock)
+    session.heard(offering(.ask), asOf: start)
+    session.sayNo(RigNo(unit: "E99", calls: session.share.calls, at: clock.now))
+    #expect(session.share.offer == .open)
+    #expect(await hub.yeses == 0)
+    // (kept across a launch)
+    let kept = try! JSONDecoder().decode([RigNo].self, from: JSONEncoder().encode(session.share.noes))
+    let again = OutHub()
+    let next = reopened(again, clock, kept)
+    var asked: [RigNo?] = []
+    next.asked = { asked.append($0) }
+    next.heard(offering(.ask), asOf: start)
+    #expect(next.share.offer == .open && asked.isEmpty)
+    // another call of that rig is asked about
+    var other = offering(.ask)
+    other.calls = ["2000"]
+    next.heard(other, asOf: start + 1)
+    #expect(next.share.offer == .ask && asked.count == 1)
+}
+
+@Test @MainActor func theHubsOfferStandsInThePlaceOfTheOtherInTheRigButton() {
+    let session = session(OutHub(), Clock())
+    var rig = choice(.left)
+    session.heard(rig, asOf: start)
+    #expect(session.share.offersIn)
+    rig.offer = .tooFar
+    session.heard(rig, asOf: start)
+    #expect(!session.share.offersIn && session.share.offer == .tooFar)
+    session.location = .off
+    #expect(session.share.offer == nil)
+}

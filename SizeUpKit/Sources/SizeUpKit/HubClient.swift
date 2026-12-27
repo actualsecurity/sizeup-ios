@@ -125,7 +125,8 @@ public struct HubClient: Sendable {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
             return RigReply(share: said.share, reason: said.reason ?? "", kept: said.kept,
-                            phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false)
+                            phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false,
+                            offer: said.inRigOffer.flatMap(RigOffer.init))
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed
@@ -135,9 +136,11 @@ public struct HubClient: Sendable {
         }
     }
 
-    /// The person's tap: this phone stands in for their rig, or isn't in it.
-    public func rigPhone(inRig: Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
-        let answer = try await reaching { try await api.putMyRigPhone(body: .json(.init(inRig: inRig))) }
+    /// The person's tap: this phone stands in for their rig, or isn't in it. `alreadyOut`: their yes to "Are you in
+    /// <rig> now?", sent only where the hub offered it (a hub without that refuses the field).
+    public func rigPhone(inRig: Bool, alreadyOut: Bool = false) async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        let body = Components.Schemas.RigPhoneWrite(inRig: inRig, alreadyOut: alreadyOut ? true : nil)
+        let answer = try await reaching { try await api.putMyRigPhone(body: .json(body)) }
         switch answer {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
@@ -541,5 +544,6 @@ extension MyRig {
     init(_ rig: Components.Schemas.MyRig) {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
         (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
+        offer = rig.inRigOffer.flatMap(RigOffer.init)
     }
 }

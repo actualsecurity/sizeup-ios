@@ -13,15 +13,17 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
-    private static let held = "rigHold", removing = "rigRemoval"
+    private static let held = "rigHold", removing = "rigRemoval", noes = "rigNoes"
 
     init(client: HubClient?) {
         session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
-                             removing: UserDefaults.standard.string(forKey: Self.removing).flatMap(RigRemoval.init))
+                             removing: UserDefaults.standard.string(forKey: Self.removing).flatMap(RigRemoval.init),
+                             noes: UserDefaults.standard.data(forKey: Self.noes).flatMap { try? JSONDecoder().decode([RigNo].self, from: $0) } ?? [])
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
         session.shown = { ShownNotice.tell($0) }
+        session.asked = { OutNotice.ask($0) }
         look()
     }
 
@@ -37,6 +39,23 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         if inRig { ask() }
         await deliver(mustArrive: !inRig) { await session.say(inRig: inRig) }
     }
+
+    /// Their yes to "Are you in <rig> now?", on the screen or on the notification. It is never sent late: iOS's time
+    /// running out drops it, and off the screen they are told that it didn't go.
+    func sayYes(_ rig: String) async {
+        let sending = Task { await session.sayYes(rig) }
+        var background = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            background = .invalid
+        }
+        background = UIApplication.shared.beginBackgroundTask { sending.cancel(); end() }
+        if await !sending.value { OutNotice.unsent() }
+        end()
+    }
+
+    /// "No": nothing is sent.
+    func sayNo(_ question: RigNo) { session.sayNo(question) }
 
     /// "Stop using this phone".
     func remove() async {
@@ -82,6 +101,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     private func apply() {
         UserDefaults.standard.set(share.held.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.held)
         UserDefaults.standard.set(share.removing?.rawValue, forKey: Self.removing)
+        UserDefaults.standard.set(try? JSONEncoder().encode(share.noes), forKey: Self.noes)
         if share.isSending, share.location == .unasked, UIApplication.shared.applicationState == .active { ask() }
         let wants = share.isReading
         guard wants != isReading else { return }

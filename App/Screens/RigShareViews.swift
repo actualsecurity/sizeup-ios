@@ -17,6 +17,23 @@ struct RigBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(BannerLook())
+        } else if let rig = sharer.share.rig, sharer.share.offer == .ask {
+            // (in the banner's place: one question at a time)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Are you in \(rig.unit) now?", systemImage: "questionmark.circle.fill").font(.headline)
+                    Text("Yes puts \(rig.unit) where this phone is, on everyone's map.").font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    unsent
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    wide("Yes") { await sharer.sayYes(rig.unit) }
+                    wide("No") { sharer.sayNo(RigNo(unit: rig.unit, calls: sharer.share.calls, at: .now)) }
+                }
+            }
+            .modifier(BannerLook())
+            .disabled(sharer.session.isBusy)
         } else if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -33,6 +50,12 @@ struct RigBanner: View {
                             if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
                         }
                         .underline().frame(minHeight: 44)
+                    } else if sharer.share.offer == .open {
+                        Button("I'm in \(rig.unit)") { Task { await sharer.sayYes(rig.unit) } }.underline().frame(minHeight: 44)
+                            .disabled(sharer.session.isBusy)
+                        unsent
+                    } else if sharer.share.offer == .tooFar {
+                        Text("Too far from the district to put \(rig.unit) on the map").font(.subheadline)
                     } else if let detail = detail(rig) {
                         Text(detail).font(.subheadline)
                     }
@@ -77,8 +100,20 @@ struct RigBanner: View {
         rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : sharer.share.isCounted
     }
 
+    /// Their yes didn't get there: it isn't kept, so it is theirs to tap again.
+    @ViewBuilder private var unsent: some View {
+        if let failure = sharer.session.unsentYes {
+            Label(failure == .unreachable ? "No connection. Your yes wasn't sent." : "Your yes wasn't sent.", systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.bold())
+        }
+    }
+
     private func button(_ title: LocalizedStringKey, inRig: Bool) -> some View {
-        Button { Task { await sharer.say(inRig: inRig) } } label: {
+        wide(title) { await sharer.say(inRig: inRig) }
+    }
+
+    private func wide(_ title: LocalizedStringKey, _ tap: @escaping () async -> Void) -> some View {
+        Button { Task { await tap() } } label: {
             Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                 .background(.white, in: .rect(cornerRadius: 10)).foregroundStyle(Color.drill)
         }
