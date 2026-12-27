@@ -39,6 +39,8 @@ public struct HubClient: Sendable {
         public let asOf: Date
         /// Nil for a person tied to no rig, and from a hub without rigs.
         public var myRig: MyRig? = nil
+        /// Nil from a hub that doesn't say who is dispatching.
+        public var dispatching: Dispatching? = nil
     }
 
     let api: Client
@@ -96,7 +98,8 @@ public struct HubClient: Sendable {
                          alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: Rig.board(snapshot.units),
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
-                         myRig: mine)
+                         myRig: mine,
+                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected
@@ -135,6 +138,21 @@ public struct HubClient: Sendable {
         case .tooManyRequests, .serviceUnavailable: throw .busy
         case .badRequest: throw .unexpected
         case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// The person's tap: no phone of theirs stands in for their rig (the one that did, whichever it was).
+    public func removeRigPhone() async throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        let answer = try await reaching { try await api.deleteMyRigPhone() }
+        switch answer {
+        case .ok(let ok):
+            let said = try reading { try ok.body.json }
+            return (said.myRig.map(MyRig.init), Date(timeIntervalSince1970: said.serverTime))
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .notAllowed
+        case .notFound: throw .notServed
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw status == 405 ? .notServed : HubFailure(status: status)
         }
     }
 

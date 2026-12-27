@@ -39,6 +39,12 @@ public struct RigHold: Codable, Equatable, Sendable {
     public var isUnsure = false
 }
 
+/// "Stop using this phone", until the hub has it: kept across launches.
+public enum RigRemoval: String, Sendable {
+    /// This phone was the rig's, or it was the person's other one that they took off.
+    case own, other
+}
+
 /// Whether iOS lets this app read where the phone is.
 public enum RigLocation: Equatable, Sendable { case unasked, off, imprecise, granted }
 
@@ -47,6 +53,8 @@ public struct RigShare: Sendable {
     public private(set) var rig: MyRig?
     /// The person said they aren't in the rig and the hub hasn't confirmed it: nothing is sent whatever it says.
     public private(set) var held: RigHold?
+    /// The person took a phone off the rig and the hub hasn't confirmed it: nothing is sent whatever it says.
+    public private(set) var removing: RigRemoval?
     /// The calls the last board showed the rig on.
     private var calls: Set<SizeUp.ID> = []
     /// The hub hasn't answered for too long while sharing: reading has stopped, as the phone can't learn that the share ended.
@@ -75,8 +83,8 @@ public struct RigShare: Sendable {
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
-    public init(held: RigHold? = nil) {
-        self.held = held
+    public init(held: RigHold? = nil, removing: RigRemoval? = nil) {
+        (self.held, self.removing) = (held, removing)
         pending = held?.isUnsure == false ? false : nil
     }
 
@@ -96,7 +104,7 @@ public struct RigShare: Sendable {
     }
 
     /// The hub wants this phone's places.
-    public var isSending: Bool { !isHeld && !isLost && rig?.isShared == true && rig?.isThisPhone == true }
+    public var isSending: Bool { !isHeld && removing == nil && !isLost && rig?.isShared == true && rig?.isThisPhone == true }
     /// And the phone may read them: only then does it say it is sharing.
     public var isReading: Bool { isSending && location == .granted }
 
@@ -108,6 +116,8 @@ public struct RigShare: Sendable {
         if said == nil { calls = [] } else if let on = said?.calls { calls = on }
         // (it has the word, or there is nothing left to hold back)
         if !isTelling, said?.isShared != true || said?.isThisPhone != true { (held, pending) = (nil, nil) }
+        // (no phone is set for the rig, or this one no longer is: there is nothing left to take off)
+        if !isTelling, said == nil || said?.isThisPhone == nil || removing == .own && said?.isThisPhone == false { removing = nil }
         weigh(at: now)
         (isLost, answeredAt) = (false, now)
         settle(was: was, at: now)
@@ -128,10 +138,39 @@ public struct RigShare: Sendable {
     @discardableResult
     public mutating func tapped(inRig: Bool, at now: Date) -> Int {
         taps += 1
-        (held, pending, isLost) = (inRig ? nil : RigHold(at: now, calls: calls), inRig, false)
+        (held, pending, isLost, removing) = (inRig ? nil : RigHold(at: now, calls: calls), inRig, false, nil)
         answeredAt = now
         (since, latest, sentAt) = (isSending ? now : nil, nil, nil)
         return taps
+    }
+
+    /// The person's tap on "stop using this phone" (or the other one). Returns its number.
+    @discardableResult
+    public mutating func removed(at now: Date) -> Int {
+        taps += 1
+        removing = rig?.isThisPhone == false ? .other : .own
+        (held, pending, isLost) = (nil, nil, false)
+        answeredAt = now
+        (since, latest, sentAt) = (nil, nil, nil)
+        return taps
+    }
+
+    /// The hub took the phone off at tap number `tap`; false and nothing changes if the person has tapped since.
+    public mutating func confirmedRemoval(tap: Int, _ said: MyRig?, asOf: Date, at now: Date) -> Bool {
+        guard tap == taps else { return false }
+        (removing, isTelling, tapAsOf) = (nil, false, asOf)
+        heard(said, at: now)
+        return true
+    }
+
+    /// The removal couldn't be told. Kept and said again, unless the hub can't do it at all.
+    public mutating func unremoved(tap: Int, isPossible: Bool, at now: Date) {
+        guard tap == taps else { return }
+        isTelling = false
+        if !isPossible {
+            removing = nil
+            if isSending { (since, latest, sentAt) = (now, nil, nil) }
+        }
     }
 
     /// The hub's answer to tap number `tap`; false and nothing changes if the person has tapped since.

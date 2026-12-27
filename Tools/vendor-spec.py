@@ -33,6 +33,8 @@ PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
            # (the listen itself is a stream of lines, read by hand: ListenLine)
            "/api/v1/listen/{listen_id}/keep": "listen-keep", "/api/v1/listen/{listen_id}/end": "listen-end",
            "/api/v1/me/profile": "me-profile"}
+# The same for one more method of a path that has others: skipped once sizeup has moved it into that path's own file.
+MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("AreaResult", "result"), ("AreaMine", "sharing"),
@@ -86,6 +88,11 @@ def main() -> None:
     doc = walk(load(f"{ROOT}/openapi.yaml"), f"{ROOT}/openapi.yaml")
     for path, name in PENDING.items():
         doc["paths"].setdefault(path, walk(load(f"{ROOT}/paths/{name}.yaml"), f"{ROOT}/paths/{name}.yaml"))
+    for path, name in MORE:
+        file = f"{ROOT}/paths/{name}.yaml"
+        if git("ls-tree", "--name-only", sha, file):
+            for method, operation in walk(load(file), file).items():
+                doc["paths"][path].setdefault(method, operation)
     for schema, prop in OPEN:
         at = schemas[schema]
         for step in prop.split("."):                                  # (a list: what each of it has)
