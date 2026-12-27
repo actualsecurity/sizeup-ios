@@ -537,20 +537,56 @@ func aRigNotMovedIsSaid(_ reason: String) {
     #expect(share.notMoved == nil)
 }
 
-/// In a rig that may be taken elsewhere, the hub is asked which call it is on even while places go out.
-@Test func inARigTheHubIsAskedOften() {
+private func inRig() -> (RigShare, Date) {
     var share = RigShare()
     share.location = .granted
     share.follows = true
     let now = Date.now
     share.heard(riding("1"), at: now)
-    var due = share.shouldAsk(at: now.addingTimeInterval(19))
-    #expect(!due)
-    due = share.shouldAsk(at: now.addingTimeInterval(21))
-    #expect(due)
-    share.answered(share: true, reason: "on_call", phase: .inRig, at: now.addingTimeInterval(40))
-    due = share.shouldAsk(at: now.addingTimeInterval(42))
-    #expect(due)
-    due = share.shouldAsk(at: now.addingTimeInterval(45))
-    #expect(!due)
+    return (share, now)
+}
+
+/// The answer to a place says which call the rig is on: the board is read when that changes, and not otherwise.
+@Test func theBoardIsReadWhenAPlaceAnswerNamesAnotherCall() {
+    var (share, now) = inRig()
+    func due(_ after: TimeInterval) -> Bool {
+        share.answered(share: true, reason: "on_call", phase: .inRig, at: now.addingTimeInterval(after))
+        return share.shouldAsk(at: now.addingTimeInterval(after))
+    }
+    share.onCall("1")
+    var asked = due(300)
+    #expect(!asked)
+    share.onCall("2")
+    asked = due(305)
+    #expect(asked)
+    // (not read: again after a little, not at every tick)
+    asked = due(310)
+    #expect(!asked)
+    asked = due(316)
+    #expect(asked)
+    share.readBoard()
+    share.onCall("2")
+    asked = due(400)
+    #expect(!asked)
+    // (off every call is a change too)
+    share.onCall(nil)
+    asked = due(405)
+    #expect(asked)
+}
+
+@Test func aHubThatNamesNoCallIsReadEveryTwoMinutes() {
+    var (share, now) = inRig()
+    func due(_ after: TimeInterval) -> Bool {
+        share.answered(share: true, reason: "on_call", phase: .inRig, at: now.addingTimeInterval(after))
+        share.onCall(nil)
+        return share.shouldAsk(at: now.addingTimeInterval(after))
+    }
+    var asked = due(119)
+    #expect(!asked)
+    asked = due(121)
+    #expect(asked)
+    asked = due(180)
+    #expect(!asked)
+    asked = due(242)
+    #expect(asked)
 }

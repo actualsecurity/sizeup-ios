@@ -35,9 +35,11 @@ public struct RigReply: Sendable {
     public var kept = true
     public var phase: RigPhase? = nil
     public var asks = false
+    /// The call the rig is on now; nil: none, or a hub that doesn't say.
+    public var rigCall: SizeUp.ID? = nil
 
-    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false) {
-        (self.share, self.reason, self.kept, self.phase, self.asks) = (share, reason, kept, phase, asks)
+    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false, rigCall: SizeUp.ID? = nil) {
+        (self.share, self.reason, self.kept, self.phase, self.asks, self.rigCall) = (share, reason, kept, phase, asks, rigCall)
     }
 }
 
@@ -108,6 +110,11 @@ public struct RigShare: Sendable {
     public private(set) var along: RigAlong?
     /// Their own "Responding with the rig": nothing to tell them of what it does.
     private var own: (unit: String, call: SizeUp.ID)?
+    /// The call the answers to the places name; `saysCall` once one has named any.
+    private var rigCall: SizeUp.ID?
+    private var saysCall = false
+    /// The rig is on another call than it was: the board has not been read since.
+    private var isMoved = false
     /// Of a tied rig, as the last board had it.
     private var isOut = false
     /// The calls the last board showed the rig on.
@@ -135,7 +142,7 @@ public struct RigShare: Sendable {
     static let stale: TimeInterval = 3600
     /// A rig with no new place to send still asks the hub this often.
     static let ask: TimeInterval = 120
-    static let along: TimeInterval = 20
+    static let retry: TimeInterval = 10
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
@@ -149,6 +156,20 @@ public struct RigShare: Sendable {
         guard let rig else { return false }
         return rig.isChoice ? rig.asks || rig.phase == .left : !isCounted && isOut
     }
+
+    /// The answer to a place names the call the rig is on.
+    public mutating func onCall(_ call: SizeUp.ID?) {
+        guard follows, rig?.isChoice == true else { return }
+        if call != nil, !saysCall {
+            // (the first word of it: news only if it isn't the call already known)
+            (saysCall, rigCall) = (true, rig?.call)
+        }
+        guard saysCall, call != rigCall else { return }
+        (rigCall, isMoved, askedAt) = (call, true, nil)
+    }
+
+    /// The board has been read.
+    public mutating func readBoard() { isMoved = false }
 
     public mutating func saidWithRig(_ unit: String, call: SizeUp.ID) {
         own = (unit, call)
@@ -326,12 +347,18 @@ public struct RigShare: Sendable {
     }
 
     /// Whether to ask the hub for the rig now: nothing has been answered for a while, as when a still rig has nothing new.
-    /// In a rig that may be taken to another call it is asked more often: only the rig's own word says which call.
+    /// In a rig that may be taken to another call, also: at once when an answer to a place names another call, and
+    /// now and then with a hub whose answers name none.
     public mutating func shouldAsk(at now: Date) -> Bool {
-        if follows, isSending, rig?.isChoice == true, rig?.phase == .inRig {
-            guard let from = askedAt ?? since, now.timeIntervalSince(from) >= Self.along else { return false }
-            askedAt = now
-            return true
+        if follows, isSending, rig?.isChoice == true {
+            if isMoved, askedAt.map({ now.timeIntervalSince($0) >= Self.retry }) ?? true {
+                askedAt = now
+                return true
+            }
+            if !saysCall, rig?.phase == .inRig, let from = askedAt ?? since, now.timeIntervalSince(from) >= Self.ask {
+                askedAt = now
+                return true
+            }
         }
         guard isSending, let answeredAt, now.timeIntervalSince(max(answeredAt, askedAt ?? answeredAt)) >= Self.ask else { return false }
         askedAt = now

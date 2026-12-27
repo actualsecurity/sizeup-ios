@@ -1,4 +1,4 @@
-# sizeup 162860c1433349ff0e5e0252952eee43e3ef1e81 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup b21ef761487c577cb8e364c4afee4a50dfe1be9d api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -7620,6 +7620,15 @@ components:
         ask:
           type: boolean
           description: 'Only for a choice: as MyRig''s.'
+        incident_id:
+          type:
+          - string
+          - 'null'
+          description: 'Only with the `rig_follow` feature (#1401): the call the unit is on now, null for none.
+            A position answer is what a phone in a rig hears most, so a move to another call is seen here; the app
+            then reads the board. Left out: the app reads the board now and then instead.
+
+            '
         server_time:
           type: number
     RigFixes:

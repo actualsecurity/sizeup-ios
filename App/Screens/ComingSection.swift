@@ -341,6 +341,7 @@ struct MemberName: View {
 }
 
 extension MyUnit {
+    /// The fact about the unit, in a line.
     var line: String {
         switch state {
         case "on": return String(localized: "\(name) is on the call")
@@ -348,16 +349,15 @@ extension MyUnit {
         case "off": return String(localized: "\(name) was taken off the call")
         default: break
         }
-        let words: String? = switch why {
-        case "no_location": String(localized: "location isn't allowed")
-        case "busy": String(localized: "it's on another call")
-        case "out_of_service": String(localized: "it's out of service")
-        case "too_late": String(localized: "answered too late")
-        case "call_over": String(localized: "the call is over")
-        case "removed": String(localized: "it was taken off")
-        default: nil
+        return switch why {
+        case "no_location": String(localized: "Location isn't allowed, so \(name) isn't on the call")
+        case "busy": String(localized: "\(name) is on another call")
+        case "out_of_service": String(localized: "\(name) is out of service")
+        case "too_late": String(localized: "Your answer arrived too late for \(name)")
+        case "call_over": String(localized: "The call is over")
+        case "removed": String(localized: "\(name) was taken off the call")
+        default: String(localized: "\(name) isn't on the call")
         }
-        return words.map { String(localized: "\(name) not put on: \($0)") } ?? String(localized: "\(name) wasn't put on the call")
     }
 }
 

@@ -214,6 +214,7 @@ public final class RigSession {
     public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date) {
         share.heard(consent: consent, asOf: asOf)
         share.heard(rig, asOf: asOf, at: now())
+        share.readBoard()
         tellShown()
         // (said while the hub couldn't be reached: said again)
         if isOwed, !share.isTelling { Task { await tell() } }
@@ -241,6 +242,7 @@ public final class RigSession {
                     let said = try await hub.send(due.fix, due.age)
                     guard asked == run, tap == share.taps else { return }
                     share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, at: now())
+                    share.onCall(said.rigCall)
                     tellShown()
                 } catch {
                     // (busy or out of reach: the next one is sent. A hub that won't take them at all: stop.)
@@ -258,6 +260,7 @@ public final class RigSession {
                 defer { isAsking = false }
                 guard let said = try? await hub.read(), asked == run, tap == share.taps, !share.isLost else { return }
                 share.heard(said.rig, asOf: said.asOf, at: now())
+                share.readBoard()
                 tellShown()
                 changed()
             }
