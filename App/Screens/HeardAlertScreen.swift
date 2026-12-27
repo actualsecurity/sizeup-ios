@@ -102,14 +102,13 @@ struct HeardAlertScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
 
-    /// Nil until the list says which it is.
-    private var id: HeardAlert.ID? { live.heardAlerts.id(for: named) }
+    private var id: HeardAlert.ID { live.heardID(for: named) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let id, let known = live.heardAlert(id) {
+                    if let known = live.heardAlert(id) {
                         HeardHeading(alert: known)
                         if let detail = live.heardDetails[id] {
                             HeardFacts(detail: detail)
@@ -138,9 +137,9 @@ struct HeardAlertScreen: View {
         }
         // (all of the screen: its row isn't in sight beside it)
         .presentationDetents([.large])
-        .task(id: phase == .active ? id : nil) { if phase == .active, let id { await live.follow(heard: id) } }
+        .task(id: phase == .active ? id : nil) { if phase == .active { await live.follow(heard: id) } }
         // (its pause button leaves with the screen)
-        .onDisappear { if let id, let playing = radio.current, live.heardDetails[id]?.radio.contains(where: { $0.id == playing.id }) == true { radio.stop() } }
+        .onDisappear { if let playing = radio.current, live.heardDetails[id]?.radio.contains(where: { $0.id == playing.id }) == true { radio.stop() } }
     }
 
     /// Said once what is on screen isn't known to be so any more.
@@ -151,7 +150,6 @@ struct HeardAlertScreen: View {
     }
 
     private func standing(at now: Date) -> String? {
-        guard let id else { return nil }
         let failure = live.heardFailure[id]
         guard let read = live.heardReadAt[id] else {
             // (the alert's own words stand for themselves, and a list that is read has the rest right)

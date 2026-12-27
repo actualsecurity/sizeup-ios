@@ -36,6 +36,9 @@ private func rows(_ items: [[String: Any]], after: Int = 0, calls: Set<SizeUp.ID
     #expect(row.alert.isAirport && row.alert.isOpen && row.alert.ending.isEmpty && row.unread == nil)
     let tied = try await rows([one(["incident_id": "1042"])], calls: ["1042"])
     #expect(tied.above.isEmpty && tied.earlier.map(\.id) == ["aircraft:12"])
+    // (nor after that call was closed)
+    let closed = try await rows([one(["incident_id": "1042"])])
+    #expect(closed.above.isEmpty && closed.earlier.count == 1)
 }
 
 @Test func howItEndedIsSaidBrieflyAndStaysFindableForADay() async throws {
