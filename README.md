@@ -15,7 +15,7 @@ Gives a responder the critical information about a call before they get on scene
 | Path | What |
 |---|---|
 | `App` | The app: the open calls, one call's size-up in tabs (`SizeUpScreen.content`), and the units |
-| `Widget` | The call on the lock screen and in the Dynamic Island |
+| `Widget` | The call on the lock screen and in the Dynamic Island, and the Home Screen widget |
 | `SizeUpKit/Sources/SizeUpAPI` | The hub's API client, generated from the spec when the package builds |
 | `SizeUpKit/Sources/SizeUpLock` | What the app and the widget share |
 | `SizeUpKit/Sources/SizeUpKit` | `HubClient` (reads the hub) and `SizeUp` (a call, in the order a responder needs it) |
@@ -29,7 +29,8 @@ Gives a responder the critical information about a call before they get on scene
 ## Rules the code keeps
 
 - **Nothing the hub sends is left out.** A kind of note this version doesn't know is shown under Other, and a code it has no word for is shown as the code.
-- **Nothing about a call is written to disk**, but for the site documents a person opens: a copy is kept while that call is
+- **Nothing about a call is written to disk**, but for the Home Screen widget's small copy of the open calls,
+  removed at sign-out, and the site documents a person opens: a copy is kept while that call is
   open, out of backups, and deleted when the call closes or leaves the phone, when the document is no longer listed, on
   sign-out and at the next launch. Nothing wakes the app to do this: a call that closes while the app is away keeps its copy
   until the app is next on screen. The app offers no save, share or "open in". (The map keeps its tiles.)
@@ -167,6 +168,14 @@ It follows the call while the app is on screen, and says how old it is. Off scre
 - **iOS grants a background refresh**, asked for after 5 minutes. It may be minutes, hours or never.
 
 Neither works after a force-quit, or with Background App Refresh off (Alerts says so). Between them the card says its age: nothing is pushed to the card itself yet (actualsecurity/sizeup#1270). Signing out takes it off at once.
+
+## The Home Screen widget
+
+Small and medium: the open call (type, address as the alert shows it, how long ago), else who is on duty, your own duty and the firehouse you are on at; a mayday is first. A notice never shows as a call. It can be behind and never stands in for the alert. It always says from when it is; after 10 minutes it says Open to update and never that there are no calls, and after 2 hours it shows nothing else. `Glance.showsAddress` turns the address off.
+
+It has no sign-in and uses no network. The app leaves it a copy (`Glance`, `App/HomeWidget.swift`) in a folder the two share, while it runs and when an alert wakes it, only while the widget is placed, and removes it at sign-out. An alert that wakes the app marks the copy old until something newer is read. **By default the hazard, units and names on duty show in Today View and StandBy on a locked phone.** They are marked `privacySensitive`, which hides them only for someone who has switched off that access while locked (Settings, Face ID & Passcode); `Glance.hidesWithLockedAccessOff` is the one switch.
+
+**Once, with Apple:** the shared folder is the app group `group.<bundle ID>`. Register it at developer.apple.com (Identifiers, App Groups) and turn App Groups on, with that group, for the app's ID and the widget's. Running on a phone from Xcode does the same. `Tools/testflight.sh` says on its last line whether a build went with the shared folder or without; without it the widget only says Open to update.
 
 ## The incoming-page button
 
