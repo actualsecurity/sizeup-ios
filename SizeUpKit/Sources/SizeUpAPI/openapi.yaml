@@ -1,4 +1,4 @@
-# sizeup cdc5498ed0fe6c17fc1c77422907baccda52c020 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup c7a4e688971f923d02ceab818b51d9c2ec9e792d api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -7183,8 +7183,9 @@ components:
           type:
           - string
           - 'null'
-          description: 'The call made from it. While it is open only a call still going (after a merge, the one
-            it went into); null: none, and it stands above the calls.'
+          description: 'The call made from it. It has taken the pre-alert over, also once that call is closed (after
+            a merge, the one it went into). null: none, or only one that was dismissed; while open it then stands
+            above the calls.'
         near_incident_id:
           type: string
           description: 'A call of ours at its place, to say so. It takes nothing over: the pre-alert stands above
@@ -7322,7 +7323,7 @@ components:
     PrealertPlace:
       type: object
       description: Where a pre-alert is. A point is approximate unless it says otherwise, and never more exact than
-        what was said.
+        what was said. An unconfirmed radio intel place is rounded to 3 decimals, with radius_m 150 or more.
       required:
       - label
       - town

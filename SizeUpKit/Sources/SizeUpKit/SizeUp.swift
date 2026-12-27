@@ -208,8 +208,8 @@ extension SizeUp {
             PlaceNotice(id: $0.incidentId, standing: Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))))
         }
         isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
-        kind = names.type(call._type)
-        detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
+        kind = names.type(call._type, call.typeName)
+        detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype, call.subtypeName)
         address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")
         street = call.address
         crossStreets = call.crossStreet
@@ -265,7 +265,8 @@ extension SizeUp {
         // (a transmission not transcribed yet, or with no words in it, says nothing to a reader)
         let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map { RadioLine($0) }
         var pages = (more.pages ?? []).map {
-            CallPage(at: Date(timeIntervalSince1970: $0.at), kind: $0._type.isEmpty ? "" : names.type($0._type), channel: $0.channel, words: $0.text,
+            // (a page has only the code: of the call's own type, the call's name for it serves)
+            CallPage(at: Date(timeIntervalSince1970: $0.at), kind: $0._type.isEmpty ? "" : names.type($0._type, $0._type == answer.value1._type ? answer.value1.typeName : nil), channel: $0.channel, words: $0.text,
                      isUnconfirmed: $0.nested, other: $0.nested ? $0.incidentId : nil)
         }.sorted { $0.at < $1.at }
         // (a page is in the radio log too: the same moment on the same channel. A priority message stays among the lines.)
@@ -281,9 +282,9 @@ extension UnitOnCall {
         id = unit.unitId
         isAssumed = unit.assumed ?? false
         name = unit.name
-        status = names.status(unit.status)
+        status = names.status(unit.status, unit.statusName)
         // The time it cleared this call decides, whatever its status says now: it may already be on another one.
-        progress = unit.clearedAt != nil ? .clear : names.progress(unit.status)
+        progress = unit.clearedAt != nil ? .clear : Names.progress(role: names.role(unit.status, unit.statusRole))
         let time: Double? = switch progress {
         case .clear: unit.clearedAt
         case .onScene: unit.onsceneAt

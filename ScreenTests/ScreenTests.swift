@@ -238,7 +238,7 @@ final class ScreenTests: XCTestCase {
         (page["status"], page["incident_id"]) = ("matched", "1042")
         list["items"] = [page]
         hub.answer("/incoming-page", list)
-        try board([try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave"]) { $1 }, other])
+        try board([try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave", "created_at": now - 60]) { $1 }, other])
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
         XCTAssertFalse(text("possible call").exists)
     }
@@ -317,7 +317,7 @@ final class ScreenTests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssert(row.waitForExistence(timeout: 5))
         XCTAssert(row.isHittable)
-        try heardBoard([try heardAlert(["incident_id": "1042"])], calls: [try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave"]) { $1 }])
+        try heardBoard([try heardAlert(["incident_id": "1042"])], calls: [try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave", "created_at": now - 60]) { $1 }])
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
         XCTAssertFalse(row.exists)
     }

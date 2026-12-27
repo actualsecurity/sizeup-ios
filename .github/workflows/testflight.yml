@@ -55,6 +55,7 @@ jobs:
         run: |
           for result in .build/xcode/Logs/Test/*.xcresult; do
             xcrun xcresulttool export attachments --path "$result" --output-path .build/pictures
+            xcrun xcresulttool get test-results tests --path "$result" > .build/pictures/results.json # (what failed, in words)
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.named.outputs.tests != '' }}

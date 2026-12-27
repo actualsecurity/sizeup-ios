@@ -126,13 +126,13 @@ extension Surroundings {
                 total: history.total,
                 recent: history.recent.map { call in
                     PastCall(
-                        id: call.incidentId, kind: names.type(call._type), detail: call.subtype.isEmpty ? "" : names.subtype(call.subtype),
+                        id: call.incidentId, kind: names.type(call._type, call.typeName), detail: call.subtype.isEmpty ? "" : names.subtype(call.subtype, call.subtypeName),
                         created: Date(timeIntervalSince1970: call.createdAt),
-                        outcome: call.disposition.isEmpty ? "" : names.disposition(call.disposition),
+                        outcome: call.disposition.isEmpty ? "" : names.disposition(call.disposition, call.dispositionName),
                         isOpen: !["closed", "dismissed"].contains(call.status), units: call.units)
                 },
                 pastYear: history.pastYear.total, pastYearFalseAlarms: history.pastYear.falseAlarms,
-                pastYearByKind: history.pastYear.byType.map { .init(kind: names.type($0._type), calls: $0.total) })
+                pastYearByKind: history.pastYear.byType.map { .init(kind: names.type($0._type, $0.typeName), calls: $0.total) })
         }
     }
 }
