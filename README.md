@@ -22,7 +22,7 @@ Gives a responder the critical information about a call before they get on scene
 | `Tools/vendor-spec.py` | Brings in the spec, its examples and the code names from one sizeup commit |
 | `Tools/run.sh` | Builds the app and opens it in a simulated iPhone |
 | `ScreenTests` | The screens against made-up answers, each through Apple's accessibility audit |
-| `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes); `--large-text` for the largest text sizes, before a build goes to real phones |
+| `Tools/test-screens.sh` | Runs them in a simulated iPhone (2 to 3 minutes); `--large-text` for the largest text sizes, before a build goes to real phones. On a pull request GitHub runs the ones named in `Tools/screens.txt` and keeps their pictures |
 | `Tools/test.sh` | Runs the tests, with or without Xcode |
 | `Tools/testflight.sh` | Sends what is on main to TestFlight, for our own testers; `--check` only builds it for a phone |
 
