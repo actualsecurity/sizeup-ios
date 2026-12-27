@@ -108,7 +108,8 @@ struct BoardScreen: View {
                                 route.sheet = .site
                             }
                         }
-                        Button(isOff ? "Settings · alerts are off" : "Settings", systemImage: "gearshape") { route.sheet = .settings }
+                        // (the same words always: an entry that changes while the menu is open can lose the tap)
+                        Button("Settings", systemImage: "gearshape") { route.sheet = .settings }
                     } label: {
                         // (a dot only where no alert can come: not for what the person chose)
                         Image(systemName: "ellipsis.circle")

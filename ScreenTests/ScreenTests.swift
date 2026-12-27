@@ -2582,14 +2582,18 @@ final class ScreenTests: XCTestCase {
     func testAPhoneTheHubCantAlertSaysSoOnTheFirstScreen() throws {
         hub.answer("/me/push", try StubHub.example("PushState").merging(["registered": false]) { $1 })
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
-        open()
+        // (the phone allows alerts first, so that it is the hub alone that can't: on a new phone none are allowed yet)
+        _ = try alertOnScreen(["after": 2.0])
+        app.terminate()
+        app.launchEnvironment["SIZEUP_ALERT"] = nil
+        app.launch()
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
         assertMoreSays("Alerts are off")
         keep("alerts-off-calls")
         app.buttons["More"].tap()
-        XCTAssert(app.buttons["Settings · alerts are off"].waitForExistence(timeout: 5))
+        XCTAssert(settingsEntry.waitForExistence(timeout: 5))
         keep("alerts-off-menu")
-        app.buttons["Settings · alerts are off"].tap()
+        settingsEntry.tap()
         XCTAssert(alertsRow.waitForExistence(timeout: 5))
         XCTAssert(alertsRow.label.contains("Off"), alertsRow.label)
         keep("settings-alerts-off")
@@ -2607,8 +2611,16 @@ final class ScreenTests: XCTestCase {
         hub.answer("/places/size-up", there)
         open()
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 30))
+        // (the dot comes a moment after the start: the menu is opened once "…" has stopped changing)
+        var said: String?, now = app.buttons["More"].value as? String
+        for _ in 0..<10 where said == nil || said != now {
+            sleep(1)
+            (said, now) = (now ?? "", app.buttons["More"].value as? String ?? "")
+        }
         app.buttons["More"].tap()
-        app.buttons["Look up an address"].tap()
+        let entry = app.buttons["Look up an address"]
+        XCTAssert(entry.waitForExistence(timeout: 5))
+        entry.tap()
         let field = app.textFields["Address or place"]
         XCTAssert(field.waitForExistence(timeout: 5))
         field.tap()
