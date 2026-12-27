@@ -18,6 +18,7 @@ struct RigChoiceScreen: View {
         NavigationStack(path: $path) {
             List {
                 if let choice = crew.coming[call]?.rigChoice {
+                    if choice.isOwnList, choice.rigs.isEmpty { Text("None of your rigs is free").font(.headline) }
                     ForEach(firehouses(choice), id: \.id) { place in
                         Button {
                             // (what was picked at another one goes)

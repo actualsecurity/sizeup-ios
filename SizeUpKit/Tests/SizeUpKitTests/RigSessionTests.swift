@@ -483,3 +483,74 @@ func theBoardSaysWhetherATiedRigIsOut(status: String, isOut: Bool) async throws 
     let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: board))
     #expect(try await fake.client().board().myRig?.isOut == isOut)
 }
+
+private func riding(_ call: String?, asks: Bool = false, shared: Bool = true, reason: String = "on_call", phase: RigPhase = .inRig) -> MyRig {
+    var rig = MyRig(unit: "E99", isShared: shared, isThisPhone: true, reason: reason)
+    (rig.isChoice, rig.phase, rig.asks, rig.call) = (true, shared ? phase : nil, asks, call)
+    return rig
+}
+
+/// Taken along with the rig (#1401): told once for the new call, and only where the hub takes people along.
+@Test func aRigPutOnAnotherCallIsSaidOnce() {
+    var share = RigShare()
+    share.location = .granted
+    share.follows = true
+    let now = Date.now
+    share.heard(riding("1"), at: now)
+    #expect(share.along == nil)
+    share.heard(riding("2"), at: now)
+    #expect(share.along == RigAlong(unit: "E99", call: "2") && share.shownAs == nil)
+    share.heard(riding("2"), at: now)
+    #expect(share.along == RigAlong(unit: "E99", call: "2"))
+    // Asked "Still in it?": the word stays. Out of it: it goes.
+    share.heard(riding("2", asks: true, phase: .left), at: now)
+    #expect(share.along != nil)
+    share.heard(nil, at: now)
+    #expect(share.along == nil)
+
+    var old = RigShare()
+    old.heard(riding("1"), at: now)
+    old.heard(riding("2"), at: now)
+    #expect(old.along == nil)
+}
+
+/// Their own "Responding with the rig" is no news to them, on the first call or the next.
+@Test func theirOwnAnswerWithTheRigIsNotToldBack() {
+    var share = RigShare()
+    share.follows = true
+    let now = Date.now
+    share.saidWithRig("E99", call: "1")
+    share.heard(riding("1", phase: .left), at: now)
+    share.heard(riding("1"), at: now)
+    #expect(share.shownAs == nil)
+    share.saidWithRig("E99", call: "2")
+    share.heard(riding("2"), at: now)
+    #expect(share.along == nil && share.shownAs == nil)
+}
+
+@Test(arguments: ["too_far", "no_place"])
+func aRigNotMovedIsSaid(_ reason: String) {
+    var share = RigShare()
+    share.heard(riding("1", shared: false, reason: reason), at: .now)
+    #expect(share.notMoved?.unit == "E99" && share.notMoved?.why == reason)
+    share.heard(riding("1", shared: false, reason: "in_quarters"), at: .now)
+    #expect(share.notMoved == nil)
+}
+
+/// In a rig that may be taken elsewhere, the hub is asked which call it is on even while places go out.
+@Test func inARigTheHubIsAskedOften() {
+    var share = RigShare()
+    share.location = .granted
+    share.follows = true
+    let now = Date.now
+    share.heard(riding("1"), at: now)
+    var due = share.shouldAsk(at: now.addingTimeInterval(19))
+    #expect(!due)
+    due = share.shouldAsk(at: now.addingTimeInterval(21))
+    #expect(due)
+    share.answered(share: true, reason: "on_call", phase: .inRig, at: now.addingTimeInterval(40))
+    due = share.shouldAsk(at: now.addingTimeInterval(42))
+    #expect(due)
+    due = share.shouldAsk(at: now.addingTimeInterval(45))
+    #expect(!due)
+}

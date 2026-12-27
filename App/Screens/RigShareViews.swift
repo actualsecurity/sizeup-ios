@@ -18,6 +18,13 @@ struct RigBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(BannerLook())
+        } else if let not = sharer.share.notMoved {
+            // ("Responding with the rig" moved no rig; the answer stands)
+            Label(not.why == "too_far" ? "Too far from the district to put \(not.unit) on the map" : "No location in time. \(not.unit) isn't on the map",
+                  systemImage: "location.slash.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(BannerLook())
         } else if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -60,7 +67,8 @@ struct RigBanner: View {
     private func title(_ rig: MyRig) -> LocalizedStringKey {
         if !sharer.share.isReading { return rig.isChoice ? "Your location is not being shared" : "\(rig.unit) is not being shared" }
         guard rig.isChoice else { return sharer.share.isCounted ? "Sharing \(rig.unit)'s location" : "\(rig.unit) isn't shown yet" }
-        if rig.asks { return "Are you in \(rig.unit)?" }
+        // (a hub that takes people along asks only when phone and rig are apart)
+        if rig.asks { return sharer.session.follows ? "Still in \(rig.unit)?" : "Are you in \(rig.unit)?" }
         return switch rig.phase {
         case .onWay: "You're shown on your way"
         case .atFirehouse: "You're at the firehouse"

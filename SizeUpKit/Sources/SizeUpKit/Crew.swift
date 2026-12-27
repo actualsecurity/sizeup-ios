@@ -89,6 +89,8 @@ public final class Crew {
     }
 
     public private(set) var coming: [String: Coming] = [:]
+    /// The hub has offered "Responding with the rig" (#1401), so it takes people along with their rig.
+    public var followsRigs: Bool { coming.values.contains { $0.rigChoice?.sceneRigs != nil } }
     public private(set) var roster: Roster?
     /// The person's id as others see them; nil until the hub has said, or when it keeps no acknowledgements.
     public var person: String? { outbox.person }
@@ -219,7 +221,7 @@ public final class Crew {
         guard let getting = getting(call) else { return nil }
         let choice = coming[call]?.rigChoice, mine = answers[call]
         // (one that has left since is no longer in the choice)
-        let rig = getting.rig.flatMap { id in choice?.rigs.first { $0.id == id }?.name ?? (mine?.rig?.id == id ? mine?.rig?.name : nil) }
+        let rig = getting.rig.flatMap { id in (choice.map { $0.rigs + ($0.sceneRigs ?? []) })?.first { $0.id == id }?.name ?? (mine?.rig?.id == id ? mine?.rig?.name : nil) }
         let place = getting.place.flatMap { id in choice?.firehouses.first { $0.id == id }?.name ?? (mine?.firehouse?.id == id ? mine?.firehouse?.name : nil) }
         let words = [rig, place].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: " · ")

@@ -42,6 +42,7 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
         ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
         ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
         ("IncomingPageDetailsResult", "result"),
+        ("MyUnit", "state"),
         ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("RigPerson", "state"),
         ("Snapshot", "rig_sharing"), ("RigSharingResult", "rig_sharing"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]

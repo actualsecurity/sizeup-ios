@@ -20,6 +20,8 @@ public struct MyRig: Equatable, Sendable {
     public var asks = false
     /// Of a choice: the firehouse they are going to or were at.
     public var place: String? = nil
+    /// Of a choice: the call it was picked for.
+    public var call: SizeUp.ID? = nil
 
     public init(unit: String, isShared: Bool, isThisPhone: Bool?, reason: String) {
         (self.unit, self.isShared, self.isThisPhone, self.reason) = (unit, isShared, isThisPhone, reason)
@@ -66,6 +68,12 @@ public enum RigPhase: String, Sendable {
     case onWay = "on_way", atFirehouse = "at_firehouse", left, inRig = "in_rig"
 }
 
+/// The rig this phone is in was put on another call, and its person went with it (#1401).
+public struct RigAlong: Equatable, Sendable {
+    public let unit: String
+    public let call: SizeUp.ID
+}
+
 /// Whether this phone shares its location while its person responds to a rig they picked; nil where they aren't asked.
 public enum RigConsent: String, Sendable { case unasked, on, off }
 
@@ -94,6 +102,12 @@ public struct RigShare: Sendable {
     public private(set) var shownAs: String?
     /// The person said themselves that they are in it: nothing to tell them.
     private var saidIn = false
+    /// The hub takes people along with their rig (#1401): it offers "Responding with the rig".
+    public var follows = false
+    /// Taken along to another call, for whoever tells the person; nil once no longer in the rig.
+    public private(set) var along: RigAlong?
+    /// Their own "Responding with the rig": nothing to tell them of what it does.
+    private var own: (unit: String, call: SizeUp.ID)?
     /// Of a tied rig, as the last board had it.
     private var isOut = false
     /// The calls the last board showed the rig on.
@@ -121,6 +135,7 @@ public struct RigShare: Sendable {
     static let stale: TimeInterval = 3600
     /// A rig with no new place to send still asks the hub this often.
     static let ask: TimeInterval = 120
+    static let along: TimeInterval = 20
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
@@ -133,6 +148,16 @@ public struct RigShare: Sendable {
     public var offersIn: Bool {
         guard let rig else { return false }
         return rig.isChoice ? rig.asks || rig.phase == .left : !isCounted && isOut
+    }
+
+    public mutating func saidWithRig(_ unit: String, call: SizeUp.ID) {
+        own = (unit, call)
+    }
+
+    /// Why their "Responding with the rig" moved no rig: "too_far" or "no_place"; nil: nothing to say.
+    public var notMoved: (unit: String, why: String)? {
+        guard let rig, rig.isChoice, !rig.isShared, removing == nil, !isHeld, ["too_far", "no_place"].contains(rig.reason) else { return nil }
+        return (rig.unit, rig.reason)
     }
 
     public var isHeld: Bool { held != nil }
@@ -187,9 +212,18 @@ public struct RigShare: Sendable {
             // (their word was for the time they were in it)
             if rig?.phase != .inRig || rig?.reason == "standby" { saidIn = false }
             shownAs = nil
+            // (asked "Still in it?", the word of where it went stays until they are out)
+            if rig?.phase != .left || rig?.isShared != true { along = nil }
             return
         }
-        if let before, before.isChoice, before.phase != nil, !Self.gives(before), !saidIn, pending != true { shownAs = rig.unit }
+        if let along, along.unit != rig.unit || along.call != rig.call { self.along = nil }
+        if follows, let before, Self.gives(before), before.unit == rig.unit, let call = rig.call, before.call != nil, before.call != call {
+            if own?.call != call { along = RigAlong(unit: rig.unit, call: call) }
+            shownAs = nil
+        }
+        if let before, before.isChoice, before.phase != nil, !Self.gives(before), !saidIn, pending != true, own?.unit != rig.unit {
+            shownAs = rig.unit
+        }
     }
 
     /// Whether a phone with this word of its rig is the one giving the rig's place.
@@ -220,6 +254,7 @@ public struct RigShare: Sendable {
         // (a no to sharing stays owed, whatever else is tapped)
         if removing != .sharing { removing = nil }
         (saidIn, shownAs, isCounted) = (false, nil, false)
+        (along, own) = (nil, nil)
         answeredAt = now
         (since, latest, sentAt) = (isSending ? now : nil, nil, nil)
         return taps
@@ -291,7 +326,13 @@ public struct RigShare: Sendable {
     }
 
     /// Whether to ask the hub for the rig now: nothing has been answered for a while, as when a still rig has nothing new.
+    /// In a rig that may be taken to another call it is asked more often: only the rig's own word says which call.
     public mutating func shouldAsk(at now: Date) -> Bool {
+        if follows, isSending, rig?.isChoice == true, rig?.phase == .inRig {
+            guard let from = askedAt ?? since, now.timeIntervalSince(from) >= Self.along else { return false }
+            askedAt = now
+            return true
+        }
         guard isSending, let answeredAt, now.timeIntervalSince(max(answeredAt, askedAt ?? answeredAt)) >= Self.ask else { return false }
         askedAt = now
         return true
