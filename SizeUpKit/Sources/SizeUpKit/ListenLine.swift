@@ -7,6 +7,19 @@ public enum ListenLine: Equatable, Sendable {
         public let keepEvery: TimeInterval
         public let isLive: Bool
         public let channels, refused, waiting: [String]
+        /// The hub's clock as it opened.
+        var serverTime: TimeInterval? = nil
+    }
+
+    /// A finished transmission that wasn't heard live, to be fetched and played.
+    public struct Recording: Equatable, Sendable {
+        /// The channel's key and its name.
+        public let channel, name: String
+        public let id: String
+        public let at: Date
+        /// How long it is (0: not known), and how much of it was already sent live.
+        public let length, from: TimeInterval
+        public let isEmergency: Bool
     }
 
     public struct Transmission: Equatable, Sendable {
@@ -15,6 +28,8 @@ public enum ListenLine: Equatable, Sendable {
         public let channel, name: String
         public let at: Date
         public let isEmergency: Bool
+        /// Played from its recording, not live.
+        var isRecording = false
     }
 
     case opened(Opened)
@@ -23,6 +38,7 @@ public enum ListenLine: Equatable, Sendable {
     case end(sid: String)
     /// Something is sounding an alert: make way.
     case alert
+    case recording(Recording)
     case status(isLive: Bool, waiting: [String])
     case close(reason: String)
 
@@ -47,6 +63,30 @@ public enum ListenLine: Equatable, Sendable {
         }
 
         public var seconds: TimeInterval { Double(samples.count) / 8000 }
+
+        init(samples: [Float]) { self.samples = samples }
+
+        /// A recording's WAV file (mu-law or 16-bit, mono, 8000 a second), in pieces as live sound comes. Nil: not one.
+        public static func pieces(wav: Data) -> [Sound]? {
+            let bytes = [UInt8](wav)
+            func word(_ at: Int, _ count: Int) -> Int { (0..<count).reduce(0) { $0 | Int(bytes[at + $1]) << (8 * $1) } }
+            func name(_ at: Int) -> String { String(decoding: bytes[at..<at + 4], as: UTF8.self) }
+            guard bytes.count >= 12, name(0) == "RIFF", name(8) == "WAVE" else { return nil }
+            var at = 12, format = 0, sound: Sound?
+            while at + 8 <= bytes.count {
+                let size = word(at + 4, 4), start = at + 8, end = min(start + size, bytes.count)
+                if name(at) == "fmt ", end - start >= 16 {
+                    guard word(start + 2, 2) == 1, word(start + 4, 4) == 8000 else { return nil }
+                    format = word(start, 2)
+                } else if name(at) == "data" {
+                    let data = Data(bytes[start..<end])
+                    if format == 7 { sound = Sound(muLaw: data) } else if format == 1 { sound = Sound(pcm16: data) }
+                }
+                at = start + size + size % 2
+            }
+            guard let all = sound?.samples, !all.isEmpty else { return nil }
+            return stride(from: 0, to: all.count, by: 2000).map { Sound(samples: Array(all[$0..<min($0 + 2000, all.count)])) }
+        }
     }
 
     private struct Wire: Decodable {
@@ -56,6 +96,7 @@ public enum ListenLine: Equatable, Sendable {
         var sid: String?, channel: String?, name: String?, at: Double?, emergency: Bool?
         var seq: Int?, codec: String?, data: Data?
         var reason: String?
+        var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?
     }
 
     public init?(_ line: some StringProtocol) {
@@ -65,7 +106,11 @@ public enum ListenLine: Equatable, Sendable {
         case "listen":
             guard let id = wire.listen_id else { return nil }
             self = .opened(Opened(id: id, keepEvery: wire.keep_every_s ?? 4, isLive: wire.live_available ?? false,
-                                  channels: wire.channels ?? [], refused: wire.refused ?? [], waiting: wire.waiting ?? []))
+                                  channels: wire.channels ?? [], refused: wire.refused ?? [], waiting: wire.waiting ?? [], serverTime: wire.server_time))
+        case "recording":
+            guard let id = wire.id, let channel = wire.channel, let at = wire.at else { return nil }
+            self = .recording(Recording(channel: channel, name: wire.name ?? channel, id: id, at: Date(timeIntervalSince1970: at),
+                                        length: wire.dur_s ?? 0, from: wire.from_s ?? 0, isEmergency: wire.emergency ?? false))
         case "stream":
             guard let sid = wire.sid, let channel = wire.channel else { return nil }
             self = .stream(Transmission(sid: sid, channel: channel, name: wire.name ?? channel,

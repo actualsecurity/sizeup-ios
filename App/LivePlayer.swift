@@ -201,11 +201,11 @@ final class LivePlayer: LiveSpeaker {
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in Task { @MainActor in done() } }
     }
 
-    /// The channel and that it is live. Nothing that was said, and no address: it is on the lock screen.
-    func show(_ title: String, _ detail: String) {
+    /// The channel, and whether it is live. Nothing that was said, and no address: it is on the lock screen.
+    func show(_ title: String, _ detail: String, isLive: Bool) {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: detail,
-            MPNowPlayingInfoPropertyIsLiveStream: true, MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyIsLiveStream: isLive, MPNowPlayingInfoPropertyPlaybackRate: 1.0,
         ]
     }
 
@@ -234,11 +234,19 @@ private final class NoPlayer: LiveSpeaker {
     var onPath: (@MainActor (Bool) -> Void)?
     func begin() {}
     func end(isToned _: Bool) {}
-    func play(_: ListenLine.Sound, done: @escaping @MainActor () -> Void) { Task { done() } }
-    func hush() {}
+    /// What is still "playing": one sound after another, each as long as it is.
+    private var last: Task<Void, Never>?
+    func play(_ sound: ListenLine.Sound, done: @escaping @MainActor () -> Void) {
+        last = Task { [before = last] in
+            await before?.value
+            try? await Task.sleep(for: .seconds(sound.seconds))
+            done()
+        }
+    }
+    func hush() { last = nil }
     func setLow(_: Bool) {}
     func warn() {}
-    func show(_: String, _: String) {}
+    func show(_: String, _: String, isLive _: Bool) {}
     func tell(_: String, _: String, after _: TimeInterval) {}
     func untell() {}
 }
@@ -260,9 +268,10 @@ extension Listener {
 private struct NoRadio: LiveRadio {
     func listeningServed() async throws(HubFailure) -> Bool { false }
     func liveChannels() async throws(HubFailure) -> [LiveChannel] { [] }
-    func listen(to _: [String], first _: [String], have _: [String]) -> AsyncThrowingStream<ListenLine, any Error> {
+    func listen(to _: [String], first _: [String], have _: [String], since _: Date?) -> AsyncThrowingStream<ListenLine, any Error> {
         AsyncThrowingStream { $0.finish() }
     }
+    func recording(_: String) async throws(HubFailure) -> Data { throw .notServed }
     func keep(_: String) async throws(HubFailure) -> [String]? { nil }
     func end(_: String) async {}
 }

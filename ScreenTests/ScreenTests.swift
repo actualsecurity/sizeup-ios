@@ -801,6 +801,57 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["Stop listening"].waitForExistence(timeout: 2))
     }
 
+    func testEveryChannelSaysHowItIsHeardAndARecordingNeverPassesForLive() throws {
+        let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
+        func channel(_ key: String, _ name: String, _ group: String, _ hear: String, why: String? = nil) -> StubHub.JSON {
+            var one: StubHub.JSON = ["key": key, "name": name, "group": group, "system_label": group, "service": "fire",
+                                     "ours": group == "Ours", "live": false, "busy": false, "last_heard_at": NSNull(), "hear": hear]
+            one["hear_why"] = why
+            return one
+        }
+        let keys = ["fm:Example Fire", "p25:example:1", "p25:example:2", "airband:Example Tower"]
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/channels", ["live_available": true, "server_time": now, "rev": "1", "items": [
+            channel(keys[0], "Example Fire", "Ours", "live"), channel(keys[1], "Example Fire Ground", "County", "after"),
+            channel(keys[2], "Example Police", "County", "live"), channel(keys[3], "Example Tower", "Airband", "none", why: "no_receiver"),
+        ]])
+        hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": keys])
+        hub.recording("clip-1", seconds: 40)
+        let list = keys.map { "\"\($0)\"" }.joined(separator: ",")
+        hub.onAir([
+            #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":[\#(list)],"refused":[],"waiting":["p25:example:2"],"server_time":\#(now)}"#,
+            #"{"type":"recording","channel":"p25:example:1","name":"Example Fire Ground","id":"clip-1","at":\#(now - 45),"dur_s":40,"from_s":0,"emergency":false}"#,
+        ])
+        app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        open()
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 30))
+        app.buttons["Listen"].tap()
+        for name in ["Example Fire", "Example Fire Ground", "Example Police", "Example Tower"] {
+            let row = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
+            XCTAssert(row.waitForExistence(timeout: 10))
+            // (a pick stays on the phone from an earlier run)
+            if !row.isSelected { row.tap() }
+        }
+        app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
+        XCTAssert(text("recorded").waitForExistence(timeout: 15))
+        XCTAssert(text("Playing").exists)
+        XCTAssert(text("No receiver").exists)
+        XCTAssert(text("1 of 4 plays after each transmission").exists)
+        try audit()
+        keep("live-channels")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
+        XCTAssert(text("recorded").exists)
+        keep("live-playing")
+        app.buttons["Stop listening"].tap()
+        // (the picks stay on the phone: the next test starts with none)
+        app.buttons["Listen"].tap()
+        for name in ["Example Fire", "Example Fire Ground", "Example Police", "Example Tower"] {
+            let row = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
+            if row.isSelected { row.tap() }
+        }
+    }
+
     /// An invented event of a type nobody responds to.
     private func notice(_ id: String, _ address: String, emergency: Bool = false) throws -> StubHub.JSON {
         var event = try StubHub.example("IncidentDetail")
