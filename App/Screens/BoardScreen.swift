@@ -18,6 +18,10 @@ struct BoardScreen: View {
     @State private var place = QuietPlace()
     @Environment(\.scenePhase) private var phase
 
+    /// 60 Control dispatches, and that was heard just now: with no signal nobody knows.
+    @State private var isSixtyControl = false
+    /// The large title has gone under the bar.
+    @State private var isScrolled = false
     /// The notices whose rows are open.
     @State private var openNotices: Set<SizeUp.ID> = []
 
@@ -40,8 +44,6 @@ struct BoardScreen: View {
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
                 if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
-                // (under every call, never above one)
-                if live.dispatching?.who == .sixtyControl { DispatchingLine().listRowSeparator(.hidden) }
                 let quiet = live.alarms.filter { !$0.isUrgent }
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -60,6 +62,7 @@ struct BoardScreen: View {
                 }
             }
             .listStyle(.plain)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { isScrolled = $1 }
             // (a notice's alert was tapped: its row, opened and in view)
             .task(id: route.notice) { await show(route.notice, in: list) }
             }
@@ -83,6 +86,9 @@ struct BoardScreen: View {
             .onChange(of: live.calls.map(\.id)) { look() }
             .onChange(of: incoming.shownInBar) { look() }
             .onChange(of: phase) { if phase == .background { place.left() } }
+            .toolbar {
+                ToolbarItem(placement: .principal) { CallsTop(isSixtyControl: isSixtyControl, isScrolled: isScrolled) }
+            }
             .toolbar {
                 let canCome = !line.isBroken && !line.isStuck && alerts.permission.map { $0.isOn && $0.hasSound && $0.isShown && ($0.isCritical || !Alerts.mayBeCritical) } ?? true
                 // (also when the person chose it: this is where they see it)
@@ -152,6 +158,7 @@ struct BoardScreen: View {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
                                    except: incoming.shownInBar)
         if now != possible { possible = now }
+        isSixtyControl = live.dispatching?.who == .sixtyControl && live.boardFailure == nil && !live.isBoardOld(at: .now)
         place.look(isQuiet: isQuiet, isRead: live.boardAsOf != nil && !live.isBoardOld(at: .now),
                    rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + live.alarms.map { "\($0.id)" }, at: .now)
     }

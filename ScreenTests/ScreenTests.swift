@@ -1155,7 +1155,13 @@ final class ScreenTests: XCTestCase {
         fire["created_at"] = Date.now.timeIntervalSince1970 - 200
         func dispatching(_ mode: String, _ label: String, alarms: [StubHub.JSON] = []) {
             let now = Date.now.timeIntervalSince1970
-            hub.answer("/snapshot", ["incidents": [fire], "units": [StubHub.JSON](), "alarms": alarms, "server_time": now,
+            // (calls enough to scroll by)
+            let more = (1...4).map { n in
+                var call = fire
+                (call["id"], call["address"]) = ("\(2000 + n)", "\(n)00 Sample Ct")
+                return call
+            }
+            hub.answer("/snapshot", ["incidents": [fire] + more, "units": [StubHub.JSON](), "alarms": alarms, "server_time": now,
                                      "dispatching": ["mode": mode, "label": label, "since": now - 3600], "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
         }
         dispatching("60control", "60 Control is dispatching")
@@ -1163,19 +1169,36 @@ final class ScreenTests: XCTestCase {
                                       "server_time": Date.now.timeIntervalSince1970, "rev": "0a1b2c3d4e5f6a7b"])
         hub.startTelling()
         open()
-        let line = text("60 Control is dispatching"), bar = text("PCFD is dispatching")
-        XCTAssert(line.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(line.frame.minY, text("100 Example Ave").frame.maxY)
+        let top = app.staticTexts["Dispatch: 60 Control"], bar = text("PCFD is dispatching")
+        XCTAssert(top.waitForExistence(timeout: 10))
+        let more = app.buttons["More"], bell = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch
+        // In the bar, between its buttons, over neither.
+        func isInTheBar(line: UInt = #line) {
+            XCTAssertLessThan(abs(top.frame.midY - more.frame.midY), 12, line: line)
+            XCTAssertGreaterThanOrEqual(top.frame.minX, more.frame.maxX, line: line)
+            XCTAssertLessThanOrEqual(top.frame.maxX, bell.frame.minX, line: line)
+        }
+        isInTheBar()
         XCTAssertFalse(bar.exists)
         try audit()
         keep("dispatching-60control")
+        app.swipeUp()
+        isInTheBar()
+        keep("dispatching-60control-scrolled")
+        app.swipeDown()
+        app.swipeDown()
         dispatching("pcfd", "PCFD is dispatching")
         hub.tell("dispatching")
         XCTAssert(bar.waitForExistence(timeout: 10))
-        XCTAssertFalse(line.exists)
+        XCTAssert(top.waitForNonExistence(timeout: 5))
         XCTAssertLessThanOrEqual(bar.frame.maxY, text("100 Example Ave").frame.minY)
         try audit()
         keep("dispatching-pcfd")
+        // Scrolled, the title takes the middle of the bar. (By the picture: the system keeps unseen titles in the tree.)
+        app.swipeUp()
+        keep("dispatching-pcfd-scrolled")
+        app.swipeDown()
+        app.swipeDown()
         app.tabBars.buttons["Units"].tap()
         XCTAssert(bar.waitForExistence(timeout: 5))
         app.tabBars.buttons["Calls"].tap()
