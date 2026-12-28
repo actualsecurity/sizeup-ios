@@ -322,7 +322,11 @@ final class ScreenTests: XCTestCase {
         hub.onAir([#"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":["\#(key)"],"refused":[],"waiting":[],"server_time":1}"#])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
         hub.recording("example-1", seconds: 30)
-        try heardBoard([try heardAlert()])
+        // (three more, heard before it: folded, or no call would be in sight)
+        let others = try [("4", "Smoke reported", "Example Ave"), ("5", "Vehicle accident", "Sample Rd"), ("6", "Wires down", "Example St")].map { id, what, place in
+            try heardAlert(["id": "radio:\(id)", "source": "intel", "source_name": "Example Police", "title": "Example Police · \(what)", "about": place, "at": now - 400])
+        }
+        try heardBoard([try heardAlert()] + others)
         hub.answer("/prealerts/*", try heardDetail())
         open()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "HPN Alert 1")).firstMatch
@@ -330,8 +334,14 @@ final class ScreenTests: XCTestCase {
         XCTAssert(row.label.contains("flaps") && row.label.contains("60 Control"), row.label)
         XCTAssertGreaterThanOrEqual(row.frame.height, 56)
         XCTAssertLessThan(row.frame.midY, text("7 Sample Rd").frame.minY)
+        XCTAssert(text("Smoke reported").exists && !text("Vehicle accident").exists)
+        XCTAssert(text("7 Sample Rd").isHittable)
         keep("heard-above-calls")
         try audit()
+        app.buttons["2 more alerts"].tap()
+        XCTAssert(text("Vehicle accident").waitForExistence(timeout: 5) && text("Wires down").exists)
+        app.buttons["Show fewer alerts"].tap()
+        XCTAssert(text("Wires down").waitForNonExistence(timeout: 5))
         row.tap()
         XCTAssert(text("N100EX").waitForExistence(timeout: 10))
         XCTAssert(text("ADS-B match 92%").exists && text("1,400 ft").exists)
@@ -361,6 +371,12 @@ final class ScreenTests: XCTestCase {
         try heardBoard([try heardAlert(["incident_id": "1042"])], calls: [try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave", "created_at": now - 60]) { $1 }])
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
         XCTAssertFalse(row.exists)
+        // The call's page leads to it.
+        text("100 Example Ave").tap()
+        XCTAssert(text("Heard on the radio").waitForExistence(timeout: 10))
+        keep("heard-on-its-call")
+        row.tap()
+        XCTAssert(text("N100EX").waitForExistence(timeout: 10))
     }
 
     func testAnEndedAlertSaysHowItEndedAndIsFoundBelowTheCalls() throws {
@@ -399,9 +415,18 @@ final class ScreenTests: XCTestCase {
         try openAlert(["id": "aircraft:squawk-7", "kind": "aircraft"])
         XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
         XCTAssert(text("Alert from").waitForExistence(timeout: 5) && text("12 Example St").exists)
-        hub.answer("/prealerts/*", try heardDetail())
+        // In the list, and not to be read in full: the alert's own words stay beside what the list says.
+        hub.answer("/prealerts/*", [:])
         try heardBoard([try heardAlert(["alarm_id": "7"])])
-        XCTAssert(text("N100EX").waitForExistence(timeout: 40))
+        XCTAssert(text("HPN Alert 1").waitForExistence(timeout: 40))
+        XCTAssert(text("Alert from").exists && text("12 Example St").exists)
+        keep("heard-unread")
+        var detail = try heardDetail(), plane = try XCTUnwrap((detail["aircraft_words"] as? [StubHub.JSON])?.first)
+        plane["match"] = "Probable: no callsign heard"
+        detail["aircraft_words"] = [plane]
+        hub.answer("/prealerts/*", detail)
+        XCTAssert(text("Probable N100EX").waitForExistence(timeout: 40))
+        keep("heard-probable")
         XCTAssertFalse(text("Alert from").exists)
     }
 

@@ -35,7 +35,7 @@ struct BoardScreen: View {
             ScrollViewReader { list in
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
-                ForEach(heard) { HeardAlertRow(row: $0) }
+                HeardRows(rows: heard)
                 RigRow()
                 // (asked in a quiet moment only; answered, it is gone for good)
                 switch ask {
@@ -47,7 +47,7 @@ struct BoardScreen: View {
                 }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if live.calls.calls.isEmpty, hasMoreBelow || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                if live.calls.calls.isEmpty, hasMore || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 let quiet = quietAlarms
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -71,7 +71,7 @@ struct BoardScreen: View {
             // (a notice's alert was tapped: its row, opened and in view)
             .task(id: route.notice) { await show(route.notice, in: list) }
             }
-            .overlay { if isEmpty, ask == nil, !hasMoreBelow { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, ask == nil, !hasMore { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -164,8 +164,8 @@ struct BoardScreen: View {
     /// No call to list, and nothing else in the list's place.
     private var isEmpty: Bool { live.calls.calls.isEmpty && quietAlarms.isEmpty }
 
-    /// Something stands under where the calls would be.
-    private var hasMoreBelow: Bool { live.calls.contains(where: \.isNotice) || !earlier.isEmpty }
+    /// Something stands over or under where the calls would be: "No open calls" is a row between them then.
+    private var hasMore: Bool { !heard.isEmpty || live.calls.contains(where: \.isNotice) || !earlier.isEmpty }
 
     /// Those not said over the screen, nor in a row of their own that says more.
     private var quietAlarms: [Alarm] {

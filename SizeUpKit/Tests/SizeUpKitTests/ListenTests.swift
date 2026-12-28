@@ -130,8 +130,8 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 
 /// Listen is tapped, and nothing has answered it.
 @MainActor private func started(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
-                               hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
-    let store = UserDefaults(suiteName: UUID().uuidString)!
+                               hears: [String: LiveChannel.Hear] = [:],
+                               store: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!) async -> (Listener, Line, Silent) {
     let (line, speaker) = (Line(), Silent())
     line.hears = hears
     let listener = Listener(radio: line, speaker: speaker, store: store, clock: Quick(), random: { 0 }, timing: timing)
@@ -142,8 +142,9 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 }
 
 @MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
-                                 hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
-    let (listener, line, speaker) = await started(picked, timing: timing, hears: hears)
+                                 hears: [String: LiveChannel.Hear] = [:],
+                                 store: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!) async -> (Listener, Line, Silent) {
+    let (listener, line, speaker) = await started(picked, timing: timing, hears: hears, store: store)
     await until { line.asked.count == 1 }
     line.open()
     await until { listener.state == .on }
@@ -399,27 +400,69 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(listener.state == .off)
 }
 
-@Test @MainActor func oneChannelAloneLeavesThePersonsPicksAsTheyWere() async {
-    let (listener, line, _) = await listening(["a"])
-    #expect(!listener.canHear("x"))
-    listener.listen(only: "b")
+@Test @MainActor func aChannelIsAddedToWhatIsHeardAndOnlyThatOneTakenAway() async {
+    let store = UserDefaults(suiteName: UUID().uuidString)!
+    let (listener, line, speaker) = await listening(["a"], store: store)
+    let own = store.stringArray(forKey: "listen.channels")
+    line.say(talk("fire", "a"), sound("fire", 0, 1))
+    await until { speaker.played == [1] }
+    listener.listen(to: "b")
     await until { line.asked.count == 2 }
-    #expect(line.asked[1].channels == ["b"] && listener.picked == ["b"])
-    listener.stop()
-    #expect(listener.picked == ["a"])
-    // From silence too; and what is picked meanwhile is theirs.
-    listener.listen(only: "b")
+    #expect(line.asked[1].channels == ["a", "b"] && listener.picked == ["a", "b"])
+    // What was being said goes on, and what comes on the first is still heard.
+    #expect(!speaker.did.contains("hush"))
+    line.open("two")
+    line.say(talk("fire", "a"), sound("fire", 1, 2))
+    await until { speaker.played == [1, 2] }
+    // Again: nothing new.
+    listener.listen(to: "b")
+    #expect(line.asked.count == 2)
+    listener.leave("b")
     await until { line.asked.count == 3 }
-    #expect(line.asked[2].channels == ["b"])
+    #expect(line.asked[2].channels == ["a"] && listener.isOn)
+    listener.stop()
+    #expect(listener.picked == ["a"] && store.stringArray(forKey: "listen.channels") == own)
+}
+
+@Test @MainActor func fromSilenceOnlyThatChannelIsHeardUntilItIsLeft() async {
+    let store = UserDefaults(suiteName: UUID().uuidString)!
+    let (listener, line, _) = await listening(["a"], store: store)
+    listener.stop()
+    listener.listen(to: "b")
+    await until { line.asked.count == 2 }
+    #expect(line.asked[1].channels == ["b"])
+    listener.leave("b")
+    #expect(!listener.isOn && listener.picked == ["a"] && listener.stopped == nil)
+    // What is picked meanwhile is theirs.
+    listener.listen(to: "b")
     listener.pick("b", true)
+    listener.stop()
+    #expect(listener.picked == ["a", "b"] && store.stringArray(forKey: "listen.channels") == ["a", "b"])
+}
+
+@Test @MainActor func aPickOfTheirsThatIsLeftIsBackTheNextTime() async {
+    let (listener, line, _) = await listening()
+    listener.leave("b")
+    await until { line.asked.count == 2 }
+    #expect(line.asked[1].channels == ["a"])
     listener.stop()
     #expect(listener.picked == ["a", "b"])
 }
 
-@Test @MainActor func aChannelThatCantBeHeardIsNotOfferedAlone() async {
+@Test @MainActor func aChannelAddedDuringAPhoneCallIsHeardAfterIt() async {
+    let (listener, line, speaker) = await listening(["a"])
+    speaker.onInterrupted?()
+    listener.listen(to: "b")
+    #expect(listener.state == .interrupted && line.asked.count == 1)
+    speaker.onResumable?()
+    await until { line.asked.count == 2 }
+    #expect(line.asked[1].channels == ["a", "b"])
+}
+
+@Test @MainActor func aChannelThatCantBeHeardIsNotAdded() async {
     let (listener, _, _) = await listening(["a"], hears: ["a": .live, "b": .noReceiver])
     #expect(listener.canHear("a") && !listener.canHear("b"))
-    listener.listen(only: "b")
+    listener.listen(to: "b")
     #expect(listener.picked == ["a"])
 }
 

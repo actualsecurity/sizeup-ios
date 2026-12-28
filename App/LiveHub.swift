@@ -22,7 +22,7 @@ final class LiveHub {
     /// What was heard or seen and may become a call. Kept while the hub doesn't say: it has its own age.
     private var heardBook = HeardBook()
     var heardAlerts: HeardAlerts { heardBook.list }
-    /// Those opened, in full; one that can't be read any more stays as it was.
+    /// Those opened, in full; one that can't be read stays as it was, until the hub says it is gone.
     var heardDetails: [HeardAlert.ID: HeardDetail] { heardBook.details }
     var heardReadAt: [HeardAlert.ID: Date] { heardBook.readAt }
     var heardFailure: [HeardAlert.ID: HubFailure] { heardBook.failures }
@@ -91,6 +91,9 @@ final class LiveHub {
 
     /// As it was said last, in the list or on its own; nil before either has been read.
     func heardAlert(_ id: HeardAlert.ID) -> HeardAlert? { heardBook.alert(id) }
+
+    /// Not there any more, or not for this person.
+    func isHeardGone(_ id: HeardAlert.ID) -> Bool { heardBook.isGone(id) }
 
     /// Which one an alert is about. Before the list or the hub has said so, it is asked for as the alert goes by.
     func heardID(for alert: PushAlert.ID) -> HeardAlert.ID { heardBook.id(for: alert) }

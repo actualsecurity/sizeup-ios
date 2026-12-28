@@ -237,7 +237,7 @@ struct SizeUpScreen: View {
             case .sizeUp:
                 // (first under the hazards)
                 ForEach(call.placeNotices) { PlaceNoticeCard(notice: $0) }
-                NearbyAlerts(call: call.id)
+                CallAlerts(call: call.id)
                 if isLoading { loading }
                 if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
                 map(call)

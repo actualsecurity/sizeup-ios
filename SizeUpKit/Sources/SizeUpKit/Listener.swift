@@ -176,7 +176,7 @@ public final class Listener {
     public private(set) var channels: [LiveChannel] = []
     /// What is listened to, or will be.
     public private(set) var picked: Set<String>
-    /// The person's own picks, while one channel alone is listened to: they are back when that stops.
+    /// The person's own picks, while a channel was added to them or left out: they are back when it all stops.
     @ObservationIgnored private var usual: Set<String>?
     /// Picked, and not streaming now: dispatch needs the capacity.
     public private(set) var waiting: Set<String> = []
@@ -330,19 +330,30 @@ public final class Listener {
     /// Whether that channel is there to be heard, live or right after.
     public func canHear(_ channel: String) -> Bool { isOffered && channels.contains { $0.id == channel && $0.hear?.isSilent != true } }
 
-    /// One channel and no other, until it is stopped. What the person has picked stays theirs.
-    public func listen(only channel: String) {
-        guard canHear(channel) else { return }
-        let others = picked.subtracting([channel])
+    /// That channel too: beside what is listened to, or alone when nothing is. Until it is left or all is stopped;
+    /// what the person has picked stays theirs.
+    public func listen(to channel: String) {
+        guard canHear(channel), !isOn || !picked.contains(channel) && listened.count < Self.most else { return }
         if usual == nil { usual = picked }
-        picked = [channel]
-        if !isOn {
+        if isOn {
+            picked.insert(channel)
+            if state != .interrupted { connect() }
+        } else {
+            picked = [channel]
             start()
             if !isOn { backToUsual() }                           // (the phone gave no sound)
-        } else if state != .interrupted {
-            drop(others)
-            connect()
         }
+    }
+
+    /// That channel no more, and the others as they were; with none left, it stops.
+    public func leave(_ channel: String) {
+        guard isOn, picked.contains(channel) else { return }
+        if usual == nil { usual = picked }
+        picked.remove(channel)
+        if listened.isEmpty { return stop() }
+        guard state != .interrupted else { return }
+        drop([channel])
+        connect()
     }
 
     private func backToUsual() {

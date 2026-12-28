@@ -37,17 +37,41 @@ struct HeardAlertRow: View {
     }
 }
 
-/// On a call's page: what was heard near it, and isn't of it.
-struct NearbyAlerts: View {
+/// Above the calls: the first of them, and the others a tap away. A call stays in sight under them.
+struct HeardRows: View {
+    let rows: [HeardAlerts.Row]
+    @State private var isOpen = false
+
+    var body: some View {
+        let rows = HeardAlerts.firstFirst(rows), more = rows.count - HeardAlerts.mostAbove
+        ForEach(isOpen ? rows : Array(rows.prefix(HeardAlerts.mostAbove))) { HeardAlertRow(row: $0) }
+        if more > 0 {
+            Button { isOpen.toggle() } label: {
+                Label(isOpen ? "Show fewer" : "\(more) more", systemImage: isOpen ? "chevron.up" : "chevron.down")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isOpen ? "Show fewer alerts" : "\(more) more alerts")
+        }
+    }
+}
+
+/// On a call's page: what it was made of, and what was heard near it and isn't of it.
+struct CallAlerts: View {
     let call: SizeUp.ID
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        if !live.heardAlerts.near(call, at: .now).isEmpty {
+        if live.heardAlerts.items.contains(where: { $0.callID == call || $0.nearID == call }) {
             // (by the clock too: one grows old while nothing comes in)
             TimelineView(.periodic(from: .now, by: 10)) { _ in
-                let rows = live.heardAlerts.near(call, at: .now)
-                if !rows.isEmpty { Section(title: "Heard nearby") { ForEach(rows) { HeardAlertRow(row: $0, isWithItsCall: true) } } }
+                let own = live.heardAlerts.of(call, at: .now), near = live.heardAlerts.near(call, at: .now)
+                if !own.isEmpty || !near.isEmpty {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if !own.isEmpty { Section(title: "Heard on the radio") { ForEach(own) { HeardAlertRow(row: $0) } } }
+                        if !near.isEmpty { Section(title: "Heard nearby") { ForEach(near) { HeardAlertRow(row: $0, isWithItsCall: true) } } }
+                    }
+                }
             }
         }
     }
@@ -108,18 +132,16 @@ struct HeardAlertScreen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let known = live.heardAlert(id) {
-                        HeardHeading(alert: known)
-                        if let detail = live.heardDetails[id] {
-                            HeardFacts(detail: detail)
-                            HeardRadio(detail: detail)
-                        } else if live.heardFailure[id] == nil {
-                            ProgressView().frame(maxWidth: .infinity)
-                        }
-                    } else if let alert {
-                        AlertCard(alert: alert)
+                    let known = live.heardAlert(id), detail = live.heardDetails[id]
+                    if live.isHeardGone(id) || known == nil && alert == nil { Text("No longer available").font(.title3.bold()) }
+                    else if let known { HeardHeading(alert: known) }
+                    if let detail {
+                        HeardFacts(detail: detail)
+                        HeardRadio(detail: detail)
                     } else {
-                        Text("No longer available").font(.headline)
+                        // (it may say more than its row does: it goes only when all of it is there)
+                        if let alert { AlertCard(alert: alert) }
+                        if known != nil, live.heardFailure[id] == nil { ProgressView().frame(maxWidth: .infinity) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,8 +157,8 @@ struct HeardAlertScreen: View {
             .callDestination()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.primary) } }
         }
-        // (all of the screen: its row isn't in sight beside it)
-        .presentationDetents([.large])
+        // (all of the screen once there is more than the alert's own words)
+        .presentationDetents(live.heardAlert(id) == nil ? [.medium, .large] : [.large])
         .task(id: phase == .active ? id : nil) { if phase == .active { await live.follow(heard: id) } }
         // (its pause button leaves with the screen)
         .onDisappear { if let playing = radio.current, live.heardDetails[id]?.radio.contains(where: { $0.id == playing.id }) == true { radio.stop() } }
@@ -157,8 +179,6 @@ struct HeardAlertScreen: View {
         }
         // (said over it already)
         if failure != nil, live.boardFailure == failure, live.boardAsOf?.clock == read.clock { return nil }
-        // (listed no more: it stays as it was last known)
-        if failure == .notServed { return "Last update \(read.day(from: now))" }
         if let failure { return "\(failure.title). Last update \(read.day(from: now))" }
         // (one whose radio is over is read no more: it stays as it was, and the list says when it changes)
         guard live.heardDetails[id]?.isRadioOpen == true, now.timeIntervalSince(read) > 15 else { return nil }
@@ -265,11 +285,14 @@ private struct HeardRadio: View {
 
     private func listen(_ channel: String) -> some View {
         let isOn = listener.isOn && listener.picked.contains(channel)
-        return Button { if isOn { listener.stop() } else { listener.listen(only: channel) } } label: {
-            Label(isOn ? "Stop listening" : "Listen live", systemImage: isOn ? "stop.fill" : "dot.radiowaves.left.and.right")
+        // (what else is listened to goes on, and the button says so)
+        let isAlone = listener.listened.count < 2
+        return Button { if isOn { listener.leave(channel) } else { listener.listen(to: channel) } } label: {
+            Label(isOn ? isAlone ? "Stop listening" : "Stop this channel" : "Listen live", systemImage: isOn ? "stop.fill" : "dot.radiowaves.left.and.right")
                 .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered).tint(.primary)
+        .disabled(!isOn && listener.isOn && listener.listened.count >= Listener.most)
         .accessibilityAddTraits(.startsMediaSession)
     }
 }

@@ -68,6 +68,21 @@ public struct HeardAlerts: Sendable {
         rows(at: instant, calls: []).above.filter { $0.alert.isOpen && $0.alert.nearID == call }
     }
 
+    /// Those that call was made of, for its page: the way to all that was heard, open or over.
+    public func of(_ call: SizeUp.ID, at instant: ContinuousClock.Instant) -> [Row] {
+        let all = rows(at: instant, calls: [call])
+        return (all.above + all.earlier).filter { $0.alert.callID == call }
+    }
+
+    /// This many stand above the calls: a call must be in sight under them.
+    public static let mostAbove = 2
+
+    /// An aircraft's emergency before the others, which stay as the hub has them: the open ones, the newest first.
+    public static func firstFirst(_ rows: [Row]) -> [Row] {
+        let isFirst = { (row: Row) in row.alert.isOpen && row.alert.alarmID != nil }
+        return rows.filter(isFirst) + rows.filter { !isFirst($0) }
+    }
+
     /// The one that alert is about; nil while the list doesn't have it. An aircraft's emergency goes out as its alarm's.
     public func id(for alert: PushAlert.ID) -> HeardAlert.ID? {
         guard alert.hasPrefix(PushAlert.squawk) else { return alert }
@@ -81,7 +96,7 @@ public struct HeardAlerts: Sendable {
 /// its twin's where it was heard two ways), and the hub answers with the one it lists it under: that one goes on.
 public struct HeardBook: Sendable {
     public private(set) var list = HeardAlerts.empty
-    /// Those opened, kept when a later read fails or they are listed no more.
+    /// Those opened, kept when a later read fails or they are listed no more, until the hub says they are gone.
     public private(set) var details: [HeardAlert.ID: HeardDetail] = [:]
     public private(set) var readAt: [HeardAlert.ID: Date] = [:]
     public private(set) var failures: [HeardAlert.ID: HubFailure] = [:]
@@ -135,7 +150,14 @@ public struct HeardBook: Sendable {
         if self.id(for: id) == own { (details[id], marks[id], failures[id], readAt[id]) = (nil, nil, nil, nil) }
     }
 
-    public mutating func fail(_ failure: HubFailure, for id: HeardAlert.ID) { failures[id] = failure }
+    /// Not there, or not for this person any more: nothing of it stays but what the list says.
+    public mutating func fail(_ failure: HubFailure, for id: HeardAlert.ID) {
+        failures[id] = failure
+        if failure == .notServed { (details[id], marks[id], readAt[id], left[id]) = (nil, nil, nil, nil) }
+    }
+
+    /// The hub has them, but not this one. (One that lists none has just none to give.)
+    public func isGone(_ id: HeardAlert.ID) -> Bool { failures[id] == .notServed && list.asOf != .distantPast }
 }
 
 /// One of them with all that was heard and seen.
@@ -143,7 +165,7 @@ public struct HeardDetail: Sendable {
     public struct Fact: Hashable, Sendable { public let label, text: String }
 
     public struct Aircraft: Hashable, Sendable {
-        /// "N100EX · C560", and "4.2 NM from HPN · 1,400 ft". Either may be empty.
+        /// "N100EX · C560" ("Probable N100EX · C560" for a guess), and "4.2 NM from HPN · 1,400 ft". Either may be empty.
         public let name, whereabouts: String
         /// How sure it is that this is the one; empty when the hub doesn't say.
         public let match: String
@@ -223,7 +245,10 @@ extension HeardDetail {
         // (never drawn closer than it was said: a point alone would pass for the address)
         ring = point.map { Self.ring(around: $0, metres: max(more.place?.radiusM ?? 0, isApproximate ? 150 : 15)) } ?? []
         aircraft = more.aircraftWords.map {
-            Aircraft(name: joined($0.callsign, $0._type), whereabouts: joined($0.distance, $0.altitude), match: $0.match ?? "",
+            let name = joined($0.callsign, $0._type)
+            // (a guess is called one in the name itself, as the row has it)
+            let isGuess = !name.isEmpty && $0.match?.lowercased().hasPrefix("probable") == true
+            return Aircraft(name: isGuess ? "Probable \(name)" : name, whereabouts: joined($0.distance, $0.altitude), match: $0.match ?? "",
                      asOf: $0.asOf.map(Date.init(timeIntervalSince1970:)))
         }
         // (one with neither words nor sound says nothing)

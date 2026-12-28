@@ -203,16 +203,63 @@ private func list(_ items: [[String: Any]]) async throws -> HeardAlerts { try #r
     let rung = unread.take(try await list([one()]))
     #expect(rung == ["radio:5", "aircraft:12"])
     #expect(unread.alert("radio:5")?.title == "Example Police · Smoke reported")
-    unread.fail(.notServed, for: "radio:5")
-    #expect(unread.id(for: "radio:5") == "radio:5" && unread.alert("radio:5") != nil)
     unread.take(try await answer("aircraft:12", at: 1001), for: "radio:5", at: .now)
     #expect(unread.id(for: "radio:5") == "aircraft:12" && unread.list.items.count == 1)
-    // (read before: all of it stays while the hub has no answer for it)
+    // (read before: all of it stays while the hub can't be reached)
     book.take(try await answer("radio:5", at: 1000), for: "radio:5", at: .now)
     let again = book.take(try await list([one()]))
     #expect(again == ["radio:5", "aircraft:12"])
-    book.fail(.notServed, for: "radio:5")
+    book.fail(.unreachable, for: "radio:5")
     #expect(book.id(for: "radio:5") == "radio:5" && book.alert("radio:5") != nil && book.details["radio:5"]?.radio.count == 2)
     book.take(try await answer("aircraft:12", at: 1001), for: "radio:5", at: .now)
     #expect(book.id(for: "radio:5") == "aircraft:12" && book.details["aircraft:12"]?.radio.count == 2 && book.details["radio:5"] == nil)
+}
+
+@Test func oneThePersonMayNotSeeAnyMoreIsDroppedAndSaidToBeGone() async throws {
+    var book = HeardBook()
+    // (an older hub has none of them: that is not one that has gone)
+    book.fail(.notServed, for: "radio:5")
+    #expect(!book.isGone("radio:5"))
+    _ = book.take(try await list([one(["id": "radio:5"]), one()]))
+    book.take(try await answer("radio:5", at: 1000), for: "radio:5", at: .now)
+    _ = book.take(try await list([one()]))
+    #expect(book.alert("radio:5") != nil && !book.isGone("radio:5"))
+    book.fail(.notServed, for: "radio:5")
+    #expect(book.isGone("radio:5") && book.alert("radio:5") == nil && book.details["radio:5"] == nil)
+    #expect(book.readAt["radio:5"] == nil && book.mark(of: "radio:5") == nil && book.alert("aircraft:12") != nil)
+    // (and back, once the hub has it for them again)
+    book.take(try await answer("radio:5", at: 1002), for: "radio:5", at: .now)
+    #expect(!book.isGone("radio:5") && book.alert("radio:5") != nil)
+}
+
+@Test func twoStandAboveTheCallsAnAircraftsEmergencyFirst() async throws {
+    let items = try ["radio:9", "radio:8", "aircraft:12", "radio:7"].map { id in
+        try one(id == "aircraft:12" ? ["alarm_id": "7"] : ["id": id])
+    }
+    let above = try await rows(items).above
+    #expect(HeardAlerts.firstFirst(above).map(\.id) == ["aircraft:12", "radio:9", "radio:8", "radio:7"])
+    #expect(HeardAlerts.mostAbove == 2)
+    // (one that is over waits like any other)
+    let over = try await rows([one(["id": "radio:9"]), ended(990, ["alarm_id": "7"])]).above
+    #expect(HeardAlerts.firstFirst(over).map(\.id) == ["radio:9", "aircraft:12"])
+}
+
+@Test func aCallLeadsToWhatItWasMadeOf() async throws {
+    let items = [try one(["id": "radio:5", "near_incident_id": "1042"]), try one(["incident_id": "1042"]),
+                 try ended(900, ["id": "radio:4", "status": "accepted", "incident_id": "1042"]), try one(["id": "radio:3", "incident_id": "1041"])]
+    let list = try await list(items)
+    #expect(list.of("1042", at: list.heard).map(\.id) == ["aircraft:12", "radio:4"])
+    #expect(list.near("1042", at: list.heard).map(\.id) == ["radio:5"] && list.of("1040", at: list.heard).isEmpty)
+    // (it stays the way to it, and says how old it is)
+    #expect(list.of("1042", at: list.heard + .seconds(300)).map(\.unread) == [300, nil])
+}
+
+@Test func aGuessedAircraftIsCalledProbable() async throws {
+    let words: [String: Any] = ["callsign": "N100EX", "type": "C560"]
+    for (match, name) in [("Probable: no callsign heard", "Probable N100EX · C560"), ("Heard, not on ADS-B", "N100EX · C560"), ("Picked by a person", "N100EX · C560")] {
+        let (read, _) = try await detail(["aircraft_words": [words.merging(["match": match]) { $1 }]])
+        #expect(read.aircraft.first?.name == name && read.aircraft.first?.match == match)
+    }
+    let (nameless, _) = try await detail(["aircraft_words": [["callsign": "", "type": "", "match": "Probable: no callsign heard"]]])
+    #expect(nameless.aircraft.first?.name == "")
 }
