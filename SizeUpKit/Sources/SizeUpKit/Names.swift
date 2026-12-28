@@ -1,7 +1,8 @@
 import Foundation
 
-/// The words for the codes the API sends ("STRU", "OL"). A code this version of the app has no word for is shown as it is:
-/// a responder can read a code, never a blank.
+/// The words for the codes the API sends ("STRU", "OL"). They are edited in the console's Settings, so the name the hub
+/// sends with a code wins. The built-in ones are for a hub that sends none, and a code with no word anywhere is shown as
+/// it is: a responder can read a code, never a blank.
 public struct Names: Decodable, Sendable {
     struct Status: Decodable, Sendable { let name, role: String }
 
@@ -16,15 +17,20 @@ public struct Names: Decodable, Sendable {
         return names
     }()
 
-    public func type(_ code: String) -> String { types[code] ?? code }
-    public func subtype(_ code: String) -> String { subtypes[code] ?? code }
-    public func disposition(_ code: String) -> String { dispositions[code] ?? code }
-    public func status(_ code: String) -> String { statuses[code]?.name ?? code }
+    /// `sent`: the hub's name for it, where it sends one.
+    public func type(_ code: String, _ sent: String? = nil) -> String { Self.said(sent) ?? types[code] ?? code }
+    public func subtype(_ code: String, _ sent: String? = nil) -> String { Self.said(sent) ?? subtypes[code] ?? code }
+    public func disposition(_ code: String, _ sent: String? = nil) -> String { Self.said(sent) ?? dispositions[code] ?? code }
+    public func status(_ code: String, _ sent: String? = nil) -> String { Self.said(sent) ?? statuses[code]?.name ?? code }
 
-    func isOutOfService(_ code: String) -> Bool { statuses[code]?.role == "oos" }
+    private static func said(_ name: String?) -> String? { name.flatMap { $0.isEmpty ? nil : $0 } }
 
-    func progress(_ code: String) -> UnitOnCall.Progress {
-        switch statuses[code]?.role {
+    /// What a status is for: "free", "dispatched", "enroute", "onscene", "oos", or "" for none. The hub's say where it
+    /// gives one; "" from it means none, whatever this version thought of the code.
+    func role(_ code: String, _ sent: String?) -> String { sent ?? statuses[code]?.role ?? "" }
+
+    static func progress(role: String) -> UnitOnCall.Progress {
+        switch role {
         case "onscene": .onScene
         case "enroute": .responding
         case "dispatched": .dispatched

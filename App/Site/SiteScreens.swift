@@ -4,6 +4,8 @@ import SwiftUI
 /// "Site information": pick a place, see what is recorded there, add to it. A call comes first: a new one is over every
 /// page of this, and going to it loses nothing typed here.
 struct SiteSheet: View {
+    /// Where it is over a looked-up place's page and not a sheet of the app's own: closes it, leaving that page.
+    var close: (() -> Void)?
     @Environment(SiteSession.self) private var site
     @Environment(LiveHub.self) private var live
     @State private var isSeen = false
@@ -18,6 +20,7 @@ struct SiteSheet: View {
                         Group {
                             switch step {
                             case .place(let place): SitePlaceScreen(place: place).id(place)
+                            case .note: AddNoteScreen()
                             case .point: AddPointScreen()
                             case .photo: AddPhotoScreen()
                             case .plan: AddPlanScreen()
@@ -25,11 +28,13 @@ struct SiteSheet: View {
                             case .edit(let target, let place): EditSiteScreen(target: target, place: place)
                             }
                         }
-                        .closeButton()
+                        .closeButton(close)
                     }
-                    .closeButton()
+                    .closeButton(close)
             }
         }
+        // (the camera and all else opened from here too)
+        .environment(\.isInSite, true)
         // (once: coming back from the camera, a call that came meanwhile is still news)
         .onAppear {
             guard !isSeen else { return }
@@ -48,11 +53,12 @@ struct NewCallBar: View {
     @Environment(LiveHub.self) private var live
     @Environment(SiteSession.self) private var site
     @Environment(Route.self) private var route
-    /// For what is opened from a call's page, which has no list of its own.
+    @Environment(\.isInSite) private var isInSite
+    /// For what is opened from a call's page or a place's, which have no list of their own.
     @State private var atFirst: Set<String>?
 
     private var news: SizeUp? {
-        let known = route.sheet == .site ? site.knownCalls : atFirst
+        let known = isInSite ? site.knownCalls : atFirst
         return known.flatMap { known in live.calls.first { !known.contains($0.id) } }
     }
 
@@ -95,14 +101,20 @@ struct NewCallBar: View {
 
 private extension View {
     /// Out of these screens from any of them; what isn't saved stays.
-    func closeButton() -> some View { modifier(CloseButton()) }
+    func closeButton(_ close: (() -> Void)?) -> some View { modifier(CloseButton(close: close)) }
+}
+
+extension EnvironmentValues {
+    /// Inside site information, and in all that is opened from it.
+    @Entry var isInSite = false
 }
 
 private struct CloseButton: ViewModifier {
+    let close: (() -> Void)?
     @Environment(Route.self) private var route
 
     func body(content: Content) -> some View {
-        content.toolbar { Button("Close") { route.sheet = nil }.tint(.primary) }
+        content.toolbar { Button("Close") { if let close { close() } else { route.sheet = nil } }.tint(.primary) }
     }
 }
 
@@ -138,6 +150,25 @@ private struct SiteRow: View {
             .font(.title3).frame(maxWidth: .infinity, minHeight: 56).contentShape(.rect)
         }
         .tint(.primary)
+    }
+}
+
+private struct NoteRow: View {
+    let note: SiteRecord.Note
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                if note.category.isHazard { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.critical).accessibilityHidden(true) }
+                Text(note.priority == .normal ? note.category.name : "\(note.category.name) · \(note.priority.name) priority")
+            }
+            .font(.title3.bold())
+            Text(note.text).font(.title3)
+            if let expires = note.expires { Text("Until \(expires.formatted(date: .abbreviated, time: .omitted))").font(.subheadline.italic()) }
+            if note.isNearby { Text("May be next door").font(.subheadline.italic()) }
+            if note.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -391,6 +422,7 @@ private struct SitePlaceScreen: View {
     private var shown: SiteRecord? {
         guard var shown = record else { return nil }
         let gone = site.changes.gone
+        shown.notes.removeAll { gone.contains($0.recorded.target) }
         shown.points.removeAll { gone.contains($0.recorded.target) }
         shown.photos.removeAll { gone.contains($0.recorded.target) }
         shown.plans.removeAll { gone.contains($0.recorded.target) }
@@ -409,6 +441,12 @@ private struct SitePlaceScreen: View {
                         Button("OK") { site.changes.acknowledgeGone() }.buttonStyle(.bordered).frame(minHeight: 44)
                     }
                 }
+                // (what crews should know comes first)
+                if let notes = shown?.notes, !notes.isEmpty {
+                    Section(title: "Address notes") {
+                        ForEach(notes) { note in ItemRow(item: note.recorded, place: place) { NoteRow(note: note) } }
+                    }
+                }
                 SiteMap(look: .init(point: place.point), points: shown?.points ?? [], photos: shown?.photos ?? [],
                         outline: site.picks[place]?.spot == false ? record?.building?.outline ?? [] : [], showsAll: true) { _, _ in } tapped: { id in
                     photo = shown?.photos.first { $0.id == id }
@@ -423,6 +461,7 @@ private struct SitePlaceScreen: View {
                 // (with no answer about the building it can still be added: asked before it is sent)
                 if additions.mayAdd, record?.building == nil || site.picks[place] != nil {
                     // (only what the hub takes now: it takes no files while it has nowhere to keep them)
+                    if additions.offer?.notes.isEmpty == false { BigButton(title: "Add note", symbol: "note.text") { start(.note) } }
                     if additions.offer?.points.isEmpty == false { BigButton(title: "Add point", symbol: "mappin.and.ellipse") { start(.point) } }
                     if additions.offer?.documents.contains(where: { $0.code == SiteDocumentKind.photo.code }) == true {
                         BigButton(title: "Add photo", symbol: "camera.fill") { start(.photo) }
@@ -458,7 +497,7 @@ private struct SitePlaceScreen: View {
             if record.isPartial { Label("Some of what's recorded couldn't be read.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
             if record.isEmpty { Text("Nothing recorded here yet").foregroundStyle(.quiet) }
             if !record.points.isEmpty {
-                Section(title: "Points") {
+                Section(title: "Pre-plan") {
                     ForEach(record.points) { point in
                         ItemRow(item: point.recorded, place: place) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -473,19 +512,15 @@ private struct SitePlaceScreen: View {
                     }
                 }
             }
-            if !record.photos.isEmpty {
-                Section(title: "Photos") {
-                    ForEach(record.photos) { one in
-                        ItemRow(item: one.recorded, place: place) { PhotoRow(photo: one) { photo = one } }
-                    }
-                }
-            }
-            if !record.plans.isEmpty {
-                Section(title: "Plans") {
+            if !record.plans.isEmpty || !record.photos.isEmpty {
+                Section(title: "Documents") {
                     ForEach(record.plans) { one in
                         ItemRow(item: one.recorded, place: place) {
                             SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                         }
+                    }
+                    ForEach(record.photos) { one in
+                        ItemRow(item: one.recorded, place: place) { PhotoRow(photo: one) { photo = one } }
                     }
                 }
             }
@@ -539,6 +574,7 @@ private struct Waiting: View {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.name).font(.title3.bold())
+                        if case .note = item.what { Text(item.note).lineLimit(3) }
                         let at = item.buildingName.flatMap { $0.isEmpty ? nil : $0 } ?? (item.place.address.isEmpty ? item.choice?.label ?? "" : item.place.address)
                         if !at.isEmpty { Text(at).foregroundStyle(.quiet) }
                         if additions.fileGone.contains(item.id) {

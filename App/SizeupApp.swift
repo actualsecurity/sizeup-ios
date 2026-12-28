@@ -23,6 +23,7 @@ struct SizeupApp: App {
     @State private var own: OwnProfile
     private let widget: HomeWidget
     private let actions: QuickActions
+    private let timing: AlertTiming
 
     init() {
         let hub = Hub.configured, signal = SignalWatch(hub: hub.url)
@@ -77,13 +78,29 @@ struct SizeupApp: App {
         let widget = HomeWidget(client: hub.client, crew: crew)
         self.widget = widget
         AlertAddress.arrived = { isOnScreen in widget.markOld(isDrawn: isOnScreen) }
+        // (kept between runs only with a real sign-in, like the layers)
+        let times = AlertTimes(hub: hub.client, file: hub.outbox == nil ? nil : KeptFile(URL.applicationSupportDirectory.appending(path: "alert-times.json")))
+        // (never before an answer or a duty change that still waits)
+        let lookAtAlerts: @MainActor @Sendable () async -> Void = {
+            await times.saw(reading: { await Alerts.delivered() }, isSignedIn: { account.state != .signedOut })
+        }
+        let tellTimes: @MainActor @Sendable () async -> Void = {
+            guard account.state != .signedOut else { return }
+            await lookAtAlerts()
+            if account.state != .signedOut, !crew.mayBeWaiting, !auto.session.mayBeWaiting { await times.send() }
+        }
+        AlertAddress.timed = { userInfo, at in if account.state != .signedOut { times.woken(userInfo, at: at) } }
         AlertAddress.woken = {
             listener.makeWay()           // (an alert that wakes the app turns the live radio down too)
             async let card: Void = lock.readAgain()
             async let home: Void = widget.readAgain()
             _ = await (card, home)
             await auto.resume()
+            // (last: it gets only the time iOS has left)
+            await tellTimes()
         }
+        alerts.onTimed = { send, date in if account.state != .signedOut { times.tapped(send, delivered: date) } }
+        timing = AlertTiming(times: times, look: lookAtAlerts, tell: tellTimes)
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
         _own = State(initialValue: OwnProfile(hub: hub.client))
@@ -126,14 +143,28 @@ struct SizeupApp: App {
                 .environment(site)
                 .environment(layers)
                 .environment(\.homeWidget, widget)
+                .environment(\.alertTiming, timing)
                 .tint(.accentColor)
         }
-        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock, auto] in
+        .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock, auto, timing] in
             await AlertAddress.signal?.refresh()
             await lock.readAgain()
             await auto.resume()
+            await timing.tell()
         }
     }
+}
+
+/// How long alerts took to reach this phone (`AlertTimes`): what notes it, and the telling.
+struct AlertTiming: Sendable {
+    let times: AlertTimes
+    /// Notes what is still in Notification Center.
+    let look: @MainActor @Sendable () async -> Void
+    let tell: @MainActor @Sendable () async -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var alertTiming: AlertTiming?
 }
 
 private struct Root: View {
@@ -155,6 +186,7 @@ private struct Root: View {
     @Environment(HubLayers.self) private var layers
     @Environment(OwnProfile.self) private var own
     @Environment(\.homeWidget) private var widget
+    @Environment(\.alertTiming) private var timing
     @Environment(\.scenePhase) private var phase
 
     /// (in two parts: one is more than the compiler takes)
@@ -217,6 +249,7 @@ private struct Root: View {
                 crew.forget()
                 incoming.forget()
                 Task { await auto.forget() }
+                timing?.times.forget()
                 // (their additions stay: it may be the same person, on a sign-in the hub named anew)
                 additions.signedOut()
                 own.forget()
@@ -234,6 +267,7 @@ private struct Root: View {
             crew.forget()
             incoming.forget()
             own.forget()
+            timing?.times.forget()
             sharer.forgetAnswers()
             IconMenu.clear()
             // (also when the app starts signed out: one may be left from before)
@@ -311,6 +345,7 @@ private struct Tabs: View {
     @Environment(Listener.self) private var listener
     @Environment(SiteAdditions.self) private var additions
     @Environment(HubLayers.self) private var layers
+    @Environment(\.alertTiming) private var timing
 
     @State private var isDeletingOthers = false
     /// Nothing is over the tabs, and no mayday or emergency is going: a question about old additions can wait.
@@ -334,6 +369,7 @@ private struct Tabs: View {
             case .settings: SettingsScreen()
             case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
+            case .manning(let unit): ManningScreen(id: unit)
             }
         }
         .task(id: phase == .active) {
@@ -348,6 +384,7 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await crew.followRoster() } }
         .task(id: phase == .active) { if phase == .active { await untilAnswered { await listener.look() } } }
         .task { await crew.deliver() }
+        .task(id: phase == .active) { if phase == .active { await tellTimes() } }
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
         .task(id: phase == .active) { if phase == .active { await layers.follow() } }
@@ -356,7 +393,7 @@ private struct Tabs: View {
         .task(id: phase == .active) {
             guard phase == .active else { return }
             additions.wake()
-            await untilAnswered { await additions.look() }
+            await additions.follow()
         }
         .task { await additions.deliver() }
         // (never removed without a word: the phone may have changed hands, or not)
@@ -396,6 +433,19 @@ private struct Tabs: View {
         #if DEBUG
         .task { await alerts.playDebugAlert() }
         #endif
+    }
+
+    /// While the app is in front: what iOS says of the alerts is noted at once, and told once the calls have loaded.
+    private func tellTimes() async {
+        guard let timing else { return }
+        await timing.look()
+        // (every phone is opened by the same alert: not all in the same second, and after what the person came for)
+        var wait = Double.random(in: 3...6)
+        while (try? await Task.sleep(for: .seconds(wait))) != nil {
+            let hasLoaded = live.boardReadAt != nil && live.boardFailure == nil && !live.isBoardOld(at: .now)
+            if hasLoaded { await timing.tell() }
+            wait = hasLoaded ? 30 : 5
+        }
     }
 
     /// Also where the hub keeps no duty, while automatic duty is still on or to be said off here.

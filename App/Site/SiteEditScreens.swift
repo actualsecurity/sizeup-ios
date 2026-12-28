@@ -26,6 +26,7 @@ private struct NowSays: View {
 
     private var lines: [String] {
         let now = item.fields
+        if item.target.sort == .note { return [now.category?.name ?? "", "\((now.priority ?? .normal).name) priority", now.note] }
         var lines = [now.kind?.name ?? "Title: \(now.title)", now.floor.isEmpty ? "No floor" : "Floor \(now.floor)", now.note.isEmpty ? "No note" : "Note: \(now.note)"]
         if item.target.sort == .document, now.point != nil { lines.append(now.heading.map { "Faces \(Heading.word($0))" } ?? "No direction") }
         if let before, before.point != now.point { lines.append(now.point == nil ? "Taken off the map" : "The pin was moved") }
@@ -101,7 +102,10 @@ struct ItemRow<Row: View>: View {
 
     private func remove(_ item: SiteRecorded) {
         guard let hub = additions.hub else { return }
-        Task { await site.changes.remove(item, at: place, from: hub) }
+        Task {
+            await site.changes.remove(item, at: place, from: hub)
+            if site.changes.removals[item.target]?.problem == .refused(.notAllowed) { additions.askAgain() }
+        }
     }
 }
 
@@ -152,7 +156,10 @@ struct EditSiteScreen: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) { if let edit, edit.isChanged { saveBar(edit) } }
+        // (a note with no words is not one: there is nothing to save)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let edit, edit.isChanged, target.sort != .note || !edit.mine.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saveBar(edit) }
+        }
         .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
         // (saved, found gone or left as it is at the hub)
         .onChange(of: edit == nil, initial: true) { _, isOver in if isOver { site.done(.edit(target, place)) } }
@@ -182,6 +189,16 @@ struct EditSiteScreen: View {
     }
 
     @ViewBuilder private func parts(_ edit: SiteChanges.Edit) -> some View {
+        if target.sort == .note { noteParts(edit) } else { pinnedParts(edit) }
+    }
+
+    @ViewBuilder private func noteParts(_ edit: SiteChanges.Edit) -> some View {
+        NoteKinds(kinds: additions.offer?.notes ?? [], picked: edit.mine.category) { kind in site.changes.edit(target) { $0.category = kind } }
+        Words(title: "Note", text: binding(\.note, ""), limit: SiteLimit.addressNote)
+        Priorities(picked: edit.mine.priority ?? .normal) { priority in site.changes.edit(target) { $0.priority = priority } }
+    }
+
+    @ViewBuilder private func pinnedParts(_ edit: SiteChanges.Edit) -> some View {
         if target.sort == .point {
             HStack {
                 Text(edit.mine.kind?.name ?? "").font(.title2.bold())
@@ -220,7 +237,10 @@ struct EditSiteScreen: View {
             } else {
                 BigButton(title: edit.before == nil ? "Save" : "Save mine", symbol: "checkmark") {
                     guard let hub = additions.hub else { return }
-                    Task { await site.changes.save(target, to: hub) }
+                    Task {
+                        await site.changes.save(target, to: hub)
+                        if site.changes.edits[target]?.problem == .refused(.notAllowed) { additions.askAgain() }
+                    }
                 }
             }
         }

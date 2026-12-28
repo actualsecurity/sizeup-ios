@@ -1,0 +1,10 @@
+# Screen tests for GitHub to run on a pull request, one name a line (ScreenTests.swift). Empty: none.
+testSiteInformationTakesAPointAPhotoAndAPlan
+testAnAddressIsLookedUpWithNoCallAndANewCallIsOneTapAway
+testTheHubLearnsOfThisPhoneAndHowLoudItsAlertsAre
+testAPhoneTheHubCantAlertSaysSoOnTheFirstScreen
+testWhatThePersonTurnedOffIsSaidFirst
+testWhoIsDispatchingIsSaidAndOursHasABarOnEveryTab
+testAnAddressNoteIsAddedChangedAndRemoved
+testALookedUpPlaceShowsWhatTheDepartmentAddedAsACallDoes
+testTheUnitsSayWhoThereIsForThem

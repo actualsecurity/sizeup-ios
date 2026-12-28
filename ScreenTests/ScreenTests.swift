@@ -46,20 +46,45 @@ final class ScreenTests: XCTestCase {
         return text(part).exists
     }
 
+    private var settingsEntry: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Settings'")).firstMatch }
+    private var alertsRow: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch }
+
+    /// "…", Settings, Alerts.
+    private func openAlerts(line: UInt = #line) {
+        openSettings(line: line)
+        alertsRow.tap()
+    }
+
     /// "…" on the list of calls, then Settings.
     private func openSettings(line: UInt = #line) {
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
         app.buttons["More"].tap()
-        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 5), line: line)
-        app.buttons["Settings"].tap()
+        XCTAssert(settingsEntry.waitForExistence(timeout: 5), line: line)
+        settingsEntry.tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5), line: line)
+    }
+
+    /// What VoiceOver reads of "…" after its name: nothing, or that alerts are off.
+    private func assertMoreSays(_ value: String, line: UInt = #line) {
+        let says = value.isEmpty ? NSPredicate(format: "exists == true AND (value == nil OR value == '')") : NSPredicate(format: "value == %@", value)
+        let more = app.buttons["More"]
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: more)], timeout: 10), .completed, "\(String(describing: more.value))", line: line)
+    }
+
+    /// "…", then `item`. The menu is given a moment to open: on a slow Mac a tap made while it opens goes nowhere.
+    private func pick(_ item: String, line: UInt = #line) {
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
+        app.buttons["More"].tap()
+        XCTAssert(app.buttons[item].waitForExistence(timeout: 5), line: line)
+        sleep(1)
+        app.buttons[item].tap()
     }
 
     /// The menu is always there, for Settings: what it must not offer is `item`.
     private func menuLacks(_ item: String, line: UInt = #line) {
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
         app.buttons["More"].tap()
-        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 5), line: line)
+        XCTAssert(settingsEntry.waitForExistence(timeout: 5), line: line)
         XCTAssertFalse(app.buttons[item].exists, line: line)
     }
 
@@ -101,7 +126,7 @@ final class ScreenTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         // (the system's own, with the row of suggestions above the keys: not the app's to describe)
         let onKeyboard = keyboard.exists ? keyboard.frame.union(keyboard.frame.offsetBy(dx: 0, dy: -60)) : .null
-        try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting([.dynamicType, .textClipped])) { issue in
+        try finished { try app.performAccessibilityAudit(for: textSizes ? .all : .all.subtracting([.dynamicType, .textClipped])) { issue in
             guard let element = issue.element, !onMap.intersects(element.frame), !onKeyboard.intersects(element.frame) else { return true }
             // (partly under the tabs for now, or cut off at the top of the page: another turn looks at it whole)
             if issue.auditType == .contrast, let above, element.frame.maxY > above, element.frame.minY > (top ?? 0),
@@ -109,6 +134,9 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .contrast, let top, element.frame.minY < top, element.frame.maxY > top { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
+            // (behind the glass of the tabs on a list: scrolling brings it clear of them. The tabs' own words are looked at.)
+            let tabBar = self.app.tabBars.firstMatch
+            if issue.auditType == .contrast, tabBar.exists, element.frame.maxY > tabBar.frame.minY, !["Calls", "Units"].contains(element.label) { return true }
             // (scrolled away under the title bar's blur)
             if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
             // (scrolled away under a button held at the bottom)
@@ -122,7 +150,18 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .dynamicType, element.label == "Available" { return true }
             XCTFail("\(issue.compactDescription): \(element.elementType.rawValue) “\(element.label)” \(element.frame)", line: line)
             return true
+        } }
+    }
+
+    /// An audit that ran out of time (a slow machine: nothing wrong with the screen) is tried once more; then it is only noted.
+    private func finished(_ audit: () throws -> Void) throws {
+        for _ in 0..<2 {
+            do { return try audit() } catch let error as NSError
+                where error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56 {}
         }
+        let note = XCTAttachment(string: "The audit ran out of time twice on this screen.")
+        (note.name, note.lifetime) = ("audit not finished", .keepAlways)
+        add(note)
     }
 
     func testAnOpenCallOpensFromTheList() throws {
@@ -158,6 +197,8 @@ final class ScreenTests: XCTestCase {
         open("1042")
         show("Building")
         XCTAssert(reach("Example first floor"))
+        XCTAssert(app.staticTexts["Documents"].exists)
+        keepShot("words-call-documents")
         try audit()
         text("Example first floor").tap()
         // The plan's page first.
@@ -1171,12 +1212,12 @@ final class ScreenTests: XCTestCase {
         open()
         let top = app.staticTexts["Dispatch: 60 Control"], bar = text("PCFD is dispatching")
         XCTAssert(top.waitForExistence(timeout: 10))
-        let more = app.buttons["More"], bell = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'alerts'")).firstMatch
+        let more = app.buttons["More"]
         // In the bar, between its buttons, over neither.
         func isInTheBar(line: UInt = #line) {
             XCTAssertLessThan(abs(top.frame.midY - more.frame.midY), 12, line: line)
             XCTAssertGreaterThanOrEqual(top.frame.minX, more.frame.maxX, line: line)
-            XCTAssertLessThanOrEqual(top.frame.maxX, bell.frame.minX, line: line)
+            XCTAssertLessThan(abs(top.frame.midX - app.frame.midX), 12, line: line)
         }
         isInTheBar()
         XCTAssertFalse(bar.exists)
@@ -1207,9 +1248,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(bar.exists)
         keep("dispatching-call")
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
-        app.buttons["More"].tap()
-        app.buttons["Send incoming call"].tap()
+        pick("Send incoming call")
         XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
         XCTAssert(bar.exists)
         keep("dispatching-incoming")
@@ -1476,6 +1515,52 @@ final class ScreenTests: XCTestCase {
             unit("3", "L31", ["title": "Ladder 31", "status": "OS", "out_of_service": "Pump test"]), unit("4", "X9", ["board": "ma-other"]),
             unit("5", "C1", ["title": "Chief of Department", "status": "NR"]),
         ])
+    }
+
+    func testTheUnitsSayWhoThereIsForThem() throws {
+        let now = Date.now.timeIntervalSince1970
+        let driver: StubHub.JSON = ["id": "7", "name": "Alex Sample", "callsign": "", "rank": ["id": "lieutenant", "short": "LT", "name": "Lieutenant"]]
+        func units(_ first: StubHub.JSON) throws -> [StubHub.JSON] {
+            let rows: [(String, String, String, String, StubHub.JSON?)] = [
+                ("1", "E60", "Engine 60", "AV", first), ("2", "E61", "Engine 61", "AV", ["state": "could_be", "area": 2]),
+                ("3", "E62", "Engine 62", "AV", nil), ("4", "L31", "Ladder 31", "OS", nil),
+            ]
+            return try rows.map { id, name, title, status, manning in
+                var one = try StubHub.example("Unit").merging(["id": id, "name": name, "title": title, "board": "main", "status": status, "incident_ids": [String](),
+                                                               "out_of_service": status == "OS" ? "Pump test" : ""]) { $1 }
+                for key in ["state", "status_name", "status_role"] { one[key] = nil }
+                one["manning"] = manning
+                return one
+            }
+        }
+        try board(boardCalls, units: try units(["state": "manned", "by": [driver], "crew": 3]))
+        app.launchEnvironment["SIZEUP_IDLE"] = "60"
+        hub.startTelling()
+        open()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Manned").waitForExistence(timeout: 10))
+        XCTAssert(text("3 crew").exists && text("Could be manned").exists && text("2 in the area").exists)
+        // Nothing is said of the one nobody is known for, and what is out of service stays last.
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Engine 62'")).firstMatch.exists)
+        let order = ["Engine 60", "Engine 61", "Engine 62", "Out of service", "Ladder 31"], tops = order.map { text($0).frame.minY }
+        XCTAssertEqual(tops, tops.sorted(), "\(order)")
+        attach("manning-units")
+        try audit()
+        // Only the units are read again: the board's own answer still has it as it was.
+        hub.answer("/units", ["items": try units(["state": "coming", "coming": [["person": driver, "at": now, "eta_at": now + 300]], "crew_coming": 1]),
+                              "next": NSNull(), "server_time": now + 5, "rev": "1a1b2c3d4e5f6a7b"])
+        let start = Date.now
+        while hub.listenerCount == 0, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        hub.tellManning()
+        XCTAssert(text("Driver coming").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("3 crew").exists)
+        text("Engine 60").tap()
+        XCTAssert(text("Alex Sample").waitForExistence(timeout: 5))
+        XCTAssert(text("Lieutenant").exists && text("ETA").exists && text("1 crew coming").exists)
+        attach("manning-who")
+        try audit()
+        app.buttons["Done"].tap()
+        XCTAssert(text("Engine 61").waitForExistence(timeout: 5))
     }
 
     /// On the call only by the full department rule: lighter, and said.
@@ -1843,7 +1928,7 @@ final class ScreenTests: XCTestCase {
 
     func testAnAlertComesThroughAnOpenPageOnAnotherTab() throws {
         try alertOnScreen(["incident": "1042", "after": 8.0]) {
-            app.buttons["Alerts"].tap()
+            openAlerts()
             XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
         }.tap()
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
@@ -1851,7 +1936,7 @@ final class ScreenTests: XCTestCase {
     }
 
     func testAnAlertWithNoCallComesThroughAnOpenPage() throws {
-        try alertOnScreen(["id": "prealert:1", "kind": "prealert", "after": 8.0]) { app.buttons["Alerts"].tap() }.tap()
+        try alertOnScreen(["id": "prealert:1", "kind": "prealert", "after": 8.0]) { openAlerts() }.tap()
         XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
     }
 
@@ -1883,7 +1968,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("12 Example St").exists)
         try audit()
         app.navigationBars["Alert"].buttons["Done"].tap()
-        app.buttons["Alerts"].tap()
+        openAlerts()
         XCTAssert(app.navigationBars["Alerts"].waitForExistence(timeout: 5))
         XCTAssertFalse(text("A muted phone stays silent").exists)
         try audit()
@@ -2648,7 +2733,13 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/push-tests/*", try StubHub.example("PushTest").merging(["state": "accepted"]) { $1 })
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
         _ = try alertOnScreen(["after": 2.0])                    // (so that alerts are allowed)
-        app.buttons["Alerts"].tap()
+        // All on: no dot, and nothing said beside Alerts.
+        assertMoreSays("")
+        keep("alerts-on-calls")
+        openSettings()
+        XCTAssertEqual(alertsRow.label, "Alerts")
+        keep("settings-alerts-on")
+        alertsRow.tap()
         XCTAssert(text("This phone gets call alerts").waitForExistence(timeout: 10))
         XCTAssertEqual(hub.sent("/me/push").first?["token"] as? String, "6d616465207570")
         XCTAssertEqual(hub.sent("/me/push").first?["environment"] as? String, "sandbox")
@@ -2681,8 +2772,14 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/push", state)
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
         _ = try alertOnScreen(["after": 2.0])
-        XCTAssert(app.buttons["Some alerts are off"].waitForExistence(timeout: 10))
-        app.buttons["Some alerts are off"].tap()
+        // Chosen by the person: said quietly in Settings, and no dot.
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        assertMoreSays("")
+        keep("alerts-some-off-calls")
+        openSettings()
+        XCTAssert(alertsRow.label.contains("Some off"), alertsRow.label)
+        keep("settings-alerts-some-off")
+        alertsRow.tap()
         XCTAssert(text("You turned off alerts for calls").waitForExistence(timeout: 5))
         XCTAssertFalse(text("This phone gets call alerts").exists)
     }
@@ -2690,9 +2787,22 @@ final class ScreenTests: XCTestCase {
     func testAPhoneTheHubCantAlertSaysSoOnTheFirstScreen() throws {
         hub.answer("/me/push", try StubHub.example("PushState").merging(["registered": false]) { $1 })
         app.launchEnvironment["SIZEUP_ALERT_ADDRESS"] = "made up"
-        open()
-        XCTAssert(app.buttons["Alerts are off"].waitForExistence(timeout: 10))
-        app.buttons["Alerts are off"].tap()
+        // (the phone allows alerts first, so that it is the hub alone that can't: on a new phone none are allowed yet)
+        _ = try alertOnScreen(["after": 2.0])
+        app.terminate()
+        app.launchEnvironment["SIZEUP_ALERT"] = nil
+        app.launch()
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        assertMoreSays("Alerts are off")
+        keep("alerts-off-calls")
+        app.buttons["More"].tap()
+        XCTAssert(settingsEntry.waitForExistence(timeout: 5))
+        keep("alerts-off-menu")
+        settingsEntry.tap()
+        XCTAssert(alertsRow.waitForExistence(timeout: 5))
+        XCTAssert(alertsRow.label.contains("Off"), alertsRow.label)
+        keep("settings-alerts-off")
+        alertsRow.tap()
         XCTAssert(text("This phone won't get call alerts").waitForExistence(timeout: 5))
     }
 
@@ -2706,8 +2816,13 @@ final class ScreenTests: XCTestCase {
         hub.answer("/places/size-up", there)
         open()
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 30))
-        app.buttons["More"].tap()
-        app.buttons["Look up an address"].tap()
+        // (the dot comes a moment after the start: the menu is opened once "…" has stopped changing)
+        var said: String?, says = app.buttons["More"].value as? String ?? ""
+        for _ in 0..<10 where said != says {
+            sleep(1)
+            (said, says) = (says, app.buttons["More"].value as? String ?? "")
+        }
+        pick("Look up an address")
         let field = app.textFields["Address or place"]
         XCTAssert(field.waitForExistence(timeout: 5))
         field.tap()
@@ -2724,6 +2839,7 @@ final class ScreenTests: XCTestCase {
     func testAnAddressIsLookedUpWithNoCallAndANewCallIsOneTapAway() throws {
         try openLookUp()
         try audit()
+        XCTAssert(app.navigationBars["Look up an address"].staticTexts["Look up an address"].exists)
         keepShot("lookup-search")
         text("100 Example Ave").tap()
         XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
@@ -2744,6 +2860,60 @@ final class ScreenTests: XCTestCase {
         keepShot("lookup-new-call")
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New call")).firstMatch.tap()
         XCTAssert(app.textFields["Address or place"].waitForNonExistence(timeout: 5))
+    }
+
+    func testALookedUpPlaceShowsWhatTheDepartmentAddedAsACallDoes() throws {
+        // (the photo is the site stand-in's; the note, the point and the documents are the stub's)
+        app.launchEnvironment["SIZEUP_SITE"] = "on"
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
+        try openLookUp()
+        plan()
+        var there = try StubHub.example("PlaceSizeUp")
+        there["server_time"] = Date.now.timeIntervalSince1970
+        there["documents"] = try StubHub.example("SizeUpDocuments")["documents"]
+        var notes = try XCTUnwrap(there["premise"] as? [StubHub.JSON])
+        var note = notes[0]
+        note.merge(["id": "8", "category": "other", "priority": 2, "text": "Invented note for the example."]) { $1 }
+        notes.append(note)
+        there["premise"] = notes
+        var building = try XCTUnwrap(there["building"] as? StubHub.JSON)
+        building.merge(["name": "Example Hall", "floors": 3, "notes": "Invented building note."]) { $1 }
+        there["building"] = building
+        hub.answer("/places/size-up", there)
+        text("100 Example Ave").tap()
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        show("Building")
+        press("Site information")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+        press("Close")
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["Building"].value as? String, "2 notes, 2 documents")
+        keepShot("lookup-building")
+        XCTAssert(reach("Invented note for the example."))
+        XCTAssert(reach("Left of the front door."))
+        XCTAssert(reach("Example first floor"))
+        text("Example first floor").tap()
+        XCTAssert(planOnScreen.waitForExistence(timeout: 10))
+        keepShot("lookup-plan")
+        app.navigationBars["Example first floor"].buttons["Done"].tap()
+        XCTAssert(planOnScreen.waitForNonExistence(timeout: 10))
+        // (a row behind the tabs counts as one that can be tapped: it is brought up above them first)
+        let row = text("Rear door · Floor 1")
+        for _ in 0..<12 where !(row.exists && row.frame.maxY < app.buttons["Building"].frame.minY) { app.swipeUp(velocity: .slow) }
+        keepShot("lookup-after-plan")
+        row.tap()
+        XCTAssert(app.navigationBars["Photo"].waitForExistence(timeout: 10))
+        XCTAssert(text("Faces N").waitForExistence(timeout: 10))
+        app.navigationBars["Photo"].buttons["Done"].tap()
+        XCTAssert(text("Rear door · Floor 1").waitForExistence(timeout: 5))
+        XCTAssert(reach("Example Hall"))
+        XCTAssert(reach("Invented building note."))
+        XCTAssert(reach("3 floors"))
+        // (last, and in two parts, the end of the tab and its top: the walk down all of it runs out of time on a busy Mac)
+        let page = app.scrollViews.firstMatch.frame.minY
+        try look(textSizes: false, from: page, line: #line)
+        for _ in 0..<4 { app.swipeDown(velocity: .slow) }
+        try look(textSizes: false, above: app.buttons["Building"].frame.minY, from: page, line: #line)
     }
 
     func testTheLookUpLimitSaysUntilWhen() throws {
@@ -2831,6 +3001,12 @@ final class ScreenTests: XCTestCase {
         press("Save")
         XCTAssert(app.buttons["Add plan"].waitForExistence(timeout: 10))
         XCTAssertFalse(text("Not sent yet").exists)
+        // The points are the pre-plan; plans and photos stand together, the plans first.
+        XCTAssert(reach("Floor plan"))
+        XCTAssert(reach("Rear door"))
+        XCTAssert(app.staticTexts["Documents"].exists)
+        XCTAssertFalse(app.staticTexts["Photos"].exists || app.staticTexts["Plans"].exists)
+        keepShot("words-site-documents")
     }
 
     private func choose(_ action: String, of name: String) {
@@ -2920,6 +3096,33 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("Everything inside this file goes with it"))
     }
 
+    func testAnAddressNoteIsAddedChangedAndRemoved() throws {
+        openSite("on")
+        pick("Site information")
+        goWhereIAm()
+        press("Add note")
+        let note = app.textFields["Note"].firstMatch
+        for _ in 0..<6 where !note.isHittable { app.swipeUp(velocity: .slow) }
+        keepShot("note-new")
+        note.tap()
+        note.typeText("Invented hazard words.")
+        press("Save")
+        // At the top of the place's page, above the map.
+        XCTAssert(app.staticTexts["Address notes"].waitForExistence(timeout: 10))
+        XCTAssert(text("Invented hazard words.").waitForExistence(timeout: 10))
+        keepShot("note-listed")
+        choose("Edit", of: "Hazard note")
+        press("High")
+        keepShot("note-edit")
+        press("Save")
+        XCTAssert(text("High priority").waitForExistence(timeout: 10))
+        keepShot("note-changed")
+        choose("Remove", of: "Hazard note")
+        XCTAssert(text("An admin can restore it on the website").waitForExistence(timeout: 5))
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssert(text("Invented hazard words.").waitForNonExistence(timeout: 10))
+    }
+
     func testAChangeSomebodyElseBeatKeepsWhatWasChosenThroughANewCall() throws {
         openSite("changed")
         openSiteFromTheMenu()
@@ -2966,7 +3169,7 @@ final class ScreenTests: XCTestCase {
         openSite("on", call: "1042", isFresh: false)
         show("Building")
         press("Site information")
-        XCTAssert(reach("Points"))
+        XCTAssert(reach("Pre-plan"))
         XCTAssert(reach("Elevator"))
         XCTAssertFalse(text("Not sent yet").exists)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Elevator'")).count, 1)

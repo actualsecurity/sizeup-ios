@@ -74,6 +74,17 @@ private struct Desk {
     #expect(desk.kept.isEmpty)
 }
 
+@Test func aDocumentOpensWithNoCallAndNothingOfItIsKept() async throws {
+    let desk = Desk(), plan = try listed()[0]
+    #expect(try await desk.store.page(2, of: plan, call: nil, isOpen: false) == jpeg)
+    // (no call to keep it for, whatever is said of one being open)
+    _ = try await desk.store.page(1, of: plan, call: nil, isOpen: true)
+    #expect(desk.kept == ["passing/c12-1764547200-p1.jpg", "passing/c12-1764547200-p2.jpg"])
+    await desk.store.keep(calls: ["1042"])
+    await desk.store.doneLooking()
+    #expect(desk.kept.isEmpty)
+}
+
 @Test func aDocumentNoLongerListedOrSinceChangedIsDropped() async throws {
     let desk = Desk(), documents = try listed()
     for document in documents { _ = try await desk.store.page(1, of: document, call: "1042", isOpen: true) }

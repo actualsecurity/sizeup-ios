@@ -34,8 +34,10 @@ public enum ListenLine: Equatable, Sendable {
 
     case opened(Opened)
     case stream(Transmission)
-    case audio(sid: String, seq: Int, sound: Sound)
-    case end(sid: String)
+    /// `at`: when its first sample was said, by the clock of its transmission's `at`. `seq` only counts: it is no position.
+    case audio(sid: String, seq: Int, sound: Sound, at: Date? = nil)
+    /// `clips`: the recordings it became, by id, and how many seconds into it each begins (may be before it).
+    case end(sid: String, clips: [String: TimeInterval] = [:])
     /// Something is sounding an alert: make way.
     case alert
     case recording(Recording)
@@ -89,12 +91,17 @@ public enum ListenLine: Equatable, Sendable {
         }
     }
 
+    private struct Clip: Decodable {
+        var id: String?, offset_s: Double?
+    }
+
     private struct Wire: Decodable {
         let type: String
         var listen_id: String?, keep_every_s: Double?, live_available: Bool?
         var channels: [String]?, refused: [String]?, waiting: [String]?
         var sid: String?, channel: String?, name: String?, at: Double?, emergency: Bool?
-        var seq: Int?, codec: String?, data: Data?
+        var seq: Int?, codec: String?, data: Data?, t0: Double?
+        var clips: [Clip]?
         var reason: String?
         var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?
     }
@@ -117,10 +124,15 @@ public enum ListenLine: Equatable, Sendable {
                                         at: Date(timeIntervalSince1970: wire.at ?? 0), isEmergency: wire.emergency ?? false))
         case "audio":
             guard let sid = wire.sid, let seq = wire.seq, let data = wire.data else { return nil }
-            self = .audio(sid: sid, seq: seq, sound: wire.codec == "pcm16_8k" ? Sound(pcm16: data) : Sound(muLaw: data))
+            self = .audio(sid: sid, seq: seq, sound: wire.codec == "pcm16_8k" ? Sound(pcm16: data) : Sound(muLaw: data),
+                          at: wire.t0.map { Date(timeIntervalSince1970: $0) })
         case "end":
             guard let sid = wire.sid else { return nil }
-            self = .end(sid: sid)
+            var clips: [String: TimeInterval] = [:]
+            for clip in wire.clips ?? [] {
+                if let id = clip.id, let offset = clip.offset_s { clips[id] = offset }
+            }
+            self = .end(sid: sid, clips: clips)
         case "alert": self = .alert
         case "status": self = .status(isLive: wire.live_available ?? false, waiting: wire.waiting ?? [])
         case "close": self = .close(reason: wire.reason ?? "")

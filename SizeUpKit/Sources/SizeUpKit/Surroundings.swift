@@ -67,6 +67,13 @@ public struct Building: Hashable, Sendable {
     public let style: String
     public let heat, fuel: String
     public let recordAsOf: String
+    /// What the department recorded on its own building: empty, nil and empty when it hasn't.
+    public let name: String
+    public let floors: Int?
+    public let notes: String
+
+    /// The nearest building only, which may not be the one that called. One the department knows is this address's.
+    public var mayBeAnother: Bool { !isAtCall && name.isEmpty && floors == nil && notes.isEmpty }
 
     /// Whether the tax roll says anything about it.
     public var hasRecord: Bool {
@@ -119,20 +126,21 @@ extension Surroundings {
                 isAtCall: building.atPoint, heightFeet: building.heightFt.map { Int($0.rounded()) }, heightAsOf: building.heightAsOf,
                 yearBuilt: building.yearBuilt, lotLivingSquareFeet: building.livingAreaSqft,
                 use: building.useCode.isEmpty ? nil : PropertyClass.name(building.useCode),
-                style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf)
+                style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf,
+                name: building.name ?? "", floors: building.floors, notes: building.notes ?? "")
         }
         self.history = Known(history, "history", failed: failed) { history in
             History(
                 total: history.total,
                 recent: history.recent.map { call in
                     PastCall(
-                        id: call.incidentId, kind: names.type(call._type), detail: call.subtype.isEmpty ? "" : names.subtype(call.subtype),
+                        id: call.incidentId, kind: names.type(call._type, call.typeName), detail: call.subtype.isEmpty ? "" : names.subtype(call.subtype, call.subtypeName),
                         created: Date(timeIntervalSince1970: call.createdAt),
-                        outcome: call.disposition.isEmpty ? "" : names.disposition(call.disposition),
+                        outcome: call.disposition.isEmpty ? "" : names.disposition(call.disposition, call.dispositionName),
                         isOpen: !["closed", "dismissed"].contains(call.status), units: call.units)
                 },
                 pastYear: history.pastYear.total, pastYearFalseAlarms: history.pastYear.falseAlarms,
-                pastYearByKind: history.pastYear.byType.map { .init(kind: names.type($0._type), calls: $0.total) })
+                pastYearByKind: history.pastYear.byType.map { .init(kind: names.type($0._type, $0.typeName), calls: $0.total) })
         }
     }
 }

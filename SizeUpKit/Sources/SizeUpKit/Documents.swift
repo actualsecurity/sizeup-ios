@@ -105,9 +105,10 @@ extension HubClient {
 
 /// The copies of site documents on the phone. A copy is kept for one call, only while that call is open: it goes when
 /// the call closes or leaves the phone, when the hub no longer lists the document, on sign-out, and at the next launch.
+/// Of a closed call, or a looked-up place with no call, nothing is kept once the viewer is left.
 /// The files stay out of backups and can't be read until the phone has been unlocked once.
 public actor DocumentStore {
-    /// What a person has on screen of a call that is over: gone when they leave it.
+    /// What a person has on screen of a call that is over, or of a place with no call: gone when they leave it.
     private static let passing = "passing"
     /// (the hub takes no file over 25 MB)
     private static let limit = 32 << 20
@@ -124,18 +125,22 @@ public actor DocumentStore {
         try? FileManager.default.removeItem(at: root)
     }
 
-    /// The picture of a page, from the copy kept or from the hub. `isOpen` false: nothing is kept for the call.
-    public func page(_ page: Int, of document: SiteDocument, call: String, isOpen: Bool,
+    /// The picture of a page, from the copy kept or from the hub. `isOpen` false, or no `call`: nothing is kept.
+    public func page(_ page: Int, of document: SiteDocument, call: String?, isOpen: Bool,
                      progress: @Sendable (Double) -> Void = { _ in }) async throws(HubFailure) -> Data {
-        try await copy("\(document.name)-p\(page).jpg", in: isOpen ? Self.safe(call) : Self.passing,
+        try await copy("\(document.name)-p\(page).jpg", in: Self.folder(call, isOpen: isOpen),
                        from: "/api/v1/documents/\(Self.number(document.id))/pages/\(page)", bytes: nil, progress: progress)
     }
 
     /// The document itself: every detail, and as large as it is.
-    public func file(of document: SiteDocument, call: String, isOpen: Bool,
+    public func file(of document: SiteDocument, call: String?, isOpen: Bool,
                      progress: @Sendable (Double) -> Void = { _ in }) async throws(HubFailure) -> Data {
-        try await copy("\(document.name)-file", in: isOpen ? Self.safe(call) : Self.passing,
+        try await copy("\(document.name)-file", in: Self.folder(call, isOpen: isOpen),
                        from: "/api/v1/documents/\(Self.number(document.id))/file", bytes: document.bytes, progress: progress)
+    }
+
+    private static func folder(_ call: String?, isOpen: Bool) -> String {
+        if isOpen, let call { safe(call) } else { passing }
     }
 
     /// The person left the viewer.

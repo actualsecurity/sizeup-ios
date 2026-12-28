@@ -198,6 +198,7 @@ public final class SiteAdditions {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var draftFiles: [String: Data] = [:]
     @ObservationIgnored private let added = Bell()
+    @ObservationIgnored private let asking = Bell()
     @ObservationIgnored private let pause: @Sendable (Int) -> Double
     /// How often each didn't get through in this run: those go after the others.
     @ObservationIgnored private(set) var misses: [String: Int] = [:]
@@ -233,6 +234,25 @@ public final class SiteAdditions {
         read()
     }
 
+    /// Asks what this person may add, about once a minute, so that a permission taken or given shows while the app is in
+    /// front: soon again while there is no answer, and at once after a refusal. Until cancelled.
+    public func follow() async { await follow(every: .seconds(60)) }
+
+    func follow(every: Duration) async {
+        var wait = Duration.seconds(2)
+        while !Task.isCancelled {
+            let heard = asking.rings
+            let isAnswered = await look()
+            guard !Task.isCancelled else { return }
+            // (not every phone in the same second)
+            _ = await asking.wait(since: heard, upTo: isAnswered ? every + every * Int.random(in: 0...10) / 60 : min(wait, every))
+            wait = isAnswered ? .seconds(2) : min(wait * 2, .seconds(30))
+        }
+    }
+
+    /// The hub refused something as not this person's to do.
+    public func askAgain() { asking.ring() }
+
     /// Asks who this is and what they may add. Without an answer, what was said last stands: a basement has no signal.
     @discardableResult
     public func look() async -> Bool {
@@ -242,7 +262,7 @@ public final class SiteAdditions {
             guard self.device == device else { return true }
             adopt(me)
             if me.offer != nil, stopped != .signIn {
-                if stopped == .off { added.ring() }
+                if stopped == .off || stopped == .mayNotAdd { added.ring() }
                 stopped = nil
             }
         } catch {
@@ -340,6 +360,8 @@ public final class SiteAdditions {
         change(&draft)
         guard draft != drafts[sort] else { return }
         drafts[sort] = draft
+        // (a note's words all taken out again: the older ones must not come back)
+        if sort == .note, !draft.isBegun { shelf.removeDraft(draft.id) }
         keep(draft)
     }
 
@@ -388,6 +410,10 @@ public final class SiteAdditions {
         guard let draft = drafts[sort], let offer else { throw HubFailure.notAllowed }
         let what: SiteItem.What
         switch sort {
+        case .note:
+            guard let kind = draft.noteKind ?? offer.notes.first else { throw HubFailure.notAllowed }
+            guard draft.isBegun else { throw HubFailure.unexpected }
+            what = .note(kind, draft.priority ?? .normal)
         case .point:
             guard let kind = draft.kind else { throw HubFailure.unexpected }
             what = .point(kind)
@@ -396,9 +422,10 @@ public final class SiteAdditions {
             guard let kind = draft.document ?? offer.plans.first else { throw HubFailure.notAllowed }
             what = .plan(kind, title: draft.title)
         }
-        let file = sort == .point ? nil : file(of: draft)
-        guard sort == .point || file != nil else { throw HubFailure.unexpected }
-        try add(SiteItem(what, at: draft.place, spot: sort == .plan ? nil : draft.spot, floor: draft.floor,
+        let hasFile = sort == .photo || sort == .plan, hasPin = sort == .point || sort == .photo
+        let file = hasFile ? file(of: draft) : nil
+        guard !hasFile || file != nil else { throw HubFailure.unexpected }
+        try add(SiteItem(what, at: draft.place, spot: hasPin ? draft.spot : nil, floor: draft.floor,
                          note: sort == .plan ? "" : draft.note, id: draft.id, choice: draft.choice,
                          buildingName: draft.buildingName ?? ""), file: file)
         drop(sort)
@@ -546,7 +573,7 @@ public final class SiteAdditions {
         }
     }
 
-    /// Each that waits, once, one after another: points first, so that a weak signal gets the shutoffs and elevators
+    /// Each that waits, once, one after another: notes and points first, so that a weak signal gets the shutoffs and elevators
     /// through. One that doesn't get through holds back none of the others. Whether one is still to be tried again.
     ///
     /// Before every send the hub is asked who this is: after an ended sign-in, or while the hub is being replaced, an
@@ -557,7 +584,7 @@ public final class SiteAdditions {
         read()
         var isStuck = false
         let inTurn = waiting.filter { !$0.isRefused && !gaveUp.contains($0.id) }.sorted {
-            ($0.isPoint ? 0 : 1, misses[$0.id, default: 0], $0.added) < ($1.isPoint ? 0 : 1, misses[$1.id, default: 0], $1.added)
+            ($0.hasFile ? 1 : 0, misses[$0.id, default: 0], $0.added) < ($1.hasFile ? 1 : 0, misses[$1.id, default: 0], $1.added)
         }
         for item in inTurn {
             // (discarded, or signed out, while the one before was on its way)
@@ -571,7 +598,7 @@ public final class SiteAdditions {
                 held.remove(item.id)
             }
             var file: Data?
-            if !item.isPoint {
+            if item.hasFile {
                 // (never sent without its picture)
                 switch shelf.file(item.id) {
                 case .data(let data): file = data
@@ -613,6 +640,7 @@ public final class SiteAdditions {
                     settle(item.id)
                     sent += 1
                 case .refused(let why):
+                    if why == .notAllowed { askAgain() }
                     var refused = item
                     refused.refusal = why
                     try? shelf.update(refused)
@@ -628,6 +656,7 @@ public final class SiteAdditions {
                     if error == .signInNeeded { stopped = .signIn }
                     return true
                 }
+                if error == .notAllowed { askAgain() }
                 // (discarded while it was on its way)
                 guard waiting.contains(where: { $0.id == item.id }) else { continue }
                 misses[item.id, default: 0] += 1
@@ -652,7 +681,7 @@ public final class SiteAdditions {
         waiting = contents.items.filter { $0.owner == person }
         others = contents.items.count - waiting.count + shelf.drafts().count { $0.owner != person && $0.isBegun }
         asksAboutOthers = others > 0 && shelf.who()?.keepsOthers != true
-        fileGone = Set(waiting.filter { !$0.isPoint && !shelf.hasFile($0.id) }.map(\.id))
+        fileGone = Set(waiting.filter { $0.hasFile && !shelf.hasFile($0.id) }.map(\.id))
     }
 }
 
@@ -663,5 +692,11 @@ extension SiteItem {
         return item
     }
 
-    var isPoint: Bool { if case .point = what { true } else { false } }
+    /// A photo or a plan goes with its file.
+    var hasFile: Bool {
+        switch what {
+        case .photo, .plan: true
+        case .point, .note: false
+        }
+    }
 }

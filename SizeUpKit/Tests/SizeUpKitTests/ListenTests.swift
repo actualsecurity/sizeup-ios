@@ -38,8 +38,18 @@ private extension Listener.Timing {
     func end(isToned: Bool) { did.append(isToned ? "end toned" : "end") }
     func play(_ sound: ListenLine.Sound, done: @escaping @MainActor () -> Void) {
         did.append("play \(sound.samples.count)")
-        if isPrompt { Task { done() } } else { unheard.append(done) }
+        if let first = sound.samples.first, first != 0 { numbers.append(Int((first * 32768).rounded()) - 1) }
+        if isPrompt {
+            Task {
+                done()
+                self.finished += 1
+            }
+        } else {
+            unheard.append(done)
+        }
     }
+    /// How many were heard to their end by themselves, and which quarter seconds of a `numbered` recording were played.
+    var finished = 0, numbers: [Int] = []
     func hush() { did.append("hush") }
     func setLow(_ isLow: Bool) { did.append(isLow ? "low" : "full") }
     func warn() { did.append("warn") }
@@ -107,7 +117,8 @@ private extension Listener.Timing {
     }
     func end(_ listen: String) async { ended.append(listen) }
 
-    func say(_ lines: ListenLine...) { lines.forEach { out?.yield($0) } }
+    func say(_ lines: ListenLine...) { sayAll(lines) }
+    func sayAll(_ lines: [ListenLine]) { lines.forEach { out?.yield($0) } }
     func open(_ id: String = "one") {
         say(.opened(.init(id: id, keepEvery: 4, isLive: true, channels: ["a", "b"], refused: [], waiting: [])))
     }
@@ -119,8 +130,8 @@ private func talk(_ sid: String, _ channel: String, at: Double = 100, emergency:
 }
 
 /// Silence of so many samples.
-private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
-    .audio(sid: sid, seq: seq, sound: .init(muLaw: Data(repeating: 0xFF, count: count)))
+private func sound(_ sid: String, _ seq: Int, _ count: Int, at: Date? = nil) -> ListenLine {
+    .audio(sid: sid, seq: seq, sound: .init(muLaw: Data(repeating: 0xFF, count: count)), at: at)
 }
 
 @MainActor private func until(_ done: () -> Bool, at: SourceLocation = #_sourceLocation) async {
@@ -128,8 +139,9 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(done(), sourceLocation: at)
 }
 
-@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
-                                 hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
+/// Listen is tapped, and nothing has answered it.
+@MainActor private func started(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
+                               hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
     let store = UserDefaults(suiteName: UUID().uuidString)!
     let (line, speaker) = (Line(), Silent())
     line.hears = hears
@@ -137,6 +149,12 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     await listener.look()
     picked.forEach { listener.pick($0, true) }
     listener.start()
+    return (listener, line, speaker)
+}
+
+@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
+                                 hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
+    let (listener, line, speaker) = await started(picked, timing: timing, hears: hears)
     await until { line.asked.count == 1 }
     line.open()
     await until { listener.state == .on }
@@ -149,7 +167,10 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(ListenLine(#"{"type":"close","reason":"handover"}"#) == .close(reason: "handover"))
     #expect(ListenLine(#"{"type":"status","live_available":false,"waiting":["a"]}"#) == .status(isLive: false, waiting: ["a"]))
     let audio = ListenLine(#"{"type":"audio","sid":"s","seq":2,"t0":1,"ms":1,"codec":"mulaw8k","data":"//8="}"#)
-    #expect(audio == .audio(sid: "s", seq: 2, sound: .init(muLaw: Data([0xFF, 0xFF]))))
+    #expect(audio == .audio(sid: "s", seq: 2, sound: .init(muLaw: Data([0xFF, 0xFF])), at: Date(timeIntervalSince1970: 1)))
+    let end = ListenLine(#"{"type":"end","sid":"s","outcome":"clip","clips":[{"id":"c-1","offset_s":-0.3,"dur_s":4}]}"#)
+    #expect(end == .end(sid: "s", clips: ["c-1": -0.3]))
+    #expect(ListenLine(#"{"type":"end","sid":"s","outcome":"lost","clips":[]}"#) == .end(sid: "s"))
 }
 
 @Test func muLawAndPCMAreRead() {
@@ -477,15 +498,15 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 }
 
 @Test @MainActor func itEndsAfterTooLongUnheardOrTooLongAltogether() async {
+    // (no line is opened: these times are too short for a slow machine to get one through first)
     var timing = Listener.Timing.quick
     timing.giveUp = .milliseconds(100)
-    let (first, line, speaker) = await listening(timing: timing)
-    line.say(.status(isLive: false, waiting: []))
+    let (first, _, speaker) = await started(timing: timing)
     await until { first.state == .off }
     #expect(first.stopped == .unheard && speaker.did.last == "end toned")
     timing = .quick
     timing.longest = .milliseconds(200)
-    let (second, _, _) = await listening(timing: timing)
+    let (second, _, _) = await started(timing: timing)
     await until { second.state == .off }
     #expect(second.stopped == .tooLong)
 }
@@ -598,7 +619,7 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
     // (two seconds of it, heard live)
     let at = Date().addingTimeInterval(-5)
     line.say(.stream(.init(sid: "police", channel: "b", name: "Example Police", at: at, isEmergency: false)),
-             sound("police", 0, 8001), sound("police", 1, 8002), .end(sid: "police"))
+             sound("police", 0, 8001, at: at), sound("police", 1, 8002, at: at.addingTimeInterval(1)), .end(sid: "police"))
     await until { speaker.played == [901, 8001, 8002] }
     line.out?.finish()
     await until { line.asked.count == 2 }
@@ -616,9 +637,10 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
     let (_, line, speaker) = await listening()
     line.clips = ["half": wav(32000)]
     line.say(recorded("half", length: 4, from: 2))
-    await until { speaker.played.count == 8 }
+    // (its last two seconds, and half a second before them)
+    await until { speaker.played.count == 10 }
     try? await Task.sleep(for: .milliseconds(50))
-    #expect(speaker.played == Array(repeating: 2000, count: 8))
+    #expect(speaker.played == Array(repeating: 2000, count: 10))
 }
 
 @Test @MainActor func anEmergencysRecordingComesFirstHoweverOld() async {
@@ -768,7 +790,467 @@ private func recorded(_ id: String, _ channel: String = "b", ago: Double = 10, l
     line.say(.recording(.init(channel: "b", name: "Example Police", id: "r1", at: at, length: 0.11, from: 0, isEmergency: false)))
     await until { speaker.played == [901] }
     line.say(.stream(.init(sid: "late", channel: "b", name: "Example Police", at: at, isEmergency: false)),
-             sound("late", 0, 8001), .end(sid: "late"), talk("fire", "a"), sound("fire", 0, 10))
+             sound("late", 0, 801, at: at), .end(sid: "late"), talk("fire", "a"), sound("fire", 0, 10))
     await until { speaker.played.contains(10) }
     #expect(speaker.played == [901, 10])
+}
+
+/// A recording whose every quarter second has its number as its sound (`Silent.numbers`).
+private func numbered(_ seconds: Double) -> Data {
+    func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+    let count = Int((seconds * 8000).rounded())
+    var samples: [UInt8] = []
+    for n in 0..<count { samples += [UInt8(n / 2000 + 1), 0] }
+    var wav = Data("RIFF".utf8) + bytes(UInt32(36 + count * 2)) + Data("WAVEfmt ".utf8) + bytes(UInt32(16))
+    wav += bytes(UInt16(1)) + bytes(UInt16(1)) + bytes(UInt32(8000)) + bytes(UInt32(16000)) + bytes(UInt16(2)) + bytes(UInt16(16))
+    return wav + Data("data".utf8) + bytes(UInt32(count * 2)) + Data(samples)
+}
+
+private func begun(_ sid: String, _ at: Date, emergency: Bool = false) -> ListenLine {
+    .stream(.init(sid: sid, channel: "b", name: "Example Police", at: at, isEmergency: emergency))
+}
+
+/// Live sound in pieces of 0.14 s, from one to another of them, counted from the start of the transmission. `seq` only counts.
+private func pieces(_ sid: String, _ began: Date, _ which: Range<Int>, seq: Int) -> [ListenLine] {
+    which.map { sound(sid, seq + $0 - which.lowerBound, 1120, at: began.addingTimeInterval(Double($0) * 0.14)) }
+}
+
+private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0, emergency: Bool = false) -> ListenLine {
+    .recording(.init(channel: "b", name: "Example Police", id: id, at: at, length: length, from: from, isEmergency: emergency))
+}
+
+@Test @MainActor func oneJoinedLateHasItsBeginningPlayedAndNoMore() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(10)]
+    let at = Date().addingTimeInterval(-20)
+    // (its first piece is 4.2 s into it, and numbered 0)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 30..<72, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 42 }
+    // (the hub knows only how far it was sent)
+    line.say(named("x-t1", at, 10, from: 8))
+    await until { speaker.numbers == Array(0...16) }
+}
+
+@Test @MainActor func aGapInTheMiddleIsPlayedFromALittleBeforeIt() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(10)]
+    let at = Date().addingTimeInterval(-20)
+    // (one piece lost, two seconds long: one number is left out)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<21, seq: 0))
+    line.sayAll(pieces("x-t1", at, 35..<72, seq: 22))
+    line.say(.end(sid: "x-t1"))
+    await until { speaker.finished == 58 }
+    line.say(named("x-t1", at, 10))
+    await until { speaker.numbers == Array(9...19) }
+}
+
+@Test @MainActor func twoNewListensInOneTransmissionLeaveTwoGapsAndRepeatNothing() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(10)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<15, seq: 0))
+    await until { speaker.finished == 15 }
+    line.out?.finish()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    // (some of it is sent again)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 8..<15, seq: 8))
+    line.sayAll(pieces("x-t1", at, 30..<45, seq: 30))
+    await until { speaker.finished == 30 }
+    line.out?.finish()
+    await until { line.asked.count == 3 }
+    line.open("three")
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 60..<72, seq: 60))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 42 }
+    line.say(named("x-t1", at, 10))
+    let missed: [Int] = Array(6...16) + Array(23...33)
+    await until { speaker.numbers == missed }
+    #expect(speaker.played.filter { $0 == 1120 }.count == 42)
+}
+
+@Test @MainActor func whatWasHeldOrSkippedWasNotHeard() async {
+    let (listener, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(6.3), "x-t2": numbered(12.6)]
+    let at = Date().addingTimeInterval(-60), later = Date().addingTimeInterval(-40)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<15, seq: 0))
+    await until { speaker.finished == 15 }
+    listener.hold(true)
+    line.sayAll(pieces("x-t1", at, 15..<30, seq: 15))
+    line.say(.status(isLive: true, waiting: ["x"]))
+    await until { listener.waiting == ["x"] }
+    listener.hold(false)
+    line.sayAll(pieces("x-t1", at, 30..<45, seq: 30))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 30 }
+    line.say(named("x-t1", at, 6.3))
+    await until { speaker.numbers == Array(6...16) }
+    await until { speaker.finished == 41 }
+    // (eleven seconds of the next at once, after its first: too much to be live)
+    line.say(begun("x-t2", later))
+    line.sayAll(pieces("x-t2", later, 0..<10, seq: 0))
+    await until { speaker.finished == 51 }
+    (speaker.isPrompt, speaker.numbers) = (false, [])
+    line.sayAll(pieces("x-t2", later, 10..<90, seq: 10))
+    line.say(.end(sid: "x-t2", clips: ["x-t2": 0]))
+    await until { listener.hasSkipped && speaker.unheard.count == 80 }
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    line.say(named("x-t2", later, 12.6))
+    await until { speaker.numbers == Array(3...45) }
+}
+
+/// The end of a live one names its recording and where that begins: that counts, not the two times.
+@Test @MainActor func aRecordingIsLaidOverItsTransmissionByWhereItBegins() async {
+    let began = Date().addingTimeInterval(-20)
+    let cases: [(id: String, offset: Double, at: Date, length: Double, expected: ClosedRange<Int>)] = [
+        ("x-t1", 0, began.addingTimeInterval(2), 10.08, 9...19), ("x-t1", -0.3, began, 10.38, 10...20), ("c-1", 1, began, 9, 5...15),
+    ]
+    for (id, offset, at, length, expected) in cases {
+        let (listener, line, speaker) = await listening()
+        line.clips = [id: numbered(length)]
+        line.say(begun("x-t1", began))
+        line.sayAll(pieces("x-t1", began, 0..<20, seq: 0))
+        line.sayAll(pieces("x-t1", began, 35..<72, seq: 21))
+        line.say(.end(sid: "x-t1", clips: [id: offset]))
+        await until { speaker.finished == 57 }
+        line.say(named(id, at, length))
+        await until { speaker.numbers == Array(expected) }
+        listener.stop()
+    }
+}
+
+@Test @MainActor func aRecordingWithoutTheIdIsMatchedByItsAirTime() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["c-1": numbered(9)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<20, seq: 0))
+    line.sayAll(pieces("s-1", at, 35..<72, seq: 21))
+    line.say(.end(sid: "s-1"))
+    await until { speaker.finished == 57 }
+    line.say(named("c-1", at.addingTimeInterval(1), 9))
+    await until { speaker.numbers == Array(5...15) }
+}
+
+@Test @MainActor func aTransmissionStreamedAgainIsTheSameOne() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(10)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<20, seq: 0))
+    line.say(.end(sid: "x-t1"))
+    line.say(begun("x-t1.2", at))
+    line.sayAll(pieces("x-t1.2", at, 35..<72, seq: 0))
+    line.say(.end(sid: "x-t1.2", clips: ["x-t1": 0]))
+    await until { speaker.finished == 57 }
+    line.say(named("x-t1", at, 10))
+    await until { speaker.numbers == Array(9...19) }
+}
+
+@Test @MainActor func oneHeardWholeIsNotFetched() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(6), "r2": wav(901)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<43, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 43 }
+    line.say(named("x-t1", at, 6), recorded("r2", ago: 40))
+    await until { speaker.played.last == 901 }
+    #expect(line.fetched == ["r2"] && speaker.numbers.isEmpty)
+}
+
+@Test @MainActor func stoppedAndStartedAgainNothingCountsAsHeard() async {
+    let (listener, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(6)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<43, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 43 }
+    listener.stop()
+    listener.start()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    line.say(named("x-t1", at, 6))
+    await until { speaker.numbers == Array(0...23) }
+}
+
+@Test @MainActor func anEmergencysRecordingPlaysFromWhatWasMissedToItsEnd() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(10)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at, emergency: true))
+    line.sayAll(pieces("x-t1", at, 0..<20, seq: 0))
+    line.sayAll(pieces("x-t1", at, 35..<72, seq: 21))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 57 }
+    line.say(named("x-t1", at, 10, emergency: true))
+    await until { speaker.numbers == Array(9...39) }
+}
+
+/// Its number says nothing of where a live piece belongs.
+@Test @MainActor func liveSoundPastTheEndOfARecordingPlayedIsHeard() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["r1": wav(16000)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(named("r1", at, 2))
+    await until { speaker.finished == 8 }
+    line.say(begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<10, seq: 0))
+    line.sayAll(pieces("s-1", at, 30..<35, seq: 10))
+    await until { speaker.finished == 13 }
+    #expect(speaker.played.filter { $0 == 1120 }.count == 5)
+}
+
+@Test @MainActor func aMaydayThatOnlyOverlapsWhatWasHeardPlaysWhole() async {
+    let began = Date().addingTimeInterval(-20)
+    let ends: [[String: TimeInterval]] = [["x-t1": 0], [:]]
+    for clips in ends {
+        let (listener, line, speaker) = await listening()
+        line.clips = ["m": numbered(6)]
+        line.say(begun("x-t1", began))
+        line.sayAll(pieces("x-t1", began, 0..<70, seq: 0))
+        line.say(.end(sid: "x-t1", clips: clips))
+        await until { speaker.finished == 70 }
+        line.say(named("m", began.addingTimeInterval(8), 6, from: 1.8, emergency: true))
+        await until { speaker.numbers == Array(0...23) }
+        listener.stop()
+    }
+}
+
+@Test @MainActor func oneThatBecameAnotherRecordingIsNotTakenForThis() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["c-2": numbered(6)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<70, seq: 0))
+    line.say(.end(sid: "s-1", clips: ["c-1": 0]))
+    await until { speaker.finished == 70 }
+    line.say(named("c-2", at.addingTimeInterval(8), 6))
+    await until { speaker.numbers == Array(0...23) }
+}
+
+@Test @MainActor func aLiveEmergencyIsNeverLeftOutForWhatWasPlayed() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["r1": wav(16000)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(named("r1", at, 2))
+    await until { speaker.finished == 8 }
+    line.say(begun("s-1", at, emergency: true))
+    line.sayAll(pieces("s-1", at, 0..<10, seq: 0))
+    await until { speaker.finished == 18 }
+}
+
+/// A recording of five seconds, two of them heard when a phone call comes; and the listen after the call.
+@MainActor private func cutOff(_ at: Date) async -> (Listener, Line, Silent) {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["r1": numbered(5)]
+    line.say(named("r1", at, 5))
+    await until { speaker.numbers == Array(0...19) }
+    for _ in 0..<8 { speaker.finishOne() }
+    speaker.onInterrupted?()
+    (speaker.unheard, speaker.numbers) = ([], [])
+    speaker.onResumable?()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    await until { listener.state == .on }
+    return (listener, line, speaker)
+}
+
+@Test @MainActor func aRecordingCutOffByACallGoesOnWhenItIsNamedAgain() async {
+    let at = Date().addingTimeInterval(-20)
+    let (_, line, speaker) = await cutOff(at)
+    line.say(named("r1", at, 5))
+    await until { speaker.numbers == Array(6...19) }
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    // (now it is heard, and not fetched once more)
+    line.say(named("r1", at, 5), .status(isLive: true, waiting: ["x"]))
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(line.fetched == ["r1", "r1"])
+}
+
+@Test @MainActor func whatWasCutOffOfARecordingIsHeardShouldItComeLive() async {
+    let at = Date().addingTimeInterval(-20)
+    let (_, line, speaker) = await cutOff(at)
+    line.say(begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<10, seq: 0))
+    line.sayAll(pieces("s-1", at, 30..<35, seq: 10))
+    line.say(talk("fire", "a"), sound("fire", 0, 10))
+    await until { speaker.played.contains(10) }
+    #expect(speaker.played.filter { $0 == 1120 }.count == 5)
+}
+
+@Test @MainActor func aRecordingHeldGoesOnFromWhereItWas() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["r1": numbered(5)]
+    line.say(named("r1", Date().addingTimeInterval(-20), 5))
+    await until { speaker.numbers == Array(0...19) }
+    for _ in 0..<8 { speaker.finishOne() }
+    listener.hold(true)
+    (speaker.unheard, speaker.numbers) = ([], [])
+    line.say(.status(isLive: true, waiting: ["x"]))
+    await until { listener.waiting == ["x"] }
+    #expect(speaker.numbers.isEmpty)
+    listener.hold(false)
+    #expect(speaker.numbers == Array(8...19))
+}
+
+@Test @MainActor func anEmergencysRecordingWaitsForItsOwnLiveSoundAndNothingElse() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["x-t1": numbered(5), "m2": wav(905)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at, emergency: true))
+    line.sayAll(pieces("x-t1", at, 0..<20, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.unheard.count == 20 }
+    for _ in 0..<5 { speaker.finishOne() }
+    line.say(named("x-t1", at, 5, emergency: true))
+    await until { line.fetched == ["x-t1"] }
+    // (another's doesn't wait for it)
+    line.say(recorded("m2", emergency: true))
+    await until { speaker.played.contains(905) }
+    #expect(speaker.numbers.isEmpty)
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(speaker.numbers == Array(9...19))
+    #expect(speaker.played.filter { $0 == 1120 }.count == 20)
+}
+
+/// Nothing live says of it that it is an emergency: only its recording does.
+@Test @MainActor func anEmergencysRecordingCutsInWhileItsLiveSoundWaitsBehindAnother() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["x-t1": numbered(12)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(talk("fire", "a"), sound("fire", 0, 10), begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<85, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]), named("x-t1", at, 12, emergency: true))
+    await until { !speaker.numbers.isEmpty }
+    #expect(speaker.numbers == Array(0...47))
+    line.say(.end(sid: "fire"))
+    try? await Task.sleep(for: .milliseconds(50))
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(!speaker.played.contains(1120))
+}
+
+@Test @MainActor func itWaitsOnlyWhileItsOwnLiveSoundIsComingOut() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["x-t1": numbered(5)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<20, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.unheard.count == 20 }
+    for _ in 0..<5 { speaker.finishOne() }
+    line.say(named("x-t1", at, 5, emergency: true))
+    await until { line.fetched == ["x-t1"] }
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(speaker.numbers.isEmpty)
+    // (ours comes over it: then the rest of it no longer sounds, and its recording cuts in)
+    line.say(talk("fire", "a"), sound("fire", 0, 10))
+    await until { speaker.played.contains(10) }
+    #expect(speaker.numbers == Array(0...19))
+    #expect(speaker.played.filter { $0 == 1120 }.count == 20)
+}
+
+@Test @MainActor func itWaitsNoLongerThanItsOwnLiveSoundTakes() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["x-t1": numbered(5)]
+    let at = Date().addingTimeInterval(-20)
+    // (the speaker never says it is done)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<3, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]), named("x-t1", at, 5, emergency: true))
+    await until { speaker.numbers == Array(0...19) }
+}
+
+@Test @MainActor func whatIsNotInTheEmergencysRecordingStaysToBeHeard() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["m": numbered(2.8)]
+    let at = Date().addingTimeInterval(-20)
+    // (one stream that became two recordings; the second is the emergency. One piece of it doesn't say when it was.)
+    line.say(talk("fire", "a"), sound("fire", 0, 10), begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<40, seq: 0))
+    line.say(sound("s-1", 40, 1121), .end(sid: "s-1", clips: ["c-1": 0, "m": 2.8]))
+    line.say(named("m", at.addingTimeInterval(2.8), 2.8, emergency: true))
+    await until { speaker.numbers == Array(0...11) }
+    #expect(!speaker.played.contains(1120))
+    line.say(.end(sid: "fire"))
+    await until { speaker.played.contains(1121) }
+    #expect(speaker.played.filter { $0 == 1120 }.count == 20)
+}
+
+@Test @MainActor func littleIsLetGoOfAnEmergency() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(4.9)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("x-t1", at, emergency: true))
+    line.sayAll(pieces("x-t1", at, 0..<30, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.finished == 30 }
+    // (0.7 s are missing at its end)
+    line.say(named("x-t1", at, 4.9, emergency: true))
+    await until { speaker.numbers == Array(14...19) }
+}
+
+@Test @MainActor func smallGapsThatAddUpArePlayed() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["x-t1": numbered(5.6), "x-t2": numbered(5.6)]
+    let at = Date().addingTimeInterval(-40), later = Date().addingTimeInterval(-20)
+    // (0.56 s missing once, and twice)
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<10, seq: 0))
+    line.sayAll(pieces("x-t1", at, 14..<40, seq: 11))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]), begun("x-t2", later))
+    line.sayAll(pieces("x-t2", later, 0..<10, seq: 0))
+    line.sayAll(pieces("x-t2", later, 14..<24, seq: 11))
+    line.sayAll(pieces("x-t2", later, 28..<40, seq: 22))
+    line.say(.end(sid: "x-t2", clips: ["x-t2": 0]))
+    await until { speaker.finished == 68 }
+    line.say(named("x-t1", at, 5.6), named("x-t2", later, 5.6))
+    let missed: [Int] = Array(3...7) + Array(11...15)
+    await until { speaker.numbers == missed }
+    #expect(line.fetched == ["x-t2"])
+}
+
+@Test @MainActor func whatIsLongOverIsForgottenAtTheNextEndToo() async {
+    let (_, line, speaker) = await listening()
+    let at = Date().addingTimeInterval(-400)
+    line.say(begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<5, seq: 0))
+    await until { speaker.finished == 5 }
+    line.say(.end(sid: "s-1"), begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<5, seq: 0))
+    await until { speaker.finished == 10 }
+}
+
+@Test @MainActor func oneHeardWholeByItsAirTimeIsFetchedOnce() async {
+    let (_, line, speaker) = await listening()
+    line.clips = ["c-1": numbered(6), "r2": wav(901), "r3": wav(903)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<43, seq: 0))
+    line.say(.end(sid: "s-1"))
+    await until { speaker.finished == 43 }
+    line.say(named("c-1", at, 6), recorded("r2", ago: 40))
+    await until { speaker.played.last == 901 }
+    line.out?.finish()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    line.say(named("c-1", at, 6), recorded("r3", ago: 50))
+    await until { speaker.played.last == 903 }
+    #expect(line.fetched == ["c-1", "r2", "r3"] && speaker.numbers.isEmpty)
 }

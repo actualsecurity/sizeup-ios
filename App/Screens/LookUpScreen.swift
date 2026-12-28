@@ -13,7 +13,7 @@ struct LookUpScreen: View {
     var body: some View {
         NavigationStack(path: $path) {
             PlaceSearch(ask: { [live] text async throws(HubFailure) in try await live.places(text) }) { path = [$0] }
-                .navigationTitle("Look up")
+                .navigationTitle("Look up an address")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { done }
                 .safeAreaInset(edge: .top, spacing: 0) { news }

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The building's floor plans, sheets and photos.
 struct DocumentsSection: View {
-    let call: SizeUp.ID
+    /// nil for a looked-up place, which has none: nothing of it is kept.
+    let call: SizeUp.ID?
     /// Asked at each download: the call may have closed since this was drawn.
     let isOpen: @MainActor () -> Bool
     let documents: Known<[SiteDocument]>
@@ -11,10 +12,10 @@ struct DocumentsSection: View {
     let open: (Viewable) -> Void
 
     var body: some View {
-        Section(title: "Site documents") {
+        Section(title: "Documents") {
             switch documents {
             case .notKnown: EmptyView()
-            case .unread: Text("Couldn't read the site documents. Trying again.").foregroundStyle(.quiet)
+            case .unread: Text("Couldn't read the documents. Trying again.").foregroundStyle(.quiet)
             case .known(let documents):
                 if documents.isEmpty { Text("None for this building").foregroundStyle(.quiet) }
                 ForEach(documents) { document in

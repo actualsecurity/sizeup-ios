@@ -145,7 +145,7 @@ public struct SizeUp: Sendable, Identifiable {
     /// What it is about and until when, on a notice that says so. Nil from an older hub.
     public let standing: Standing?
     /// The notices up at this call's building.
-    public let placeNotices: [PlaceNotice]
+    public internal(set) var placeNotices: [PlaceNotice]
     /// Who has acknowledged this notice, the earliest first.
     public let acknowledged: [Acknowledgement]
     public let kind, detail: String
@@ -204,12 +204,10 @@ extension SizeUp {
         self.isOpen = isOpen
         let isNotice = call.notice == true && !call.emergency
         standing = isNotice ? (call.noticeInfo?.value1).map { Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))) } : nil
-        placeNotices = isNotice || !isOpen ? [] : (call.placeNotices ?? []).map {
-            PlaceNotice(id: $0.incidentId, standing: Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))))
-        }
+        placeNotices = isNotice || !isOpen ? [] : (call.placeNotices ?? []).map(PlaceNotice.init)
         isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
-        kind = names.type(call._type)
-        detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype)
+        kind = names.type(call._type, call.typeName)
+        detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype, call.subtypeName)
         address = [call.address, call.unit].filter { !$0.isEmpty }.joined(separator: ", ")
         street = call.address
         crossStreets = call.crossStreet
@@ -248,13 +246,14 @@ extension SizeUp {
     }
 
     /// A looked-up place, for the parts of a call's screen that show what is known there. No call: no type, units or time.
-    init(at place: FoundPlace, notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint], asOf: Double) {
+    init(at place: FoundPlace, notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint],
+         notices: [Components.Schemas.PlaceNotice] = [], asOf: Double) {
         let address = place.detail.isEmpty ? place.label : place.detail
         (id, number, isEmergency, isOpen, kind, detail) = ("place", nil, false, false, "", "")
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
         (isNotice, acknowledged, isOurs, pages) = (false, [], false, [])
-        (standing, placeNotices) = (nil, [])
+        (standing, placeNotices) = (nil, notices.map(PlaceNotice.init))
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 
@@ -267,7 +266,8 @@ extension SizeUp {
             RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency, hasAudio: $0.hasAudio)
         }
         var pages = (more.pages ?? []).map {
-            CallPage(at: Date(timeIntervalSince1970: $0.at), kind: $0._type.isEmpty ? "" : names.type($0._type), channel: $0.channel, words: $0.text,
+            // (a page has only the code: of the call's own type, the call's name for it serves)
+            CallPage(at: Date(timeIntervalSince1970: $0.at), kind: $0._type.isEmpty ? "" : names.type($0._type, $0._type == answer.value1._type ? answer.value1.typeName : nil), channel: $0.channel, words: $0.text,
                      isUnconfirmed: $0.nested, other: $0.nested ? $0.incidentId : nil)
         }.sorted { $0.at < $1.at }
         // (a page is in the radio log too: the same moment on the same channel. A priority message stays among the lines.)
@@ -278,14 +278,21 @@ extension SizeUp {
     }
 }
 
+extension PlaceNotice {
+    init(_ notice: Components.Schemas.PlaceNotice) {
+        self.init(id: notice.incidentId,
+                  standing: Standing(title: notice.title, until: notice.untilAt.map(Date.init(timeIntervalSince1970:))))
+    }
+}
+
 extension UnitOnCall {
     init(_ unit: Components.Schemas.Assignment, names: Names) {
         id = unit.unitId
         isAssumed = unit.assumed ?? false
         name = unit.name
-        status = names.status(unit.status)
+        status = names.status(unit.status, unit.statusName)
         // The time it cleared this call decides, whatever its status says now: it may already be on another one.
-        progress = unit.clearedAt != nil ? .clear : names.progress(unit.status)
+        progress = unit.clearedAt != nil ? .clear : Names.progress(role: names.role(unit.status, unit.statusRole))
         let time: Double? = switch progress {
         case .clear: unit.clearedAt
         case .onScene: unit.onsceneAt
@@ -309,7 +316,7 @@ extension SizeUp.Topic {
 
     init(point kind: String) {
         self = switch kind {
-        case "hazmat_storage": .hazards
+        case "hazard", "hazmat_storage": .hazards
         case "knox_box", "gate_access", "roof_access", "elevator": .access
         case "fdc", "standpipe_riser", "sprinkler_valve", "alarm_panel": .protection
         case "gas_shutoff", "electric_shutoff", "water_shutoff", "solar_disconnect": .shutoffs
@@ -326,7 +333,7 @@ extension Fact {
         case "access": "Access"
         case "medical": "Medical"
         case "animals": "Animals"
-        case "other", "": "Note"
+        case "other", "": "Site note"
         default: readable(category)
         }
     }

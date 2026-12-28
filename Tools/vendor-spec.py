@@ -6,7 +6,7 @@
 The spec is many files joined by relative $refs, which swift-openapi-generator does not follow. Every file under
 schemas/ becomes #/components/schemas/<Name>, so a shape used twice is one Swift type; anything else is inlined.
 Also vendored, from the same commit: the spec's example answers (the tests' fixtures) and the names of the codes the API
-sends (sizeup's data/cad_lists.json), until the API sends names itself.
+sends (sizeup's data/cad_lists.json), for a hub too old to send names itself.
 Needs PyYAML: use sizeup's .venv/bin/python. Never edit the output by hand."""
 import json
 import posixpath
@@ -32,7 +32,8 @@ PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
            "/api/v1/clips/{id}/audio": "clip-audio",
            # (the listen itself is a stream of lines, read by hand: ListenLine)
            "/api/v1/listen/{listen_id}/keep": "listen-keep", "/api/v1/listen/{listen_id}/end": "listen-end",
-           "/api/v1/me/profile": "me-profile", "/api/v1/me/rig/sharing": "me-rig-sharing"}
+           "/api/v1/me/profile": "me-profile", "/api/v1/me/rig/sharing": "me-rig-sharing",
+           "/api/v1/me/alert-times": "me-alert-times"}
 # The same for one more method of a path that has others: skipped once sizeup has moved it into that path's own file.
 MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
@@ -105,8 +106,10 @@ def main() -> None:
     # A rule between two fields, which the generator takes for the whole shape.
     schemas["RigPerson"].pop("allOf", None)
     # "None" is said as null, and the generator leaves a nil out of what it sends: any value, so that null is written.
-    company = schemas["ProfileWrite"]["properties"]["company"]
-    schemas["ProfileWrite"]["properties"]["company"] = {"description": company["description"]}
+    anything = [(schemas["ProfileWrite"], "company")]
+    anything += [(schemas["AlertTimesWrite"]["properties"]["items"]["items"], name) for name in ("received_at", "delivered_at")]
+    for schema, name in anything:
+        schema["properties"][name] = {"description": schema["properties"][name]["description"]}
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
     head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))
