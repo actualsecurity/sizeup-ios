@@ -108,6 +108,11 @@ struct AlertSettingsScreen: View {
     }
 }
 
+extension Alerts.Permission {
+    /// An alert can sound and show.
+    var allows: Bool { isOn && hasSound && isShown && (isCritical || !Alerts.mayBeCritical) }
+}
+
 private extension Alerts.Permission {
     var isGood: Bool { isOn && hasSound && isShown && !isSummarized && isTimeSensitive && (isCritical || !Alerts.mayBeCritical) }
 }

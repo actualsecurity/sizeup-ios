@@ -327,7 +327,7 @@ extension Fact {
         case "access": "Access"
         case "medical": "Medical"
         case "animals": "Animals"
-        case "other", "": "Note"
+        case "other", "": "Site note"
         default: readable(category)
         }
     }
