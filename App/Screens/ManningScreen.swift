@@ -53,6 +53,8 @@ struct ManningScreen: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.primary) } }
         }
         .presentationDetents([.medium, .large])
+        // (at half height it would be glass, with what lies behind it showing through the words)
+        .presentationBackground(Color(.systemBackground))
     }
 
     @ViewBuilder private func people(_ manning: Manning, isChief: Bool) -> some View {
