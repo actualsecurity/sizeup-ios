@@ -1336,7 +1336,9 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
     line.say(talk("one", "a"), .talker(sid: "one", unit: "E60", at: at(99.6)), .talker(sid: "one", unit: "L31", at: at(100.25)),
              sound("one", 0, 2000, at: at(100)), sound("one", 1, 2000, at: at(100.25)), .end(sid: "one"),
              talk("two", "b", at: 200), sound("two", 0, 2000, at: at(200)))
-    await until { speaker.played.count == 1 && listener.speaking?.talker == "E60" }
+    // (all of it is with the speaker at once: what comes out is the first piece)
+    await until { speaker.played.count == 3 }
+    #expect(listener.speaking?.talker == "E60")
     #expect(listener.speaking?.title == "Example Fire · E60")
     #expect(speaker.shown.last?.hasPrefix("Example Fire · E60 | ") == true)
     speaker.finishOne()
@@ -1344,7 +1346,7 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
     #expect(speaker.shown.last?.hasPrefix("Example Fire · L31 | ") == true)
     // (the next transmission's sound, with no name known: the channel alone)
     speaker.finishOne()
-    await until { speaker.played.count == 3 && listener.speaking?.channel == "b" }
+    await until { listener.speaking?.channel == "b" }
     #expect(listener.speaking?.talker == nil && listener.speaking?.title == "Example Police")
     // (who it is comes while its sound plays)
     line.say(.talker(sid: "two", unit: "Car 2421", at: at(199)))
