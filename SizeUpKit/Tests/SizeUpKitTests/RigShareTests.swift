@@ -99,6 +99,8 @@ private func sharing() -> RigShare {
     let one = try #require((body["fixes"] as? [[String: Any]])?.first)
     #expect(Set(one.keys) == ["lat", "lon", "age_s", "accuracy"] && one["age_s"] as? Double == 3)    // unknown course and speed are left out
     let tap = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPhoneResult")))
-    #expect(try await tap.client().rigPhone(inRig: true).rig == MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call"))
+    var mine = MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call")
+    mine.unitID = "7"
+    #expect(try await tap.client().rigPhone(inRig: true).rig == mine)
     await #expect(throws: HubFailure.busy) { try await FakeHub(503, Data(#"{"error": {"code": "updating", "message": "x"}}"#.utf8)).client().rigPhone(inRig: true) }
 }

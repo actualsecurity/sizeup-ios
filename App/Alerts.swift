@@ -24,6 +24,8 @@ final class Alerts: NSObject {
     @ObservationIgnored var onCall: @MainActor (SizeUp.ID) -> Void = { _ in }
     @ObservationIgnored var onAcknowledge: @MainActor (SizeUp.ID) async -> Void = { _ in }
     @ObservationIgnored var onNotInRig: @MainActor () async -> Void = {}
+    /// "Are you in the rig?", answered on the notification itself.
+    @ObservationIgnored var onRigAnswer: @MainActor (Bool) async -> Void = { _ in }
     /// The last one tapped.
     private var opened: PushAlert?
     /// The last alert about each call: what is known of it when the hub can't be reached.
@@ -54,7 +56,7 @@ final class Alerts: NSObject {
     override init() {
         super.init()
         center.delegate = self
-        center.setNotificationCategories([Self.answers, Self.acknowledging, AutoNotice.category, ShownNotice.category])
+        center.setNotificationCategories([Self.answers, Self.acknowledging, AutoNotice.category, ShownNotice.category, AskNotice.category])
     }
 
     /// The answers the hub's alert of an open call offers (`aps.category`). They work on a locked phone and an Apple Watch:
@@ -292,20 +294,54 @@ enum ShownNotice {
     private static let id = "rig-shown"
 
     static var category: UNNotificationCategory {
-        UNNotificationCategory(identifier: "shown", actions: [UNNotificationAction(identifier: notInRig, title: "Not in the rig", options: [], icon: UNNotificationActionIcon(systemImageName: "xmark"))],
-                               intentIdentifiers: [])
+        UNNotificationCategory(identifier: "shown", actions: [no(notInRig)], intentIdentifiers: [])
     }
 
-    /// Nil: no longer shown, so the word of it goes too.
-    @MainActor static func tell(_ rig: String?) {
+    static func no(_ identifier: String) -> UNNotificationAction {
+        UNNotificationAction(identifier: identifier, title: "Not in the rig", options: [], icon: UNNotificationActionIcon(systemImageName: "xmark"))
+    }
+
+    /// Nil: no longer shown, so the word of it goes too. `isSilent`: with a hub that goes by the signs (#1482).
+    @MainActor static func tell(_ rig: String?, isSilent: Bool) {
         let center = UNUserNotificationCenter.current()
         guard let rig else { return center.removeDeliveredNotifications(withIdentifiers: [id]) }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "You're in \(rig)")
         content.body = String(localized: "This phone gives its location during the call")
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
+        if isSilent { content.userInfo = [quiet: true] } else {
+            content.sound = .default
+            content.interruptionLevel = .timeSensitive
+        }
         content.categoryIdentifier = "shown"
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+}
+
+/// In a notification of the app's own that may not interrupt anything: with the app open it is only in the list.
+private let quiet = "quiet"
+
+/// "Are you in <rig>?", as the hub asks it (#1482). Without a sound, and both buttons work on a locked phone. The banner
+/// asks the same.
+enum AskNotice {
+    static let yes = "rigYes", no = "rigNo"
+    private static let id = "rig-ask"
+
+    static var category: UNNotificationCategory {
+        UNNotificationCategory(identifier: "rigAsk", actions: [
+            UNNotificationAction(identifier: yes, title: "I'm in the rig", options: [], icon: UNNotificationActionIcon(systemImageName: "checkmark")),
+            ShownNotice.no(no),
+        ], intentIdentifiers: [])
+    }
+
+    /// Nil: no longer asked, so it goes.
+    @MainActor static func tell(_ ask: InRigAsk?) {
+        let center = UNUserNotificationCenter.current()
+        guard let ask else { return center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        let content = UNMutableNotificationContent()
+        content.title = ask.isStill ? String(localized: "Still in \(ask.unit)?") : String(localized: "Are you in \(ask.unit)?")
+        content.body = String(localized: "Your location isn't on the map.")
+        content.userInfo = [quiet: true]
+        content.categoryIdentifier = "rigAsk"
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 }
@@ -338,6 +374,7 @@ extension Alerts: UNUserNotificationCenterDelegate {
     /// With the app open too: it may be on another call, or lying on a seat.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if notification.request.content.userInfo[quiet] != nil { return show(.list) }
         MainActor.assumeIsolated { onArrival() }
         show([.banner, .list, .sound])
     }
@@ -370,6 +407,13 @@ extension Alerts: UNUserNotificationCenterDelegate {
             if action == ShownNotice.notInRig {
                 Task {
                     await onNotInRig()
+                    done()
+                }
+                return
+            }
+            if action == AskNotice.yes || action == AskNotice.no {
+                Task {
+                    await onRigAnswer(action == AskNotice.yes)
                     done()
                 }
                 return

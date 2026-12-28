@@ -2577,6 +2577,164 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
+    /// A hub that tells whose phone is the rig by the signs (#1482).
+    private func serveSigns(_ rig: StubHub.JSON?, after sent: String? = nil) {
+        let now = Date.now.timeIntervalSince1970
+        let board: StubHub.JSON = ["incidents": boardCalls, "units": [], "alarms": [], "server_time": now + 1, "epoch": NSNull(),
+                                   "rev": UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(), "my_rig": rig ?? NSNull(), "rig_sharing": "on"]
+        if let sent { hub.answer("/snapshot", board, after: sent) } else { hub.answer("/snapshot", board) }
+        guard let rig else { return }
+        // (a tied phone's place is taken only once it is the rig)
+        var reply: StubHub.JSON = ["share": rig["share"] ?? true, "unit_id": "5", "kept": rig["by"] != nil || rig["phase"] as? String == "in_rig",
+                                   "reason": "on_call", "server_time": now]
+        (reply["phase"], reply["ask"], reply["yes_kept"]) = (rig["phase"], rig["ask"], rig["yes_kept"])
+        hub.answer("/me/rig/position", reply)
+        hub.tell("incident")
+    }
+
+    private func signsOn() {
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["rig_signs": true],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        app.launchEnvironment["SIZEUP_HERE_AGO"] = "120"
+        // (a yes or no of an earlier test, minutes ago: nothing from before it is sent)
+        app.launchArguments = ["-rigWordAt", "never"]
+        hub.tellTime("/me/rig/position")
+        hub.startTelling()
+    }
+
+    /// Opens `call`, with alerts allowed.
+    private func openWithAlerts(_ call: String) throws {
+        let now = Date.now.timeIntervalSince1970, phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let asked = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        app.launchEnvironment["SIZEUP_ALERT_ASKED"] = asked.path
+        app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "id": "dispatch:1", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 900, "after": 600.0] as StubHub.JSON), as: UTF8.self)
+        open(call)
+        let start = Date.now
+        while !FileManager.default.fileExists(atPath: asked.path), Date.now.timeIntervalSince(start) < 30 {
+            if phone.buttons["Allow"].exists { phone.buttons["Allow"].tap() }
+            usleep(300_000)
+        }
+    }
+
+    /// Off screen, where the hub's word comes with the answer to a place: the notification, opened to its buttons.
+    func testTheRigsNotificationsHaveTheirButtonsOffScreen() throws {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let rig: StubHub.JSON = ["unit_id": "5", "name": "E99", "share": true, "this_phone": true, "reason": "on_call", "phase": "left", "incident_id": "1042"]
+        func buttons(_ reply: StubHub.JSON, says title: String) {
+            hub.answer("/me/rig/position", ["share": true, "unit_id": "5", "kept": false, "reason": "on_call", "server_time": Date.now.timeIntervalSince1970].merging(reply) { $1 })
+            app.launch()
+            XCTAssert(text("E99 isn't shown yet").waitForExistence(timeout: 15))
+            XCUIDevice.shared.press(.home)
+            let banner = phone.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'NotificationShortLookView' AND label CONTAINS %@", title)).firstMatch
+            XCTAssert(banner.waitForExistence(timeout: 15), title)
+            banner.press(forDuration: 1.5)
+            XCTAssert(phone.buttons["Not in the rig"].waitForExistence(timeout: 5), title)
+        }
+        signsOn()
+        serveSigns(rig)
+        try openWithAlerts("1042")
+        hub.delay("/me/rig/position", seconds: 5)
+        buttons(["phase": "left", "ask": true], says: "Are you in E99?")
+        attachScreen("signs-question")
+        hub.answer("/me/rig/phone", ["my_rig": rig.merging(["yes_kept": true]) { $1 }, "server_time": Date.now.timeIntervalSince1970 + 2])
+        phone.buttons["I'm in the rig"].tap()
+        let tapped = Date.now
+        while hub.sent("/me/rig/phone").isEmpty, Date.now.timeIntervalSince(tapped) < 15 { usleep(200_000) }
+        XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
+        buttons(["phase": "in_rig", "kept": true], says: "You're in E99")
+        attachScreen("signs-rig-notice")
+        XCTAssertFalse(phone.buttons["I'm in the rig"].exists)
+    }
+
+    func testTheRigsPhoneIsToldByTheSigns() throws {
+        let now = Date.now.timeIntervalSince1970, position = "/me/rig/position"
+        func mine(_ phase: String, asks: Bool = false, kept: Bool = false) -> StubHub.JSON {
+            var rig: StubHub.JSON = ["unit_id": "5", "name": "E99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
+                                     "phase": phase, "incident_id": "1042", "place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"]]
+            if asks { rig["ask"] = true }
+            if kept { rig["yes_kept"] = true }
+            return rig
+        }
+        try openAnsweringSetUp(asksRig: true)
+        signsOn()
+        serveSigns(nil)
+        // What comes back with the pick starts the sharing: the board is held back, and says nothing of it yet.
+        var result = try StubHub.example("ResponseResult")
+        var said = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (said["status"], said["to"], said["rig"]) = ("responding", "station", ["id": "5", "name": "E99"])
+        (result["current"], result["server_time"], result["my_rig"]) = (said, now + 2, mine("on_way"))
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer(position, ["share": true, "unit_id": "5", "kept": false, "reason": "on_call", "phase": "at_firehouse", "server_time": now])
+        open("1042")
+        answer("To station")
+        XCTAssert(text("You're at the firehouse").waitForExistence(timeout: 10))
+        XCTAssert(text("Your location isn't on the map.").exists)
+        // The last known place went first, once, as old as it is; then the present one.
+        let ages = hub.sent(position).compactMap { ($0["fixes"] as? [StubHub.JSON])?.first?["age_s"] as? Double }
+        XCTAssert((120..<150).contains(try XCTUnwrap(ages.first)), "\(ages)")
+        XCTAssertEqual(ages.filter { $0 >= 100 }.count, 1, "\(ages)")
+        if app.navigationBars["Which station?"].exists { app.navigationBars["Which station?"].buttons.firstMatch.tap() }
+        serveSigns(mine("at_firehouse"))
+        XCTAssert(text("100 Example Ave").wait(for: \.isHittable, toEqual: true, timeout: 5))
+        attach("signs-firehouse")
+
+        // Away, and nothing has shown whose phone it is.
+        serveSigns(mine("left"))
+        XCTAssert(text("E99 isn't shown yet").waitForExistence(timeout: 40))
+        XCTAssertFalse(text("once you leave the firehouse").exists)
+        attach("signs-left")
+        serveSigns(mine("left", asks: true))
+        XCTAssert(text("Are you in E99?").waitForExistence(timeout: 40))
+        XCTAssert(app.buttons["I'm in the rig"].exists && app.buttons["Not in the rig"].exists)
+        attach("signs-asked")
+
+        // Their yes, before the rig is responding.
+        hub.answer("/me/rig/phone", ["my_rig": mine("in_rig", kept: true), "server_time": Date.now.timeIntervalSince1970 + 2])
+        serveSigns(mine("in_rig", kept: true), after: "/me/rig/phone")
+        app.buttons["I'm in the rig"].tap()
+        XCTAssert(text("Shown once E99 is responding").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
+        XCTAssertFalse(app.buttons["I'm in the rig"].exists || text("You're in E99").exists)
+        attach("signs-yes")
+
+        serveSigns(mine("in_rig"))
+        XCTAssert(text("You're in E99").waitForExistence(timeout: 40))
+        attach("signs-rig")
+
+        serveSigns(mine("left", asks: true))
+        XCTAssert(text("Still in E99?").waitForExistence(timeout: 40))
+        attach("signs-still")
+    }
+
+    func testATiedPhoneIsNotShownUntilItIsTheRig() throws {
+        func mine(_ phase: String?, asks: Bool = false) -> StubHub.JSON {
+            var rig: StubHub.JSON = ["unit_id": "5", "name": "E99", "share": true, "this_phone": true, "reason": "on_call", "incident_id": "1042"]
+            rig["phase"] = phase
+            if asks { rig["ask"] = true }
+            return rig
+        }
+        signsOn()
+        // A hub that says no phase of it.
+        serveSigns(mine(nil))
+        open("1042")
+        XCTAssert(text("E99 isn't shown yet").waitForExistence(timeout: 15))
+        XCTAssert(text("Your location isn't on the map.").waitForExistence(timeout: 5))
+        XCTAssertFalse(text("once you leave the firehouse").exists)
+        attach("signs-tied")
+        serveSigns(mine("at_firehouse"))
+        XCTAssert(text("You're at the firehouse").waitForExistence(timeout: 40))
+        attach("signs-tied-firehouse")
+        serveSigns(mine("left", asks: true))
+        XCTAssert(text("Are you in E99?").waitForExistence(timeout: 40))
+        attach("signs-tied-asked")
+        serveSigns(mine("in_rig"))
+        XCTAssert(text("You're in E99").waitForExistence(timeout: 40))
+        XCTAssert(text("This phone gives its location during the call").exists)
+        attach("signs-tied-rig")
+    }
+
     func testRespondingWithTheRigIsOneTapAndSaysWhatBecameOfIt() throws {
         let now = Date.now.timeIntervalSince1970
         func mine(_ reason: String, share: Bool = true, asks: Bool = false, phase: String = "in_rig") -> StubHub.JSON {

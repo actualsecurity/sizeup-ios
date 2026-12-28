@@ -21,29 +21,53 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// iOS's questions under way.
     @ObservationIgnored private var asking: Task<Void, Never>?
 
+    @ObservationIgnored private let hub: HubClient?
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
     private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", offered = "rigAlwaysOffered"
     private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed", followed = "rigFollows"
+    private static let bySigns = "rigSigns", provedShare = "rigProved", lastWord = "rigWordAt"
 
     init(client: HubClient?) {
+        hub = client
         session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
-                             removing: UserDefaults.standard.string(forKey: Self.removing).flatMap(RigRemoval.init))
+                             removing: UserDefaults.standard.string(forKey: Self.removing).flatMap(RigRemoval.init),
+                             proved: UserDefaults.standard.string(forKey: Self.provedShare),
+                             wordAt: UserDefaults.standard.object(forKey: Self.lastWord) as? Date)
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
-        session.shown = { ShownNotice.tell($0) }
+        session.shown = { [weak self] in ShownNotice.tell($0, isSilent: self?.session.signs == true) }
+        session.asks = { AskNotice.tell($0) }
         session.went = { AlongNotice.tell($0) }
         session.follows = UserDefaults.standard.bool(forKey: Self.followed)
+        session.signs = UserDefaults.standard.bool(forKey: Self.bySigns)
         look()
     }
 
     var share: RigShare { session.share }
 
-    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date) {
+    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date, sent: RigShare.Moment?) {
         // (a share stopped for want of an answer starts again only with the app open)
-        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf) }
+        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf, sent: sent) }
+    }
+
+    /// Came back with the person's own answer. Only with the app open: iOS lets nothing start otherwise.
+    func heard(withAnswer rig: MyRig, asOf: Date) {
+        if UIApplication.shared.applicationState == .active { session.heard(withAnswer: rig, asOf: asOf) }
+    }
+
+    /// Whether the hub tells whose phone is the rig by the signs (#1482): asked until it has said.
+    func readSigns() async {
+        while let hub, !Task.isCancelled {
+            if let signs = try? await hub.tellsRigBySigns() {
+                guard !Task.isCancelled else { return }
+                UserDefaults.standard.set(signs, forKey: Self.bySigns)
+                return session.signs = signs
+            }
+            try? await Task.sleep(for: .seconds(30))
+        }
     }
 
     /// The person's tap.
@@ -144,8 +168,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     }
 
     func forget() {
-        UserDefaults.standard.removeObject(forKey: Self.followed)
-        session.follows = false
+        for key in [Self.followed, Self.bySigns] { UserDefaults.standard.removeObject(forKey: key) }
+        (session.follows, session.signs) = (false, false)
         session.forget()
         forgetAnswers()
     }
@@ -163,6 +187,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     private func apply() {
         UserDefaults.standard.set(share.held.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.held)
         UserDefaults.standard.set(share.removing?.rawValue, forKey: Self.removing)
+        UserDefaults.standard.set(share.proved, forKey: Self.provedShare)
+        UserDefaults.standard.set(share.wordAt, forKey: Self.lastWord)
         if share.consent == .on || share.consent == .off, !isAnswered {
             isAnswered = true
             UserDefaults.standard.set(true, forKey: Self.answered)
@@ -179,6 +205,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
                 manager.showsBackgroundLocationIndicator = true
                 manager.startUpdatingLocation()
             }
+            if share.wantsLastKnown || !share.signs, let last = lastKnown { session.lastKnown(last) }
             // (a rig standing still may get nothing new from iOS: the hub is still sent what there is, or asked)
             beat = Task { [weak self] in
                 while !Task.isCancelled {
@@ -194,10 +221,20 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// What iOS has from before, with the time it was true.
+    private var lastKnown: RigFix? {
+        guard let made = Self.made else { return manager.location.map(Self.fix) }
+        return Self.madeAgo.map { RigFix(latitude: made.latitude, longitude: made.longitude, time: .now - $0, accuracy: 10) }
+    }
+
+    private nonisolated static func fix(_ place: CLLocation) -> RigFix {
+        RigFix(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude, time: place.timestamp,
+               accuracy: place.horizontalAccuracy, heading: place.course, speed: place.speed)
+    }
+
     nonisolated func locationManager(_: CLLocationManager, didUpdateLocations places: [CLLocation]) {
         guard let place = places.last else { return }
-        let fix = RigFix(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude, time: place.timestamp,
-                         accuracy: place.horizontalAccuracy, heading: place.course, speed: place.speed)
+        let fix = Self.fix(place)
         // (the manager was made on the main thread: iOS calls back there)
         MainActor.assumeIsolated { session.saw(fix) }
     }
@@ -216,5 +253,14 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         }
         #endif
         return nil
+    }()
+
+    /// `SIZEUP_HERE_AGO`: with it, that place was known this many seconds ago too.
+    private static let madeAgo: TimeInterval? = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["SIZEUP_HERE_AGO"].flatMap(TimeInterval.init)
+        #else
+        return nil
+        #endif
     }()
 }

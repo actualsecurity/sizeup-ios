@@ -35,6 +35,9 @@ final class LiveHub {
     private(set) var boardReadAt: Date?
     /// When that reading was asked for, by the phone's clock: nothing that happened since need be in it.
     private(set) var boardAskedAt: Date?
+    /// What the phone's share of a rig knew as that reading was asked for, and who says so.
+    private(set) var boardRigMoment: RigShare.Moment?
+    @ObservationIgnored var rigMoment: @MainActor () -> RigShare.Moment? = { nil }
     /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
     private(set) var boardFailure: HubFailure?
     private(set) var callFailure: [SizeUp.ID: HubFailure] = [:]
@@ -387,7 +390,7 @@ final class LiveHub {
         dropOldManning()
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
-            let asked = Date.now
+            let asked = Date.now, moment = rigMoment()
             let board = try await client.board()
             // (a new call may be the one a warning was for: that is read first, so the two never show together)
             if incoming.isWarned, board.calls.contains(where: { new in !calls.contains { $0.id == new.id } }) { await incoming.read() }
@@ -401,6 +404,7 @@ final class LiveHub {
             if let list = board.heardAlerts {
                 for id in heardBook.take(list) { heardBells[id]?.ring() }
             }
+            boardRigMoment = moment
             boardAsOf = board.asOf
             boardReadAt = .now
             boardAskedAt = asked

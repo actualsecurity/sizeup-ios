@@ -86,7 +86,7 @@ private func detail(_ changes: [String: Any] = [:]) async throws -> (HeardDetail
     let plane = try #require(read.aircraft.first)
     #expect(plane.name == "N100EX · C560" && plane.whereabouts == "4.2 NM from HPN · 1,400 ft" && plane.match == "ADS-B match 92%" && plane.asOf != nil)
     #expect(read.following == .init(channel: "60 Control", key: "p25:county:301") && read.moved == nil && read.isRadioOpen)
-    #expect(read.place.isEmpty && read.facts.first?.label == "Alert")
+    #expect(read.place.isEmpty && read.facts.map(\.label) == ["Confidence", "Alert"] && read.facts.first?.text == "High · 100%")
     let asked = try #require(await fake.asked)
     #expect(asked.headerFields[.ifNoneMatch] == "\"0a\"")
     #expect(asked.path?.removingPercentEncoding == "/api/v1/prealerts/aircraft:12")
