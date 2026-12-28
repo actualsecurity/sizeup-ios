@@ -7561,6 +7561,9 @@ components:
           - 'null'
         nearby:
           type: boolean
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     PreplanPoint:
       type: object
       description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
@@ -7605,6 +7608,9 @@ components:
           type: boolean
         nearby:
           type: boolean
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     ProfileWrite:
       type: object
       description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
@@ -8724,6 +8730,9 @@ components:
           description: The way a photo faces, degrees clockwise from true north.
         note:
           type: string
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     SiteDocumentChange:
       type: object
       description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off
@@ -8870,6 +8879,9 @@ components:
           description: This person may change or remove it.
         updated_at:
           type: number
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     SiteNoteAdd:
       type: object
       required:
@@ -8978,6 +8990,9 @@ components:
           description: This person may change or remove it.
         updated_at:
           type: number
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     SitePointAdd:
       type: object
       required:
