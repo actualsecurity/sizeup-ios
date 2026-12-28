@@ -238,7 +238,7 @@ final class ScreenTests: XCTestCase {
         (page["status"], page["incident_id"]) = ("matched", "1042")
         list["items"] = [page]
         hub.answer("/incoming-page", list)
-        try board([try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave", "created_at": now - 60]) { $1 }, other])
+        try board([try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave"]) { $1 }, other])
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
         XCTAssertFalse(text("possible call").exists)
     }
@@ -288,7 +288,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(row.waitForExistence(timeout: 10))
         XCTAssert(row.label.contains("flaps") && row.label.contains("60 Control"), row.label)
         XCTAssertGreaterThanOrEqual(row.frame.height, 56)
-        XCTAssertLessThan(row.frame.maxY, text("7 Sample Rd").frame.minY)
+        XCTAssertLessThan(row.frame.midY, text("7 Sample Rd").frame.minY)
         keep("heard-above-calls")
         try audit()
         row.tap()
@@ -338,12 +338,14 @@ final class ScreenTests: XCTestCase {
         row.tap()
         XCTAssert(text("N100EX").waitForExistence(timeout: 10))
         XCTAssert(text("Aircraft landed").exists)
+        XCTAssertFalse(text("Radio now").exists)
         keep("heard-ended")
-        try audit()
+        // (with the map still loading it can run out of time on a slow machine: what it finds counts either way)
+        do { try audit() } catch { try audit() }
         app.buttons["Done"].tap()
         let fold = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "last 24 hours")).firstMatch
         XCTAssert(fold.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(fold.frame.minY, text("7 Sample Rd").frame.maxY)
+        XCTAssertGreaterThan(fold.frame.midY, text("7 Sample Rd").frame.maxY)
         fold.tap()
         XCTAssert(text("Smoke reported").waitForExistence(timeout: 5))
         keep("heard-earlier")

@@ -239,7 +239,7 @@ private struct HeardRadio: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             if detail.following != nil || detail.moved != nil {
-                Section(title: detail.following == nil ? "Radio" : "Radio now") {
+                Section(title: detail.following != nil && detail.isRadioOpen ? "Radio now" : "Radio") {
                     if let following = detail.following { Text(following.channel).font(.title3.bold()) }
                     if let moved = detail.moved {
                         Text(moved.channel == detail.following?.channel ? "Moved there at \(moved.at.clock)" : "Moved to \(moved.channel) at \(moved.at.clock)")
