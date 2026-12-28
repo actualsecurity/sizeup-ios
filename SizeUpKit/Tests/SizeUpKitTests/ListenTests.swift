@@ -1320,3 +1320,36 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
     await until { speaker.played.last == 903 }
     #expect(line.fetched == ["c-1", "r2", "r3"] && speaker.numbers.isEmpty)
 }
+
+@Test func whoIsTalkingIsReadFromItsLines() {
+    #expect(ListenLine(#"{"type":"talker","sid":"s","unit":"E60","at":100.5}"#) == .talker(sid: "s", unit: "E60", at: Date(timeIntervalSince1970: 100.5)))
+    #expect(ListenLine(#"{"type":"talker","sid":"s","unit":"","at":100}"#) == nil)
+    guard case .recording(let one) = ListenLine(#"{"type":"recording","channel":"a","id":"c-1","at":100,"unit":"E60"}"#) else { return #expect(Bool(false)) }
+    #expect(one.unit == "E60")
+}
+
+@Test @MainActor func whoIsTalkingIsSaidOnceTheSoundThatComesOutReachesThem() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    let at = { Date(timeIntervalSince1970: $0) }
+    // (keyed up a moment before the stream's start: it counts from the start. The second isn't reached yet.)
+    line.say(talk("one", "a"), .talker(sid: "one", unit: "E60", at: at(99.6)), .talker(sid: "one", unit: "L31", at: at(100.25)),
+             sound("one", 0, 2000, at: at(100)), sound("one", 1, 2000, at: at(100.25)), .end(sid: "one"),
+             talk("two", "b", at: 200), sound("two", 0, 2000, at: at(200)))
+    await until { speaker.played.count == 1 && listener.speaking?.talker == "E60" }
+    #expect(listener.speaking?.title == "Example Fire · E60")
+    #expect(speaker.shown.last?.hasPrefix("Example Fire · E60 | ") == true)
+    speaker.finishOne()
+    await until { listener.speaking?.talker == "L31" }
+    #expect(speaker.shown.last?.hasPrefix("Example Fire · L31 | ") == true)
+    // (the next transmission's sound, with no name known: the channel alone)
+    speaker.finishOne()
+    await until { speaker.played.count == 3 && listener.speaking?.channel == "b" }
+    #expect(listener.speaking?.talker == nil && listener.speaking?.title == "Example Police")
+    // (who it is comes while its sound plays)
+    line.say(.talker(sid: "two", unit: "Car 2421", at: at(199)))
+    await until { listener.speaking?.talker == "Car 2421" }
+    line.say(.end(sid: "two"))
+    speaker.finishOne()
+    await until { listener.speaking == nil }
+}

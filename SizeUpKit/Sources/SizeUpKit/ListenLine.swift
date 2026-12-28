@@ -20,6 +20,8 @@ public enum ListenLine: Equatable, Sendable {
         /// How long it is (0: not known), and how much of it was already sent live.
         public let length, from: TimeInterval
         public let isEmergency: Bool
+        /// Who said it, as the radio rows name them: the final word on it. Nil: not known.
+        var unit: String? = nil
     }
 
     public struct Transmission: Equatable, Sendable {
@@ -30,10 +32,14 @@ public enum ListenLine: Equatable, Sendable {
         public let isEmergency: Bool
         /// Played from its recording, not live.
         var isRecording = false
+        /// Who said it, of a recording; live, `talker` lines say.
+        var unit: String? = nil
     }
 
     case opened(Opened)
     case stream(Transmission)
+    /// Who is talking on a stream, from `at` on (the clock of its transmission's `at`). Several may follow each other.
+    case talker(sid: String, unit: String, at: Date)
     /// `at`: when its first sample was said, by the clock of its transmission's `at`. `seq` only counts: it is no position.
     case audio(sid: String, seq: Int, sound: Sound, at: Date? = nil)
     /// `clips`: the recordings it became, by id, and how many seconds into it each begins (may be before it).
@@ -103,7 +109,7 @@ public enum ListenLine: Equatable, Sendable {
         var seq: Int?, codec: String?, data: Data?, t0: Double?
         var clips: [Clip]?
         var reason: String?
-        var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?
+        var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?, unit: String?
     }
 
     public init?(_ line: some StringProtocol) {
@@ -117,11 +123,15 @@ public enum ListenLine: Equatable, Sendable {
         case "recording":
             guard let id = wire.id, let channel = wire.channel, let at = wire.at else { return nil }
             self = .recording(Recording(channel: channel, name: wire.name ?? channel, id: id, at: Date(timeIntervalSince1970: at),
-                                        length: wire.dur_s ?? 0, from: wire.from_s ?? 0, isEmergency: wire.emergency ?? false))
+                                        length: wire.dur_s ?? 0, from: wire.from_s ?? 0, isEmergency: wire.emergency ?? false,
+                                        unit: wire.unit.flatMap { $0.isEmpty ? nil : $0 }))
         case "stream":
             guard let sid = wire.sid, let channel = wire.channel else { return nil }
             self = .stream(Transmission(sid: sid, channel: channel, name: wire.name ?? channel,
                                         at: Date(timeIntervalSince1970: wire.at ?? 0), isEmergency: wire.emergency ?? false))
+        case "talker":
+            guard let sid = wire.sid, let unit = wire.unit, !unit.isEmpty, let at = wire.at else { return nil }
+            self = .talker(sid: sid, unit: unit, at: Date(timeIntervalSince1970: at))
         case "audio":
             guard let sid = wire.sid, let seq = wire.seq, let data = wire.data else { return nil }
             self = .audio(sid: sid, seq: seq, sound: wire.codec == "pcm16_8k" ? Sound(pcm16: data) : Sound(muLaw: data),

@@ -1239,6 +1239,41 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
     }
 
+    func testTheBarSaysWhoIsTalking() throws {
+        let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
+        let keys = (1...17).map { "p25:example:\($0)" }
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/channels", ["live_available": true, "server_time": now, "rev": "1", "items": keys.enumerated().map { at, key -> StubHub.JSON in
+            ["key": key, "name": "Example Channel \(at + 1)", "group": "County", "system_label": "County", "service": "fire",
+             "ours": false, "live": true, "busy": false, "last_heard_at": NSNull(), "hear": "live"]
+        }])
+        hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": keys])
+        let list = keys.map { "\"\($0)\"" }.joined(separator: ",")
+        hub.onAir([
+            #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":[\#(list)],"refused":[],"waiting":[],"server_time":\#(now)}"#,
+            #"{"type":"stream","sid":"s","channel":"p25:example:15","name":"Example Channel 15","at":\#(now),"emergency":false,"provisional":false}"#,
+            #"{"type":"talker","sid":"s","unit":"E60","at":\#(now - 1)}"#,
+            #"{"type":"audio","sid":"s","seq":0,"t0":\#(now),"ms":1,"codec":"mulaw8k","data":"//////////8="}"#,
+        ])
+        app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        app.launchArguments += ["-listen.channels", "(\(keys.map { "\"\($0)\"" }.joined(separator: ",")))"]
+        open()
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 30))
+        app.buttons["Listen"].tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Channel 1'")).firstMatch.waitForExistence(timeout: 10))
+        app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
+        // (beside the channel in Listen)
+        for _ in 0..<12 where !(text("E60, live").exists && text("E60, live").isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssert(text("E60, live").exists)
+        keep("talker-listen")
+        app.buttons["Done"].tap()
+        let bar = app.buttons.matching(NSPredicate(format: "label == 'Example Channel 15 · E60, live'")).firstMatch
+        XCTAssert(bar.waitForExistence(timeout: 10))
+        XCTAssertLessThan(bar.frame.height, 60)
+        try audit()
+        keep("talker-bar")
+    }
+
     func testEveryChannelSaysHowItIsHeardAndARecordingNeverPassesForLive() throws {
         let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
         func channel(_ key: String, _ name: String, _ group: String, _ hear: String, why: String? = nil) -> StubHub.JSON {
@@ -1258,7 +1293,7 @@ final class ScreenTests: XCTestCase {
         let list = keys.map { "\"\($0)\"" }.joined(separator: ",")
         hub.onAir([
             #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":[\#(list)],"refused":[],"waiting":["p25:example:2"],"server_time":\#(now)}"#,
-            #"{"type":"recording","channel":"p25:example:1","name":"Example Fire Ground","id":"clip-1","at":\#(now - 45),"dur_s":40,"from_s":0,"emergency":false}"#,
+            #"{"type":"recording","channel":"p25:example:1","name":"Example Fire Ground","id":"clip-1","at":\#(now - 45),"dur_s":40,"from_s":0,"emergency":false,"unit":"E60"}"#,
         ])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
         open()
@@ -1281,6 +1316,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
         // (on screen the tape says it; VoiceOver says it in words)
         XCTAssert(text(", recorded").exists)
+        XCTAssert(text("Example Fire Ground · E60 · ").exists)
         keep("live-playing")
         app.buttons["Stop listening"].tap()
         // (the picks stay on the phone: the next test starts with none)
