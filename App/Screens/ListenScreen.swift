@@ -172,7 +172,7 @@ struct ListenBar: View {
 /// The bar's words, on one line whatever is picked (two with large text): the whole of them where they fit, else the
 /// short of it. A tap opens Listen, where all of it is.
 private struct OneLine: View {
-    let said: Said
+    let said: BarSaid
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -200,7 +200,7 @@ private struct Said {
 }
 
 private struct SaidLabel: View {
-    let said: Said
+    let said: BarSaid
     let words: String
 
     var body: some View {
@@ -234,7 +234,7 @@ private struct ListenState: View {
     private static func played(_ heard: Listener.Heard) -> Said {
         let time = heard.recordedAt?.formatted(date: .omitted, time: .shortened) ?? ""
         let words = (heard.isEmergency ? "Emergency · " : "") + "\(heard.name) · \(time)"
-        return Said(words, words, heard.isEmergency ? "exclamationmark.triangle.fill" : VoiceSymbol.recording, voice: "recorded")
+        return BarSaid(words, words, heard.isEmergency ? "exclamationmark.triangle.fill" : VoiceSymbol.recording, voice: "recorded")
     }
 
     /// Why none of them is heard, when it is the same for all.
@@ -253,31 +253,31 @@ private struct ListenState: View {
     static func words(_ listener: Listener) -> Said {
         let alert = "exclamationmark.triangle.fill"
         switch listener.state {
-        case .off: return Said("Not listening", "Not listening", "speaker.slash")
-        case .connecting: return Said("Connecting", "Connecting", VoiceSymbol.live)
-        case .lost: return Said("No connection. You're not hearing the radio.", "No connection: not heard", "wifi.slash")
-        case .full: return Said("Too many listening. You're not hearing the radio.", "Full: not heard", alert)
-        case .interrupted: return Said("Paused while the phone is in use", "Paused: phone in use", "pause.fill")
+        case .off: return BarSaid("Not listening", "Not listening", "speaker.slash")
+        case .connecting: return BarSaid("Connecting", "Connecting", VoiceSymbol.live)
+        case .lost: return BarSaid("No connection. You're not hearing the radio.", "No connection: not heard", "wifi.slash")
+        case .full: return BarSaid("Too many listening. You're not hearing the radio.", "Full: not heard", alert)
+        case .interrupted: return BarSaid("Paused while the phone is in use", "Paused: phone in use", "pause.fill")
         case .on: break
         }
         let listened = listener.listened, unheard = listener.unheard
         let counted = "\(unheard.count) of \(listened.count) not heard"
         if let speaking = listener.speaking, speaking.recordedAt != nil { return played(speaking) }
-        if !listener.isLive && !listener.recordingsCanCome { return Said("Live radio is down. Check the recordings.", "Live radio is down", alert) }
-        if !listened.isEmpty && unheard.count == listened.count { return Said(silence(unheard) + " You're not hearing the radio.", counted, alert) }
-        if listener.isHeld { return Said("Quiet while a recording plays", "Quiet for a recording", "speaker.slash") }
-        if listener.hasSkipped { return Said("Skipped ahead to stay live", "Skipped ahead", "forward.fill") }
+        if !listener.isLive && !listener.recordingsCanCome { return BarSaid("Live radio is down. Check the recordings.", "Live radio is down", alert) }
+        if !listened.isEmpty && unheard.count == listened.count { return BarSaid(silence(unheard) + " You're not hearing the radio.", counted, alert) }
+        if listener.isHeld { return BarSaid("Quiet while a recording plays", "Quiet for a recording", "speaker.slash") }
+        if listener.hasSkipped { return BarSaid("Skipped ahead to stay live", "Skipped ahead", "forward.fill") }
         if let speaking = listener.speaking {
             if speaking.isEmergency {
                 let words = "Emergency · \(speaking.name)"
-                return Said(words, words, alert, voice: "live")
+                return BarSaid(words, words, alert, voice: "live")
             }
-            guard let behind = listener.behind else { return Said(speaking.name, speaking.name, VoiceSymbol.live, isMoving: true, voice: "live") }
-            return Said("\(speaking.name) · \(behind) s behind", "\(behind) s behind · \(speaking.name)", VoiceSymbol.live, isMoving: true, voice: "live")
+            guard let behind = listener.behind else { return BarSaid(speaking.name, speaking.name, VoiceSymbol.live, isMoving: true, voice: "live") }
+            return BarSaid("\(speaking.name) · \(behind) s behind", "\(behind) s behind · \(speaking.name)", VoiceSymbol.live, isMoving: true, voice: "live")
         }
-        if !unheard.isEmpty { return Said(names(unheard).map { "Not heard: \($0)" } ?? counted, counted, alert) }
-        if !listener.isLive { return Said("Nothing live. Recordings play as they come.", "Nothing live", VoiceSymbol.recording) }
+        if !unheard.isEmpty { return BarSaid(names(unheard).map { "Not heard: \($0)" } ?? counted, counted, alert) }
+        if !listener.isLive { return BarSaid("Nothing live. Recordings play as they come.", "Nothing live", VoiceSymbol.recording) }
         let count = "Listening · \(listened.count) \(listened.count == 1 ? "channel" : "channels")"
-        return Said(names(listened).map { "Listening · \($0)" } ?? count, count, VoiceSymbol.live)
+        return BarSaid(names(listened).map { "Listening · \($0)" } ?? count, count, VoiceSymbol.live)
     }
 }
