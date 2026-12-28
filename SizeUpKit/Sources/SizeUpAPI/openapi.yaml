@@ -1,4 +1,4 @@
-# sizeup c7a4e688971f923d02ceab818b51d9c2ec9e792d api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup f78fdda13a79c4a56a8977db0f24a8520de6137a api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3694,9 +3694,9 @@ paths:
     put:
       operationId: putMySitePoint
       summary: Add a point
-      description: 'A Knox box, a stairway, a shutoff and so on, where it is. For dispatchers, admins and a person
-        with the permission "Add site information". The same key always gets the point it made, as it now is, and
-        never makes a second one, however late the retry. Feature `site_info`.
+      description: 'A Knox box, a stairway, a shutoff and so on, where it is. Needs the permission "Add site information",
+        whatever the person''s role. The same key always gets the point it made, as it now is, and never makes a
+        second one, however late the retry. Feature `site_info`.
 
         '
       parameters:
@@ -3777,9 +3777,9 @@ paths:
     put:
       operationId: putMySitePointChange
       summary: Change a point
-      description: 'Only the fields sent are changed. A dispatcher or admin may change any point they see; a person
-        who only has "Add site information", the ones they added. When the point already is as asked, the answer
-        is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
+      description: 'Only the fields sent are changed. Needs the permission "Add site information": with it a dispatcher
+        or admin may change any point they see, anyone else the ones they added. When the point already is as asked,
+        the answer is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
 
         '
       parameters:
@@ -3948,10 +3948,10 @@ paths:
         its name (a phone''s HEIC is refused: the app sends a JPEG). Its details are in the header `X-Sizeup-Doc`.
         The hub stores a picture without its metadata (where and on what it was taken; only its right way up is
         kept), and a PDF saved again with only its pages: a picture inside a PDF keeps its own metadata. The only
-        place kept is `lat` and `lon` as sent. For dispatchers, admins and a person with "Add site information".
-        The same key always gets the document it made and never stores a second one. One upload at a time from a
-        person, and the hub takes one at a time: the app sends them one after another, with a long timeout, and
-        retries with the same key.
+        place kept is `lat` and `lon` as sent. Needs the permission "Add site information", whatever the person''s
+        role. The same key always gets the document it made and never stores a second one. One upload at a time
+        from a person, and the hub takes one at a time: the app sends them one after another, with a long timeout,
+        and retries with the same key.
 
         '
       parameters:
@@ -4227,6 +4227,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/alert-times:
+    put:
+      operationId: putMyAlertTimes
+      summary: How long alerts took to reach this phone
+      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
+        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
+        after a day. The hub finds an item by the phone, push_id, rev and sent_at in its log of sends (a retry keeps
+        the rev and has a new sent_at), and each send counts once. It drops, without saying so, an item it does
+        not find, one of a drill or a test, and one with neither time or a time that makes no sense once clock_offset
+        is taken off (more than 2 s before sent_at, or over an hour after it). A time up to 2 s before counts as
+        sent_at, for clocks and iOS''s rounding, or the fastest alerts would be thrown away.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertTimesWrite'
+      responses:
+        '204':
+          description: Taken or dropped; the app forgets the items either way.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `alert_times` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -4409,6 +4473,56 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    AlertTimesWrite:
+      type: object
+      description: 'How long alerts took to reach this phone (docs/mobile-api.md section 4.3, #1431). Nobody and
+        no call is named.'
+      required:
+      - clock_offset
+      - items
+      additionalProperties: false
+      properties:
+        clock_offset:
+          type: number
+          description: The phone's clock minus the hub's server_time, seconds. The hub takes it off received_at
+            and delivered_at.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required:
+            - push_id
+            - rev
+            - sent_at
+            - received_at
+            - delivered_at
+            additionalProperties: false
+            properties:
+              push_id:
+                type: string
+                maxLength: 64
+                description: The payload's sizeup.id.
+              rev:
+                type: integer
+                minimum: 1
+                description: The payload's sizeup.rev.
+              sent_at:
+                type: number
+                description: The payload's sizeup.sent_at (hub's clock, unix seconds with milliseconds). Without
+                  one, not reported.
+              received_at:
+                description: 'Phone''s clock. When iOS woke the app for this alert: an upper bound on its arrival.
+                  Only kinds dispatch, emergency and aircraft carry content-available; never after a force quit
+                  or with Background App Refresh off.
+
+                  '
+              delivered_at:
+                description: 'Phone''s clock. iOS''s own date on the alert, still in Notification Center when the
+                  app next ran. None for one cleared or replaced. Not when anyone saw or heard it.
+
+                  '
     Area:
       type: object
       description: 'Who is in the area now. Only members inside, with a report that has not expired, are listed:
@@ -8449,7 +8563,7 @@ components:
               description: Show the add buttons.
             change_any:
               type: boolean
-              description: 'A dispatcher or admin: what others added too.'
+              description: 'A dispatcher or admin who may add: what others added too.'
             admin_only:
               type: boolean
               description: 'An admin: may mark a document admin-only.'
