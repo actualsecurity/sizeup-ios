@@ -46,22 +46,22 @@ extension Rig {
         name = unit.name
         title = unit.title
         kind = unit.kind
-        // (a status the admins added has its name from the hub; the code only where nobody has a name for it)
-        status = unit.status.isEmpty ? "Status not known" : names.statuses[unit.status]?.name ?? unit.statusName ?? unit.status
+        status = unit.status.isEmpty ? "Status not known" : names.status(unit.status, unit.statusName)
         since = unit.statusAt.map(Date.init(timeIntervalSince1970:))
         reason = unit.outOfService
         isSpare = unit.spare
         callIDs = unit.incidentIds
         // On a call first: a unit marked out of service while it is on one is still there.
-        state = if !unit.incidentIds.isEmpty { .onCall(names.progress(unit.status)) }
-            else if !unit.outOfService.isEmpty || names.isOutOfService(unit.status) { .outOfService }
-            else if Self.ready.contains(unit.status) { .available }
+        let role = names.role(unit.status, unit.statusRole)
+        state = if !unit.incidentIds.isEmpty { .onCall(Names.progress(role: role)) }
+            else if !unit.outOfService.isEmpty || role == "oos" { .outOfService }
+            else if role == "free" && !Self.notReady.contains(unit.status) { .available }
             else { .other }
     }
 
-    /// Available and at quarters. Not every status that frees a unit from a call says it can go: one that failed to
-    /// respond is free too.
-    private static let ready: Set = ["AV", "AQ"]
+    /// Statuses that free a unit from its call without saying it can go: failed to respond, not responding, cancelled.
+    /// The hub gives them the role of a free unit, so they can only be told apart by their codes.
+    private static let notReady: Set = ["FR", "NR", "CN", "CE"]
 
     /// Those worth a responder's time: ours, and anyone's on a call. The hub's own order is kept. "DPT" and a number is
     /// not a rig: it stands for a department until that names one.
