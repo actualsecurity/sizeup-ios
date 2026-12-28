@@ -98,7 +98,7 @@ extension LockedCall {
     public init(_ call: SizeUp) {
         // Anyone can read it: never the apartment, and words for an address (typed, paged) only where they are on the map.
         self.init(id: call.id, type: call.kind, address: call.point == nil ? "" : call.street, isEmergency: call.isEmergency,
-                  opened: call.created.timeIntervalSince1970)
+                  opened: call.isTimeUnknown ? 0 : call.created.timeIntervalSince1970)
     }
 }
 

@@ -187,9 +187,12 @@ private struct Running: View {
 
     var body: some View {
         let start = Date(timeIntervalSince1970: since)
-        // (iOS keeps a Live Activity for 8 hours)
-        Text(timerInterval: start...start.addingTimeInterval(8 * 3600), countsDown: false)
-            .monospacedDigit().multilineTextAlignment(.trailing)
+        // (0: not known when, and no time is better than a made-up one)
+        if since > 0 {
+            // (iOS keeps a Live Activity for 8 hours)
+            Text(timerInterval: start...start.addingTimeInterval(8 * 3600), countsDown: false)
+                .monospacedDigit().multilineTextAlignment(.trailing)
+        }
     }
 }
 

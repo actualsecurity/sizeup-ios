@@ -19,7 +19,7 @@ extension Glance {
                 id: call.id, type: call.kind,
                 // (as on the lock screen: never the apartment, and words for an address only where they are on the map)
                 address: Self.showsAddress && call.point != nil ? call.street : "",
-                opened: call.created.timeIntervalSince1970 - clockAhead, isEmergency: call.isEmergency,
+                opened: call.isTimeUnknown ? 0 : call.created.timeIntervalSince1970 - clockAhead, isEmergency: call.isEmergency,
                 hazard: hazard ?? before?.hazard,
                 units: call.units.filter { $0.progress == .responding || $0.progress == .onScene }.map(\.name),
                 coming: coming[call.id]?.onTheWay ?? before?.coming)

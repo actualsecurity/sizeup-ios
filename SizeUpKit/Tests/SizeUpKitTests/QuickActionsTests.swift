@@ -7,6 +7,9 @@ import Testing
 private final class FewHub: QuickHub, CrewHub {
     struct State {
         var calls: [String] = []
+        /// Those whose time can't be read, and rows with no id.
+        var untimed: Set<String> = []
+        var nameless = 0
         var notices: Set<String> = []
         var isOn = false
         var until: Double = 0
@@ -31,10 +34,17 @@ private final class FewHub: QuickHub, CrewHub {
     func board() async throws(HubFailure) -> HubClient.Board {
         await hang()
         let (failure, ids, notices) = state.withLock { ($0.readFailure, $0.calls, $0.notices) }
+        let (untimed, nameless) = state.withLock { ($0.untimed, $0.nameless) }
         if let failure { throw failure }
         do {
             let call = try fixture("Incident")
-            let list: [String: Any] = ["incidents": ids.map { call.merging(["id": $0, "notice": notices.contains($0), "emergency": false]) { $1 } }, "units": [Any](), "alarms": [Any](),
+            var rows = ids.map { id in
+                var row = call.merging(["id": id, "notice": notices.contains(id), "emergency": false]) { $1 }
+                if untimed.contains(id) { row["created_at"] = nil }
+                return row
+            }
+            rows += (0..<nameless).map { _ in call.merging(["emergency": false, "source": "CAD feed", "created_at": 990.0]) { $1 }.filter { $0.key != "id" } }
+            let list: [String: Any] = ["incidents": rows, "units": [Any](), "alarms": [Any](),
                                       "server_time": 1000.0, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"]
             return try await FakeHub(200, JSONSerialization.data(withJSONObject: list)).client().board()
         } catch { throw .unexpected }
@@ -279,4 +289,23 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
         hub.set { $0.isClosed = true }
         #expect(await actions.run(.onDuty) == .dutyNotRecorded)
     }
+}
+
+@MainActor @Test func theNewestCallIsOneWhoseTimeIsKnown() async {
+    let hub = FewHub()
+    hub.set { ($0.calls, $0.untimed) = (["1", "2"], ["1"]) }
+    let (actions, _) = made(hub)
+    guard case .newest(let call) = await actions.run(.newestCall) else { Issue.record("no call"); return }
+    #expect(call.id == "2")
+    hub.set { $0.calls = ["1"] }
+    guard case .newest(let only) = await actions.run(.newestCall) else { Issue.record("no call"); return }
+    #expect(only.id == "1")
+}
+
+@MainActor @Test func nothingIsAskedOfACallWithNoId() async throws {
+    let hub = FewHub()
+    hub.set { $0.nameless = 1 }
+    let (_, crew) = made(hub)
+    let call = try #require(try await hub.board().calls.first)
+    #expect(SizeUp.isNameless(call.id) && !crew.mayAnswer(call.id) && crew.asks(call.id, read: call, alertSaysNotice: true) == .nothing)
 }

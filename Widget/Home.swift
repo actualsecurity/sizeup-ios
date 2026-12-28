@@ -75,7 +75,7 @@ private struct CallPart: View {
             Text(call.type).font(.headline).foregroundStyle(call.isEmergency ? Color.emergency : .primary).lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 4)
             // (a running time only while the call is known to be open)
-            if !isOld {
+            if !isOld, call.opened > 0 {
                 Text(Date(timeIntervalSince1970: call.opened), style: .timer).font(.subheadline.bold()).monospacedDigit()
                     .multilineTextAlignment(.trailing).frame(maxWidth: isSmall ? 44 : 60, alignment: .trailing).minimumScaleFactor(0.6)
             }

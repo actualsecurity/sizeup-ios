@@ -403,7 +403,7 @@ final class LiveHub {
             if board.asOf >= unitList?.asOf ?? .distantPast { units = board.units }
             if !board.isMyRigUnread { (myRig, rigSharing) = (board.myRig, board.rigSharing) }
             isMyRigUnread = board.isMyRigUnread
-            dispatching = board.dispatching
+            if !board.isDispatchingUnread { dispatching = board.dispatching }
             if let list = board.heardAlerts {
                 for id in heardBook.take(list) { heardBells[id]?.ring() }
             }

@@ -7,11 +7,14 @@ struct Elapsed: View {
     @Environment(LiveHub.self) private var live
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { tick in
-            let seconds = max(0, live.now(tick.date).timeIntervalSince(since))
-            Text(Duration.seconds(seconds), format: .time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
-                .monospacedDigit()
-                .accessibilityLabel(Text(Duration.seconds(seconds), format: .units(allowed: [.hours, .minutes], width: .wide)))
+        // (not known when: nothing rather than a made-up time)
+        if since != .distantPast {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                let seconds = max(0, live.now(tick.date).timeIntervalSince(since))
+                Text(Duration.seconds(seconds), format: .time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
+                    .monospacedDigit()
+                    .accessibilityLabel(Text(Duration.seconds(seconds), format: .units(allowed: [.hours, .minutes], width: .wide)))
+            }
         }
     }
 }

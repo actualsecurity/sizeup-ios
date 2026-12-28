@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SizeUpLock
 @testable import SizeUpKit
 
 /// The spec's example of a row, with `changes`, and without `dropped`.
@@ -82,13 +83,66 @@ enum Fault: CaseIterable {
     #expect(board.calls.first?.remarks == "Smoke from the second floor, occupants out")
 }
 
-@Test(arguments: Fault.allCases) func anAlarmThatCantBeReadStaysRaised(fault: Fault) async throws {
+@Test(arguments: [Fault.missing, .wrongType]) func anAlarmThatCantBeReadStaysRaised(fault: Fault) async throws {
     let board = try await snapshot(["alarms": [try fault.spoil("Alarm", "what")]])
     let alarm = try #require(board.alarms.first)
     #expect(alarm.what == "Alarm that couldn't be read" && alarm.stage == .raised && alarm.isUrgent)
-    #expect(alarm.id == (fault == .notARow ? "unread-alarm-0" : "5"))
-    #expect(fault == .notARow || alarm.callID == "1042" && alarm.who == "E60 P1")
+    #expect(alarm.id == "5" && alarm.callID == "1042" && alarm.who == "E60 P1")
     #expect(board.calls.count == 1)
+}
+
+@Test func aRowThatNothingSaysIsAnAlarmRaisesNone() async throws {
+    let board = try await snapshot(["alarms": [NSNull(), [String: Any](), "mayday", ["who": "E60 P1", "added": 1]]])
+    #expect(board.alarms.isEmpty && board.calls.count == 1)
+    for one in [["id": "9"], ["state": "open"], ["level": "alarm"], ["what": "mayday"]] {
+        let alarms = try await snapshot(["alarms": [one]]).alarms
+        #expect(alarms.count == 1 && alarms.first?.isUrgent == true)
+    }
+}
+
+@Test func aNoForAnAlarmMayBeSaidAsANumber() async throws {
+    let board = try await snapshot(["alarms": [try row("Alarm", ["quiet": 1]), try row("Alarm", ["id": 6, "quiet": 0, "drill": 1, "emergency": 0])]])
+    #expect(board.alarms.map(\.id) == ["6"] && board.alarms.first?.isDrill == true && board.alarms.first?.what == "Emergency button")
+}
+
+@Test func aCallWhoseEmergencyCantBeReadIsNeverAmongTheNotices() async throws {
+    let board = try await snapshot(["incidents": [try row("Incident", ["notice": true, "emergency": "yes"]),
+                                                  try row("Incident", ["id": "2", "notice": 1], without: "emergency"),
+                                                  try row("Incident", ["id": "3", "notice": 1, "emergency": 0]),
+                                                  try row("Incident", ["id": "4", "notice": true, "emergency": 1])]])
+    #expect(board.calls.map(\.isNotice) == [false, false, true, false] && board.calls[3].isEmergency)
+    // (read, so nothing is said to be missing)
+    #expect(board.calls[2].remarks == board.calls[3].remarks && !board.calls[3].remarks.hasPrefix("Not all"))
+}
+
+@Test func aClosingTimeClosesACallWhoseStatusCantBeRead() async throws {
+    let board = try await snapshot(["incidents": [try row("Incident", ["status": 5, "closed_at": 1767225800]),
+                                                  try row("Incident", ["id": "2", "status": 5]),
+                                                  try row("Incident", ["id": "3", "closed_at": 1767225800], without: "status")]])
+    #expect(board.calls.map(\.isOpen) == [false, true, false])
+}
+
+@Test func aCallWithNoTimeIsNeverTheNewest() async throws {
+    var untimed = try row("Incident", ["id": "1", "emergency": false], without: "created_at")
+    let board = try await snapshot(["incidents": [untimed, try row("Incident", ["id": "2", "emergency": false]),
+                                                  try row("Incident", ["id": "3", "emergency": false])], "alarms": [Any]()])
+    #expect(board.calls.map(\.isTimeUnknown) == [true, false, false])
+    let card = try #require(LockedCard.of(board.calls, asOf: board.asOf, answers: [:], alarms: []))
+    #expect(card.calls.map(\.id) == ["2", "3"] && card.more == 1)
+    let copy = Glance(calls: board.calls, opened: [:], coming: [:], alarms: [], roster: nil, mine: nil, asOf: board.asOf, clockAhead: 30, last: nil)
+    #expect(copy.calls.map(\.id) == ["2", "3"] && copy.more == 1)
+    #expect(LockedCall(board.calls[0]).opened == 0)
+    untimed["status"] = "active"
+    let alone = try await snapshot(["incidents": [untimed]])
+    #expect(Glance(calls: alone.calls, opened: [:], coming: [:], alarms: [], roster: nil, mine: nil, asOf: alone.asOf, clockAhead: 30, last: nil).calls.first?.opened == 0)
+    // (too old for an automation, whenever it was)
+    #expect(AutoAnswer.refusal(.toStation, for: board.calls[0], mine: nil) != nil)
+}
+
+@Test func whoIsDispatchingStaysWhenItCantBeRead() async throws {
+    #expect(try await snapshot(["dispatching": ["mode": 1]]).isDispatchingUnread)
+    #expect(try await snapshot([:]).isDispatchingUnread == false)
+    #expect(try await snapshot(["dispatching": NSNull()]).isDispatchingUnread == false)
 }
 
 @Test func anAlarmKeepsWhatItPlainlySays() async throws {

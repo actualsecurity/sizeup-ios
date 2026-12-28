@@ -3,8 +3,8 @@ import OpenAPIRuntime
 import SizeUpAPI
 
 // The lists in the hub's answer are read a row at a time (Tools/vendor-spec.py, LOOSE): one row this version can't read
-// never takes the others, or the calls, with it. A unit or a pre-alert like that is left out. A call or an alarm never
-// is: what can be read of it is shown, and that there is one when nothing can.
+// never takes the others, or the calls, with it. A unit or a pre-alert like that is left out. A call never is, and an
+// alarm only when nothing says it is one: what can be read of it is shown, and that there is a call when nothing can.
 
 extension OpenAPIValueContainer {
     /// Nil when it isn't one.
@@ -24,6 +24,11 @@ extension OpenAPIValueContainer {
         for (name, value) in said ?? [:] {
             var one = fields
             one[name] = value
+            // (0 and 1 are a no and a yes, and a number for an id is that id)
+            if decoded(one) == nil, let number = value as? Int {
+                if number == 0 || number == 1 { one[name] = number == 1 }
+                if name == "id" { one[name] = String(number) }
+            }
             if decoded(one) != nil {
                 fields = one
                 lost.remove(name)
@@ -41,15 +46,22 @@ extension OpenAPIValueContainer {
     }
 
     /// Its fields; nil when it has none.
-    private var said: [String: Any]? {
+    fileprivate var said: [String: Any]? {
         (try? JSONEncoder().encode(self)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) } as? [String: Any]
     }
 
-    /// Its id, else one by its place in the list.
-    fileprivate func id(or place: String) -> String { (said?["id"] as? NSNumber)?.stringValue ?? "unread-\(place)" }
 }
 
 extension SizeUp {
+    /// The id of a row that had none that could be read: by its place in the list.
+    private static let nameless = "unread-"
+
+    /// Nothing said of such a call can reach the hub.
+    public static func isNameless(_ id: ID) -> Bool { id.hasPrefix(nameless) }
+
+    /// When it came in couldn't be read: no time is said of it, and every call with a known one is newer.
+    public var isTimeUnknown: Bool { created == .distantPast }
+
     /// The fields whose loss a reader has to be told of.
     private static let seen: Set = ["status", "type", "subtype", "emergency", "address", "unit", "cross_street", "place",
                                     "lat", "lon", "remarks", "created_at", "units"]
@@ -60,7 +72,7 @@ extension SizeUp {
         let none = NSNull()
         // (open, and no older than this answer, where the row doesn't say)
         let blank: [String: Any] = [
-            "id": row.id(or: "\(index)"), "number": none, "status": "active", "type": "Call", "subtype": "", "emergency": false,
+            "id": nameless + "\(index)", "number": none, "status": "active", "type": "Call", "subtype": "", "emergency": false,
             "received_via": "", "priority": none, "address": "", "unit": "", "cross_street": "", "place": "", "lat": none,
             "lon": none, "remarks": "", "disposition": "", "source": "", "created_at": asOf, "accepted_at": none,
             "closed_at": none, "until_at": none, "last_event_id": none, "units": [Any](), "rev": "",
@@ -70,25 +82,33 @@ extension SizeUp {
         if lost.contains("address"), call.address.isEmpty {
             call.address = call.place.isEmpty ? String(localized: "Address not read") : call.place
         }
+        // (nothing says it went well for anybody: never put away among the notices)
+        if lost.contains("emergency") { call.notice = nil }
+        if lost.contains("status"), call.closedAt != nil { call.status = "closed" }
         if !lost.isDisjoint(with: seen) {
             call.remarks = [String(localized: "Not all of this call could be read."), call.remarks].filter { !$0.isEmpty }.joined(separator: " ")
         }
-        return SizeUp(call, asOf: asOf)
+        var size = SizeUp(call, asOf: asOf)
+        if lost.contains("created_at") { size.created = .distantPast }
+        return size
     }
 }
 
 extension Components.Schemas.Alarm {
     /// A row of the list of alarms. One that can't be read stays, as raised and not seen unless it plainly says otherwise.
+    /// Nil only when nothing says it is an alarm (no id, state, level or name of it): the banner over every screen can't
+    /// be put away.
     static func board(_ row: OpenAPIValueContainer, at index: Int) -> Self? {
         if let alarm: Self = row.read() { return alarm }
         let none = NSNull()
         let blank: [String: Any] = [
-            "id": row.id(or: "alarm-\(index)"), "state": "open", "level": "alarm", "at": none, "created_at": none,
+            "id": "unread-alarm-\(index)", "state": "open", "level": "alarm", "at": none, "created_at": none,
             "what": String(localized: "Alarm that couldn't be read"), "who": "", "channel": "", "text": "", "emergency": true,
             "drill": false, "source": "", "subject": "", "incident_id": none, "incident_number": none, "has_clip": false,
             "quiet": false, "ack_by": "", "ack_at": none, "clear_by": "", "clear_at": none, "rev": "",
         ]
         let salvaged: (row: Self, lost: Set<String>)? = row.salvage(over: blank)
-        return salvaged?.row
+        guard let salvaged, !salvaged.lost.isSuperset(of: ["id", "state", "level", "what"]) else { return nil }
+        return salvaged.row
     }
 }

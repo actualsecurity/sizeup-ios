@@ -156,7 +156,7 @@ public struct SizeUp: Sendable, Identifiable {
     public let street: String
     public let point: Point?
     public let remarks: String
-    public let created: Date
+    public internal(set) var created: Date
     /// The hub's clock when it answered: "how old is this" must not depend on the phone's clock.
     public let asOf: Date
     public let units: [UnitOnCall]
