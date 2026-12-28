@@ -314,14 +314,13 @@ struct SizeUpScreen: View {
 
     private var news: [CallTab: TabNews] {
         guard let call else { return [:] }
-        let notes = call.facts.values.joined().count { !$0.isHighPriority }
         let cantRead = crew.comingFailure[id].map { $0 != .notServed } == true
         let coming = cantRead ? 0 : crew.coming[id].map { $0.count(.arrived) + $0.count(.toScene) + $0.count(.toStation) } ?? 0
         let isNewRemark = tab != .sizeUp && !call.remarks.isEmpty && seenRemarks.map { $0 != call.remarks } == true
         let isNewNote = tab != .building && seenNotes.map { !self.notes.isSubset(of: $0) } == true
         return [
             .sizeUp: TabNews(mark: isNewRemark ? .new : nil),
-            .building: TabNews(count: notes, spoken: notes == 0 ? "" : String(localized: "\(notes) notes"), mark: isNewNote ? .new : nil),
+            .building: BuildingTab.news(call, around: around, mark: isNewNote ? .new : nil),
             .crew: TabNews(count: coming, spoken: coming == 0 ? "" : String(localized: "\(coming) coming"), mark: cantRead ? .unread : nil),
             .radio: TabNews(count: call.radio.count, spoken: call.radio.isEmpty ? "" : String(localized: "\(call.radio.count) messages"),
                             mark: tab != .radio && !urgent.isSubset(of: seen) ? .urgent : nil),
