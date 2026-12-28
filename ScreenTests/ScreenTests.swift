@@ -60,6 +60,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
         app.buttons["More"].tap()
         XCTAssert(settingsEntry.waitForExistence(timeout: 5), line: line)
+        sleep(1)                                                 // (as in `pick`)
         settingsEntry.tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5), line: line)
     }
@@ -92,8 +93,9 @@ final class ScreenTests: XCTestCase {
     private func audit(textSizes: Bool = false, line: UInt = #line) throws {
         // A call's tabs are at the bottom: what is under them is looked at once scrolled clear of them, half a page at a
         // time to the end, and at the end nothing may still be under them.
+        // (under a sheet or a cover they are still there, and out of reach: what is on top is looked at as it stands)
         let tabs = app.buttons["Size-up"]
-        guard tabs.exists else { return try look(textSizes: textSizes, line: line) }
+        guard tabs.exists, tabs.isHittable else { return try look(textSizes: textSizes, line: line) }
         let page = app.scrollViews.firstMatch
         func places() -> [CGRect] { page.staticTexts.allElementsBoundByIndex.map(\.frame) }
         var before = places(), turns = 0
@@ -1786,14 +1788,22 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Not getting maydays or alarms").waitForExistence(timeout: 10))
     }
 
+    /// One of ours on the board. What its status is called goes with the status, as the hub has it: the example's is its own.
+    private func unit(_ id: String, _ name: String, _ title: String, _ status: String, _ changes: StubHub.JSON = [:]) throws -> StubHub.JSON {
+        let known = ["AV": ("Available", "free"), "DP": ("Dispatched", "dispatched"), "RS": ("Responding", "enroute"),
+                     "NR": ("Notified not responding", "free"), "OS": ("Out of service", "oos")]
+        let (words, role) = try XCTUnwrap(known[status])
+        var one = try StubHub.example("Unit")
+        one["state"] = nil
+        return one.merging(["id": id, "name": name, "title": title, "board": "main", "status": status, "status_name": words, "status_role": role,
+                            "incident_ids": [String](), "out_of_service": ""]) { $1 }.merging(changes) { $1 }
+    }
+
     private func unitsBoard(address: String = "100 Example Ave") throws {
-        func unit(_ id: String, _ name: String, _ changes: StubHub.JSON) throws -> StubHub.JSON {
-            try StubHub.example("Unit").merging(["id": id, "name": name, "title": "", "board": "main", "status": "AV", "incident_ids": [], "out_of_service": ""]) { $1 }.merging(changes) { $1 }
-        }
         try board([StubHub.example("Incident").merging(["address": address]) { $1 }], units: [
-            unit("1", "E60", ["title": "Engine 60", "status": "RS", "incident_ids": ["1042"]]), unit("2", "E61", ["title": "Engine 61"]),
-            unit("3", "L31", ["title": "Ladder 31", "status": "OS", "out_of_service": "Pump test"]), unit("4", "X9", ["board": "ma-other"]),
-            unit("5", "C1", ["title": "Chief of Department", "status": "NR"]),
+            unit("1", "E60", "Engine 60", "RS", ["incident_ids": ["1042"]]), unit("2", "E61", "Engine 61", "AV"),
+            unit("3", "L31", "Ladder 31", "OS", ["out_of_service": "Pump test"]), unit("4", "X9", "", "AV", ["board": "ma-other"]),
+            unit("5", "C1", "Chief of Department", "NR"),
         ])
     }
 
@@ -1806,9 +1816,7 @@ final class ScreenTests: XCTestCase {
                 ("3", "E62", "Engine 62", "AV", nil), ("4", "L31", "Ladder 31", "OS", nil),
             ]
             return try rows.map { id, name, title, status, manning in
-                var one = try StubHub.example("Unit").merging(["id": id, "name": name, "title": title, "board": "main", "status": status, "incident_ids": [String](),
-                                                               "out_of_service": status == "OS" ? "Pump test" : ""]) { $1 }
-                for key in ["state", "status_name", "status_role"] { one[key] = nil }
+                var one = try unit(id, name, title, status, ["out_of_service": status == "OS" ? "Pump test" : ""])
                 one["manning"] = manning
                 return one
             }
@@ -1847,10 +1855,12 @@ final class ScreenTests: XCTestCase {
     func testAnAssumedRigIsSaidToBeOne() throws {
         try unitsBoard()
         try board([StubHub.example("Incident")], units: [
-            try StubHub.example("Unit").merging(["id": "1", "name": "E60", "title": "Engine 60", "board": "main", "status": "RS", "out_of_service": ""]) { $1 },
-            try StubHub.example("Unit").merging(["id": "2", "name": "E61", "title": "Engine 61", "board": "main", "status": "DP", "out_of_service": "", "assumed": true]) { $1 },
+            try unit("1", "E60", "Engine 60", "RS", ["incident_ids": ["1042"]]),
+            try unit("2", "E61", "Engine 61", "DP", ["incident_ids": ["1042"], "assumed": true]),
         ])
         var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
         var units = try XCTUnwrap(call["units"] as? [StubHub.JSON])
         var second = units[0]
         (second["unit_id"], second["name"], second["assumed"]) = ("8", "E61", true)
@@ -1864,6 +1874,7 @@ final class ScreenTests: XCTestCase {
         try audit()
         attach("assumed-board")
         text("Engine 60").tap()
+        show("Crew")
         XCTAssert(reach("E61, assumed"))
         try audit()
         attach("assumed-call")
@@ -2402,9 +2413,7 @@ final class ScreenTests: XCTestCase {
 
     func testLocationIsAskedOnceThenIsInSettingsAndARigIsPickedWithNoQuestion() throws {
         let now = Date.now.timeIntervalSince1970
-        let units = try [("1", "E60", "Engine 60", "AV"), ("3", "L31", "Ladder 31", "OS"), ("5", "C1", "Chief of Department", "NR")].map {
-            try StubHub.example("Unit").merging(["id": $0.0, "name": $0.1, "title": $0.2, "status": $0.3, "board": "main", "incident_ids": [], "out_of_service": ""]) { $1 }
-        }
+        let units = try [unit("1", "E60", "Engine 60", "AV"), unit("3", "L31", "Ladder 31", "OS"), unit("5", "C1", "Chief of Department", "NR")]
         func serve(_ sharing: String, calls: [StubHub.JSON], rig: Any = NSNull()) {
             hub.answer("/snapshot", ["incidents": calls, "units": units, "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
                                      "rev": UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(), "my_rig": rig, "rig_sharing": sharing])
@@ -3069,7 +3078,8 @@ final class ScreenTests: XCTestCase {
         hub.limit("/places/size-up", seconds: 540)
         try openLookUp()
         text("100 Example Ave").tap()
-        XCTAssert(text("Look-up limit reached. Try again at").waitForExistence(timeout: 10))
+        // (just before midnight it names the day too)
+        XCTAssert(text("Look-up limit reached. Try again").waitForExistence(timeout: 10))
         try audit()
         keepShot("lookup-limit")
     }
