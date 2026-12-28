@@ -1773,14 +1773,18 @@ final class ScreenTests: XCTestCase {
     func testTheUnitsSayWhoThereIsForThem() throws {
         let now = Date.now.timeIntervalSince1970
         let driver: StubHub.JSON = ["id": "7", "name": "Alex Sample", "callsign": "", "rank": ["id": "lieutenant", "short": "LT", "name": "Lieutenant"]]
+        let second: StubHub.JSON = ["id": "8", "name": "Casey Example", "callsign": ""]
         func units(_ first: StubHub.JSON) throws -> [StubHub.JSON] {
             let rows: [(String, String, String, String, StubHub.JSON?)] = [
                 ("1", "E60", "Engine 60", "AV", first), ("2", "E61", "Engine 61", "AV", ["state": "could_be", "area": 2]),
                 ("3", "E62", "Engine 62", "AV", nil), ("4", "L31", "Ladder 31", "OS", nil),
+                ("5", "E63", "Engine 63", "AV", ["state": "could_be", "by": [driver], "area": 1]), ("6", "E64", "Engine 64", "AV", ["state": "could_be", "by": [driver, second]]),
+                ("7", "C9", "Car 9", "AV", ["state": "could_be", "by": [driver], "area": 1]),
             ]
             return try rows.map { id, name, title, status, manning in
                 var one = try unit(id, name, title, status, ["out_of_service": status == "OS" ? "Pump test" : ""])
                 one["manning"] = manning
+                if name == "C9" { one["kind"] = "chief" }
                 return one
             }
         }
@@ -1791,6 +1795,11 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Units"].tap()
         XCTAssert(text("Manned").waitForExistence(timeout: 10))
         XCTAssert(text("3 crew").exists && text("Could be manned").exists && text("2 drivers in the area").exists)
+        // On duty and in the area, both; of a chief's car no number.
+        func says(_ title: String) -> String { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch.label }
+        XCTAssert(says("Engine 63").contains("1 driver on duty · 1 in the area"), says("Engine 63"))
+        XCTAssert(says("Engine 64").contains("2 drivers on duty") && !says("Engine 64").contains("area"), says("Engine 64"))
+        XCTAssert(says("Car 9").contains("Could be manned") && !says("Car 9").contains("1"), says("Car 9"))
         // Nothing is said of the one nobody is known for, and what is out of service stays last.
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Engine 62'")).firstMatch.exists)
         let order = ["Engine 60", "Engine 61", "Engine 62", "Out of service", "Ladder 31"], tops = order.map { text($0).frame.minY }

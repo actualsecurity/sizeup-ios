@@ -17,7 +17,8 @@ struct ManningWords: View {
             }
             .font(.headline).foregroundStyle(manning.color)
             let counts = manning.counts(isChief: isChief)
-            if !counts.isEmpty { Text(counts).font(.subheadline).foregroundStyle(.primary) }
+            // (all of it, on two lines where one is too short)
+            if !counts.isEmpty { Text(counts).font(.subheadline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) }
         }
         .multilineTextAlignment(isTrailing ? .trailing : .leading)
         .accessibilityElement(children: .combine)
@@ -121,12 +122,15 @@ private extension Manning {
         }
     }
 
-    /// "3 crew · 1 coming".
+    /// "3 crew · 1 coming", "1 driver on duty · 2 in the area".
     func counts(isChief: Bool) -> String {
         var said: [String] = []
-        // (all there is behind it: nobody on duty drives it)
-        if !isChief, state == .couldBe, by.isEmpty, inArea > 0 {
-            said.append(inArea == 1 ? String(localized: "1 driver in the area") : String(localized: "\(inArea) drivers in the area"))
+        // (drivers, said to be: the crew is counted after them)
+        if !isChief, state == .couldBe {
+            if !by.isEmpty { said.append(by.count == 1 ? String(localized: "1 driver on duty") : String(localized: "\(by.count) drivers on duty")) }
+            if inArea > 0 {
+                said.append(!by.isEmpty ? String(localized: "\(inArea) in the area") : inArea == 1 ? String(localized: "1 driver in the area") : String(localized: "\(inArea) drivers in the area"))
+            }
         }
         if crew > 0 { said.append(String(localized: "\(crew) crew")) }
         if crewOnTheWay > 0 { said.append(state == .crewComing ? String(localized: "\(crewOnTheWay), no driver yet") : String(localized: "\(crewOnTheWay) coming")) }
