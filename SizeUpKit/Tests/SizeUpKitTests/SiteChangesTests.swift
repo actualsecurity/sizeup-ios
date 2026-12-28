@@ -62,6 +62,24 @@ private func point(version: Int = 1, floor: String = "1", note: String = "Left o
         #expect(hub.sent.last == SiteChange(version: 2, note: "Right of the door") && changes.edits.isEmpty)
     }
 
+    @Test func aNotesChangeSendsItsWordsAndKeepsTheirsOnAConflict() async throws {
+        let hub = ChangeHub(), changes = SiteChanges(), target = SiteTarget(.note, "5")
+        let kind = SiteNoteKind("hazard", name: "Hazard")
+        func note(version: Int, text: String, priority: SiteNotePriority) -> SiteRecord.Note {
+            .init(id: "5", category: kind, text: text, priority: priority, version: version, canChange: true)
+        }
+        changes.begin(note(version: 1, text: "Old words", priority: .normal).recorded, at: place)
+        changes.edit(target) { $0.note = String(repeating: "a", count: 450) }
+        hub.answer = .success(.conflict)
+        hub.recorded = .success(SiteRecord(notes: [note(version: 2, text: "Old words", priority: .high)]))
+        await changes.save(target, to: hub)
+        // (longer than a point's note may be, and not cut to it)
+        #expect(changes.edits[target]?.mine.note.count == 450 && changes.edits[target]?.mine.priority == .high)
+        hub.answer = .success(.saved)
+        await changes.save(target, to: hub)
+        #expect(hub.sent.last == SiteChange(version: 2, note: String(repeating: "a", count: 450)) && changes.edits.isEmpty)
+    }
+
     @Test func aConflictThatCantBeReadKeepsTheOldVersion() async {
         let hub = ChangeHub(), changes = editing("Mine")
         hub.answer = .success(.conflict)

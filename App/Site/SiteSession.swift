@@ -8,11 +8,12 @@ import SizeUpKit
 final class SiteSession {
     enum Step: Hashable {
         case place(SitePlace)
-        case point, photo, plan, waiting
+        case note, point, photo, plan, waiting
         case edit(SiteTarget, SitePlace)
 
         var sort: SiteDraft.Sort? {
             switch self {
+            case .note: .note
             case .point: .point
             case .photo: .photo
             case .plan: .plan
@@ -64,6 +65,7 @@ final class SiteSession {
 extension SiteDraft {
     var step: SiteSession.Step {
         switch sort {
+        case .note: .note
         case .point: .point
         case .photo: .photo
         case .plan: .plan
@@ -72,6 +74,7 @@ extension SiteDraft {
 
     var name: String {
         switch sort {
+        case .note: "Note"
         case .point: kind?.name ?? "Point"
         case .photo: "Photo"
         case .plan: "Plan"

@@ -48,7 +48,8 @@ actor SiteStandIn: SiteHub {
                            "electric_shutoff", "water_shutoff", "elevator", "stairs", "entrance", "electrical_room", "utility_room",
                            "roof_access", "gate_access", "hazmat_storage", "solar_disconnect", "hazard", "other"].map { SitePointKind($0) },
                   documents: [.photo, Self.floorPlan, SiteDocumentKind("site_plan", name: "Site plan"), SiteDocumentKind("preplan", name: "Pre-plan sheet"),
-                              SiteDocumentKind("other", name: "Other")]))
+                              SiteDocumentKind("other", name: "Other")],
+                  notes: [SiteNoteKind("access", name: "Access"), SiteNoteKind("hazard", name: "Hazard"), SiteNoteKind("other", name: "Other")]))
     }
 
     func record(at place: SitePlace) throws(HubFailure) -> SiteRecord {
@@ -68,10 +69,17 @@ actor SiteStandIn: SiteHub {
             choices: [SiteChoice(id: isNext ? "next" : "building", label: record.address), SiteChoice(id: "point", label: "Not on the map", spot: true)])
         for item in taken where abs(item.place.latitude - place.latitude) < 0.002 && abs(item.place.longitude - place.longitude) < 0.002 {
             switch item.what {
+            case .note(let kind, let priority): record.notes.append(.init(id: item.id, category: kind, text: item.note, priority: priority, canChange: mayAdd))
             case .point(let kind): record.points.append(.init(id: item.id, kind: kind, floor: item.floor, note: item.note, point: item.spot, canChange: mayAdd))
             case .photo(_, let heading): record.photos.append(.init(id: item.id, title: item.sentTitle, floor: item.floor, note: item.note, point: item.spot, heading: heading, canChange: mayAdd))
             case .plan: record.plans.append(.init(id: item.id, title: item.sentTitle, floor: item.floor))
             }
+        }
+        record.notes = record.notes.compactMap { was in
+            guard !removed.contains(was.recorded.target) else { return nil }
+            let now = changed(was.recorded)
+            return .init(id: was.id, category: now.fields.category ?? was.category, text: now.fields.note, priority: now.fields.priority ?? was.priority,
+                         version: now.version, canChange: was.canChange)
         }
         record.points = record.points.compactMap { was in
             let target = was.recorded.target
@@ -100,6 +108,8 @@ actor SiteStandIn: SiteHub {
             if let note = change.note { fields.note = note }
             if let point = change.point { fields.point = point }
             if let heading = change.heading { fields.heading = heading }
+            if let category = change.category { fields.category = category }
+            if let priority = change.priority { fields.priority = priority }
             version = change.version + 1
         }
         return SiteRecorded(target: item.target, version: version, canChange: item.canChange, fields: fields, kindName: item.kindName)
@@ -116,6 +126,7 @@ actor SiteStandIn: SiteHub {
         all.kind = change.kind ?? all.kind
         (all.title, all.floor, all.note) = (change.title ?? all.title, change.floor ?? all.floor, change.note ?? all.note)
         all.point = change.point ?? all.point
+        (all.category, all.priority) = (change.category ?? all.category, change.priority ?? all.priority)
         if let heading = change.heading { all.heading = .some(heading) }
         changes[target] = all
         return .saved

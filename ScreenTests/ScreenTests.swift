@@ -2912,6 +2912,33 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("Everything inside this file goes with it"))
     }
 
+    func testAnAddressNoteIsAddedChangedAndRemoved() throws {
+        openSite("on")
+        pick("Site information")
+        goWhereIAm()
+        press("Add note")
+        let note = app.textFields["Note"].firstMatch
+        for _ in 0..<6 where !note.isHittable { app.swipeUp(velocity: .slow) }
+        keepShot("note-new")
+        note.tap()
+        note.typeText("Invented hazard words.")
+        press("Save")
+        // At the top of the place's page, above the map.
+        XCTAssert(app.staticTexts["Address notes"].waitForExistence(timeout: 10))
+        XCTAssert(text("Invented hazard words.").waitForExistence(timeout: 10))
+        keepShot("note-listed")
+        choose("Edit", of: "Hazard note")
+        press("High")
+        keepShot("note-edit")
+        press("Save")
+        XCTAssert(text("High priority").waitForExistence(timeout: 10))
+        keepShot("note-changed")
+        choose("Remove", of: "Hazard note")
+        XCTAssert(text("An admin can restore it on the website").waitForExistence(timeout: 5))
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssert(text("Invented hazard words.").waitForNonExistence(timeout: 10))
+    }
+
     func testAChangeSomebodyElseBeatKeepsWhatWasChosenThroughANewCall() throws {
         openSite("changed")
         openSiteFromTheMenu()

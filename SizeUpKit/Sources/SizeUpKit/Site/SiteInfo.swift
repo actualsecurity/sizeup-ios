@@ -33,6 +33,28 @@ public struct SiteDocumentKind: Hashable, Sendable, Codable, Identifiable {
     public static let photo = SiteDocumentKind("photo", name: "Photo")
 }
 
+/// What kind of address note: the website's categories, as the hub names them for this person.
+public struct SiteNoteKind: Hashable, Sendable, Codable, Identifiable {
+    public let code, name: String
+    public var id: String { code }
+    public init(_ code: String, name: String) { (self.code, self.name) = (code, name) }
+
+    public var isHazard: Bool { code == "hazard" }
+}
+
+/// As the website has it.
+public enum SiteNotePriority: Int, Sendable, Codable, CaseIterable {
+    case high = 1, normal = 2, low = 3
+
+    public var name: String {
+        switch self {
+        case .high: "High"
+        case .normal: "Normal"
+        case .low: "Low"
+        }
+    }
+}
+
 /// The place a person set: the only position that is ever sent.
 public struct SitePlace: Hashable, Sendable, Codable {
     public var latitude, longitude: Double
@@ -136,7 +158,17 @@ public struct SiteOffer: Hashable, Sendable, Codable {
     /// What it takes, in the order to offer it.
     public var points: [SitePointKind]
     public var documents: [SiteDocumentKind]
-    public init(points: [SitePointKind], documents: [SiteDocumentKind]) { (self.points, self.documents) = (points, documents) }
+    /// Nil from a hub that takes no address notes, and in what an earlier version of the app kept.
+    var noteKinds: [SiteNoteKind]?
+    public init(points: [SitePointKind], documents: [SiteDocumentKind], notes: [SiteNoteKind]? = nil) {
+        (self.points, self.documents, noteKinds) = (points, documents, notes)
+    }
+
+    /// Address note categories, hazards first.
+    public var notes: [SiteNoteKind] {
+        let all = noteKinds ?? []
+        return all.filter(\.isHazard) + all.filter { !$0.isHazard }
+    }
 
     /// What can be picked for a plan: every document that isn't a photo.
     public var plans: [SiteDocumentKind] { documents.filter { $0.code != SiteDocumentKind.photo.code } }
@@ -201,8 +233,29 @@ public struct SiteRecord: Sendable, Equatable {
         }
     }
 
+    /// An address note: what the website shows under Address notes.
+    public struct Note: Sendable, Equatable, Identifiable {
+        public let id: String
+        public let category: SiteNoteKind
+        public let text: String
+        public let priority: SiteNotePriority
+        public let isReviewDue: Bool
+        /// When it stops being shown; nil with no end.
+        public let expires: Date?
+        public let isNearby: Bool
+        public let version: Int
+        public let canChange: Bool
+        public init(id: String, category: SiteNoteKind, text: String, priority: SiteNotePriority = .normal, isReviewDue: Bool = false,
+                    expires: Date? = nil, isNearby: Bool = false, version: Int = 1, canChange: Bool = false) {
+            (self.id, self.category, self.text, self.priority, self.isReviewDue) = (id, category, text, priority, isReviewDue)
+            (self.expires, self.isNearby, self.version, self.canChange) = (expires, isNearby, version, canChange)
+        }
+    }
+
     /// The building's address as the hub has it; empty when it didn't say.
     public var address: String
+    /// Hazards first, then by priority.
+    public var notes: [Note]
     public var points: [SitePoint]
     public var photos: [Photo]
     public var plans: [Plan]
@@ -211,16 +264,21 @@ public struct SiteRecord: Sendable, Equatable {
     /// Nil when it couldn't be told which building this is.
     public var building: SiteBuilding?
 
-    public init(address: String = "", points: [SitePoint] = [], photos: [Photo] = [], plans: [Plan] = [], isPartial: Bool = false, building: SiteBuilding? = nil) {
+    public init(address: String = "", notes: [Note] = [], points: [SitePoint] = [], photos: [Photo] = [], plans: [Plan] = [], isPartial: Bool = false, building: SiteBuilding? = nil) {
         (self.address, self.points, self.photos, self.plans, self.isPartial, self.building) = (address, points, photos, plans, isPartial, building)
+        self.notes = notes.enumerated().sorted {
+            ($0.element.category.isHazard ? 0 : 1, $0.element.priority.rawValue, $0.offset) < ($1.element.category.isHazard ? 0 : 1, $1.element.priority.rawValue, $1.offset)
+        }.map(\.element)
     }
 
-    public var isEmpty: Bool { !isPartial && points.isEmpty && photos.isEmpty && plans.isEmpty }
+    public var isEmpty: Bool { !isPartial && notes.isEmpty && points.isEmpty && photos.isEmpty && plans.isEmpty }
 }
 
 /// The longest the hub keeps of each, as its pre-plan points and site documents do now.
 public enum SiteLimit {
     public static let title = 80, floor = 20, note = 300
+    /// An address note's words.
+    public static let addressNote = 500
     /// A file.
     public static let bytes = 25 * 1024 * 1024
 }
@@ -231,6 +289,8 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
         case point(SitePointKind)
         case photo(title: String, heading: Double?)
         case plan(SiteDocumentKind, title: String)
+        /// An address note; its words are the item's `note`. It has no spot and no floor.
+        case note(SiteNoteKind, SiteNotePriority)
     }
 
     /// Made up once, when it is added: the hub knows a repeat by it, so that nothing is added twice.
@@ -257,8 +317,10 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
         (self.what, self.place, self.id, self.added, self.choice) = (what, place, id, added, choice)
         self.buildingName = choice?.spot == true ? Self.clip(buildingName, SiteLimit.title) : nil
         self.spot = spot
-        (self.floor, self.note) = (Self.clip(floor, SiteLimit.floor), Self.clip(note, SiteLimit.note))
+        let limit = if case .note = what { SiteLimit.addressNote } else { SiteLimit.note }
+        (self.floor, self.note) = (Self.clip(floor, SiteLimit.floor), Self.clip(note, limit))
         switch what {
+        case .note: self.spot = nil
         case .photo(let title, let heading):
             self.what = .photo(title: Self.clip(title, SiteLimit.title), heading: heading.map(Heading.normal))
             self.spot = spot ?? place.point
@@ -275,6 +337,7 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
         case .point(let kind): kind.name
         case .photo(let title, _): title.isEmpty ? "Photo" : "Photo: \(title)"
         case .plan(let kind, let title): title.isEmpty ? kind.name : "\(kind.name): \(title)"
+        case .note(let kind, _): "\(kind.name) note"
         }
     }
 
@@ -282,7 +345,7 @@ public struct SiteItem: Sendable, Equatable, Codable, Identifiable {
     /// name of a place that is not on the map, so that goes in front.
     public var sentTitle: String {
         let own = switch what {
-        case .point: ""
+        case .point, .note: ""
         case .photo(let title, _): title.isEmpty ? SiteDocumentKind.photo.name : title
         case .plan(let kind, let title): title.isEmpty ? kind.name : title
         }
@@ -303,7 +366,7 @@ public struct SiteMe: Sendable, Equatable {
 /// What a person has begun and not saved. Kept on the phone as it changes: the app can be ended at any time, and often
 /// is while the camera is open.
 public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
-    public enum Sort: String, Sendable, Codable, CaseIterable { case point, photo, plan }
+    public enum Sort: String, Sendable, Codable, CaseIterable { case note, point, photo, plan }
 
     /// Becomes the item's id, so that one saved as the app ends is not saved twice. A result that took a while (a picture
     /// from the library) goes to this draft or nowhere.
@@ -315,6 +378,9 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
     public var kind: SitePointKind?
     public var document: SiteDocumentKind?
     public var heading: Double?
+    /// An address note's category and priority; its words are `note`.
+    public var noteKind: SiteNoteKind?
+    public var priority: SiteNotePriority?
     public var title = "", floor = "", note = ""
     /// The building it will be filed under, once one was taken.
     public var choice: SiteChoice?
@@ -332,15 +398,24 @@ public struct SiteDraft: Sendable, Equatable, Codable, Identifiable {
     }
 
     /// Something of the person's is in it: one that is only opened is not worth keeping.
-    public var isBegun: Bool { sort == .point ? kind != nil : hasFile || hadFile == true }
+    public var isBegun: Bool {
+        switch sort {
+        case .note: !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .point: kind != nil
+        case .photo, .plan: hasFile || hadFile == true
+        }
+    }
+
+    /// Put on the map by a pin.
+    private var hasPin: Bool { sort == .point || sort == .photo }
 
     /// The hub takes no pin over a kilometre from the place it was read for: the building is then read for the pin.
-    public var isBeyondReach: Bool { sort != .plan && place.point.metres(to: spot) > 900 }
+    public var isBeyondReach: Bool { hasPin && place.point.metres(to: spot) > 900 }
 
     /// The pin was moved well off what this is filed under: what is under the pin is worth reading.
     public func isOff(_ building: SiteBuilding) -> Bool {
         let moved = place.point.metres(to: spot)
-        guard sort != .plan, let choice, moved > 5 else { return false }
+        guard hasPin, let choice, moved > 5 else { return false }
         return (choice.spot ? nil : building.metres(to: spot)) ?? moved > 30
     }
 
