@@ -2634,7 +2634,6 @@ final class ScreenTests: XCTestCase {
         press("Close")
         XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["Building"].value as? String, "2 notes, 2 documents")
-        try audit()
         keepShot("lookup-building")
         XCTAssert(reach("Invented note for the example."))
         XCTAssert(reach("Left of the front door."))
@@ -2651,6 +2650,8 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("Example Hall"))
         XCTAssert(reach("Invented building note."))
         XCTAssert(reach("3 floors"))
+        // (last: on a busy Mac the audit can run out of time, which ends the test)
+        try audit()
     }
 
     func testTheLookUpLimitSaysUntilWhen() throws {
