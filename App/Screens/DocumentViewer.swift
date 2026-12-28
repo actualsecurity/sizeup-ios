@@ -69,6 +69,7 @@ struct DocumentViewer: View {
             .safeAreaInset(edge: .top, spacing: 0) { Banners(call: document.call, isOverDocument: true) }
             .navigationTitle(document.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 if document.hasPagePictures, !isFull {
@@ -85,7 +86,10 @@ struct DocumentViewer: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        // (over a look-up, itself a sheet, a preferred scheme stays on that sheet after the viewer has gone)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(document.call == nil ? nil : .dark)
+        .statusBarHidden(document.call == nil)
         .task(id: Wanted(page: page, isFull: isFull, tries: tries)) { await load() }
     }
 

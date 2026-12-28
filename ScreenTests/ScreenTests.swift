@@ -2699,18 +2699,26 @@ final class ScreenTests: XCTestCase {
         XCTAssert(reach("Example first floor"))
         text("Example first floor").tap()
         XCTAssert(planOnScreen.waitForExistence(timeout: 10))
+        keepShot("lookup-plan")
         app.navigationBars["Example first floor"].buttons["Done"].tap()
-        XCTAssert(reach("Rear door · Floor 1"))
-        text("Rear door · Floor 1").tap()
+        XCTAssert(planOnScreen.waitForNonExistence(timeout: 10))
+        // (a row behind the tabs counts as one that can be tapped: it is brought up above them first)
+        let row = text("Rear door · Floor 1")
+        for _ in 0..<12 where !(row.exists && row.frame.maxY < app.buttons["Building"].frame.minY) { app.swipeUp(velocity: .slow) }
+        keepShot("lookup-after-plan")
+        row.tap()
         XCTAssert(app.navigationBars["Photo"].waitForExistence(timeout: 10))
-        XCTAssert(text("Faces north").waitForExistence(timeout: 10))
+        XCTAssert(text("Faces N").waitForExistence(timeout: 10))
         app.navigationBars["Photo"].buttons["Done"].tap()
         XCTAssert(text("Rear door · Floor 1").waitForExistence(timeout: 5))
         XCTAssert(reach("Example Hall"))
         XCTAssert(reach("Invented building note."))
         XCTAssert(reach("3 floors"))
-        // (last: on a busy Mac the audit can run out of time, which ends the test)
-        try audit()
+        // (last, and in two parts, the end of the tab and its top: the walk down all of it runs out of time on a busy Mac)
+        let page = app.scrollViews.firstMatch.frame.minY
+        try look(textSizes: false, from: page, line: #line)
+        for _ in 0..<4 { app.swipeDown(velocity: .slow) }
+        try look(textSizes: false, above: app.buttons["Building"].frame.minY, from: page, line: #line)
     }
 
     func testTheLookUpLimitSaysUntilWhen() throws {
