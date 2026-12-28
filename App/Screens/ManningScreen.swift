@@ -4,6 +4,8 @@ import SwiftUI
 /// Who there is for a rig, in two or three words and a number. Beside its status, never instead of it.
 struct ManningWords: View {
     let manning: Manning
+    /// A chief's own car: of who is in the area there is nothing to say.
+    let isChief: Bool
     var isTrailing = false
 
     var body: some View {
@@ -14,7 +16,8 @@ struct ManningWords: View {
                 Text(manning.title)
             }
             .font(.headline).foregroundStyle(manning.color)
-            if !manning.counts.isEmpty { Text(manning.counts).font(.subheadline).foregroundStyle(.primary) }
+            let counts = manning.counts(isChief: isChief)
+            if !counts.isEmpty { Text(counts).font(.subheadline).foregroundStyle(.primary) }
         }
         .multilineTextAlignment(isTrailing ? .trailing : .leading)
         .accessibilityElement(children: .combine)
@@ -119,10 +122,12 @@ private extension Manning {
     }
 
     /// "3 crew · 1 coming".
-    var counts: String {
+    func counts(isChief: Bool) -> String {
         var said: [String] = []
         // (all there is behind it: nobody on duty drives it)
-        if state == .couldBe, by.isEmpty, inArea > 0 { said.append(String(localized: "\(inArea) in the area")) }
+        if !isChief, state == .couldBe, by.isEmpty, inArea > 0 {
+            said.append(inArea == 1 ? String(localized: "1 driver in the area") : String(localized: "\(inArea) drivers in the area"))
+        }
         if crew > 0 { said.append(String(localized: "\(crew) crew")) }
         if crewOnTheWay > 0 { said.append(state == .crewComing ? String(localized: "\(crewOnTheWay), no driver yet") : String(localized: "\(crewOnTheWay) coming")) }
         return said.joined(separator: " · ")
@@ -132,9 +137,8 @@ private extension Manning {
         var said: [String] = []
         if crew > 0 { said.append(String(localized: "\(crew) crew on duty at the firehouse")) }
         if crewOnTheWay > 0 { said.append(String(localized: "\(crewOnTheWay) crew coming")) }
-        if inArea > 0 {
-            said.append(isChief ? String(localized: "In the area, not on duty")
-                : inArea == 1 ? String(localized: "1 driver in the area, not on duty") : String(localized: "\(inArea) drivers in the area, not on duty"))
+        if inArea > 0, !isChief {
+            said.append(inArea == 1 ? String(localized: "1 driver in the area, not on duty") : String(localized: "\(inArea) drivers in the area, not on duty"))
         }
         return said
     }
