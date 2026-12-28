@@ -95,24 +95,6 @@ private func place(_ change: (inout [String: Any]) throws -> Void) async throws 
     #expect(there.call.facts[.other] == nil)
 }
 
-@Test func whatIsFiledUnderAnotherAddressComesAfterAndIsNeverCritical() async throws {
-    let there = try await place { body in
-        var notes = try #require(body["premise"] as? [[String: Any]])
-        var other = notes[0]
-        (other["id"], other["at_address"]) = ("8", "109 Example St")
-        notes.insert(other, at: 0)
-        body["premise"] = notes
-        var documents = try #require(try fixture("SizeUpDocuments")["documents"] as? [[String: Any]])
-        documents[0]["at_address"] = "109 Example St"
-        body["documents"] = documents
-    }
-    #expect(there.call.facts[.hazards]?.map(\.id) == ["note-7", "note-8"])
-    #expect(there.call.facts[.hazards]?.map(\.atAddress) == [nil, "109 Example St"])
-    #expect(there.call.critical.map(\.id) == ["note-7"] && there.noteCount == 2)
-    guard case .known(let documents) = there.around.documents else { Issue.record("no documents"); return }
-    #expect(documents.map(\.id) == ["15", "12"] && documents.last?.atAddress == "109 Example St")
-}
-
 @Test func theLookUpLimitSaysUntilWhenAndAShortWaitIsJustBusy() async throws {
     let now = Date(timeIntervalSince1970: 1_767_225_600)
     let limit = FakeHub(429, Data(#"{"error": {"code": "rate_limited", "message": "x"}}"#.utf8), retryAfter: "540")

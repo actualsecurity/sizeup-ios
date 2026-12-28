@@ -1,4 +1,4 @@
-# sizeup 5ab2207a2155cb2c10a1bbdc87a16daaa65402fe api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 1985f7af7e70126f20397423cd2c0b1b3eff38ec api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2136,6 +2136,74 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/alert-times:
+    put:
+      operationId: putMyAlertTimes
+      summary: How long alerts took to reach this phone
+      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
+        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
+        after a day. The app reports what it has at once, and a later report may add a time that is missing: it
+        never overwrites one, and each send counts once. The hub finds an item by the phone, push_id, rev and sent_at
+        in its log of sends, kept 2 days (a retry has a new sent_at; after a publish whose outcome isn''t known
+        it also gets the next rev). It drops, without saying so, an item it does not find, one of a drill or a test,
+        and one with neither time or a time that makes no sense once clock_offset is taken off (more than 2 s before
+        sent_at, or over an hour after it). A time up to 2 s before counts as sent_at, for clocks and iOS''s rounding,
+        or the fastest alerts would be thrown away. While the send is in the 2-day log, the log ties the kept times
+        to the phone and the alert; after that a kept row has only the kind, level, app version, the day and the
+        seconds taken.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertTimesWrite'
+      responses:
+        '204':
+          description: Taken or dropped; the app forgets the items either way.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `alert_times` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/profile:
     get:
       operationId: getMyProfile
@@ -4161,70 +4229,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/me/alert-times:
-    put:
-      operationId: putMyAlertTimes
-      summary: How long alerts took to reach this phone
-      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
-        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
-        after a day. The hub finds an item by the phone, push_id, rev and sent_at in its log of sends (a retry keeps
-        the rev and has a new sent_at), and each send counts once. It drops, without saying so, an item it does
-        not find, one of a drill or a test, and one with neither time or a time that makes no sense once clock_offset
-        is taken off (more than 2 s before sent_at, or over an hour after it). A time up to 2 s before counts as
-        sent_at, for clocks and iOS''s rounding, or the fastest alerts would be thrown away.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AlertTimesWrite'
-      responses:
-        '204':
-          description: Taken or dropped; the app forgets the items either way.
-        '400':
-          description: A body that is not the schema's (bad_request).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the `alert_times` feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy or unavailable, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -4454,7 +4458,8 @@ components:
                   '
               delivered_at:
                 description: 'Phone''s clock. iOS''s own date on the alert, still in Notification Center when the
-                  app next ran. None for one cleared or replaced. Not when anyone saw or heard it.
+                  app next ran, or as it was tapped. None for one cleared or replaced before the app ran. Not when
+                  anyone saw or heard it.
 
                   '
     Area:
@@ -7243,9 +7248,6 @@ components:
           - 'null'
         nearby:
           type: boolean
-        at_address:
-          type: string
-          description: Filed under this other address of the same building.
     PreplanPoint:
       type: object
       description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
@@ -7290,9 +7292,6 @@ components:
           type: boolean
         nearby:
           type: boolean
-        at_address:
-          type: string
-          description: Filed under this other address of the same building.
     ProfileWrite:
       type: object
       description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
@@ -8387,9 +8386,6 @@ components:
           description: The way a photo faces, degrees clockwise from true north.
         note:
           type: string
-        at_address:
-          type: string
-          description: Filed under this other address of the same building.
     SiteDocumentChange:
       type: object
       description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off

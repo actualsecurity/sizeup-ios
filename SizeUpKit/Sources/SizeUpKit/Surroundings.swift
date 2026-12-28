@@ -113,7 +113,7 @@ extension Surroundings {
         self.init(hydrants: answer.hydrants, building: answer.building, history: answer.history, failed: answer.failed,
                   serverTime: answer.serverTime, names: names)
         outside = Known(answer.around, "around", failed: answer.failed) { Outside($0) }
-        documents = Known(answer.documents, "documents", failed: answer.failed) { SiteDocument.listed($0) }
+        documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
     }
 
     /// The parts a call's size-up and a looked-up place's share.
