@@ -2724,6 +2724,60 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.textFields["Address or place"].waitForNonExistence(timeout: 5))
     }
 
+    func testALookedUpPlaceShowsWhatTheDepartmentAddedAsACallDoes() throws {
+        // (the photo is the site stand-in's; the note, the point and the documents are the stub's)
+        app.launchEnvironment["SIZEUP_SITE"] = "on"
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
+        try openLookUp()
+        plan()
+        var there = try StubHub.example("PlaceSizeUp")
+        there["server_time"] = Date.now.timeIntervalSince1970
+        there["documents"] = try StubHub.example("SizeUpDocuments")["documents"]
+        var notes = try XCTUnwrap(there["premise"] as? [StubHub.JSON])
+        var note = notes[0]
+        note.merge(["id": "8", "category": "other", "priority": 2, "text": "Invented note for the example."]) { $1 }
+        notes.append(note)
+        there["premise"] = notes
+        var building = try XCTUnwrap(there["building"] as? StubHub.JSON)
+        building.merge(["name": "Example Hall", "floors": 3, "notes": "Invented building note."]) { $1 }
+        there["building"] = building
+        hub.answer("/places/size-up", there)
+        text("100 Example Ave").tap()
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        show("Building")
+        press("Site information")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+        press("Close")
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["Building"].value as? String, "2 notes, 2 documents")
+        keepShot("lookup-building")
+        XCTAssert(reach("Invented note for the example."))
+        XCTAssert(reach("Left of the front door."))
+        XCTAssert(reach("Example first floor"))
+        text("Example first floor").tap()
+        XCTAssert(planOnScreen.waitForExistence(timeout: 10))
+        keepShot("lookup-plan")
+        app.navigationBars["Example first floor"].buttons["Done"].tap()
+        XCTAssert(planOnScreen.waitForNonExistence(timeout: 10))
+        // (a row behind the tabs counts as one that can be tapped: it is brought up above them first)
+        let row = text("Rear door · Floor 1")
+        for _ in 0..<12 where !(row.exists && row.frame.maxY < app.buttons["Building"].frame.minY) { app.swipeUp(velocity: .slow) }
+        keepShot("lookup-after-plan")
+        row.tap()
+        XCTAssert(app.navigationBars["Photo"].waitForExistence(timeout: 10))
+        XCTAssert(text("Faces N").waitForExistence(timeout: 10))
+        app.navigationBars["Photo"].buttons["Done"].tap()
+        XCTAssert(text("Rear door · Floor 1").waitForExistence(timeout: 5))
+        XCTAssert(reach("Example Hall"))
+        XCTAssert(reach("Invented building note."))
+        XCTAssert(reach("3 floors"))
+        // (last, and in two parts, the end of the tab and its top: the walk down all of it runs out of time on a busy Mac)
+        let page = app.scrollViews.firstMatch.frame.minY
+        try look(textSizes: false, from: page, line: #line)
+        for _ in 0..<4 { app.swipeDown(velocity: .slow) }
+        try look(textSizes: false, above: app.buttons["Building"].frame.minY, from: page, line: #line)
+    }
+
     func testTheLookUpLimitSaysUntilWhen() throws {
         hub.limit("/places/size-up", seconds: 540)
         try openLookUp()
