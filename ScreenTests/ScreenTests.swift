@@ -2914,7 +2914,7 @@ final class ScreenTests: XCTestCase {
 
     func testAnAddressNoteIsAddedChangedAndRemoved() throws {
         openSite("on")
-        openSiteFromTheMenu()
+        pick("Site information")
         goWhereIAm()
         press("Add note")
         let note = app.textFields["Note"].firstMatch
