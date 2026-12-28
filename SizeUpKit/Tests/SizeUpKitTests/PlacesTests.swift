@@ -41,6 +41,9 @@ private func answering(_ name: String, _ status: Int = 200, retryAfter: String? 
     guard case .known(let documents) = there.around.documents else { Issue.record("no documents"); return }
     #expect(documents.map(\.title) == ["Example first floor", "Example rear door"])
     #expect(there.noteCount == 1 && there.documentCount == 2 && there.isWhole)
+    // (a call's tab counts by the same rule)
+    let (counted, bare) = (there.call.buildingCounts(there.around), there.call.buildingCounts(nil))
+    #expect(counted.notes == 1 && counted.documents == 2 && bare.documents == 0)
 }
 
 @Test func aPlacesDocumentsThatCouldNotBeReadDontHideItsNotes() async throws {

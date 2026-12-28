@@ -20,6 +20,14 @@ struct BuildingTab: View {
     @Environment(LiveHub.self) private var live
     @Environment(SiteAdditions.self) private var additions
 
+    /// What the tab says of itself: the same count on a call and on a looked-up place.
+    static func news(_ call: SizeUp, around: Surroundings?, mark: TabNews.Mark? = nil) -> TabNews {
+        let (notes, documents) = call.buildingCounts(around)
+        let spoken = [notes == 0 ? nil : String(localized: "\(notes) notes"),
+                      documents == 0 ? nil : String(localized: "\(documents) documents")]
+        return TabNews(count: notes + documents, spoken: spoken.compactMap(\.self).joined(separator: ", "), mark: mark)
+    }
+
     var body: some View {
         if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
         if additions.mayAdd, let spot { SiteButton(waiting: additions.waiting(at: spot).count, action: openSite) }

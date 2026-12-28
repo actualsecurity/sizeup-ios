@@ -52,12 +52,20 @@ public struct PlaceSizeUp: Sendable {
         return next
     }
 
-    /// What the Building tab holds to read: the notes that aren't up with the hazards, and the site documents.
-    public var noteCount: Int { call.facts.values.joined().count { !$0.isHighPriority } }
-    public var documentCount: Int { if case .known(let listed) = around.documents { listed.count } else { 0 } }
+    public var noteCount: Int { call.buildingCounts(around).notes }
+    public var documentCount: Int { call.buildingCounts(around).documents }
 
     public init(place: FoundPlace, call: SizeUp, around: Surroundings, isNotesUnread: Bool) {
         (self.place, self.call, self.around, self.isNotesUnread) = (place, call, around, isNotesUnread)
+    }
+}
+
+extension SizeUp {
+    /// What the Building tab holds to read, on a call and on a looked-up place alike: the notes that aren't up with the
+    /// hazards, and the site documents.
+    public func buildingCounts(_ around: Surroundings?) -> (notes: Int, documents: Int) {
+        let documents = if case .known(let listed)? = around?.documents { listed.count } else { 0 }
+        return (facts.values.joined().count { !$0.isHighPriority }, documents)
     }
 }
 

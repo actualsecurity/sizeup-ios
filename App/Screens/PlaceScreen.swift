@@ -157,10 +157,8 @@ struct PlaceScreen: View {
     }
 
     private var news: [CallTab: TabNews] {
-        let notes = known?.noteCount ?? 0, documents = known?.documentCount ?? 0
-        let spoken = [notes == 0 ? nil : String(localized: "\(notes) notes"),
-                      documents == 0 ? nil : String(localized: "\(documents) documents")]
-        return [.building: TabNews(count: notes + documents, spoken: spoken.compactMap(\.self).joined(separator: ", "))]
+        guard let known else { return [:] }
+        return [.building: BuildingTab.news(known.call, around: known.around)]
     }
 
     /// "at 15:42", and the day when it isn't today.
