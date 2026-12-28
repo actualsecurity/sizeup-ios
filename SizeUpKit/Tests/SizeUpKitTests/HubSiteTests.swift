@@ -76,6 +76,30 @@ struct HubSiteTests {
         #expect(record.points.map(\.canChange) == [true] && record.photos.map(\.version) == [1])
     }
 
+    @Test func whatIsFiledUnderAnotherAddressSaysSoAndComesAfter() async throws {
+        let (site, line, _) = try await made()
+        var answer = try fixture("Site")
+        var points = try #require(answer["points"] as? [[String: Any]])
+        var other = points[0]
+        (other["id"], other["at_address"], other["nearby"]) = ("4", "109 Example St", true)
+        points.insert(other, at: 0)
+        answer["points"] = points
+        var notes = try #require(answer["notes"] as? [[String: Any]])
+        var theirs = notes[0]
+        // (a hazard of high priority, which would sort first were it this address's)
+        (theirs["id"], theirs["at_address"], theirs["category"], theirs["priority"]) = ("900", "109 Example St", "hazard", 1)
+        notes.insert(theirs, at: 0)
+        answer["notes"] = notes
+        await line.say("/api/v1/site", 200, try data(answer))
+        let record = try await site.record(at: spot)
+        #expect(record.points.map(\.id) == ["3", "4"] && record.points.map(\.atAddress) == [nil, "109 Example St"])
+        // (the hub's word on who may change it stands; the address is said instead of "may be next door")
+        #expect(record.points.map(\.canChange) == [true, true])
+        #expect(record.points.last?.recorded.fullName == "Knox box, at 109 Example St")
+        #expect(record.notes.last?.id == "900" && record.notes.last?.atAddress == "109 Example St" && record.notes.first?.atAddress == nil)
+        #expect(record.notes.last?.recorded.atAddress == "109 Example St" && record.notes.last?.priority == .high)
+    }
+
     @Test func aPointSaysWhichBuildingItIsFor() async throws {
         let (site, _, uploads) = try await made()
         let item = SiteItem(.point(SitePointKind("fdc")), at: spot, floor: "1", choice: SiteChoice(id: "abc", label: "100 Example Ave"))

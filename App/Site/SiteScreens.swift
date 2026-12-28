@@ -159,13 +159,15 @@ private struct NoteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                if note.category.isHazard { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.critical).accessibilityHidden(true) }
+                // (another address's is never critical here: its mark is not the red one)
+                if note.category.isHazard { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(note.atAddress == nil ? Color.critical : .primary).accessibilityHidden(true) }
                 Text(note.priority == .normal ? note.category.name : "\(note.category.name) · \(note.priority.name) priority")
             }
             .font(.title3.bold())
             Text(note.text).font(.title3)
             if let expires = note.expires { Text("Until \(expires.formatted(date: .abbreviated, time: .omitted))").font(.subheadline.italic()) }
-            if note.isNearby { Text("May be next door").font(.subheadline.italic()) }
+            if let other = note.atAddress { Text("At \(other)").font(.subheadline.bold()) }
+            else if note.isNearby { Text("May be next door").font(.subheadline.italic()) }
             if note.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
         }
         .accessibilityElement(children: .combine)
@@ -504,7 +506,8 @@ private struct SitePlaceScreen: View {
                                 Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
                                 let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
                                 if !words.isEmpty { Text(words) }
-                                if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                                if let other = point.atAddress { Text("At \(other)").font(.subheadline.bold()) }
+                                else if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
                                 if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
                             }
                             .accessibilityElement(children: .combine)
@@ -516,7 +519,8 @@ private struct SitePlaceScreen: View {
                 Section(title: "Documents") {
                     ForEach(record.plans) { one in
                         ItemRow(item: one.recorded, place: place) {
-                            SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                            SiteRow(words: [one.atAddress.map { "At \($0)" } ?? "", one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)",
+                                            one.isNearby && one.atAddress == nil ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                         }
                     }
                     ForEach(record.photos) { one in

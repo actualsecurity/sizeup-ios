@@ -23,6 +23,8 @@ public struct SiteDocument: Hashable, Sendable, Identifiable {
     public let isNearby: Bool
     /// When it was last changed: a copy made before then is out of date.
     public let changed: Date
+    /// Filed under another address in the same building.
+    public let atAddress: String?
 
     public var kindName: String {
         switch kind {
@@ -52,6 +54,13 @@ extension SiteDocument {
         isAdminOnly = d.adminOnly
         isNearby = d.nearby
         changed = Date(timeIntervalSince1970: d.updatedAt)
+        atAddress = d.atAddress
+    }
+
+    /// The hub's order, with those of another address after this one's own.
+    static func listed(_ sent: [Components.Schemas.SiteDocument]) -> [SiteDocument] {
+        let all = sent.map(SiteDocument.init)
+        return all.filter { $0.atAddress == nil } + all.filter { $0.atAddress != nil }
     }
 }
 

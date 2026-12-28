@@ -46,7 +46,7 @@ private struct Row: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(document.title).font(.headline)
                 Text(facts).font(.subheadline).foregroundStyle(.quiet)
-                if document.isNearby { Text("Matched by location").font(.subheadline.italic()) }
+                if document.isNearby, document.atAddress == nil { Text("Matched by location").font(.subheadline.italic()) }
             }
             Spacer()
             Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
@@ -58,7 +58,7 @@ private struct Row: View {
     }
 
     private var facts: String {
-        [document.kindName, document.floor.map { "Level \($0)" }, document.pages > 1 ? "\(document.pages) pages" : nil,
+        [document.atAddress.map { "At \($0)" }, document.kindName, document.floor.map { "Level \($0)" }, document.pages > 1 ? "\(document.pages) pages" : nil,
          document.isAdminOnly ? "Admins only" : nil].compactMap(\.self).joined(separator: " · ")
     }
 }
