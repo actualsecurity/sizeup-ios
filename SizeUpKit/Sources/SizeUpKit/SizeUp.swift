@@ -316,7 +316,7 @@ extension SizeUp.Topic {
 
     init(point kind: String) {
         self = switch kind {
-        case "hazmat_storage": .hazards
+        case "hazard", "hazmat_storage": .hazards
         case "knox_box", "gate_access", "roof_access", "elevator": .access
         case "fdc", "standpipe_riser", "sprinkler_valve", "alarm_panel": .protection
         case "gas_shutoff", "electric_shutoff", "water_shutoff", "solar_disconnect": .shutoffs

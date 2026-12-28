@@ -346,7 +346,7 @@ struct BuildingBrief: View {
 
     private var words: String {
         let known: [String?] = [building.name.isEmpty ? nil : building.name, building.use, building.heightFeet.map { "\($0) ft" },
-                     building.floorWords, building.yearBuilt.map { "Built \($0)" }]
+                                building.floorWords, building.yearBuilt.map { "Built \($0)" }]
         let said = known.compactMap(\.self)
         return said.isEmpty ? String(localized: "Use, age and size not known") : said.joined(separator: " · ")
     }

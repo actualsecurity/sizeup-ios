@@ -84,6 +84,17 @@ private func place(_ change: (inout [String: Any]) throws -> Void) async throws 
     #expect(there.call.placeNotices.isEmpty && !there.isNoticesUnread)
 }
 
+@Test func aHazardMarkedOnTheMapIsListedWithTheHazardsAndKeepsItsPin() async throws {
+    let there = try await place { body in
+        var points = try #require(body["preplan"] as? [[String: Any]])
+        (points[0]["kind"], points[0]["priority"]) = ("hazard", 2)
+        body["preplan"] = points
+    }
+    let hazards = there.call.facts[.hazards, default: []]
+    #expect(hazards.map(\.kind) == ["hazard", "hazard"] && hazards.last?.point != nil)
+    #expect(there.call.facts[.other] == nil)
+}
+
 @Test func theLookUpLimitSaysUntilWhenAndAShortWaitIsJustBusy() async throws {
     let now = Date(timeIntervalSince1970: 1_767_225_600)
     let limit = FakeHub(429, Data(#"{"error": {"code": "rate_limited", "message": "x"}}"#.utf8), retryAfter: "540")
