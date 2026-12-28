@@ -1265,8 +1265,9 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Channel 1'")).firstMatch.waitForExistence(timeout: 10))
         app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
         // (beside the channel in Listen)
-        for _ in 0..<12 where !(text("E60, live").exists && text("E60, live").isHittable) { app.swipeUp(velocity: .slow) }
-        XCTAssert(text("E60, live").exists)
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Channel 15,'")).firstMatch
+        for _ in 0..<12 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssert(row.label.contains("E60, live"), row.label)
         keep("talker-listen")
         app.buttons["Done"].tap()
         let bar = app.buttons.matching(NSPredicate(format: "label == 'Example Channel 15 · E60, live'")).firstMatch
