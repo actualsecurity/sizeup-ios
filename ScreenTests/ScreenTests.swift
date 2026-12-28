@@ -71,6 +71,15 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: more)], timeout: 10), .completed, "\(String(describing: more.value))", line: line)
     }
 
+    /// "…", then `item`. The menu is given a moment to open: on a slow Mac a tap made while it opens goes nowhere.
+    private func pick(_ item: String, line: UInt = #line) {
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
+        app.buttons["More"].tap()
+        XCTAssert(app.buttons[item].waitForExistence(timeout: 5), line: line)
+        sleep(1)
+        app.buttons[item].tap()
+    }
+
     /// The menu is always there, for Settings: what it must not offer is `item`.
     private func menuLacks(_ item: String, line: UInt = #line) {
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10), line: line)
@@ -125,6 +134,9 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .contrast, let top, element.frame.minY < top, element.frame.maxY > top { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
+            // (behind the glass of the tabs on a list: scrolling brings it clear of them. The tabs' own words are looked at.)
+            let tabBar = self.app.tabBars.firstMatch
+            if issue.auditType == .contrast, tabBar.exists, element.frame.maxY > tabBar.frame.minY, !["Calls", "Units"].contains(element.label) { return true }
             // (scrolled away under the title bar's blur)
             if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
             // (scrolled away under a button held at the bottom)
@@ -1225,9 +1237,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(bar.exists)
         keep("dispatching-call")
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
-        app.buttons["More"].tap()
-        app.buttons["Send incoming call"].tap()
+        pick("Send incoming call")
         XCTAssert(text("every active member with the app").waitForExistence(timeout: 5))
         XCTAssert(bar.exists)
         keep("dispatching-incoming")
@@ -2617,10 +2627,7 @@ final class ScreenTests: XCTestCase {
             sleep(1)
             (said, says) = (says, app.buttons["More"].value as? String ?? "")
         }
-        app.buttons["More"].tap()
-        let entry = app.buttons["Look up an address"]
-        XCTAssert(entry.waitForExistence(timeout: 5))
-        entry.tap()
+        pick("Look up an address")
         let field = app.textFields["Address or place"]
         XCTAssert(field.waitForExistence(timeout: 5))
         field.tap()
