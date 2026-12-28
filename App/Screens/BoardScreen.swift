@@ -64,7 +64,6 @@ struct BoardScreen: View {
                         }
                     } header: { ListHeading(title: "Notices") }
                 }
-                EarlierAlerts(rows: earlier)
             }
             .listStyle(.plain)
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { isScrolled = $1 }
@@ -114,6 +113,7 @@ struct BoardScreen: View {
                                 route.sheet = .site
                             }
                         }
+                        Button("Past calls and alerts", systemImage: "clock.arrow.circlepath") { route.sheet = .past }
                         // (the same words always: an entry that changes while the menu is open can lose the tap)
                         Button("Settings", systemImage: "gearshape") { route.sheet = .settings }
                     } label: {
@@ -165,7 +165,7 @@ struct BoardScreen: View {
     private var isEmpty: Bool { live.calls.calls.isEmpty && quietAlarms.isEmpty }
 
     /// Something stands over or under where the calls would be: "No open calls" is a row between them then.
-    private var hasMore: Bool { !heard.isEmpty || live.calls.contains(where: \.isNotice) || !earlier.isEmpty }
+    private var hasMore: Bool { !heard.isEmpty || live.calls.contains(where: \.isNotice) }
 
     /// Those not said over the screen, nor in a row of their own that says more.
     private var quietAlarms: [Alarm] {
