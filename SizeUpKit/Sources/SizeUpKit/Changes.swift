@@ -5,6 +5,8 @@ public enum News: Equatable, Sendable {
     /// Listening from now on. What changed before isn't told, so everything has to be read once.
     case listening
     case changed(kind: String, id: String)
+    /// Who there is for the rigs that haven't left.
+    case manning
     /// Nothing new, but the line is good.
     case quiet
     /// The hub is about to hang up.
@@ -28,6 +30,7 @@ struct NewsReader {
         return switch event {
         case "hello": .listening
         case "change": (try? JSONDecoder().decode(Change.self, from: data)).map { .changed(kind: $0.kind, id: $0.id) }
+        case "manning": .manning
         case "heartbeat": .quiet
         case "close": .closing(reason: (try? JSONDecoder().decode(Close.self, from: data))?.reason ?? "")
         default: nil

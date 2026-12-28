@@ -1506,6 +1506,52 @@ final class ScreenTests: XCTestCase {
         ])
     }
 
+    func testTheUnitsSayWhoThereIsForThem() throws {
+        let now = Date.now.timeIntervalSince1970
+        let driver: StubHub.JSON = ["id": "7", "name": "Alex Sample", "callsign": "", "rank": ["id": "lieutenant", "short": "LT", "name": "Lieutenant"]]
+        func units(_ first: StubHub.JSON) throws -> [StubHub.JSON] {
+            let rows: [(String, String, String, String, StubHub.JSON?)] = [
+                ("1", "E60", "Engine 60", "AV", first), ("2", "E61", "Engine 61", "AV", ["state": "could_be", "area": 2]),
+                ("3", "E62", "Engine 62", "AV", nil), ("4", "L31", "Ladder 31", "OS", nil),
+            ]
+            return try rows.map { id, name, title, status, manning in
+                var one = try StubHub.example("Unit").merging(["id": id, "name": name, "title": title, "board": "main", "status": status, "incident_ids": [String](),
+                                                               "out_of_service": status == "OS" ? "Pump test" : ""]) { $1 }
+                for key in ["state", "status_name", "status_role"] { one[key] = nil }
+                one["manning"] = manning
+                return one
+            }
+        }
+        try board(boardCalls, units: try units(["state": "manned", "by": [driver], "crew": 3]))
+        app.launchEnvironment["SIZEUP_IDLE"] = "60"
+        hub.startTelling()
+        open()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Manned").waitForExistence(timeout: 10))
+        XCTAssert(text("3 crew").exists && text("Could be manned").exists && text("2 in the area").exists)
+        // Nothing is said of the one nobody is known for, and what is out of service stays last.
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Engine 62'")).firstMatch.exists)
+        let order = ["Engine 60", "Engine 61", "Engine 62", "Out of service", "Ladder 31"], tops = order.map { text($0).frame.minY }
+        XCTAssertEqual(tops, tops.sorted(), "\(order)")
+        attach("manning-units")
+        try audit()
+        // Only the units are read again: the board's own answer still has it as it was.
+        hub.answer("/units", ["items": try units(["state": "coming", "coming": [["person": driver, "at": now, "eta_at": now + 300]], "crew_coming": 1]),
+                              "next": NSNull(), "server_time": now + 5, "rev": "1a1b2c3d4e5f6a7b"])
+        let start = Date.now
+        while hub.listenerCount == 0, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        hub.tellManning()
+        XCTAssert(text("Driver coming").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("3 crew").exists)
+        text("Engine 60").tap()
+        XCTAssert(text("Alex Sample").waitForExistence(timeout: 5))
+        XCTAssert(text("Lieutenant").exists && text("ETA").exists && text("1 crew coming").exists)
+        attach("manning-who")
+        try audit()
+        app.buttons["Done"].tap()
+        XCTAssert(text("Engine 61").waitForExistence(timeout: 5))
+    }
+
     /// On the call only by the full department rule: lighter, and said.
     func testAnAssumedRigIsSaidToBeOne() throws {
         try unitsBoard()

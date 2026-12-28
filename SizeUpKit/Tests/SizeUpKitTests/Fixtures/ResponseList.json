@@ -7,6 +7,7 @@
     "id": "7",
     "name": "Alex Sample",
     "callsign": "",
+    "primary_unit": "E99",
     "company": {
      "id": "example-engine-co",
      "name": "Example Engine Co."

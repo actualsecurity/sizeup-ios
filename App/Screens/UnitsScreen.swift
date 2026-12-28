@@ -4,6 +4,8 @@ import SwiftUI
 /// Who is out, who can go, and who can't.
 struct UnitsScreen: View {
     @Environment(LiveHub.self) private var live
+    @Environment(Route.self) private var route
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
@@ -26,11 +28,27 @@ struct UnitsScreen: View {
             .navigationTitle("Units")
             .callDestination()
             .refreshable { await live.readBoard() }
+            .task(id: phase == .active) { if phase == .active { await live.followManning() } }
         }
     }
 
     @ViewBuilder private func group(_ title: LocalizedStringKey, _ units: [Rig]) -> some View {
-        if !units.isEmpty { SwiftUI.Section { ForEach(units) { UnitRow(unit: $0) } } header: { ListHeading(title: title) } }
+        if !units.isEmpty { SwiftUI.Section { ForEach(units) { row($0) } } header: { ListHeading(title: title) } }
+    }
+
+    /// A tap says who there is for it; with nobody known there is nothing to tap.
+    @ViewBuilder private func row(_ unit: Rig) -> some View {
+        if unit.manning == nil { UnitRow(unit: unit) } else {
+            Button { route.sheet = .manning(unit.id) } label: {
+                HStack {
+                    UnitRow(unit: unit)
+                    Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows who")
+        }
     }
 }
 
@@ -38,12 +56,14 @@ struct UnitsScreen: View {
 private struct OnCallRow: View {
     let unit: Rig
     @Environment(LiveHub.self) private var live
+    @Environment(Route.self) private var route
 
     var body: some View {
         if let call = unit.callIDs.first {
             NavigationLink(value: call) {
                 VStack(alignment: .leading, spacing: 2) {
-                    UnitRow(unit: unit)
+                    // (the row opens the call; who there is has a button of its own in it)
+                    UnitRow(unit: unit) { route.sheet = .manning(unit.id) }
                     if let call = live.listed(call) { Text(call.address).font(.subheadline) }
                     if unit.callIDs.count > 1 { Text("On \(unit.callIDs.count) calls").font(.subheadline.bold()) }
                 }
@@ -54,6 +74,8 @@ private struct OnCallRow: View {
 
 private struct UnitRow: View {
     let unit: Rig
+    /// Where the row itself leads somewhere else.
+    var who: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -72,6 +94,12 @@ private struct UnitRow: View {
                 if !isSaidByHeading { Text(unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary) }
                 if !unit.reason.isEmpty { Text(unit.reason).font(.subheadline).multilineTextAlignment(isStacked ? .leading : .trailing) }
                 if unit.state != .available, let since = unit.since { Text(since.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet) }
+                if let manning = unit.manning {
+                    if let who {
+                        Button(action: who) { ManningWords(manning: manning, isTrailing: !isStacked).frame(minHeight: 44).contentShape(.rect) }
+                            .buttonStyle(.borderless)
+                    } else { ManningWords(manning: manning, isTrailing: !isStacked) }
+                }
             }
         }
         .accessibilityElement(children: .combine)
