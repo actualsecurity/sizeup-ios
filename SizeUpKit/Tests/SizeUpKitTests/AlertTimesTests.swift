@@ -134,11 +134,11 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
     #expect(clock.offset == 3)
 }
 
-@MainActor @Test func atMostTwentyGoAtOnce() async {
+@MainActor @Test func atMostTwelveGoAtOnce() async {
     let phone = Phone()
     for call in 1...45 { phone.times.woken(push("dispatch:\(call)"), at: at(3)) }
     await phone.times.send()
-    #expect(phone.hub.reports.map(\.count) == [20, 20, 5])
+    #expect(phone.hub.reports.map(\.count) == [12, 12, 12, 9])
 }
 
 @MainActor @Test func aBusyHubIsNotStormedAndGetsItLater() async {
@@ -188,6 +188,19 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
     #expect(phone.hub.reports.map { $0.map(\.send.push) } == [["dispatch:413"]])
 }
 
+@MainActor @Test func aSignOutWhileNotificationCenterIsReadLeavesNothing() async throws {
+    let phone = Phone(), seen = [(AlertSend(userInfo: push())!, at(2))], times = phone.times
+    await times.saw(reading: {
+        times.forget()
+        return seen
+    }, isSignedIn: { true })
+    #expect(try phone.file.read() == nil)
+    await times.saw(reading: { seen }, isSignedIn: { false })
+    #expect(try phone.file.read() == nil)
+    await times.saw(reading: { seen }, isSignedIn: { true })
+    #expect(try phone.file.read() != nil)
+}
+
 @MainActor @Test func signingOutRemovesIt() async throws {
     let phone = Phone()
     phone.times.woken(push(), at: at(3))
@@ -214,8 +227,18 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
     #expect(item["delivered_at"] is NSNull)
 }
 
-@Test(arguments: [400, 404]) func theHubsNoIsFinal(status: Int) async throws {
+@Test(arguments: [400, 404, 413]) func theHubsNoIsFinal(status: Int) async throws {
     let fake = FakeHub(status, Data(#"{"error":{"code":"x","message":"y"}}"#.utf8))
     let isTaken = try await fake.client().report([], clockOffset: 0)
     #expect(!isTaken)
+}
+
+/// The hub reads no more than 4096 bytes, and the client writes its JSON over several lines.
+@MainActor @Test func aFullReportFitsWhatTheHubReads() async throws {
+    let fake = FakeHub(204)
+    let send = AlertSend(push: String(repeating: "x", count: 64), rev: 1_000_000, sentAt: start + 0.123456)
+    let full = AlertTime(send, received: start + 3.123456, delivered: start + 2.123456)
+    _ = try await fake.client().report(Array(repeating: full, count: AlertTimes.batch), clockOffset: -1234.123456)
+    let size = await fake.sent.count
+    #expect(size > 0 && size <= 4096)
 }

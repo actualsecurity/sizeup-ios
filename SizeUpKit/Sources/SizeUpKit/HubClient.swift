@@ -92,6 +92,8 @@ public struct HubClient: Sendable {
 
     /// The open calls, newest first. Their facts are empty: `sizeUp` has them.
     public func board() async throws(HubFailure) -> Board {
+        // (the token first: a renewal's time must not be counted into the difference between the clocks)
+        _ = try await credential.token(insteadOf: nil)
         let asked = Date.now
         let answer = try await reaching { try await api.getSnapshot() }
         switch answer {

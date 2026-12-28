@@ -28,7 +28,8 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
     /// An alert that asks for it (`content-available`) wakes the app, or starts it. Not after the person force-quit it, and
     /// not with Background App Refresh off.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        Self.timed?(userInfo, .now)
+        // (.inactive: a tap is opening the app, and this is when the person tapped, not when the alert arrived)
+        if application.applicationState != .inactive { Self.timed?(userInfo, .now) }
         Self.arrived?(application.applicationState == .active)
         guard application.applicationState != .active, let woken = Self.woken else { return .noData }
         let work = Task { await woken() }

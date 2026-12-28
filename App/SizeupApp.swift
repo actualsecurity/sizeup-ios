@@ -81,9 +81,13 @@ struct SizeupApp: App {
         // (kept between runs only with a real sign-in, like the layers)
         let times = AlertTimes(hub: hub.client, file: hub.outbox == nil ? nil : KeptFile(URL.applicationSupportDirectory.appending(path: "alert-times.json")))
         // (never before an answer or a duty change that still waits)
+        let lookAtAlerts: @MainActor @Sendable () async -> Void = {
+            await times.saw(reading: { await Alerts.delivered() }, isSignedIn: { account.state != .signedOut })
+        }
         let tellTimes: @MainActor @Sendable () async -> Void = {
-            times.saw(delivered: await Alerts.delivered())
-            if !crew.mayBeWaiting, !auto.session.mayBeWaiting { await times.send() }
+            guard account.state != .signedOut else { return }
+            await lookAtAlerts()
+            if account.state != .signedOut, !crew.mayBeWaiting, !auto.session.mayBeWaiting { await times.send() }
         }
         AlertAddress.timed = { userInfo, at in if account.state != .signedOut { times.woken(userInfo, at: at) } }
         AlertAddress.woken = {
@@ -96,7 +100,7 @@ struct SizeupApp: App {
             await tellTimes()
         }
         alerts.onTimed = { send, date in if account.state != .signedOut { times.tapped(send, delivered: date) } }
-        timing = AlertTiming(times: times, tell: tellTimes)
+        timing = AlertTiming(times: times, look: lookAtAlerts, tell: tellTimes)
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
         _own = State(initialValue: OwnProfile(hub: hub.client))
@@ -154,6 +158,8 @@ struct SizeupApp: App {
 /// How long alerts took to reach this phone (`AlertTimes`): what notes it, and the telling.
 struct AlertTiming: Sendable {
     let times: AlertTimes
+    /// Notes what is still in Notification Center.
+    let look: @MainActor @Sendable () async -> Void
     let tell: @MainActor @Sendable () async -> Void
 }
 
@@ -430,11 +436,11 @@ private struct Tabs: View {
     /// While the app is in front: what iOS says of the alerts is noted at once, and told once the calls have loaded.
     private func tellTimes() async {
         guard let timing else { return }
-        timing.times.saw(delivered: await Alerts.delivered())
+        await timing.look()
         // (every phone is opened by the same alert: not all in the same second, and after what the person came for)
         var wait = Double.random(in: 3...6)
         while (try? await Task.sleep(for: .seconds(wait))) != nil {
-            let hasLoaded = live.boardReadAt != nil && live.boardFailure == nil
+            let hasLoaded = live.boardReadAt != nil && live.boardFailure == nil && !live.isBoardOld(at: .now)
             if hasLoaded { await timing.tell() }
             wait = hasLoaded ? 30 : 5
         }

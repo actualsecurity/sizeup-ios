@@ -72,7 +72,8 @@ extension HubClient: AlertTimesHub {
         })
         switch try await reaching({ try await api.putMyAlertTimes(body: .json(body)) }) {
         case .noContent: return true
-        case .badRequest, .notFound: return false
+        // (413: more than the hub reads. The same again would be no smaller)
+        case .badRequest, .notFound, .default(413, _): return false
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .accountInactive
         case .tooManyRequests, .serviceUnavailable: throw .busy
@@ -106,8 +107,9 @@ public final class AlertTimes {
 
     /// Older than this, a send is forgotten, told or not. Also why one still in Notification Center isn't told twice.
     static let limit: TimeInterval = 24 * 3600
-    /// The most in one report, and the most remembered.
-    static let batch = 20, most = 100
+    /// The most in one report (the hub reads 4096 bytes, and the client spreads its JSON over lines), and the most
+    /// remembered.
+    static let batch = 12, most = 100
     /// After the hub said no; and after an answer that can't be read.
     static let quiet: TimeInterval = 3600, pause: TimeInterval = 300
 
@@ -142,6 +144,14 @@ public final class AlertTimes {
 
     /// The alerts still in Notification Center, each with iOS's own date on it.
     public func saw(delivered: [(AlertSend, Date)]) { keep(delivered, \.delivered) }
+
+    /// The same, from a reading that takes a while: nothing of it is noted if the phone was signed out meanwhile.
+    public func saw(reading delivered: @MainActor () async -> [(AlertSend, Date)], isSignedIn: @MainActor () -> Bool) async {
+        let person = era
+        let seen = await delivered()
+        guard person == era, isSignedIn() else { return }
+        saw(delivered: seen)
+    }
 
     /// The person tapped this alert, or a button on it. iOS takes it out of Notification Center then, so its date is
     /// taken from the tap: without it the alerts that were opened would be missing.
