@@ -103,7 +103,7 @@ extension HubClient: QuickHub {}
     /// Each call in words that tell them apart. No address unless two would read the same: it can be asked on a locked
     /// phone, and out loud.
     static func choices(_ calls: [SizeUp]) -> [String] {
-        let words = calls.map { "\($0.kind), \($0.created.formatted(date: .omitted, time: .shortened))" }
+        let words = calls.map { $0.isTimeUnknown ? $0.kind : "\($0.kind), \($0.created.formatted(date: .omitted, time: .shortened))" }
         return zip(words, calls).map { one, call in words.count { $0 == one } > 1 ? "\(one), \(call.address)" : one }
     }
 
@@ -116,7 +116,7 @@ extension HubClient: QuickHub {}
         do throws(HubFailure) {
             guard try await hub.takesAutoAnswers() else { return .autoOff }
             var found: [SizeUp] = []
-            for call in try await hub.board().calls.calls where call.isOpen && call.isOurs {
+            for call in try await hub.board().calls.calls where call.isOpen && call.isOurs && !SizeUp.isNameless(call.id) {
                 if call.asOf.timeIntervalSince(call.created) <= AutoAnswer.window { found.append(call) }
                 // (an older one can still be arrived at, by whoever an automation said is coming)
                 else if answer == .arrived, AutoAnswer.refusal(answer, for: call, mine: try await hub.coming(to: call.id).mine) == nil {
@@ -150,7 +150,8 @@ extension HubClient: QuickHub {}
         switch action {
         case .newestCall:
             do throws(HubFailure) {
-                guard let call = try await hub.board().calls.calls.first else { return .noOpenCalls }
+                let calls = try await hub.board().calls.calls
+                guard let call = calls.first(where: { !$0.isTimeUnknown }) ?? calls.first else { return .noOpenCalls }
                 return .newest(Call(call))
             } catch { return Self.ends(error) ?? .cannotRead(error) }
         case .onDuty: return await duty(on: true, hub)

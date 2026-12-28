@@ -7,6 +7,7 @@ import Foundation
 public struct Glance: Codable, Equatable, Sendable {
     public struct Call: Codable, Equatable, Sendable, Identifiable {
         public var id, type, address: String
+        /// 0 when it isn't known.
         public var opened: Double
         public var isEmergency: Bool
         /// The first hazard known of the building. nil says nothing about whether there is one.

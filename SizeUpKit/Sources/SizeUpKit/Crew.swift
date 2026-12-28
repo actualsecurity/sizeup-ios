@@ -270,6 +270,7 @@ public final class Crew {
 
     /// Whether to offer it: with a bad connection too, when nobody has said yet who is coming.
     public func mayAnswer(_ call: String) -> Bool {
+        if SizeUp.isNameless(call) { return false }
         if let list = coming[call] { return list.isOpen }
         guard let failure = comingFailure[call] else { return isServed ?? false }
         return failure != .notServed && isServed != false
@@ -277,7 +278,7 @@ public final class Crew {
 
     /// A notice this person has still to acknowledge. One on its way stays so until it has arrived.
     public func isNew(_ call: SizeUp) -> Bool {
-        guard call.isNotice, call.isOpen, let person, !call.acknowledged.contains(where: { $0.person == person }) else { return false }
+        guard call.isNotice, call.isOpen, !SizeUp.isNameless(call.id), let person, !call.acknowledged.contains(where: { $0.person == person }) else { return false }
         return unsent(.notice(call.id)) != nil || !outbox.isSaid(.notice(call.id))
     }
 
@@ -355,6 +356,7 @@ public final class Crew {
     /// `read`: the call, once it is read. `alertSaysNotice`: the alert it was opened from is a notice's, which is enough
     /// before the hub has said who the person is, or anything else.
     public func asks(_ call: String, read: SizeUp?, alertSaysNotice: Bool) -> Ask {
+        if SizeUp.isNameless(call) { return .nothing }
         guard read.map({ $0.isNotice && (person != nil || alertSaysNotice) }) ?? alertSaysNotice else { return .answers }
         if let read, !read.isOpen || read.acknowledged.contains(where: { $0.person == person }) { return .nothing }
         return unsent(.notice(call)) == nil && outbox.isSaid(.notice(call)) ? .nothing : .acknowledge

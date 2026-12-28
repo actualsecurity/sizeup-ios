@@ -10,7 +10,7 @@ import ActivityKit
 public struct LockedCall: Codable, Hashable, Sendable {
     public var id, type, address: String
     public var isEmergency: Bool
-    /// When the call came in.
+    /// When the call came in; 0 when that isn't known, and then no time is shown.
     public var opened: Double
     /// The person's own answer, as the app words it; empty when they have given none, nil when that isn't known.
     public var answer: String?

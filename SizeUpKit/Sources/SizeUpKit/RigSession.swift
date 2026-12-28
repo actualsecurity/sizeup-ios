@@ -25,6 +25,7 @@ public final class RigSession {
                       send: { fix, age throws(HubFailure) in try await client.send(fix, age: age) },
                       read: { () throws(HubFailure) in
                           let board = try await client.board()
+                          if board.isMyRigUnread { throw .unexpected }  // (not "tied to no rig")
                           return (board.myRig, board.asOf)
                       },
                       remove: { () throws(HubFailure) in try await client.removeRigPhone() },

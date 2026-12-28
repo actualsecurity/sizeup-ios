@@ -166,7 +166,7 @@ public struct HeardBook: Sendable {
 
 /// One of them with all that was heard and seen.
 public struct HeardDetail: Sendable {
-    public struct Fact: Hashable, Sendable { public let label, text: String }
+    public struct Fact: Hashable, Sendable, Decodable { public let label, text: String }
 
     public struct Aircraft: Hashable, Sendable {
         /// "N100EX · C560" ("Probable N100EX · C560" for a guess), and "4.2 NM from HPN · 1,400 ft". Either may be empty.
@@ -246,7 +246,7 @@ extension HeardDetail {
         // (how sure the alert itself is comes first)
         let sure = joined(more.confidence?.capitalized, more.confidencePercent.map { "\($0)%" })
         saysHowSure = !sure.isEmpty
-        facts = (sure.isEmpty ? [] : [Fact(label: String(localized: "Confidence"), text: sure)]) + more.facts.map { Fact(label: $0.label, text: $0.text) }
+        facts = (sure.isEmpty ? [] : [Fact(label: String(localized: "Confidence"), text: sure)]) + more.facts.compactMap { $0.read() }
         place = joined(more.place?.label, more.place?.town)
         let isApproximate = more.place?.approximate ?? false
         isPlaceApproximate = isApproximate
@@ -254,7 +254,8 @@ extension HeardDetail {
         self.point = point
         // (never drawn closer than it was said: a point alone would pass for the address)
         ring = point.map { Self.ring(around: $0, metres: max(more.place?.radiusM ?? 0, isApproximate ? 150 : 15)) } ?? []
-        aircraft = more.aircraftWords.map {
+        let seen: [Components.Schemas.PrealertAircraft] = more.aircraftWords.compactMap { $0.read() }
+        aircraft = seen.map {
             let name = joined($0.callsign, $0._type)
             // (a guess is called one in the name itself, as the row has it)
             let isGuess = !name.isEmpty && $0.match?.lowercased().hasPrefix("probable") == true
@@ -262,7 +263,8 @@ extension HeardDetail {
                      asOf: $0.asOf.map(Date.init(timeIntervalSince1970:)))
         }
         // (one with neither words nor sound says nothing)
-        let kept = more.transmissions.filter { !$0.value1.text.isEmpty || $0.value1.hasAudio || $0.value1.emergency }
+        let lines: [Components.Schemas.PrealertTransmission] = more.transmissions.compactMap { $0.read() }
+        let kept = lines.filter { !$0.value1.text.isEmpty || $0.value1.hasAudio || $0.value1.emergency }
         radio = kept.map { RadioLine($0.value1) }.sorted { $0.at > $1.at }
         raisedBy = Set(kept.filter(\.value2.evidence).map(\.value1.id))
         following = more.following.map { Following(channel: $0.channel, key: $0.channelKey.flatMap { $0.isEmpty ? nil : $0 }) }

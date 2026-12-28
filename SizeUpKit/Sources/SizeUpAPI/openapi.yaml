@@ -7738,16 +7738,7 @@ components:
           facts:
             type: array
             description: What is known, in order, to show as label and text.
-            items:
-              type: object
-              required:
-              - label
-              - text
-              properties:
-                label:
-                  type: string
-                text:
-                  type: string
+            items: {}
           place:
             $ref: '#/components/schemas/PrealertPlace'
           aircraft_words:
@@ -7757,16 +7748,14 @@ components:
               it knows it.
 
               '
-            items:
-              $ref: '#/components/schemas/PrealertAircraft'
+            items: {}
           transmissions:
             type: array
             description: 'What it was raised from and the radio after it: on the channel it was heard on, then on
               the one it moved to. Oldest first. The audio is at /api/v1/clips/{id}/audio where `has_audio` is true.
 
               '
-            items:
-              $ref: '#/components/schemas/PrealertTransmission'
+            items: {}
           following:
             type: object
             description: 'The channel its radio is followed on now, to open a live listen with (`channel_key`, GET
@@ -9561,34 +9550,19 @@ components:
       - units
       - alarms
       - server_time
-      - epoch
-      - rev
       properties:
         incidents:
           type: array
-          items:
-            $ref: '#/components/schemas/Incident'
+          items: {}
         units:
           type: array
-          items:
-            $ref: '#/components/schemas/Unit'
+          items: {}
         alarms:
           type: array
-          items:
-            $ref: '#/components/schemas/Alarm'
-        my_rig:
-          $ref: '#/components/schemas/MyRig'
-        rig_sharing:
-          type: string
-          description: 'Whether this phone shares its location while its person is responding to a rig they picked
-            (#1380). Left out for a person who is not asked which rig or is tied to one, and without the `response_location`
-            feature. With `chief_cars`, also there for a person tied to a chief''s car, whose answers need it (section
-            10.3). unasked: ask once, up front, on the Calls screen when no call of ours is open, before any pick.
-            Read an unknown value as off.
-
-            '
-        dispatching:
-          $ref: '#/components/schemas/Dispatching'
+          items: {}
+        my_rig: {}
+        rig_sharing: {}
+        dispatching: {}
         prealerts:
           type: array
           maxItems: 50
@@ -9598,16 +9572,11 @@ components:
             leaves it out, so keep what was shown.
 
             '
-          items:
-            $ref: '#/components/schemas/Prealert'
+          items: {}
         server_time:
           type: number
-        epoch:
-          type:
-          - string
-          - 'null'
-        rev:
-          $ref: '#/components/schemas/Rev'
+        epoch: {}
+        rev: {}
     StreamEvents:
       description: 'The data of each SSE event of /api/v1/stream. The stream opens with `retry: 3000` (the reconnect
         delay in milliseconds), then these events. `hello` and `change` have an SSE `id` (`<epoch>-<seq>`: for `hello`

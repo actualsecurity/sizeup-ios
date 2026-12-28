@@ -47,6 +47,12 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
         ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("RigPerson", "state"),
         ("Snapshot", "rig_sharing"), ("RigSharingResult", "rig_sharing"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
+# Read by the app one at a time (a list: each row of it), so that one it can't read never takes the calls, or the page,
+# with it: any value here. Readable without the whole answer: what may also be left out altogether.
+LOOSE = [*(("Snapshot", p) for p in ("incidents", "units", "alarms", "prealerts", "my_rig", "dispatching", "rig_sharing",
+                                     "epoch", "rev")),
+         *(("PrealertDetail", p) for p in ("facts", "aircraft_words", "transmissions"))]
+SPARE = {("Snapshot", "epoch"), ("Snapshot", "rev")}
 # Prose the generator would copy into the client, and examples it does not use.
 DROP = {"example", "examples"}
 
@@ -103,6 +109,16 @@ def main() -> None:
             at = at.get("items", at)["properties"][step]
         at.pop("enum")
         schemas[schema].pop("additionalProperties", None)            # (a kind of alert added later)
+    for schema, prop in LOOSE:
+        at = schemas[schema]
+        at = next((part for part in at.get("allOf", []) if prop in part.get("properties", {})), at)
+        value = at["properties"][prop]
+        if value.get("type") == "array":
+            value["items"] = {}
+        else:
+            at["properties"][prop] = {}
+        if (schema, prop) in SPARE:
+            at["required"].remove(prop)
     # A rule between two fields, which the generator takes for the whole shape.
     schemas["RigPerson"].pop("allOf", None)
     # "None" is said as null, and the generator leaves a nil out of what it sends: any value, so that null is written.
