@@ -1,4 +1,4 @@
-# sizeup 29b3111c101e3a8c0578feee060eface8ea508ba api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 6e608793f3850ac0b4a58153b48cf598b83a80cf api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3628,9 +3628,9 @@ paths:
     put:
       operationId: putMySitePoint
       summary: Add a point
-      description: 'A Knox box, a stairway, a shutoff and so on, where it is. For dispatchers, admins and a person
-        with the permission "Add site information". The same key always gets the point it made, as it now is, and
-        never makes a second one, however late the retry. Feature `site_info`.
+      description: 'A Knox box, a stairway, a shutoff and so on, where it is. Needs the permission "Add site information",
+        whatever the person''s role. The same key always gets the point it made, as it now is, and never makes a
+        second one, however late the retry. Feature `site_info`.
 
         '
       parameters:
@@ -3711,9 +3711,9 @@ paths:
     put:
       operationId: putMySitePointChange
       summary: Change a point
-      description: 'Only the fields sent are changed. A dispatcher or admin may change any point they see; a person
-        who only has "Add site information", the ones they added. When the point already is as asked, the answer
-        is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
+      description: 'Only the fields sent are changed. Needs the permission "Add site information": with it a dispatcher
+        or admin may change any point they see, anyone else the ones they added. When the point already is as asked,
+        the answer is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
 
         '
       parameters:
@@ -3882,10 +3882,10 @@ paths:
         its name (a phone''s HEIC is refused: the app sends a JPEG). Its details are in the header `X-Sizeup-Doc`.
         The hub stores a picture without its metadata (where and on what it was taken; only its right way up is
         kept), and a PDF saved again with only its pages: a picture inside a PDF keeps its own metadata. The only
-        place kept is `lat` and `lon` as sent. For dispatchers, admins and a person with "Add site information".
-        The same key always gets the document it made and never stores a second one. One upload at a time from a
-        person, and the hub takes one at a time: the app sends them one after another, with a long timeout, and
-        retries with the same key.
+        place kept is `lat` and `lon` as sent. Needs the permission "Add site information", whatever the person''s
+        role. The same key always gets the document it made and never stores a second one. One upload at a time
+        from a person, and the hub takes one at a time: the app sends them one after another, with a long timeout,
+        and retries with the same key.
 
         '
       parameters:
@@ -8249,7 +8249,7 @@ components:
               description: Show the add buttons.
             change_any:
               type: boolean
-              description: 'A dispatcher or admin: what others added too.'
+              description: 'A dispatcher or admin who may add: what others added too.'
             admin_only:
               type: boolean
               description: 'An admin: may mark a document admin-only.'
