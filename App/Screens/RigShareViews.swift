@@ -66,6 +66,7 @@ struct RigBanner: View {
 
     private func title(_ rig: MyRig) -> LocalizedStringKey {
         if !sharer.share.isReading { return rig.isChoice ? "Your location is not being shared" : "\(rig.unit) is not being shared" }
+        if sharer.session.signs { return title(bySigns: rig) }
         // (a hub that takes people along asks only when phone and rig are apart, and a tie only such a hub asks)
         if rig.asks { return !rig.isChoice || sharer.session.follows ? "Still in \(rig.unit)?" : "Are you in \(rig.unit)?" }
         guard rig.isChoice else { return sharer.share.isCounted ? "Sharing \(rig.unit)'s location" : "\(rig.unit) isn't shown yet" }
@@ -78,7 +79,33 @@ struct RigBanner: View {
         }
     }
 
+    /// Of a hub that tells whose phone is the rig by the signs (#1482). A tied phone's place is on no map until it is the
+    /// rig, so on the way too it is said not to be shown.
+    private func title(bySigns rig: MyRig) -> LocalizedStringKey {
+        if let ask = sharer.share.question { return ask.isStill ? "Still in \(rig.unit)?" : "Are you in \(rig.unit)?" }
+        if sharer.share.isRig { return "You're in \(rig.unit)" }
+        return switch rig.phase {
+        case .onWay where rig.isChoice: "You're shown on your way"
+        case .atFirehouse: "You're at the firehouse"
+        case .inRig where rig.reason == "standby": "Another phone is showing \(rig.unit)"
+        case nil where rig.isChoice: "Getting \(rig.unit)"
+        default: "\(rig.unit) isn't shown yet"
+        }
+    }
+
+    private func detail(bySigns rig: MyRig) -> LocalizedStringKey? {
+        if sharer.share.isRig { return "This phone gives its location during the call" }
+        if sharer.share.isYesWaiting { return "Shown once \(rig.unit) is responding" }
+        return switch rig.phase {
+        case .onWay where rig.isChoice: rig.place.map { "To \($0)" }
+        case .inRig where rig.reason == "standby": "Yours stands by."
+        case nil where rig.isChoice: nil
+        default: "Your location isn't on the map."
+        }
+    }
+
     private func detail(_ rig: MyRig) -> LocalizedStringKey? {
+        if sharer.session.signs { return detail(bySigns: rig) }
         guard rig.isChoice else {
             if rig.asks { return "Your location isn't on the map." }
             return sharer.share.isCounted ? "Stay with the rig" : "It is once you leave the firehouse with it."
@@ -92,7 +119,8 @@ struct RigBanner: View {
     }
 
     private func isPlaceUsed(_ rig: MyRig) -> Bool {
-        rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : !rig.asks && sharer.share.isCounted
+        if sharer.session.signs { return sharer.share.isRig || rig.isChoice && (rig.phase == .onWay || rig.phase == .inRig && rig.reason == "standby") }
+        return rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : !rig.asks && sharer.share.isCounted
     }
 
     private func button(_ title: LocalizedStringKey, inRig: Bool) -> some View {

@@ -1,4 +1,4 @@
-# sizeup 08329ca8efef5c7a53c41736aeea9f62330dc80c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 3bd098b637f19027a4f539a82f1d645e29998839 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -7293,6 +7293,8 @@ components:
             it moves to the call the rig is put on next while this phone is in it.
 
             '
+        yes_kept:
+          type: boolean
     MyUnit:
       type: object
       description: 'Only with the `chief_cars` or `rig_follow` feature, and only about the signed-in person''s own
@@ -8565,6 +8567,8 @@ components:
             '
         server_time:
           type: number
+        yes_kept:
+          type: boolean
     RigFixes:
       type: object
       description: 'The newest fix, or after a dead spot the last few. The unit is the one the signed-in person

@@ -134,7 +134,7 @@ public struct HubClient: Sendable {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
             return RigReply(share: said.share, reason: said.reason ?? "", kept: said.kept,
-                            phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false,
+                            phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false, isYesKept: said.yesKept ?? false,
                             rigCall: said.incidentId)
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
@@ -243,6 +243,8 @@ public struct HubClient: Sendable {
         public let last: Int?
         /// What the hub has now of the person's own, whatever became of the change.
         public let standing: Standing?
+        /// The rig an answer had this phone share for, and the hub's time of saying it.
+        public var rig: (MyRig, Date)? = nil
     }
 
     /// Tells the hub what the person said. Throws when it can't be told whether the hub has it: send it again.
@@ -279,7 +281,9 @@ public struct HubClient: Sendable {
             switch try await reaching({ try await api.putMyResponse(path: .init(id: call), body: .json(body)) }) {
             case .ok(let ok):
                 let said = try reading { try ok.body.json }
-                return Reply(result: said.result, at: said.current?.updatedAt, now: said.serverTime, last: said.lastSeq, standing: .answer(said.current.map(Answer.init)))
+                var reply = Reply(result: said.result, at: said.current?.updatedAt, now: said.serverTime, last: said.lastSeq, standing: .answer(said.current.map(Answer.init)))
+                reply.rig = said.myRig.map { (MyRig($0), Date(timeIntervalSince1970: said.serverTime)) }
+                return reply
             case .badRequest, .notFound: return Reply(outcome: .refused, last: nil, standing: nil)
             case .conflict(let refusal):
                 let isNotTaken = (try? refusal.body.json.error.code) == "auto_not_allowed"
@@ -368,6 +372,14 @@ public struct HubClient: Sendable {
     public func takesAutoAnswers() async throws(HubFailure) -> Bool {
         switch try await reaching({ try await api.getMeta() }) {
         case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["auto_answers"] == true
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+
+    /// Whether the hub tells whose phone is the rig by the signs (#1482).
+    public func tellsRigBySigns() async throws(HubFailure) -> Bool {
+        switch try await reaching({ try await api.getMeta() }) {
+        case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["rig_signs"] == true
         case .default(let status, _): throw HubFailure(status: status)
         }
     }
@@ -553,6 +565,6 @@ extension MyRig {
     init(_ rig: Components.Schemas.MyRig) {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
         (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
-        call = rig.incidentId
+        (call, isYesKept) = (rig.incidentId, rig.yesKept ?? false)
     }
 }

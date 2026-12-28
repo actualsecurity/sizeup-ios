@@ -73,6 +73,8 @@ struct SizeupApp: App {
         _alerts = State(initialValue: alerts)
         let sharer = RigSharer(client: hub.client)
         alerts.onNotInRig = { await sharer.say(inRig: false) }
+        alerts.onRigAnswer = { await sharer.answerQuestion(inRig: $0) }
+        crew.heardRig = { sharer.heard(withAnswer: $0, asOf: $1) }
         _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
         let widget = HomeWidget(client: hub.client, crew: crew)
@@ -210,6 +212,9 @@ private struct Root: View {
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
         .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf) } }
         .onChange(of: crew.followsRigs) { _, follows in if follows { sharer.hubFollows() } }
+        .task(id: phase == .active && account.state == .signedIn) {
+            if phase == .active, account.state == .signedIn { await sharer.readSigns() }
+        }
         // (the person may have been in Settings)
         .onChange(of: phase) { if phase == .active { sharer.look() } }
     }

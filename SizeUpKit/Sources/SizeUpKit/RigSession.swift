@@ -46,6 +46,10 @@ public final class RigSession {
     /// This phone's person went with their rig to another call (#1401), or (nil) is no longer in it.
     @ObservationIgnored public var went: (RigAlong?) -> Void = { _ in }
     @ObservationIgnored private var toldAlong: RigAlong?
+    /// The hub asks whether they are in the rig (#1482), or (nil) no longer does.
+    @ObservationIgnored public var asks: (InRigAsk?) -> Void = { _ in }
+    /// Nil: nothing told since the app started, when a question from before may still be on the lock screen.
+    @ObservationIgnored private var toldAsk: InRigAsk??
     /// How long after "Responding with the rig" the hub is asked what became of it.
     @ObservationIgnored var looks: [Duration] = [.seconds(2), .seconds(5), .seconds(10), .seconds(30)]
     /// Which sign-in: nothing asked before a `forget` is taken after it.
@@ -56,9 +60,9 @@ public final class RigSession {
     @ObservationIgnored private var isSending = false
     @ObservationIgnored private var isAsking = false
 
-    public init(hub: Hub?, held: RigHold? = nil, removing: RigRemoval? = nil, now: @escaping () -> Date = { .now }) {
+    public init(hub: Hub?, held: RigHold? = nil, removing: RigRemoval? = nil, proved: String? = nil, wordAt: Date? = nil, now: @escaping () -> Date = { .now }) {
         (self.hub, self.now) = (hub, now)
-        share = RigShare(held: held, removing: removing)
+        share = RigShare(held: held, removing: removing, proved: proved, wordAt: wordAt)
     }
 
     public var location: RigLocation {
@@ -125,6 +129,35 @@ public final class RigSession {
         set { if newValue != share.follows { share.follows = newValue } }
     }
 
+    /// `rig_signs`: false also while the hub hasn't said.
+    public var signs: Bool {
+        get { share.signs }
+        set {
+            guard newValue != share.signs else { return }
+            share.signs = newValue
+            tellShown()
+        }
+    }
+
+    /// What came back with the person's own answer to a call.
+    public func heard(withAnswer rig: MyRig, asOf: Date) {
+        share.heard(withAnswer: rig, asOf: asOf, at: now())
+        tellShown()
+        changed()
+    }
+
+    /// Where iOS last knew the phone to be, as the reading starts.
+    public func lastKnown(_ fix: RigFix) {
+        share.lastKnown(fix, at: now())
+        tick()
+    }
+
+    /// The question went from the lock screen with a yes that didn't reach the hub: it is asked again.
+    public func askAgain() {
+        toldAsk = nil
+        tellShown()
+    }
+
     /// Their "Responding with the rig", just said. The hub takes a place for it only within a couple of minutes, so the
     /// rig is asked for now rather than at the next read of the board.
     public func saidWithRig(_ unit: String, call: SizeUp.ID) async {
@@ -146,6 +179,10 @@ public final class RigSession {
         if share.along != toldAlong {
             toldAlong = share.along
             went(toldAlong)
+        }
+        if toldAsk == nil || toldAsk! != share.question {
+            toldAsk = .some(share.question)
+            asks(share.question)
         }
         guard share.shownAs != told else { return }
         told = share.shownAs
@@ -241,10 +278,11 @@ public final class RigSession {
                 do throws(HubFailure) {
                     let said = try await hub.send(due.fix, due.age)
                     guard asked == run, tap == share.taps else { return }
-                    share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, at: now())
+                    share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, isYesKept: said.isYesKept, at: now())
                     share.onCall(said.rigCall)
                     tellShown()
                 } catch {
+                    if asked == run { share.unsent(due.fix, at: now()) }
                     // (busy or out of reach: the next one is sent. A hub that won't take them at all: stop.)
                     if asked == run, [.notServed, .signInNeeded, .accountInactive, .notAllowed].contains(error) {
                         share.heard(nil, at: now())

@@ -19,6 +19,8 @@ public struct MyRig: Equatable, Sendable {
     /// The hub asks whether they are in it: of a choice "Are you in it?", and with a hub that takes people along "Still
     /// in it?", of a tie too.
     public var asks = false
+    /// The hub has their yes, and it counts once the rig is responding (#1482). A choice's phase may say "in the rig" already.
+    public var isYesKept = false
     /// Of a choice: the firehouse they are going to or were at.
     public var place: String? = nil
     /// Of a choice: the call it was picked for.
@@ -36,11 +38,12 @@ public struct RigReply: Sendable {
     public var kept = true
     public var phase: RigPhase? = nil
     public var asks = false
+    public var isYesKept = false
     /// The call the rig is on now; nil: none, or a hub that doesn't say.
     public var rigCall: SizeUp.ID? = nil
 
-    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false, rigCall: SizeUp.ID? = nil) {
-        (self.share, self.reason, self.kept, self.phase, self.asks, self.rigCall) = (share, reason, kept, phase, asks, rigCall)
+    public init(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false, isYesKept: Bool = false, rigCall: SizeUp.ID? = nil) {
+        (self.share, self.reason, self.kept, self.phase, self.asks, self.isYesKept, self.rigCall) = (share, reason, kept, phase, asks, isYesKept, rigCall)
     }
 }
 
@@ -55,6 +58,13 @@ public struct RigFix: Equatable, Sendable {
 
     public init(latitude: Double, longitude: Double, time: Date, accuracy: Double, heading: Double = -1, speed: Double = -1) {
         (self.latitude, self.longitude, self.time, self.accuracy, self.heading, self.speed) = (latitude, longitude, time, accuracy, heading, speed)
+    }
+
+    /// Near enough over the few hundred metres it is asked about.
+    func metres(from other: RigFix) -> Double {
+        let north = (latitude - other.latitude) * 111_200
+        let east = (longitude - other.longitude) * 111_200 * cos(latitude * .pi / 180)
+        return (north * north + east * east).squareRoot()
     }
 }
 
@@ -75,6 +85,13 @@ public enum RigPhase: String, Sendable {
 public struct RigAlong: Equatable, Sendable {
     public let unit: String
     public let call: SizeUp.ID
+}
+
+/// The hub's question whether the person is in the rig (#1482).
+public struct InRigAsk: Equatable, Sendable {
+    public let unit: String
+    /// This phone has stood for the rig: "Still in it?".
+    public let isStill: Bool
 }
 
 /// Whether this phone shares its location while its person responds to a rig they picked; nil where they aren't asked.
@@ -130,13 +147,36 @@ public struct RigShare: Sendable {
     /// A tap is on its way to the hub: nothing said meanwhile lifts the hold.
     public var isTelling = false
     private var tapAsOf: Date?
+    /// The answer being taken said that this tied phone doesn't count for the rig yet.
+    private var isRefused = false
     private var answeredAt: Date?, askedAt: Date?
     /// No place taken before this is sent: when the share was first seen, or the person's last tap.
     private var since: Date?
     private var latest: RigFix?
     private var sentAt: Date?
 
+    /// The hub tells whose phone is the rig by the signs (`rig_signs`, #1482). False, also where it hasn't said:
+    /// nothing below is done.
+    public var signs = false {
+        didSet { if !signs { (proof, wasIn, wasOut) = (nil, false, false) } }
+    }
+    /// The phone's last known place from before this share, still to be sent.
+    private var proof: RigFix?
+    private var proofAt: Date?
+    /// The share that has had its last known place: one for each, across launches too.
+    public private(set) var proved: String?
+    /// When the person last said yes or no to sharing, or to being in the rig: nothing from before it is sent.
+    public private(set) var wordAt: Date?
+    /// Since this share began the phone has stood for the rig, and: it has been known not to.
+    private var wasIn = false, wasOut = false
+    /// Where the place sent last was.
+    private var sentFrom: RigFix?
+
     static let moving: TimeInterval = 5, stopped: TimeInterval = 30
+    /// This far from the last place sent it is moving, whatever iOS says of its speed.
+    static let moved = 50.0
+    /// The last known place is sent only if it is this good.
+    static let good = 50.0
     /// Without an answer for this long, reading stops.
     static let lost: TimeInterval = 600
     /// An unsent "not in the rig" whose call can't be told is good for this long.
@@ -147,16 +187,29 @@ public struct RigShare: Sendable {
     static let oldest: TimeInterval = 300
     static let worst = 100.0
 
-    public init(held: RigHold? = nil, removing: RigRemoval? = nil) {
-        (self.held, self.removing) = (held, removing)
+    public init(held: RigHold? = nil, removing: RigRemoval? = nil, proved: String? = nil, wordAt: Date? = nil) {
+        (self.held, self.removing, self.proved, self.wordAt) = (held, removing, proved, wordAt)
         pending = held?.isUnsure == false ? false : nil
     }
 
     /// Whether to offer "I'm in the rig" beside what is said of the rig.
     public var offersIn: Bool {
         guard let rig else { return false }
+        if signs { return rig.asks || !isYesWaiting && (rig.phase == .left || !rig.isChoice && rig.phase == nil && !isCounted && isOut) }
         return rig.isChoice ? rig.asks || rig.phase == .left : rig.asks || !isCounted && isOut
     }
+
+    /// They said yes, and it counts once the rig is responding.
+    public var isYesWaiting: Bool { signs && rig?.isYesKept == true }
+
+    /// What the hub asks now, for a notification of the app's own.
+    public var question: InRigAsk? {
+        guard signs, isSending, let rig, rig.asks else { return nil }
+        return InRigAsk(unit: rig.unit, isStill: wasIn)
+    }
+
+    /// Whether this phone stands for the rig now, as far as the hub has said.
+    public var isRig: Bool { rig.map(gives) ?? false }
 
     /// The answer to a place names the call the rig is on.
     public mutating func onCall(_ call: SizeUp.ID?) {
@@ -208,6 +261,7 @@ public struct RigShare: Sendable {
     public mutating func heard(_ said: MyRig?, asOf: Date? = nil, at now: Date) {
         if let asOf, let tapAsOf, asOf < tapAsOf { return }     // (read before the hub had the last tap)
         let was = isSending, before = rig
+        if before?.unit != said?.unit { (wasIn, wasOut) = (false, false) }
         rig = said
         if said == nil { calls = [] } else if let on = said?.calls { calls = on }
         if said == nil { isOut = false } else if let out = said?.isOut { isOut = out }
@@ -221,6 +275,15 @@ public struct RigShare: Sendable {
         settle(was: was, at: now)
     }
 
+    /// The person's own answer to a call came back with the rig they are getting: sharing starts at once, not at the
+    /// next read of the board (#1482). A board read before that answer is not taken after it.
+    public mutating func heard(withAnswer said: MyRig, asOf: Date, at now: Date) {
+        guard signs, said.isShared, said.isThisPhone == true, !said.isChoice || consent == .on, !isTelling, removing == nil else { return }
+        if let tapAsOf, asOf < tapAsOf { return }
+        tapAsOf = asOf
+        heard(said, at: now)
+    }
+
     /// Whether the person shares, as the hub has it.
     public mutating func heard(consent: RigConsent?, asOf: Date? = nil) {
         if let asOf, let tapAsOf, asOf < tapAsOf { return }
@@ -232,7 +295,9 @@ public struct RigShare: Sendable {
 
     /// A phone that begins to give the rig's place without its person having said so is told to them.
     private mutating func notice(since before: MyRig?) {
-        guard let rig, Self.gives(rig) else {
+        guard let rig, gives(rig) else {
+            // (nothing is announced of a tied phone that may have been the rig all along)
+            if let rig, signs, !rig.isChoice, rig.isShared, !rig.asks, rig.phase != nil || isRefused { wasOut = true }
             // (their word was for the time they were in it)
             if rig?.phase != .inRig || rig?.reason == "standby" { saidIn = false }
             shownAs = nil
@@ -240,32 +305,44 @@ public struct RigShare: Sendable {
             if rig?.phase != .left || rig?.isShared != true { along = nil }
             return
         }
+        defer { (wasIn, wasOut) = (true, false) }
+        guard rig.isChoice else {
+            if wasOut, !saidIn, pending != true, own?.unit != rig.unit { shownAs = rig.unit }
+            return
+        }
         if let along, along.unit != rig.unit || along.call != rig.call { self.along = nil }
-        if follows, let before, Self.gives(before), before.unit == rig.unit, let call = rig.call, before.call != nil, before.call != call {
+        if follows, let before, gives(before), before.unit == rig.unit, let call = rig.call, before.call != nil, before.call != call {
             if own?.call != call { along = RigAlong(unit: rig.unit, call: call) }
             shownAs = nil
         }
-        if let before, before.isChoice, before.phase != nil, !Self.gives(before), !saidIn, pending != true, own?.unit != rig.unit {
+        if let before, before.isChoice, before.phase != nil, !gives(before), !saidIn, pending != true, own?.unit != rig.unit {
             shownAs = rig.unit
         }
     }
 
     /// Whether a phone with this word of its rig is the one giving the rig's place.
-    private static func gives(_ rig: MyRig) -> Bool {
-        rig.isChoice && rig.isShared && rig.phase == .inRig && !rig.asks && rig.reason != "standby"
+    private func gives(_ rig: MyRig) -> Bool {
+        guard rig.isShared, !rig.asks, rig.reason != "standby", !(signs && rig.isYesKept) else { return false }
+        if rig.isChoice { return rig.phase == .inRig }
+        // (of a tie only a hub that goes by the signs says a phase, and not every one)
+        return signs && rig.isThisPhone == true && (rig.phase == .inRig || rig.phase == nil && isCounted)
     }
 
     /// The hub's answer to a place.
     public mutating func answered(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false,
-                                  at now: Date) {
+                                  isYesKept: Bool = false, at now: Date) {
         guard var rig else { return }
         if isLost && share { return }     // (only a fresh read of the rig starts it again)
         rig.isShared = share
         rig.reason = reason
         // (no more shared and no word of a phase: it is in none)
         if rig.isChoice { rig.phase = share ? phase ?? rig.phase : phase }
-        rig.asks = asks
+        // (of a tie, left out means that the hub can't tell now)
+        else if signs { rig.phase = phase }
+        (rig.asks, rig.isYesKept) = (asks, isYesKept)
         if share && kept { isCounted = true }
+        isRefused = share && !kept && !isCounted
+        defer { isRefused = false }
         if reason == "other_phone" { rig.isThisPhone = false }
         if reason == "no_phone" { rig.isThisPhone = nil }
         heard(rig, at: now)
@@ -280,6 +357,8 @@ public struct RigShare: Sendable {
         if removing != .sharing { removing = nil }
         (saidIn, shownAs, isCounted) = (false, nil, false)
         (along, own) = (nil, nil)
+        wordAt = now
+        if !inRig { wasIn = false }
         answeredAt = now
         (since, latest, sentAt) = (isSending ? now : nil, nil, nil)
         return taps
@@ -292,6 +371,7 @@ public struct RigShare: Sendable {
         removing = sharing ? .sharing : rig?.isThisPhone == false ? .other : .own
         (saidIn, shownAs, isCounted) = (false, nil, false)
         (held, pending, isLost) = (nil, nil, false)
+        (wasIn, wordAt) = (false, now)
         answeredAt = now
         (since, latest, sentAt) = (nil, nil, nil)
         return taps
@@ -320,7 +400,7 @@ public struct RigShare: Sendable {
     /// The person's yes to sharing has reached the hub.
     public mutating func agreed(_ said: MyRig?, consent: RigConsent?, asOf: Date, at now: Date) {
         if removing == .sharing { removing = nil }
-        (self.consent, tapAsOf) = (consent, asOf)
+        (self.consent, tapAsOf, wordAt) = (consent, asOf, now)
         heard(said, at: now)
     }
 
@@ -330,7 +410,7 @@ public struct RigShare: Sendable {
         let inRig = pending == true
         (pending, isTelling, tapAsOf) = (nil, false, asOf)
         // (their yes counts only where the answer shows it was taken)
-        saidIn = inRig && said?.phase == .inRig
+        saidIn = inRig && said?.phase == .inRig && !(signs && said?.isYesKept == true)
         heard(said, at: now)
         if inRig { (since, latest, sentAt) = (isSending ? now : nil, nil, nil) }
         return true
@@ -371,8 +451,35 @@ public struct RigShare: Sendable {
 
     /// A share that ends takes its places with it; one that begins starts from now.
     private mutating func settle(was: Bool, at now: Date) {
-        if !isSending { (since, latest, sentAt, isCounted) = (nil, nil, nil, false) }
-        else if !was { (since, latest, sentAt) = (now, nil, nil) }
+        if !isSending {
+            (since, latest, sentAt, isCounted) = (nil, nil, nil, false)
+            (proof, proved, wasIn, wasOut) = (nil, nil, false, false)
+        } else if !was {
+            (since, latest, sentAt) = (now, nil, nil)
+        } else if proved != nil {
+            proved = name          // (the same share, taken along to another call)
+        }
+    }
+
+    /// Which share this is.
+    private var name: String { "\(rig?.unit ?? "")|\(rig?.call ?? "")" }
+
+    /// Whether the phone's last known place is wanted: once for a share, as it starts to read.
+    public var wantsLastKnown: Bool {
+        signs && isReading && proof == nil && proved != name && (rig?.isChoice != true || consent == .on)
+    }
+
+    /// Where the phone was before this share, as iOS last knew it: it may show the hub that the person was already at the
+    /// firehouse. Sent with its true age, and never one from before their last yes or no.
+    public mutating func lastKnown(_ fix: RigFix, at now: Date) {
+        guard wantsLastKnown, let since, fix.time < since, (0...Self.oldest).contains(now.timeIntervalSince(fix.time)),
+              (0...Self.good).contains(fix.accuracy), wordAt.map({ fix.time >= $0 }) ?? true else { return }
+        (proof, proofAt, proved) = (fix, nil, name)
+    }
+
+    /// A place that didn't get there. Only the last known one is sent again: of the others the next one goes.
+    public mutating func unsent(_ fix: RigFix, at now: Date) {
+        if let since, fix.time < since, proved == name, proof == nil { (proof, proofAt) = (fix, now) }
     }
 
     public mutating func saw(_ fix: RigFix) {
@@ -382,11 +489,26 @@ public struct RigShare: Sendable {
 
     /// The place to send now, with its age at this send; nil when it isn't time or there is none.
     public mutating func due(at now: Date) -> (fix: RigFix, age: TimeInterval)? {
-        guard isReading, let latest else { return nil }
+        guard isReading else { return nil }
+        if let first = proof {
+            let age = now.timeIntervalSince(first.time)
+            if !(0...Self.oldest).contains(age) { proof = nil } else if proofAt.map({ now.timeIntervalSince($0) >= Self.moving }) ?? true {
+                proof = nil
+                return (first, age)
+            }
+        }
+        guard let latest else { return nil }
         let age = max(0, now.timeIntervalSince(latest.time))
         guard age <= Self.oldest else { return nil }
-        if let sentAt, now.timeIntervalSince(sentAt) < (latest.speed > 1 ? Self.moving : Self.stopped) { return nil }
-        sentAt = now
+        if let sentAt, now.timeIntervalSince(sentAt) < (isMoving(latest) ? Self.moving : Self.stopped) { return nil }
+        (sentAt, sentFrom) = (now, latest)
         return (latest, age)
+    }
+
+    /// iOS may give no speed as a rig pulls out: then it is how far it is from the last place sent.
+    private func isMoving(_ fix: RigFix) -> Bool {
+        if fix.speed > 1 { return true }
+        guard signs, let sentFrom else { return false }
+        return fix.metres(from: sentFrom) >= Self.moved
     }
 }

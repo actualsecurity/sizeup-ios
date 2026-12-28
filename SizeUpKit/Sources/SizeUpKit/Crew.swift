@@ -135,6 +135,8 @@ public final class Crew {
     @ObservationIgnored private var isAwaiting: Bool?
     /// Told when an automation's answer, or Undo, is said here and before it goes anywhere.
     @ObservationIgnored public var saidNotByHand: @MainActor () -> Void = {}
+    /// Told of the rig that came back with an answer: this phone is to share its location for it, from now.
+    @ObservationIgnored public var heardRig: @MainActor (MyRig, Date) -> Void = { _, _ in }
     /// Why the last automation's answer for a call was dropped, and the call in words as last read.
     @ObservationIgnored private var refused: [String: AutoAnswer.Refusal] = [:]
     @ObservationIgnored private var lines: [String: String] = [:]
@@ -560,6 +562,7 @@ public final class Crew {
         }
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
+        if let (rig, asOf) = reply.rig { heardRig(rig, asOf) }
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
