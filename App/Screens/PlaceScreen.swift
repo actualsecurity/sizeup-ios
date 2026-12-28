@@ -8,6 +8,7 @@ struct PlaceScreen: View {
     @Environment(Crew.self) private var crew
     @Environment(Route.self) private var route
     @Environment(SiteAdditions.self) private var additions
+    @Environment(SiteSession.self) private var site
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -17,10 +18,19 @@ struct PlaceScreen: View {
     @State private var isReadingHazards = false
     /// Here, not in the section: the place may be read anew while someone is reading a plan.
     @State private var looking: Viewable?
+    /// Photos of the place, on its map and on the Building tab.
+    @State private var photos: [SiteRecord.Photo] = []
+    @State private var photo: SiteRecord.Photo?
+    /// Site information is over this page, which stays as it was under it.
+    @State private var isAtSite = false
     @State private var known: PlaceSizeUp?
     @State private var limit: Date?
     @State private var isGone = false
     @State private var failure: HubFailure?
+
+    /// Where site information is read and added for this place.
+    private var spot: SitePlace { SitePlace(place.point, address: place.detail.isEmpty ? place.label : place.detail) }
+    private var reading: Reading { Reading(isActive: phase == .active, sent: additions.sent, isAtSite: isAtSite) }
 
     private static let tabs: [CallTab] = [.sizeUp, .building]
     /// With very large text, or the phone on its side, the top scrolls with the tabs.
@@ -59,14 +69,20 @@ struct PlaceScreen: View {
             Task { [documents = live.documents] in await documents.doneLooking() }
         }) { DocumentViewer(document: $0) }
         .onChange(of: route.leave) { looking = nil }
+        .sheet(item: $photo) { SitePhotoScreen(photo: $0) }
+        .sheet(isPresented: $isAtSite) { SiteSheet(close: { isAtSite = false }) }
         // (a mayday or a new call is over the page, never behind a sheet of it)
         .onChange(of: Pressing(urgent: live.urgent, calls: live.calls)) { old, new in
-            if new.interrupts(old) { isReadingHazards = false }
+            if new.interrupts(old) { (isReadingHazards, photo) = (false, nil) }
             // (a mayday shows over a plan too, a new call doesn't: the plan makes way for it)
             if !new.calls.isSubset(of: old.calls) { looking = nil }
         }
-        // (again when the page is back in front, and when something was sent: it may be of this place)
-        .task(id: Reading(isActive: phase == .active, sent: additions.sent)) { if phase == .active { await follow() } }
+        // (again when the page is back in front, from site information too, and when something was sent)
+        .task(id: reading) { if phase == .active, !isAtSite { await follow() } }
+        .task(id: reading) {
+            guard phase == .active, !isAtSite, let hub = additions.hub else { return }
+            if let record = try? await hub.record(at: spot) { photos = record.photos }
+        }
     }
 
     private var top: some View {
@@ -110,22 +126,22 @@ struct PlaceScreen: View {
                 Label("Couldn't read all notes and pre-plan. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline)
             }
             if tab == .sizeUp {
-                LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place", height: 300)
+                LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place",
+                           photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: 300)
                 WaterSection(water: around.water, oldSince: failure != nil ? around.waterAsOf : nil)
                 if case .known(let building) = around.building { BuildingBrief(building: building) { self.tab = .building } }
             } else {
-                if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
-                FactSections(call: call)
-                if !known.isNotesUnread, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
-                // (not where all that's around couldn't be read: the sections below say that already)
-                if around.documents != .notKnown, around.documents != .unread || around.building != .unread {
-                    DocumentsSection(call: nil, documents: around.documents, store: live.documents) {
-                        route.isViewing = true
-                        looking = $0
-                    }
-                }
-                BuildingSection(building: around.building)
-                HistorySection(history: around.history)
+                BuildingTab(call: call, areNotesRead: !known.isNotesUnread, around: around, photos: photos,
+                            spot: spot, documentCall: nil,
+                            openSite: {
+                                site.path = [.place(spot)]
+                                isAtSite = true
+                            },
+                            openDocument: {
+                                route.isViewing = true
+                                looking = $0
+                            },
+                            openPhoto: { photo = $0 })
             }
         } else if let limit {
             Label("Look-up limit reached. Try again \(when(limit)).", systemImage: "hourglass").font(.title3.weight(.semibold))
@@ -186,8 +202,9 @@ struct PlaceScreen: View {
     }
 }
 
-/// A place is read anew when either changes.
+/// A place is read anew when any of these changes.
 private struct Reading: Equatable {
     let isActive: Bool
     let sent: Int
+    let isAtSite: Bool
 }

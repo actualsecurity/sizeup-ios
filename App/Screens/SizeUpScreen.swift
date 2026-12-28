@@ -247,19 +247,14 @@ struct SizeUpScreen: View {
                 if case .known(let building)? = around?.building { BuildingBrief(building: building) { self.tab = .building } }
             case .building:
                 if isLoading { loading }
-                if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
-                if additions.mayAdd, call.point != nil { SiteButton(waiting: additions.waiting(at: place(of: call)).count) { openSite(call) } }
-                facts(call)
-                // (not where all that's around couldn't be read: the sections below say that already)
-                if let around, around.documents != .notKnown, around.documents != .unread || around.building != .unread {
-                    DocumentsSection(call: id, isOpen: { live.call(id)?.isOpen == true }, documents: around.documents, store: live.documents) {
-                        route.isViewing = true
-                        looking = $0
-                    }
-                }
-                if !photos.isEmpty { Section(title: "Photos") { ForEach(photos) { one in PhotoRow(photo: one) { photo = one } } } }
-                if let around { BuildingSection(building: around.building) }
-                if let around { HistorySection(history: around.history) }
+                BuildingTab(call: call, areNotesRead: !isLoading, around: around, photos: photos,
+                            spot: call.point == nil ? nil : place(of: call), documentCall: id,
+                            openSite: { openSite(call) },
+                            openDocument: {
+                                route.isViewing = true
+                                looking = $0
+                            },
+                            openPhoto: { photo = $0 })
             case .crew:
                 if crew.comingFailure[id].map({ $0 != .notServed }) == true { Label("Couldn't read who is coming. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
                 else if let list = crew.coming[id], list.isOpen { ComingCounts(list: list, hasFailed: false) }
@@ -299,11 +294,6 @@ struct SizeUpScreen: View {
 
     /// As tall as leaves the nearest hydrant in sight under it, and never all of the page.
     private var mapHeight: CGFloat { isLarge || room == 0 ? 300 : min(340, max(100, room - 135)) }
-
-    @ViewBuilder private func facts(_ call: SizeUp) -> some View {
-        FactSections(call: call)
-        if !isLoading, call.facts.isEmpty { nothing("No notes or pre-plan for this address") }
-    }
 
     private var urgentAlarms: Bool { live.alarms.contains(where: \.isUrgent) }
 

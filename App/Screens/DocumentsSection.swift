@@ -6,7 +6,7 @@ struct DocumentsSection: View {
     /// nil for a looked-up place, which has none: nothing of it is kept.
     let call: SizeUp.ID?
     /// Asked at each download: the call may have closed since this was drawn.
-    var isOpen: @MainActor () -> Bool = { false }
+    let isOpen: @MainActor () -> Bool
     let documents: Known<[SiteDocument]>
     let store: DocumentStore
     let open: (Viewable) -> Void

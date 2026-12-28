@@ -2608,24 +2608,43 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.textFields["Address or place"].waitForNonExistence(timeout: 5))
     }
 
-    func testALookedUpPlacesDocumentsOpen() throws {
+    func testALookedUpPlaceShowsWhatTheDepartmentAddedAsACallDoes() throws {
+        // (the photo is the site stand-in's; the note, the point and the documents are the stub's)
+        app.launchEnvironment["SIZEUP_SITE"] = "on"
+        app.launchEnvironment["SIZEUP_SITE_FRESH"] = "1"
         try openLookUp()
         plan()
         var there = try StubHub.example("PlaceSizeUp")
         there["server_time"] = Date.now.timeIntervalSince1970
         there["documents"] = try StubHub.example("SizeUpDocuments")["documents"]
+        var notes = try XCTUnwrap(there["premise"] as? [StubHub.JSON])
+        var note = notes[0]
+        note.merge(["id": "8", "category": "other", "priority": 2, "text": "Invented note for the example."]) { $1 }
+        notes.append(note)
+        there["premise"] = notes
         hub.answer("/places/size-up", there)
         text("100 Example Ave").tap()
         XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
         show("Building")
-        XCTAssert(reach("Example first floor"))
-        XCTAssertEqual(app.buttons["Building"].value as? String, "1 notes, 2 documents")
+        press("Site information")
+        XCTAssert(app.buttons["Add point"].waitForExistence(timeout: 10))
+        press("Close")
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["Building"].value as? String, "2 notes, 2 documents")
         try audit()
-        keepShot("lookup-documents")
+        keepShot("lookup-building")
+        XCTAssert(reach("Invented note for the example."))
+        XCTAssert(reach("Left of the front door."))
+        XCTAssert(reach("Example first floor"))
         text("Example first floor").tap()
         XCTAssert(planOnScreen.waitForExistence(timeout: 10))
-        app.buttons["Done"].tap()
-        XCTAssert(text("Example first floor").waitForExistence(timeout: 5))
+        app.navigationBars["Example first floor"].buttons["Done"].tap()
+        XCTAssert(reach("Rear door · Floor 1"))
+        text("Rear door · Floor 1").tap()
+        XCTAssert(app.navigationBars["Photo"].waitForExistence(timeout: 10))
+        XCTAssert(text("Faces north").waitForExistence(timeout: 10))
+        app.navigationBars["Photo"].buttons["Done"].tap()
+        XCTAssert(text("Rear door · Floor 1").waitForExistence(timeout: 5))
     }
 
     func testTheLookUpLimitSaysUntilWhen() throws {
