@@ -512,6 +512,8 @@ struct BearerToken: ClientMiddleware {
         var request = request
         let token = try await credential.token(insteadOf: nil)
         request.headerFields[.authorization] = "Bearer \(token)"
+        // (the generated client writes it as in an address, %22 for a quote, and the hub then never knows its own mark)
+        if let mark = request.headerFields[.ifNoneMatch]?.removingPercentEncoding { request.headerFields[.ifNoneMatch] = mark }
         let answer = try await next(request, body, baseURL)
         if [429, 503].contains(answer.0.status.code) { RetryNote.current?.seconds = answer.0.headerFields[.retryAfter].flatMap(TimeInterval.init) }
         guard let code = try await refusal(answer) else { return answer }
