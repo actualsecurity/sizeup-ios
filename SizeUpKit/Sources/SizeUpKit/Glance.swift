@@ -34,6 +34,7 @@ extension Glance {
 
     private static func words(_ hazard: Fact) -> String {
         let words = hazard.text.isEmpty ? hazard.title : "\(hazard.title): \(hazard.text)"
+        if let other = hazard.atAddress { return "At \(other): \(words)" }
         // (found by the map, not the address: it may be next door's)
         return hazard.nearby == nil ? words : "Nearby: \(words)"
     }

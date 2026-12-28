@@ -274,7 +274,7 @@ extension SiteRecord {
         let points = (site.points ?? []).map { p in
             SitePoint(id: p.id, kind: SitePointKind(p.kind, label: site.kinds.points.first { $0.kind == p.kind }?.label), label: p.label,
                       floor: p.level ?? "", note: p.note, point: Point(latitude: p.lat, longitude: p.lon), isNearby: p.nearby, isReviewDue: p.reviewDue,
-                      version: p.version, canChange: p.canChange)
+                      version: p.version, canChange: p.canChange, atAddress: p.atAddress)
         }
         var photos: [Photo] = [], plans: [Plan] = []
         for entry in site.documents ?? [] {
@@ -282,14 +282,16 @@ extension SiteRecord {
             let point = d.lat.flatMap { lat in d.lon.map { Point(latitude: lat, longitude: $0) } }
             if d.kind == SiteDocumentKind.photo.code {
                 photos.append(Photo(id: d.id, title: d.title, floor: d.floor ?? "", note: d.note ?? "", point: point, heading: d.heading, isNearby: d.nearby,
-                                    version: mine.version, canChange: mine.canChange))
+                                    version: mine.version, canChange: mine.canChange, atAddress: d.atAddress))
             } else {
                 plans.append(Plan(id: d.id, title: d.title, floor: d.floor ?? "", isNearby: d.nearby, note: d.note ?? "",
                                   kindName: site.kinds.documents.first { $0.kind == d.kind }?.label ?? "Plan", point: point, heading: d.heading,
-                                  version: mine.version, canChange: mine.canChange))
+                                  version: mine.version, canChange: mine.canChange, atAddress: d.atAddress))
             }
         }
-        self.init(address: at.label, points: points, photos: photos, plans: plans, isPartial: !site.failed.isEmpty, building: building)
+        // (this address's own first; each keeps the hub's order)
+        func own<T>(_ all: [T], _ other: KeyPath<T, String?>) -> [T] { all.filter { $0[keyPath: other] == nil } + all.filter { $0[keyPath: other] != nil } }
+        self.init(address: at.label, points: own(points, \.atAddress), photos: own(photos, \.atAddress), plans: own(plans, \.atAddress), isPartial: !site.failed.isEmpty, building: building)
     }
 
     /// The outer ring of each building, from GeoJSON's [lon, lat].

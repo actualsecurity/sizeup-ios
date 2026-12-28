@@ -151,7 +151,10 @@ struct CallMap: UIViewRepresentable {
         static func all(on call: SizeUp, water: Water?, firehouses: [Firehouse], layers: [MapLayers.Mark]) -> [Pin] {
             let here = call.point.map { Pin(title: call.address, detail: call.crossStreets, point: $0, sign: .call) }
             let known = SizeUp.Topic.allCases.flatMap { call.facts[$0, default: []] }
-                .compactMap { fact in fact.point.map { Pin(title: fact.title, detail: fact.text, point: $0, sign: .preplan(PreplanKind(code: fact.kind)), isNearby: fact.nearby != nil) } }
+                .compactMap { fact in fact.point.map {
+                    Pin(title: fact.title, detail: [fact.atAddress.map { "At \($0)" } ?? "", fact.text].filter { !$0.isEmpty }.joined(separator: ". "),
+                        point: $0, sign: .preplan(PreplanKind(code: fact.kind)), isNearby: fact.nearby != nil)
+                } }
             let hydrants = ((water?.usable ?? []) + (water?.unusable ?? [])).map { hydrant in
                 Pin(title: hydrant.name, detail: [hydrant.warning ?? "", hydrant.facts].filter { !$0.isEmpty }.joined(separator: " · "),
                     point: hydrant.point, sign: .hydrant(HydrantSign(hydrant, isLeast: hydrant.id == water?.best?.id)), hydrant: hydrant)

@@ -146,7 +146,7 @@ extension PlaceSizeUp {
         let found = FoundPlace(answer.place)
         var around = Surroundings(hydrants: answer.hydrants, building: answer.building, history: answer.history,
                                   failed: answer.failed, serverTime: answer.serverTime, names: names)
-        around.documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
+        around.documents = Known(answer.documents, "documents", failed: answer.failed) { SiteDocument.listed($0) }
         self.init(place: found,
                   call: SizeUp(at: found, notes: answer.premise ?? [], points: answer.preplan ?? [],
                                notices: answer.placeNotices ?? [], asOf: answer.serverTime),

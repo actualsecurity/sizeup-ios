@@ -36,6 +36,9 @@ PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
            "/api/v1/me/alert-times": "me-alert-times"}
 # The same for one more method of a path that has others: skipped once sizeup has moved it into that path's own file.
 MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
+# Fields designed and not in sizeup's spec yet, each an optional string: the app is ready before the hub is.
+PENDING_FIELDS = [(schema, "at_address", "Filed under this other address of the same building.")
+                  for schema in ("PremiseNote", "PreplanPoint", "SiteDocument", "SitePoint")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("AreaResult", "result"), ("AreaMine", "sharing"),
@@ -96,6 +99,8 @@ def main() -> None:
         if git("ls-tree", "--name-only", sha, file):
             for method, operation in walk(load(file), file).items():
                 doc["paths"][path].setdefault(method, operation)
+    for schema, name, says in PENDING_FIELDS:
+        schemas[schema]["properties"].setdefault(name, {"type": "string", "description": says})
     for schema, prop in OPEN:
         at = schemas[schema]
         for step in prop.split("."):                                  # (a list: what each of it has)

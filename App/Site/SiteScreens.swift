@@ -476,7 +476,8 @@ private struct SitePlaceScreen: View {
                                 Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
                                 let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
                                 if !words.isEmpty { Text(words) }
-                                if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                                if let other = point.atAddress { Text("At \(other)").font(.subheadline.bold()) }
+                                else if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
                                 if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
                             }
                             .accessibilityElement(children: .combine)
@@ -488,7 +489,8 @@ private struct SitePlaceScreen: View {
                 Section(title: "Documents") {
                     ForEach(record.plans) { one in
                         ItemRow(item: one.recorded, place: place) {
-                            SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                            SiteRow(words: [one.atAddress.map { "At \($0)" } ?? "", one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)",
+                                            one.isNearby && one.atAddress == nil ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                         }
                     }
                     ForEach(record.photos) { one in

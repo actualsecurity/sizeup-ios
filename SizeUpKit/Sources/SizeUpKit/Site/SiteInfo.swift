@@ -151,15 +151,18 @@ public struct SiteRecord: Sendable, Equatable {
         public let point: Point?
         /// Matched by place, not by the building: it may be the neighbour's.
         public let isNearby: Bool
+        /// Filed under another address in the same building.
+        public let atAddress: String?
         public let isReviewDue: Bool
         /// Goes up with every change; sent back with one.
         public let version: Int
         /// The hub's word that this person may change or remove it.
         public let canChange: Bool
         public init(id: String, kind: SitePointKind, label: String = "", floor: String = "", note: String = "", point: Point?, isNearby: Bool = false, isReviewDue: Bool = false,
-                    version: Int = 1, canChange: Bool = false) {
+                    version: Int = 1, canChange: Bool = false, atAddress: String? = nil) {
             (self.id, self.kind, self.label, self.floor, self.note, self.point) = (id, kind, label, floor, note, point)
             (self.isNearby, self.isReviewDue, self.version, self.canChange) = (isNearby, isReviewDue, version, canChange)
+            self.atAddress = atAddress
         }
     }
 
@@ -169,17 +172,19 @@ public struct SiteRecord: Sendable, Equatable {
         /// Degrees from true north that the camera faced; nil when nobody said.
         public let heading: Double?
         public let isNearby: Bool
+        public let atAddress: String?
         public let version: Int
         public let canChange: Bool
         public init(id: String, title: String = "", floor: String = "", note: String = "", point: Point?, heading: Double? = nil, isNearby: Bool = false,
-                    version: Int = 1, canChange: Bool = false) {
+                    version: Int = 1, canChange: Bool = false, atAddress: String? = nil) {
             (self.id, self.title, self.floor, self.note, self.point, self.heading, self.isNearby) = (id, title, floor, note, point, heading, isNearby)
-            (self.version, self.canChange) = (version, canChange)
+            (self.version, self.canChange, self.atAddress) = (version, canChange, atAddress)
         }
 
         /// "Rear door · Floor 1 · Faces NE".
         public var facts: String {
-            [title, floor.isEmpty ? "" : "Floor \(floor)", heading.map { "Faces \(Heading.name($0))" } ?? "", isNearby ? "May be next door" : ""]
+            [atAddress.map { "At \($0)" } ?? "", title, floor.isEmpty ? "" : "Floor \(floor)", heading.map { "Faces \(Heading.name($0))" } ?? "",
+             isNearby && atAddress == nil ? "May be next door" : ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
@@ -188,6 +193,7 @@ public struct SiteRecord: Sendable, Equatable {
     public struct Plan: Sendable, Equatable, Identifiable {
         public let id, title, floor, note: String
         public let isNearby: Bool
+        public let atAddress: String?
         /// "Floor plan".
         public let kindName: String
         public let point: Point?
@@ -195,9 +201,9 @@ public struct SiteRecord: Sendable, Equatable {
         public let version: Int
         public let canChange: Bool
         public init(id: String, title: String, floor: String = "", isNearby: Bool = false, note: String = "", kindName: String = "Plan", point: Point? = nil,
-                    heading: Double? = nil, version: Int = 1, canChange: Bool = false) {
+                    heading: Double? = nil, version: Int = 1, canChange: Bool = false, atAddress: String? = nil) {
             (self.id, self.title, self.floor, self.isNearby, self.note, self.kindName) = (id, title, floor, isNearby, note, kindName)
-            (self.point, self.heading, self.version, self.canChange) = (point, heading, version, canChange)
+            (self.point, self.heading, self.version, self.canChange, self.atAddress) = (point, heading, version, canChange, atAddress)
         }
     }
 

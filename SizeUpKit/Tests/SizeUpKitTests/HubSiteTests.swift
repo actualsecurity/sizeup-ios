@@ -74,6 +74,22 @@ struct HubSiteTests {
         #expect(record.points.map(\.canChange) == [true] && record.photos.map(\.version) == [1])
     }
 
+    @Test func whatIsFiledUnderAnotherAddressSaysSoAndComesAfter() async throws {
+        let (site, line, _) = try await made()
+        var answer = try fixture("Site")
+        var points = try #require(answer["points"] as? [[String: Any]])
+        var other = points[0]
+        (other["id"], other["at_address"], other["nearby"]) = ("4", "109 Example St", true)
+        points.insert(other, at: 0)
+        answer["points"] = points
+        await line.say("/api/v1/site", 200, try data(answer))
+        let record = try await site.record(at: spot)
+        #expect(record.points.map(\.id) == ["3", "4"] && record.points.map(\.atAddress) == [nil, "109 Example St"])
+        // (the hub's word on who may change it stands; the address is said instead of "may be next door")
+        #expect(record.points.map(\.canChange) == [true, true])
+        #expect(record.points.last?.recorded.fullName == "Knox box, at 109 Example St")
+    }
+
     @Test func aPointSaysWhichBuildingItIsFor() async throws {
         let (site, _, uploads) = try await made()
         let item = SiteItem(.point(SitePointKind("fdc")), at: spot, floor: "1", choice: SiteChoice(id: "abc", label: "100 Example Ave"))

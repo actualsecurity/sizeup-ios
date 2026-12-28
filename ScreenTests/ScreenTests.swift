@@ -735,6 +735,37 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    func testWhatIsFiledUnderAnotherAddressOfTheBuildingSaysSoAndIsNotCritical() throws {
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        let note = try XCTUnwrap((call["premise"] as? [StubHub.JSON])?.first)
+        let own = note.merging(["id": "8", "category": "hazard", "priority": 1, "text": "Own invented hazard."]) { $1 }
+        // (priority 1 from the hub would still not make another address's critical)
+        let other = note.merging(["id": "9", "category": "hazard", "priority": 1, "text": "Other invented hazard.", "nearby": true,
+                                  "at_address": "109 Example Ave"]) { $1 }
+        call["premise"] = [other, own]
+        hub.answer("/incidents/1042", call)
+        var around = try StubHub.example("SizeUp")
+        around["server_time"] = now
+        var documents = try XCTUnwrap(StubHub.example("SizeUpDocuments")["documents"] as? [StubHub.JSON])
+        documents[0]["at_address"] = "109 Example Ave"
+        around["documents"] = documents
+        hub.answer("/incidents/1042/size-up", around)
+        open("1042")
+        XCTAssert(text("Own invented hazard.").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("Other invented hazard.").isHittable)
+        keepShot("other-address-call")
+        show("Building")
+        XCTAssert(reach("Other invented hazard."))
+        XCTAssert(reach("At 109 Example Ave"))
+        keepShot("other-address-notes")
+        XCTAssert(reach("Example first floor"))
+        for _ in 0..<4 where text("Example first floor").frame.maxY > app.buttons["Building"].frame.minY { app.swipeUp(velocity: .slow) }
+        keepShot("other-address-documents")
+        try look(textSizes: false, above: app.buttons["Building"].frame.minY, from: app.scrollViews.firstMatch.frame.minY, line: #line)
+    }
+
     func testAnAnswerCountsAtOnceHoweverSlowTheCall() throws {
         try openAnsweringSetUp()
         hub.delay("/incidents/1042", seconds: 20)

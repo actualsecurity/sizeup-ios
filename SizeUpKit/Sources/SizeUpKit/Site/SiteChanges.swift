@@ -36,9 +36,12 @@ public struct SiteRecorded: Equatable, Sendable {
     public let kindName: String
     /// Matched by place, not by the building: it may be the neighbour's.
     public let isNearby: Bool
+    /// Filed under another address in the same building.
+    public let atAddress: String?
 
-    public init(target: SiteTarget, version: Int, canChange: Bool, fields: SiteFields, kindName: String = "", isNearby: Bool = false) {
+    public init(target: SiteTarget, version: Int, canChange: Bool, fields: SiteFields, kindName: String = "", isNearby: Bool = false, atAddress: String? = nil) {
         (self.target, self.version, self.canChange, self.fields, self.kindName, self.isNearby) = (target, version, canChange, fields, kindName, isNearby)
+        self.atAddress = atAddress
     }
 
     /// "Gas shutoff", "Photo: Rear door".
@@ -49,7 +52,7 @@ public struct SiteRecorded: Equatable, Sendable {
 
     /// The name with what tells two alike apart: "Knox box, floor 2, may be next door".
     public var fullName: String {
-        [name, fields.floor.isEmpty ? "" : "floor \(fields.floor)", isNearby ? "may be next door" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        [name, fields.floor.isEmpty ? "" : "floor \(fields.floor)", atAddress.map { "at \($0)" } ?? (isNearby ? "may be next door" : "")].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -65,21 +68,21 @@ extension SiteRecord {
 extension SiteRecord.SitePoint {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.point, id), version: version, canChange: canChange,
-                     fields: SiteFields(kind: kind, floor: floor, note: note, point: point), isNearby: isNearby)
+                     fields: SiteFields(kind: kind, floor: floor, note: note, point: point), isNearby: isNearby, atAddress: atAddress)
     }
 }
 
 extension SiteRecord.Photo {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.document, id), version: version, canChange: canChange,
-                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: SiteDocumentKind.photo.name, isNearby: isNearby)
+                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: SiteDocumentKind.photo.name, isNearby: isNearby, atAddress: atAddress)
     }
 }
 
 extension SiteRecord.Plan {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.document, id), version: version, canChange: canChange,
-                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: kindName, isNearby: isNearby)
+                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: kindName, isNearby: isNearby, atAddress: atAddress)
     }
 }
 
