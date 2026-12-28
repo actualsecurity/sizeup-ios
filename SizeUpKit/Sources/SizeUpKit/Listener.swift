@@ -200,7 +200,11 @@ public final class Listener {
 
         mutating func hear(_ piece: Piece) {
             guard let at = piece.at else { return }
-            var new = Part(from: at, to: at + piece.sound.seconds), kept: [Part] = []
+            hear(Part(from: at, to: at + piece.sound.seconds))
+        }
+
+        mutating func hear(_ heard: Part) {
+            var new = heard, kept: [Part] = []
             for part in parts {
                 if part.to + Listener.between < new.from || new.to + Listener.between < part.from {
                     kept.append(part)
@@ -626,6 +630,8 @@ public final class Listener {
             if spans[transmission.sid] == nil {
                 spans[transmission.sid] = Span(channel: transmission.channel, began: transmission.at)
             }
+            // (nothing was said in a start the station left out: its recording isn't played for that)
+            if transmission.quiet > 0 { spans[transmission.sid]?.hear(Part(from: 0, to: transmission.quiet)) }
             // (an emergency is heard now, whatever else is on)
             if transmission.isEmergency, current != transmission.sid {
                 onEmergency()

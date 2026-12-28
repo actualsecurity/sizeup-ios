@@ -34,6 +34,8 @@ public enum ListenLine: Equatable, Sendable {
         var isRecording = false
         /// Who said it, of a recording; live, `talker` lines say.
         var unit: String? = nil
+        /// This much of its start was left out because nothing was said in it: its first sound is that far into it.
+        var quiet: TimeInterval = 0
     }
 
     case opened(Opened)
@@ -109,7 +111,7 @@ public enum ListenLine: Equatable, Sendable {
         var seq: Int?, codec: String?, data: Data?, t0: Double?
         var clips: [Clip]?
         var reason: String?
-        var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?, unit: String?
+        var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?, unit: String?, quiet_s: Double?
     }
 
     public init?(_ line: some StringProtocol) {
@@ -128,7 +130,8 @@ public enum ListenLine: Equatable, Sendable {
         case "stream":
             guard let sid = wire.sid, let channel = wire.channel else { return nil }
             self = .stream(Transmission(sid: sid, channel: channel, name: wire.name ?? channel,
-                                        at: Date(timeIntervalSince1970: wire.at ?? 0), isEmergency: wire.emergency ?? false))
+                                        at: Date(timeIntervalSince1970: wire.at ?? 0), isEmergency: wire.emergency ?? false,
+                                        quiet: max(0, wire.quiet_s ?? 0)))
         case "talker":
             guard let sid = wire.sid, let unit = wire.unit, !unit.isEmpty, let at = wire.at else { return nil }
             self = .talker(sid: sid, unit: unit, at: Date(timeIntervalSince1970: at))
