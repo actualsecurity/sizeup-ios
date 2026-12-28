@@ -1559,10 +1559,10 @@ private func aMoment() async { try? await Task.sleep(for: .milliseconds(150)) }
                  .talker(sid: "later", unit: "Unit 2", at: at.addingTimeInterval(0.1)),
                  sound("later", 1, 801, at: at.addingTimeInterval(0.1)), .end(sid: "later")])
     line.say(recorded("x"))
-    await until { speaker.played == [1600] }
+    // (the recording, and right behind it what waited)
+    await until { speaker.played == [1600, 800, 801] }
     #expect(listener.speaking?.recordedAt != nil)
     speaker.finishOne()
-    await until { speaker.played == [1600, 800, 801] }
     #expect(listener.speaking?.talker == "Unit 1")
     speaker.finishOne()
     await until { listener.speaking?.talker == "Unit 2" }
@@ -1614,4 +1614,65 @@ private func aMoment() async { try? await Task.sleep(for: .milliseconds(150)) }
     line.open("three")
     line.sayAll(later("next", count: 802))
     await until { speaker.played == [802] }
+}
+
+/// The other channel is on the air, `count` of it given to a speaker that hears nothing to its end by itself; then a hold
+/// on channel b that runs out while it talks.
+@MainActor private func talkedOver(_ clips: [String: Data], coming: [String], emergency: Bool = false) async -> (Listener, Line, Silent) {
+    let (listener, line, speaker) = await ordering()
+    line.clips = clips
+    speaker.isPrompt = false
+    line.sayAll(later("fire", "a", count: 700, emergency: emergency))
+    await until { speaker.played == [700] }
+    line.sayAll(coming.map { .coming(ref: $0, channel: "b", at: nil, hold: 0.4) } + later())
+    return (listener, line, speaker)
+}
+
+@Test @MainActor func aRecordingThatIsHereStillGoesFirstAfterTheTimeIsUp() async {
+    let (_, line, speaker) = await talkedOver(["x": wav(1600)], coming: ["x"])
+    line.say(recorded("x"))
+    try? await Task.sleep(for: .milliseconds(700))
+    #expect(speaker.played == [700])
+    line.say(.end(sid: "fire"))
+    await until { speaker.played == [700, 1600, 800] }
+}
+
+@Test @MainActor func twoThatAreHereBothGoFirstAfterTheTimeIsUp() async {
+    let (_, line, speaker) = await talkedOver(["x": wav(1600), "y": wav(1602)], coming: ["x", "y"])
+    line.sayAll([recorded("y", ago: 5), recorded("x", ago: 9)])
+    await until { line.fetched.count == 2 }
+    try? await Task.sleep(for: .milliseconds(700))
+    #expect(speaker.played == [700])
+    line.say(.end(sid: "fire"))
+    await until { speaker.played == [700, 1600, 1602, 800] }
+}
+
+@Test @MainActor func anEmergencyElsewhereStillGoesFirst() async {
+    let (_, line, speaker) = await talkedOver(["x": wav(1600)], coming: ["x"], emergency: true)
+    line.say(recorded("x"))
+    try? await Task.sleep(for: .milliseconds(700))
+    line.say(sound("fire", 1, 701))
+    await until { speaker.played == [700, 701] }
+    line.say(.end(sid: "fire"))
+    await until { speaker.played == [700, 701, 1600, 800] }
+}
+
+@Test @MainActor func oneNotHereWhenTheTimeIsUpIsWaitedForNoMore() async {
+    let (_, line, speaker) = await talkedOver(["x": wav(1600)], coming: ["x"])
+    try? await Task.sleep(for: .milliseconds(700))
+    line.sayAll([.end(sid: "fire"), recorded("x")])
+    await until { speaker.played == [700, 800] }
+    speaker.finishOne()
+    speaker.finishOne()
+    await until { speaker.played == [700, 800, 1600] }
+}
+
+@Test @MainActor func aRecordingAlreadyPlayedIsNotWaitedFor() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600)]
+    line.say(recorded("x"))
+    await until { speaker.played == [1600] }
+    await aMoment()
+    line.sayAll([coming("x")] + later())
+    await until { speaker.played == [1600, 800] }
 }

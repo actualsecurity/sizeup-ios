@@ -38,6 +38,8 @@ public enum ListenLine: Equatable, Sendable {
         var unit: String? = nil
         /// This much of its start was left out because nothing was said in it: its first sound is that far into it.
         var quiet: TimeInterval = 0
+        /// A recording that took the place of live sound that waited for it: it ranks as that does.
+        var place: Int? = nil
     }
 
     case opened(Opened)
