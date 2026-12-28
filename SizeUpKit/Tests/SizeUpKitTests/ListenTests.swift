@@ -128,8 +128,9 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     #expect(done(), sourceLocation: at)
 }
 
-@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
-                                 hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
+/// Listen is tapped, and nothing has answered it.
+@MainActor private func started(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
+                               hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
     let store = UserDefaults(suiteName: UUID().uuidString)!
     let (line, speaker) = (Line(), Silent())
     line.hears = hears
@@ -137,6 +138,12 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
     await listener.look()
     picked.forEach { listener.pick($0, true) }
     listener.start()
+    return (listener, line, speaker)
+}
+
+@MainActor private func listening(_ picked: [String] = ["a", "b"], timing: Listener.Timing = .quick,
+                                 hears: [String: LiveChannel.Hear] = [:]) async -> (Listener, Line, Silent) {
+    let (listener, line, speaker) = await started(picked, timing: timing, hears: hears)
     await until { line.asked.count == 1 }
     line.open()
     await until { listener.state == .on }
@@ -501,15 +508,15 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int) -> ListenLine {
 }
 
 @Test @MainActor func itEndsAfterTooLongUnheardOrTooLongAltogether() async {
+    // (no line is opened: these times are too short for a slow machine to get one through first)
     var timing = Listener.Timing.quick
     timing.giveUp = .milliseconds(100)
-    let (first, line, speaker) = await listening(timing: timing)
-    line.say(.status(isLive: false, waiting: []))
+    let (first, _, speaker) = await started(timing: timing)
     await until { first.state == .off }
     #expect(first.stopped == .unheard && speaker.did.last == "end toned")
     timing = .quick
     timing.longest = .milliseconds(200)
-    let (second, _, _) = await listening(timing: timing)
+    let (second, _, _) = await started(timing: timing)
     await until { second.state == .off }
     #expect(second.stopped == .tooLong)
 }

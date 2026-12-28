@@ -11,10 +11,10 @@ struct DocumentsSection: View {
     let open: (Viewable) -> Void
 
     var body: some View {
-        Section(title: "Site documents") {
+        Section(title: "Documents") {
             switch documents {
             case .notKnown: EmptyView()
-            case .unread: Text("Couldn't read the site documents. Trying again.").foregroundStyle(.quiet)
+            case .unread: Text("Couldn't read the documents. Trying again.").foregroundStyle(.quiet)
             case .known(let documents):
                 if documents.isEmpty { Text("None for this building").foregroundStyle(.quiet) }
                 ForEach(documents) { document in

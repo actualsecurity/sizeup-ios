@@ -1,12 +1,14 @@
 import SizeUpKit
 import SwiftUI
 
-/// What the person has set, behind "…" on the list of calls. Alerts have their own screen, behind the bell.
+/// What the person has set, behind "…" on the list of calls. Alerts have their own screen, from the row here.
 struct SettingsScreen: View {
     @Environment(Account.self) private var account
     @Environment(SiteAdditions.self) private var additions
     @Environment(OwnProfile.self) private var own
     @Environment(Route.self) private var route
+    @Environment(AlertLine.self) private var line
+    @Environment(Alerts.self) private var alerts
     @Environment(\.dismiss) private var dismiss
     @State private var isSigningOut = false
 
@@ -22,9 +24,15 @@ struct SettingsScreen: View {
                         HStack {
                             Text("Alerts").font(.headline)
                             Spacer()
+                            switch line.summary(phoneAllows: alerts.permission?.allows) {
+                            case .on: EmptyView()
+                            case .someOff: Text("Some off").foregroundStyle(.quiet)
+                            case .off: Text("Off").font(.headline).foregroundStyle(Color.critical)
+                            }
                             Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
                         }
                         .frame(minHeight: 44).contentShape(.rect)
+                        .accessibilityElement(children: .combine)
                     }
                     .buttonStyle(.plain)
                 }
