@@ -122,6 +122,21 @@ public final class AlertLine {
     /// The hub answers, but for minutes now it hasn't taken this phone. (With no signal the app says that by itself.)
     public var isStuck: Bool { !isRegistered && failure == .busy && failures > 5 }
 
+    /// What Calls and Settings say of the alerts.
+    public enum Summary: Sendable {
+        case on
+        /// The person switched off calls, pre-alerts or maydays.
+        case someOff
+        /// They can't come to this phone at all.
+        case off
+    }
+
+    /// `phoneAllows`: whether iOS lets an alert sound and show; nil while not yet asked of it.
+    public func summary(phoneAllows: Bool?) -> Summary {
+        guard !isBroken, !isStuck, phoneAllows ?? true else { return .off }
+        return [AlertChoices.Kind.dispatch, .prealert, .emergency].allSatisfy { standing?.choices[$0] != .off } ? .on : .someOff
+    }
+
     /// The hub sends no alerts to apps.
     public var isNotServed: Bool { failure == .notServed }
 
