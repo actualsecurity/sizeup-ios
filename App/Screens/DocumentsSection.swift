@@ -58,7 +58,7 @@ private struct Row: View {
     }
 
     private var facts: String {
-        [document.kindName, document.floor.map { "Level \($0)" }, document.pages > 1 ? "\(document.pages) pages" : nil,
+        [document.atAddress.map { "at \($0)" }, document.kindName, document.floor.map { "Level \($0)" }, document.pages > 1 ? "\(document.pages) pages" : nil,
          document.isAdminOnly ? "Admins only" : nil].compactMap(\.self).joined(separator: " · ")
     }
 }

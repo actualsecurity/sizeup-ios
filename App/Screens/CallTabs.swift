@@ -300,6 +300,7 @@ struct FactRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if fact.title != under || fact.point != nil || fact.floor != nil || fact.isReviewDue { header }
+            if let other = fact.atAddress { Text("at \(other)").font(.subheadline.bold()).lineLimit(lines.map { _ in 1 }) }
 
             if !fact.text.isEmpty { CutText(text: Text(fact.text).font(isCritical ? (isCompact ? .headline : .title3.weight(.semibold)) : .body), lines: lines, report: report) }
             if let nearby = fact.nearby { Text(nearby.isEmpty ? "Matched by location" : "Matched by location: \(nearby)").font(.subheadline.italic()).lineLimit(lines.map { _ in 1 }) }

@@ -44,6 +44,8 @@ public struct Fact: Hashable, Sendable, Identifiable {
     public let isReviewDue: Bool
     public let floor: String?
     public let point: Point?
+    /// Filed under another address in the same building: said on it, listed after this address's own, never critical.
+    public let atAddress: String?
 }
 
 /// Something said on the radio about the call, as speech-to-text heard it.
@@ -231,18 +233,18 @@ extension SizeUp {
         for note in notes {
             facts[Topic(note: note.category), default: []].append(Fact(
                 id: "note-\(note.id)", kind: note.category, title: Fact.title(note: note.category), text: note.text,
-                isHighPriority: note.priority == 1, nearby: note.nearby && !isThisAddress(note.label) ? note.label : nil, isReviewDue: note.reviewDue,
-                floor: nil, point: nil))
+                isHighPriority: note.priority == 1 && note.atAddress == nil, nearby: note.nearby && !isThisAddress(note.label) ? note.label : nil, isReviewDue: note.reviewDue,
+                floor: nil, point: nil, atAddress: note.atAddress))
         }
         for item in points {
             let name = Fact.title(point: item.kind)
             facts[Topic(point: item.kind), default: []].append(Fact(
                 id: "point-\(item.id)", kind: item.kind, title: name,
                 text: [item.label == name ? "" : item.label, item.note].filter { !$0.isEmpty }.joined(separator: ". "),
-                isHighPriority: item.priority == 1, nearby: item.nearby ? "" : nil, isReviewDue: item.reviewDue,
-                floor: item.level, point: Point(item.lat, item.lon)))
+                isHighPriority: item.priority == 1 && item.atAddress == nil, nearby: item.nearby ? "" : nil, isReviewDue: item.reviewDue,
+                floor: item.level, point: Point(item.lat, item.lon), atAddress: item.atAddress))
         }
-        return facts
+        return facts.mapValues { all in all.filter { $0.atAddress == nil } + all.filter { $0.atAddress != nil } }
     }
 
     /// A looked-up place, for the parts of a call's screen that show what is known there. No call: no type, units or time.
