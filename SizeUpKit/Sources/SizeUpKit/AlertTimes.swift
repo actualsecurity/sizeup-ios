@@ -143,6 +143,10 @@ public final class AlertTimes {
     /// The alerts still in Notification Center, each with iOS's own date on it.
     public func saw(delivered: [(AlertSend, Date)]) { keep(delivered, \.delivered) }
 
+    /// The person tapped this alert, or a button on it. iOS takes it out of Notification Center then, so its date is
+    /// taken from the tap: without it the alerts that were opened would be missing.
+    public func tapped(_ send: AlertSend, delivered: Date) { saw(delivered: [(send, delivered)]) }
+
     private func keep(_ seen: [(AlertSend, Date)], _ time: WritableKeyPath<Entry, TimeInterval?>) {
         guard hub != nil, load() else { return }
         var entries = kept.entries

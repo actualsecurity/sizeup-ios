@@ -95,6 +95,7 @@ struct SizeupApp: App {
             // (last: it gets only the time iOS has left)
             await tellTimes()
         }
+        alerts.onTimed = { send, date in if account.state != .signedOut { times.tapped(send, delivered: date) } }
         timing = AlertTiming(times: times, tell: tellTimes)
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))

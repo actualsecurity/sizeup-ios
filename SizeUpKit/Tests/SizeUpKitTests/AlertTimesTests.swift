@@ -67,6 +67,21 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
     #expect(phone.hub.asked == 2)
 }
 
+/// iOS has taken the tapped one out of Notification Center: the tap's own date is all there is.
+@MainActor @Test func aTappedAlertHasItsDateFromTheTap() async {
+    let phone = Phone(), send = AlertSend(userInfo: push())!
+    phone.times.woken(push(), at: at(3))
+    await phone.times.send()
+    phone.times.tapped(send, delivered: at(2))
+    await phone.times.send()
+    #expect(phone.hub.reports.last == [AlertTime(send, delivered: start + 2)])
+    // (a second tap, or the same one still listed: nothing new)
+    phone.times.tapped(send, delivered: at(2))
+    phone.inCenter(push(), at: at(2))
+    await phone.times.send()
+    #expect(phone.hub.asked == 2)
+}
+
 @MainActor @Test func openedOnlyHasNoTimeOfWaking() async {
     let phone = Phone()
     phone.inCenter(push("prealert:88", wakes: false), at: at(2))

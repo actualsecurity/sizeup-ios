@@ -12,6 +12,8 @@ final class Alerts: NSObject {
     private(set) var isRefreshOff = false
     /// The alert someone tapped, until the app has gone to it.
     var tapped: PushAlert?
+    /// Told of a tap on one of the hub's alerts, with iOS's own date on it: kept for how long it took (`AlertTimes`).
+    @ObservationIgnored var onTimed: @MainActor (AlertSend, Date) -> Void = { _, _ in }
     /// Told as an alert comes in with the app open, before it sounds.
     @ObservationIgnored var onArrival: @MainActor () -> Void = {}
     /// An answer tapped on the alert itself. Returns once it is at the hub, or the person knows that it isn't.
@@ -330,9 +332,12 @@ extension Alerts: UNUserNotificationCenterDelegate {
         let answer = Statement.Answer(rawValue: action)
         // (the app may be ended once this is called: not before the answer is at the hub)
         nonisolated(unsafe) let done = done
+        let timed = AlertSend(userInfo: content.userInfo), date = response.notification.date
         // (UserNotifications calls this on the main thread)
         let ours = content.userInfo[AutoNotice.call] as? String, isUndo = response.actionIdentifier == AutoNotice.undo
         MainActor.assumeIsolated {
+            // (noted in a turn of its own, after the call is opened or the answer is on its way: neither waits for it)
+            defer { if let timed { Task { onTimed(timed, date) } } }
             if let ours {
                 guard isUndo else {
                     onCall(ours)
