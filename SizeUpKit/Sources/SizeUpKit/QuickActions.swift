@@ -55,6 +55,7 @@ extension HubClient: QuickHub {}
     private let isSignedIn: @MainActor () async -> Bool?
     /// iOS gives a shortcut some 30 seconds, and then says something of its own.
     var limit = Duration.seconds(20)
+    var clock: any Clock<Duration> = ContinuousClock()
 
     public init(hub: (any QuickHub)?, crew: Crew, isSignedIn: @escaping @MainActor () async -> Bool?) {
         (self.hub, self.crew, self.isSignedIn) = (hub, crew, isSignedIn)
@@ -92,7 +93,7 @@ extension HubClient: QuickHub {}
             done = await work()
             heard.ring()
         }
-        _ = await heard.wait(since: Bell.Rings(), upTo: limit)
+        _ = await heard.wait(since: Bell.Rings(), upTo: limit, clock: clock)
         if let done { return done }
         let (said, isOn) = otherwise()
         if !isOn { task.cancel() }

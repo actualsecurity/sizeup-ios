@@ -127,6 +127,7 @@ public final class Crew {
     @ObservationIgnored private var isStranger = false
     /// The longest to wait to hear what is said already, before an answer from an alert goes.
     @ObservationIgnored var patience = Duration.seconds(4)
+    @ObservationIgnored var clock: any Clock<Duration> = ContinuousClock()
     @ObservationIgnored private var saved: Outbox?
     /// What the phone was last told of `wake`; nil when nothing yet.
     @ObservationIgnored private var isAwaiting: Bool?
@@ -476,7 +477,7 @@ public final class Crew {
             there = (try? await hub.coming(to: call))?.mine
             heard.ring()
         }
-        _ = await heard.wait(since: Bell.Rings(), upTo: patience)
+        _ = await heard.wait(since: Bell.Rings(), upTo: patience, clock: clock)
         asking.cancel()
         return there?.said == answer && there?.isAutomatic == false ? there : nil
     }

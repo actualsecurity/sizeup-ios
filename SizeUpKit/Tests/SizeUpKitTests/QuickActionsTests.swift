@@ -16,6 +16,8 @@ private final class FewHub: QuickHub, CrewHub {
         var isSlow = false
         var isHung = false, isAutomatic = false
     }
+    /// Where those wait who ask while it is hung.
+    let gate = Gate()
     let state = Mutex(State())
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
     var sent: [Statement] { state.withLock { $0.sent } }
@@ -44,9 +46,7 @@ private final class FewHub: QuickHub, CrewHub {
     }
 
     /// A connection that neither answers nor gives up.
-    private func hang() async {
-        if state.withLock({ $0.isHung }) { await Task.detached { try? await Task.sleep(for: .milliseconds(400)) }.value }
-    }
+    private func hang() async { if state.withLock({ $0.isHung }) { await gate.pass() } }
 
     func roster() async throws(HubFailure) -> Roster {
         await hang()
@@ -83,6 +83,11 @@ private final class Kept: OutboxStore {
 @MainActor private func made(_ hub: FewHub, signedIn: Bool? = true) -> (QuickActions, Crew) {
     let crew = Crew(hub: hub, store: nil, phone: .none, settling: .zero, spacing: .zero)
     return (QuickActions(hub: hub, crew: crew) { signedIn }, crew)
+}
+
+@MainActor private func until(_ what: () -> Bool) async -> Bool {
+    for _ in 0..<1000 { if what() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
+    return false
 }
 
 private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.duty(isOn: false, until: nil)
@@ -179,12 +184,17 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
 
     @Test func givenUpOnTheOldWordStillDoesNotGo() async {
         var (hub, actions, crew) = cold(goOff, hubIsOn: true)
-        actions.limit = .milliseconds(50)
+        let clock = HeldClock()
+        actions.clock = clock
         hub.set { $0.isHung = true }
-        #expect(await actions.run(.onDuty) == .dutyNotSent(on: true, why: nil))
+        let asking = Task { [actions] in await actions.run(.onDuty) }
+        #expect(await until { hub.gate.waiting == 1 })
+        clock.letGo()
+        #expect(await asking.value == .dutyNotSent(on: true, why: nil))
         #expect(crew.unsent(.duty) == goOn)
-        try? await Task.sleep(for: .milliseconds(700))
-        #expect(!hub.sent.contains(goOff))
+        // (and once the hub answers, only what was said last goes)
+        hub.gate.open()
+        #expect(await until { hub.sent == [goOn] })
     }
 
     @Test func whyItWasNotSentIsKeptApart() async {
@@ -198,12 +208,18 @@ private let goOn = Statement.duty(isOn: true, until: nil), goOff = Statement.dut
     @Test func itGivesUpInItsOwnTime() async {
         let hub = FewHub()
         var (actions, crew) = made(hub)
-        actions.limit = .milliseconds(50)
+        let clock = HeldClock()
+        actions.clock = clock
         hub.set { $0.isHung = true }
-        #expect(await actions.run(.onDuty) == .tooSlow)
+        let asking = Task { [actions] in await actions.run(.onDuty) }
+        #expect(await until { hub.gate.waiting == 1 })
+        clock.letGo()
+        #expect(await asking.value == .tooSlow)
         #expect(await actions.run(.newestCall) == .cannotRead(.unreachable))
-        try? await Task.sleep(for: .milliseconds(700))
-        #expect(hub.sent.isEmpty && crew.unsent(.duty) == nil)        // (nor later)
+        // (nor later, when the hub does answer)
+        hub.gate.open()
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(hub.sent.isEmpty && crew.unsent(.duty) == nil)
     }
 
     @Test func aHubWithoutDutyIsSaidAndSentNothing() async {
