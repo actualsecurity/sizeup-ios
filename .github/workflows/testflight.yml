@@ -28,6 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: Tools/test.sh
+      # The screen tests too, without running them: one that doesn't compile shows here, on every pull request.
+      - run: >-
+          xcodebuild build-for-testing -quiet -project Sizeup.xcodeproj -scheme Sizeup -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath .build/xcode -skipPackagePluginValidation ARCHS=arm64
       - run: Tools/testflight.sh --check
 
   # The screen tests named in Tools/screens.txt, with their pictures. They bring their own made-up hub: no secrets here.

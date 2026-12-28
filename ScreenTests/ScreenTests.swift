@@ -2612,10 +2612,10 @@ final class ScreenTests: XCTestCase {
         open()
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 30))
         // (the dot comes a moment after the start: the menu is opened once "…" has stopped changing)
-        var said: String?, now = app.buttons["More"].value as? String
-        for _ in 0..<10 where said == nil || said != now {
+        var said: String?, says = app.buttons["More"].value as? String ?? ""
+        for _ in 0..<10 where said != says {
             sleep(1)
-            (said, now) = (now ?? "", app.buttons["More"].value as? String ?? "")
+            (said, says) = (says, app.buttons["More"].value as? String ?? "")
         }
         app.buttons["More"].tap()
         let entry = app.buttons["Look up an address"]
