@@ -53,7 +53,8 @@ public actor HubSite: SiteHub {
         let person = SHA256.hash(data: Data(me.email.lowercased().utf8)).map { String(format: "%02x", $0) }.joined()
         return SiteMe(person: person, offer: site.add ? SiteOffer(
             points: site.pointKinds.map { SitePointKind($0.kind, label: $0.label) },
-            documents: site.documentKinds.map { SiteDocumentKind($0.kind, name: $0.label) }) : nil)
+            documents: site.documentKinds.map { SiteDocumentKind($0.kind, name: $0.label) },
+            notes: site.noteKinds?.map { SiteNoteKind($0.kind, name: $0.label) }) : nil)
     }
 
     public func record(at place: SitePlace) async throws(HubFailure) -> SiteRecord {
@@ -98,6 +99,10 @@ public actor HubSite: SiteHub {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         switch item.what {
+        case .note(let kind, let priority):
+            let body = NoteBody(category: kind.code, text: item.note, priority: priority.rawValue, site: site)
+            guard let data = try? encoder.encode(body) else { return .refused(.other) }
+            return try await put("/api/v1/me/site-notes/\(item.id)", data, type: "application/json")
         case .point(let kind):
             let point = item.spot ?? item.place.point
             let body = PointBody(kind: kind.code, lat: point.latitude, lon: point.longitude, site: site,
@@ -167,7 +172,9 @@ public actor HubSite: SiteHub {
         if let kind = change.kind { body["kind"] = kind.code }
         if let title = change.title { body["title"] = title }
         if let floor = change.floor { body[target.sort == .point ? "level" : "floor"] = floor.isEmpty ? NSNull() : floor as Any }
-        if let note = change.note { body["note"] = note }
+        if let note = change.note { body[target.sort == .note ? "text" : "note"] = note }
+        if let category = change.category { body["category"] = category.code }
+        if let priority = change.priority { body["priority"] = priority.rawValue }
         if let point = change.point { (body["lat"], body["lon"]) = (point.latitude, point.longitude) }
         if let heading = change.heading { body["heading"] = heading.map { Heading.normal($0) as Any } ?? NSNull() }
         guard let data = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys) else { throw .unexpected }
@@ -184,7 +191,12 @@ public actor HubSite: SiteHub {
     private func path(of target: SiteTarget) throws(HubFailure) -> String {
         // (the hub's ids are numbers: nothing else goes into a path)
         guard let number = Int(target.id), number >= 0 else { throw .unexpected }
-        return "/api/v1/me/site/\(target.sort == .point ? "points" : "documents")/\(number)"
+        let kind = switch target.sort {
+        case .point: "points"
+        case .document: "documents"
+        case .note: "notes"
+        }
+        return "/api/v1/me/site/\(kind)/\(number)"
     }
 
     private struct Changed: Decodable { let result: String }
@@ -257,6 +269,12 @@ private struct PointBody: Encodable {
     let label, note, level: String?
 }
 
+private struct NoteBody: Encodable {
+    let category, text: String
+    let priority: Int
+    let site: SiteBody
+}
+
 private struct DocumentBody: Encodable {
     let kind, title: String
     let site: SiteBody
@@ -289,7 +307,11 @@ extension SiteRecord {
                                   version: mine.version, canChange: mine.canChange))
             }
         }
-        self.init(address: at.label, points: points, photos: photos, plans: plans, isPartial: !site.failed.isEmpty, building: building)
+        let notes = (site.notes ?? []).map { n in
+            Note(id: n.id, category: SiteNoteKind(n.category, name: n.categoryLabel), text: n.text, priority: SiteNotePriority(rawValue: n.priority) ?? .normal,
+                 isReviewDue: n.reviewDue, expires: n.expiresAt.map { Date(timeIntervalSince1970: $0) }, isNearby: n.nearby, version: n.version, canChange: n.canChange)
+        }
+        self.init(address: at.label, notes: notes, points: points, photos: photos, plans: plans, isPartial: !site.failed.isEmpty, building: building)
     }
 
     /// The outer ring of each building, from GeoJSON's [lon, lat].

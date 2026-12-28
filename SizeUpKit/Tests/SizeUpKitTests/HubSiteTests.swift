@@ -66,6 +66,8 @@ struct HubSiteTests {
         let (site, line, _) = try await made()
         await line.say("/api/v1/site", 200, try data(fixture("Site")))
         let record = try await site.record(at: spot)
+        #expect(record.notes.map(\.category) == [SiteNoteKind("hazard", name: "Hazard")] && record.notes.map(\.priority) == [.high])
+        #expect(record.notes.map(\.canChange) == [true] && record.notes.first?.text == "Propane cylinders in the rear shed.")
         #expect(record.points.map(\.kind.name) == ["Knox box"])
         #expect(record.photos.map(\.heading) == [270] && record.plans.isEmpty)
         #expect(record.building?.match == .inside && record.building?.outline.first?.count == 4)
@@ -84,6 +86,41 @@ struct HubSiteTests {
         let json = try body(sent.body)
         #expect(json["kind"] as? String == "fdc" && json["level"] as? String == "1")
         #expect((json["site"] as? [String: Any])?["choice"] as? String == "abc")
+    }
+
+    @Test func anAddressNoteIsSentWithNoPlaceOnTheMap() async throws {
+        let (site, _, uploads) = try await made()
+        let item = SiteItem(.note(SiteNoteKind("hazard", name: "Hazard"), .high), at: spot, note: String(repeating: "a", count: 600),
+                            choice: SiteChoice(id: "abc", label: "100 Example Ave"))
+        #expect(item.note.count == 500 && item.spot == nil && item.name == "Hazard note")
+        guard case .taken = try await site.send(item, file: nil) else { return #expect(Bool(false)) }
+        let sent = try #require(uploads.sent.first)
+        #expect(sent.request.url?.path == "/api/v1/me/site-notes/\(item.id)" && sent.request.httpMethod == "PUT")
+        let json = try body(sent.body)
+        #expect(Set(json.keys) == ["category", "text", "priority", "site"] && json["category"] as? String == "hazard" && json["priority"] as? Int == 1)
+        #expect((json["site"] as? [String: Any])?["choice"] as? String == "abc")
+    }
+
+    @Test func aNoteIsChangedAndRemovedOnItsOwnAddress() async throws {
+        let (site, _, uploads) = try await made()
+        uploads.say(200, #"{"result":"saved"}"#)
+        let target = SiteTarget(.note, "5")
+        let change = SiteChange(version: 2, note: "Invented words.", category: SiteNoteKind("access", name: "Access"), priority: .low)
+        #expect(try await site.change(target, change) == .saved)
+        #expect(try await site.remove(target, version: 3) == .saved)
+        #expect(uploads.sent.map { "\($0.request.httpMethod!) \($0.request.url!.path)" } == ["PUT /api/v1/me/site/notes/5", "DELETE /api/v1/me/site/notes/5"])
+        let json = try body(uploads.sent[0].body)
+        #expect(Set(json.keys) == ["version", "text", "category", "priority"] && json["text"] as? String == "Invented words." && json["priority"] as? Int == 3)
+        #expect(uploads.sent[1].request.url?.query == "version=3")
+    }
+
+    @Test(arguments: [true, false]) func noteKindsComeOnlyWhereTheHubSendsThem(sent: Bool) async throws {
+        let (site, line, _) = try await made()
+        var info: [String: Any] = ["add": true, "point_kinds": [], "document_kinds": []]
+        if sent { info["note_kinds"] = [["kind": "access", "label": "Access/Knox"], ["kind": "hazard", "label": "Hazard"]] }
+        await line.say("/api/v1/me", 200, try data(["email": "person@example.org", "name": "A Person", "role": "member", "tier": "member",
+                                                    "device_id": "d", "site_info": info]))
+        #expect(try await site.me().offer?.notes.map(\.code) == (sent ? ["hazard", "access"] : []))
     }
 
     @Test func aFilesDetailsGoInItsHeaderWithTheNameOfAPlaceNotOnTheMap() async throws {
