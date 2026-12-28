@@ -7,6 +7,8 @@ final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
         case alertSettings, emergencies, incoming, lookUp, listen, settings, site
+        /// Who there is for a unit.
+        case manning(Rig.ID)
         case alert(PushAlert)
         /// Which rig the person is getting for a call.
         case rigs(SizeUp.ID)

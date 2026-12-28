@@ -17,6 +17,8 @@ import Testing
         : a comment
         event: something new
         data: {}
+        event: manning
+        data: {}
         event: change
         data: not json
         event: close
@@ -24,7 +26,7 @@ import Testing
         """
     var reader = NewsReader()
     #expect(said.split(separator: "\n").compactMap { reader.take($0) }
-        == [.listening, .changed(kind: "alarm", id: "14"), .quiet, .closing(reason: "handover")])
+        == [.listening, .changed(kind: "alarm", id: "14"), .quiet, .manning, .closing(reason: "handover")])
 }
 
 @Test func aHubThatCannotBeReachedSaysSo() async {
