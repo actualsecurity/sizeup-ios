@@ -11,7 +11,7 @@ struct UnitsScreen: View {
         NavigationStack {
             List {
                 let onCalls = live.units.filter { if case .onCall = $0.state { true } else { false } }
-                if !onCalls.isEmpty { SwiftUI.Section { ForEach(onCalls) { OnCallRow(unit: $0) } } header: { ListHeading(title: "On calls") } }
+                if !onCalls.isEmpty { SwiftUI.Section { ForEach(onCalls) { OnCallRow(unit: $0).lineFromEdge() } } header: { ListHeading(title: "On calls") } }
                 group("Available", live.units.filter { $0.state == .available })
                 group("Other", live.units.filter { $0.state == .other })
                 group("Out of service", live.units.filter { $0.state == .outOfService })
@@ -33,7 +33,7 @@ struct UnitsScreen: View {
     }
 
     @ViewBuilder private func group(_ title: LocalizedStringKey, _ units: [Rig]) -> some View {
-        if !units.isEmpty { SwiftUI.Section { ForEach(units) { row($0) } } header: { ListHeading(title: title) } }
+        if !units.isEmpty { SwiftUI.Section { ForEach(units) { row($0).lineFromEdge() } } header: { ListHeading(title: title) } }
     }
 
     /// A tap says who there is for it; with nobody known there is nothing to tap.
@@ -50,6 +50,11 @@ struct UnitsScreen: View {
             .accessibilityHint("Shows who")
         }
     }
+}
+
+private extension View {
+    /// The line under a row begins at the row's edge, not under the last of its words.
+    func lineFromEdge() -> some View { alignmentGuide(.listRowSeparatorLeading) { $0[.leading] } }
 }
 
 /// Where it is going, or is; a tap opens the call.

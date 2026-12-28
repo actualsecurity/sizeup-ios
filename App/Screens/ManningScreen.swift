@@ -8,7 +8,12 @@ struct ManningWords: View {
 
     var body: some View {
         VStack(alignment: isTrailing ? .trailing : .leading, spacing: 1) {
-            Label(manning.title, systemImage: manning.symbol).font(.headline).foregroundStyle(manning.color)
+            // (a Label in a list keeps its symbol in a column of its own, far from the word)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: manning.symbol).accessibilityHidden(true)
+                Text(manning.title)
+            }
+            .font(.headline).foregroundStyle(manning.color)
             if !manning.counts.isEmpty { Text(manning.counts).font(.subheadline).foregroundStyle(.primary) }
         }
         .multilineTextAlignment(isTrailing ? .trailing : .leading)
