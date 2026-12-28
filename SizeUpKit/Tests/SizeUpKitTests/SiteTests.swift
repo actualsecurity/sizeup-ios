@@ -571,6 +571,32 @@ private func point(_ name: String, at seconds: Double) -> SiteItem {
         #expect(!second.mayAdd && !again("d1").mayAdd)
     }
 
+    @Test func aPermissionTakenShowsWhileTheAppStaysInFront() async throws {
+        let hub = FakeSiteHub(), additions = additions(hub, shelf())
+        let following = Task { await additions.follow(every: .milliseconds(20)) }
+        defer { following.cancel() }
+        func until(_ mayAdd: Bool) async -> Bool {
+            for _ in 0..<500 where additions.mayAdd != mayAdd { try? await Task.sleep(for: .milliseconds(10)) }
+            return additions.mayAdd == mayAdd
+        }
+        #expect(await until(true))
+        hub.offered = .success(nil)
+        #expect(await until(false))
+        hub.offered = .success(offer)
+        #expect(await until(true))
+    }
+
+    @Test func aRefusalAsksAgainAtOnce() async throws {
+        let hub = FakeSiteHub(), additions = additions(hub, shelf())
+        let following = Task { await additions.follow(every: .seconds(600)) }
+        defer { following.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        hub.offered = .success(nil)
+        additions.askAgain()
+        for _ in 0..<500 where additions.mayAdd { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(!additions.mayAdd)
+    }
+
     @Test func aHubWithoutItOffersNothing() async {
         let shelf = shelf()
         defer { shelf.empty() }

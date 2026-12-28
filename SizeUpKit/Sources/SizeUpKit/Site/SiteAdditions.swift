@@ -198,6 +198,7 @@ public final class SiteAdditions {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var draftFiles: [String: Data] = [:]
     @ObservationIgnored private let added = Bell()
+    @ObservationIgnored private let asking = Bell()
     @ObservationIgnored private let pause: @Sendable (Int) -> Double
     /// How often each didn't get through in this run: those go after the others.
     @ObservationIgnored private(set) var misses: [String: Int] = [:]
@@ -233,6 +234,25 @@ public final class SiteAdditions {
         read()
     }
 
+    /// Asks what this person may add, about once a minute, so that a permission taken or given shows while the app is in
+    /// front: soon again while there is no answer, and at once after a refusal. Until cancelled.
+    public func follow() async { await follow(every: .seconds(60)) }
+
+    func follow(every: Duration) async {
+        var wait = Duration.seconds(2)
+        while !Task.isCancelled {
+            let heard = asking.rings
+            let isAnswered = await look()
+            guard !Task.isCancelled else { return }
+            // (not every phone in the same second)
+            _ = await asking.wait(since: heard, upTo: isAnswered ? every + every * Int.random(in: 0...10) / 60 : min(wait, every))
+            wait = isAnswered ? .seconds(2) : min(wait * 2, .seconds(30))
+        }
+    }
+
+    /// The hub refused something as not this person's to do.
+    public func askAgain() { asking.ring() }
+
     /// Asks who this is and what they may add. Without an answer, what was said last stands: a basement has no signal.
     @discardableResult
     public func look() async -> Bool {
@@ -242,7 +262,7 @@ public final class SiteAdditions {
             guard self.device == device else { return true }
             adopt(me)
             if me.offer != nil, stopped != .signIn {
-                if stopped == .off { added.ring() }
+                if stopped == .off || stopped == .mayNotAdd { added.ring() }
                 stopped = nil
             }
         } catch {
@@ -613,6 +633,7 @@ public final class SiteAdditions {
                     settle(item.id)
                     sent += 1
                 case .refused(let why):
+                    if why == .notAllowed { askAgain() }
                     var refused = item
                     refused.refusal = why
                     try? shelf.update(refused)
@@ -628,6 +649,7 @@ public final class SiteAdditions {
                     if error == .signInNeeded { stopped = .signIn }
                     return true
                 }
+                if error == .notAllowed { askAgain() }
                 // (discarded while it was on its way)
                 guard waiting.contains(where: { $0.id == item.id }) else { continue }
                 misses[item.id, default: 0] += 1

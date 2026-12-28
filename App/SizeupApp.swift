@@ -391,7 +391,7 @@ private struct Tabs: View {
         .task(id: phase == .active) {
             guard phase == .active else { return }
             additions.wake()
-            await untilAnswered { await additions.look() }
+            await additions.follow()
         }
         .task { await additions.deliver() }
         // (never removed without a word: the phone may have changed hands, or not)

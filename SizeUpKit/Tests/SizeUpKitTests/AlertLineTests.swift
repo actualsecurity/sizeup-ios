@@ -221,4 +221,11 @@ private final class AlertDesk: AlertHub {
         #expect(await until { line.isBroken })
         keeping.cancel()
     }
+
+    @Test func whatIsSaidOfTheAlertsTellsChosenFromBroken() async throws {
+        let line = AlertLine(hub: nil)
+        #expect(line.summary(phoneAllows: nil) == .on)
+        #expect(line.summary(phoneAllows: true) == .on)
+        #expect(line.summary(phoneAllows: false) == .off)
+    }
 }

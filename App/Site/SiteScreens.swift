@@ -469,7 +469,7 @@ private struct SitePlaceScreen: View {
             if record.isPartial { Label("Some of what's recorded couldn't be read.", systemImage: "exclamationmark.triangle.fill").font(.headline) }
             if record.isEmpty { Text("Nothing recorded here yet").foregroundStyle(.quiet) }
             if !record.points.isEmpty {
-                Section(title: "Points") {
+                Section(title: "Pre-plan") {
                     ForEach(record.points) { point in
                         ItemRow(item: point.recorded, place: place) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -484,19 +484,15 @@ private struct SitePlaceScreen: View {
                     }
                 }
             }
-            if !record.photos.isEmpty {
-                Section(title: "Photos") {
-                    ForEach(record.photos) { one in
-                        ItemRow(item: one.recorded, place: place) { PhotoRow(photo: one) { photo = one } }
-                    }
-                }
-            }
-            if !record.plans.isEmpty {
-                Section(title: "Plans") {
+            if !record.plans.isEmpty || !record.photos.isEmpty {
+                Section(title: "Documents") {
                     ForEach(record.plans) { one in
                         ItemRow(item: one.recorded, place: place) {
                             SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                         }
+                    }
+                    ForEach(record.photos) { one in
+                        ItemRow(item: one.recorded, place: place) { PhotoRow(photo: one) { photo = one } }
                     }
                 }
             }
