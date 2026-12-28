@@ -1125,17 +1125,71 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
     #expect(speaker.played.filter { $0 == 1120 }.count == 20)
 }
 
-@Test @MainActor func anEmergencysRecordingWaitsNoLongerThanItsLiveSoundTakes() async {
+/// Nothing live says of it that it is an emergency: only its recording does.
+@Test @MainActor func anEmergencysRecordingCutsInWhileItsLiveSoundWaitsBehindAnother() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["x-t1": numbered(12)]
+    let at = Date().addingTimeInterval(-20)
+    line.say(talk("fire", "a"), sound("fire", 0, 10), begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<85, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]), named("x-t1", at, 12, emergency: true))
+    await until { !speaker.numbers.isEmpty }
+    #expect(speaker.numbers == Array(0...47))
+    line.say(.end(sid: "fire"))
+    try? await Task.sleep(for: .milliseconds(50))
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    #expect(!speaker.played.contains(1120))
+}
+
+@Test @MainActor func itWaitsOnlyWhileItsOwnLiveSoundIsComingOut() async {
     let (_, line, speaker) = await listening()
     speaker.isPrompt = false
     line.clips = ["x-t1": numbered(5)]
     let at = Date().addingTimeInterval(-20)
-    // (the last of it live has to wait behind ours, which goes on)
-    line.say(talk("fire", "a"), sound("fire", 0, 10), begun("x-t1", at))
+    line.say(begun("x-t1", at))
+    line.sayAll(pieces("x-t1", at, 0..<20, seq: 0))
+    line.say(.end(sid: "x-t1", clips: ["x-t1": 0]))
+    await until { speaker.unheard.count == 20 }
+    for _ in 0..<5 { speaker.finishOne() }
+    line.say(named("x-t1", at, 5, emergency: true))
+    await until { line.fetched == ["x-t1"] }
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(speaker.numbers.isEmpty)
+    // (ours comes over it: then the rest of it no longer sounds, and its recording cuts in)
+    line.say(talk("fire", "a"), sound("fire", 0, 10))
+    await until { speaker.played.contains(10) }
+    #expect(speaker.numbers == Array(0...19))
+    #expect(speaker.played.filter { $0 == 1120 }.count == 20)
+}
+
+@Test @MainActor func itWaitsNoLongerThanItsOwnLiveSoundTakes() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["x-t1": numbered(5)]
+    let at = Date().addingTimeInterval(-20)
+    // (the speaker never says it is done)
+    line.say(begun("x-t1", at))
     line.sayAll(pieces("x-t1", at, 0..<3, seq: 0))
     line.say(.end(sid: "x-t1", clips: ["x-t1": 0]), named("x-t1", at, 5, emergency: true))
     await until { speaker.numbers == Array(0...19) }
+}
+
+@Test @MainActor func whatIsNotInTheEmergencysRecordingStaysToBeHeard() async {
+    let (_, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["m": numbered(2.8)]
+    let at = Date().addingTimeInterval(-20)
+    // (one stream that became two recordings; the second is the emergency. One piece of it doesn't say when it was.)
+    line.say(talk("fire", "a"), sound("fire", 0, 10), begun("s-1", at))
+    line.sayAll(pieces("s-1", at, 0..<40, seq: 0))
+    line.say(sound("s-1", 40, 1121), .end(sid: "s-1", clips: ["c-1": 0, "m": 2.8]))
+    line.say(named("m", at.addingTimeInterval(2.8), 2.8, emergency: true))
+    await until { speaker.numbers == Array(0...11) }
     #expect(!speaker.played.contains(1120))
+    line.say(.end(sid: "fire"))
+    await until { speaker.played.contains(1121) }
+    #expect(speaker.played.filter { $0 == 1120 }.count == 20)
 }
 
 @Test @MainActor func littleIsLetGoOfAnEmergency() async {

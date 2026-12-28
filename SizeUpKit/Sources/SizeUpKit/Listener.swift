@@ -160,7 +160,7 @@ public final class Listener {
         /// When the phone heard of it: the hub names only fresh ones, and its clock and the station's may differ.
         let named = ContinuousClock.now
         var sound: [ListenLine.Sound]? = nil
-        /// An emergency's, while the last of it live is still to be heard: it waits no longer than this.
+        /// An emergency's, while its own live sound is coming out: it waits no longer than this.
         var waitsUntil: ContinuousClock.Instant? = nil
     }
 
@@ -717,10 +717,10 @@ public final class Listener {
     /// The recording that may start now: an emergency's at once, another in its turn and only when nothing else is heard.
     private func nextUp() -> Int? {
         for n in recordings.indices where recordings[n].info.isEmergency && recordings[n].sound != nil {
-            // (the last of it is still to be heard live: only that is waited for, and no longer than it takes)
-            let own = waiting(streams(of: recordings[n].info))
-            if own.isEmpty { return n }
-            let seconds = own.reduce(0) { $0 + $1.sound.seconds }
+            // (only while its own live sound is coming out, and no longer than that takes: behind any other it cuts in)
+            let its = places(of: recordings[n])
+            guard let now = queue.first, Self.isIn(now.piece, its[now.transmission.sid]) else { return n }
+            let seconds = queue.filter { Self.isIn($0.piece, its[$0.transmission.sid]) }.reduce(0) { $0 + $1.piece.sound.seconds }
             let until = recordings[n].waitsUntil ?? ContinuousClock.now.advanced(by: .seconds(seconds + 0.5))
             recordings[n].waitsUntil = until
             if ContinuousClock.now >= until { return n }
@@ -737,7 +737,7 @@ public final class Listener {
             let length = sound.reduce(0) { $0 + $1.seconds }
             guard picked.contains(info.channel),
                   info.isEmergency || ContinuousClock.now - next.named <= timing.fresh else { continue }
-            if info.isEmergency { letGo(streams(of: info)) }
+            if info.isEmergency { letGo(places(of: next)) }
             let parts = missed(of: info, length: length)
             var pieces: [Piece] = [], at: TimeInterval = 0
             for (n, one) in sound.enumerated() {
@@ -770,11 +770,28 @@ public final class Listener {
         return given + lines.filter { sids.contains($0.key) }.values.flatMap(\.sound)
     }
 
-    /// What is still to be heard live of these is left to their recording, which starts now.
-    private func letGo(_ sids: Set<String>) {
-        for sid in sids { lines[sid]?.sound = [] }
-        if let sid = current, sids.contains(sid) { current = nil }
-        let kept = queue.filter { !sids.contains($0.transmission.sid) }
+    /// Where a recording lies in each of its live streams, in seconds from their start.
+    private func places(of entry: Recorded) -> [String: ClosedRange<TimeInterval>] {
+        let length = (entry.sound ?? []).reduce(0) { $0 + $1.seconds }, all = live(of: entry.info)
+        var places: [String: ClosedRange<TimeInterval>] = [:]
+        for sid in streams(of: entry.info) {
+            guard let span = spans[sid] else { continue }
+            let from = offset(of: entry.info, in: span, among: all)
+            places[sid] = (from - Self.between)...(from + length + Self.between)
+        }
+        return places
+    }
+
+    private static func isIn(_ piece: Piece, _ place: ClosedRange<TimeInterval>?) -> Bool {
+        guard let place, let at = piece.at else { return false }
+        return at >= place.lowerBound && at + piece.sound.seconds <= place.upperBound
+    }
+
+    /// What is still to be heard live of a recording is left to it: it starts now. Its stream's other sound stays.
+    private func letGo(_ places: [String: ClosedRange<TimeInterval>]) {
+        for (sid, place) in places { lines[sid]?.sound.removeAll { Self.isIn($0, place) } }
+        if let sid = current, places[sid] != nil { current = nil }
+        let kept = queue.filter { !Self.isIn($0.piece, places[$0.transmission.sid]) }
         guard kept.count != queue.count else { return }
         hush()
         for entry in kept { send(entry) }
@@ -828,16 +845,21 @@ public final class Listener {
         return found
     }
 
-    /// What was heard of a recording, in these and by itself, in seconds from its start.
-    private func heard(of recording: ListenLine.Recording, length: TimeInterval, in spans: [Span]) -> [Part] {
-        // (where it begins, by the stream that names it; else by its own time)
+    /// How far into a live stream a recording begins: as its end says, or that of the same transmission's; else by the two times.
+    private func offset(of recording: ListenLine.Recording, in span: Span, among spans: [Span]) -> TimeInterval {
+        if let offset = span.clips[recording.id] { return offset }
         let naming = spans.first { $0.clips[recording.id] != nil }
         let start = naming?.began.addingTimeInterval(naming?.clips[recording.id] ?? 0) ?? recording.at
+        return start.timeIntervalSince(span.began)
+    }
+
+    /// What was heard of a recording, in these and by itself, in seconds from its start.
+    private func heard(of recording: ListenLine.Recording, length: TimeInterval, in spans: [Span]) -> [Part] {
         var parts = playedClips[recording.id]?.parts ?? []
         for span in spans {
-            let offset = span.clips[recording.id] ?? start.timeIntervalSince(span.began)
+            let into = offset(of: recording, in: span, among: spans)
             for part in span.parts {
-                let one = Part(from: max(part.from - offset, 0), to: min(part.to - offset, length))
+                let one = Part(from: max(part.from - into, 0), to: min(part.to - into, length))
                 if one.to > one.from { parts.append(one) }
             }
         }
