@@ -4161,6 +4161,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/alert-times:
+    put:
+      operationId: putMyAlertTimes
+      summary: How long alerts took to reach this phone
+      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
+        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
+        after a day. The hub finds an item by the phone, push_id, rev and sent_at in its log of sends (a retry keeps
+        the rev and has a new sent_at), and each send counts once. It drops, without saying so, an item it does
+        not find, one of a drill or a test, and one with neither time or a time that makes no sense once clock_offset
+        is taken off (more than 2 s before sent_at, or over an hour after it). A time up to 2 s before counts as
+        sent_at, for clocks and iOS''s rounding, or the fastest alerts would be thrown away.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertTimesWrite'
+      responses:
+        '204':
+          description: Taken or dropped; the app forgets the items either way.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `alert_times` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -4343,6 +4407,56 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    AlertTimesWrite:
+      type: object
+      description: 'How long alerts took to reach this phone (docs/mobile-api.md section 4.3, #1431). Nobody and
+        no call is named.'
+      required:
+      - clock_offset
+      - items
+      additionalProperties: false
+      properties:
+        clock_offset:
+          type: number
+          description: The phone's clock minus the hub's server_time, seconds. The hub takes it off received_at
+            and delivered_at.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required:
+            - push_id
+            - rev
+            - sent_at
+            - received_at
+            - delivered_at
+            additionalProperties: false
+            properties:
+              push_id:
+                type: string
+                maxLength: 64
+                description: The payload's sizeup.id.
+              rev:
+                type: integer
+                minimum: 1
+                description: The payload's sizeup.rev.
+              sent_at:
+                type: number
+                description: The payload's sizeup.sent_at (hub's clock, unix seconds with milliseconds). Without
+                  one, not reported.
+              received_at:
+                description: 'Phone''s clock. When iOS woke the app for this alert: an upper bound on its arrival.
+                  Only kinds dispatch, emergency and aircraft carry content-available; never after a force quit
+                  or with Background App Refresh off.
+
+                  '
+              delivered_at:
+                description: 'Phone''s clock. iOS''s own date on the alert, still in Notification Center when the
+                  app next ran. None for one cleared or replaced. Not when anyone saw or heard it.
+
+                  '
     Area:
       type: object
       description: 'Who is in the area now. Only members inside, with a report that has not expired, are listed:
