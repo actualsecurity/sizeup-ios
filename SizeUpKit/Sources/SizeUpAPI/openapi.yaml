@@ -1,4 +1,4 @@
-# sizeup 6e608793f3850ac0b4a58153b48cf598b83a80cf api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 1985f7af7e70126f20397423cd2c0b1b3eff38ec api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2136,6 +2136,74 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/alert-times:
+    put:
+      operationId: putMyAlertTimes
+      summary: How long alerts took to reach this phone
+      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
+        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
+        after a day. The app reports what it has at once, and a later report may add a time that is missing: it
+        never overwrites one, and each send counts once. The hub finds an item by the phone, push_id, rev and sent_at
+        in its log of sends, kept 2 days (a retry has a new sent_at; after a publish whose outcome isn''t known
+        it also gets the next rev). It drops, without saying so, an item it does not find, one of a drill or a test,
+        and one with neither time or a time that makes no sense once clock_offset is taken off (more than 2 s before
+        sent_at, or over an hour after it). A time up to 2 s before counts as sent_at, for clocks and iOS''s rounding,
+        or the fastest alerts would be thrown away. While the send is in the 2-day log, the log ties the kept times
+        to the phone and the alert; after that a kept row has only the kind, level, app version, the day and the
+        seconds taken.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertTimesWrite'
+      responses:
+        '204':
+          description: Taken or dropped; the app forgets the items either way.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `alert_times` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/profile:
     get:
       operationId: getMyProfile
@@ -4161,70 +4229,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/v1/me/alert-times:
-    put:
-      operationId: putMyAlertTimes
-      summary: How long alerts took to reach this phone
-      description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
-        in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
-        after a day. The hub finds an item by the phone, push_id, rev and sent_at in its log of sends (a retry keeps
-        the rev and has a new sent_at), and each send counts once. It drops, without saying so, an item it does
-        not find, one of a drill or a test, and one with neither time or a time that makes no sense once clock_offset
-        is taken off (more than 2 s before sent_at, or over an hour after it). A time up to 2 s before counts as
-        sent_at, for clocks and iOS''s rounding, or the fastest alerts would be thrown away.
-
-        '
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AlertTimesWrite'
-      responses:
-        '204':
-          description: Taken or dropped; the app forgets the items either way.
-        '400':
-          description: A body that is not the schema's (bad_request).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: No signed-in device (unauthorized).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: The account was deactivated (user_inactive).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Mobile or the `alert_times` feature is off (not_found).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited (rate_limited), with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Deploy handover (updating), busy or unavailable, with Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          description: An error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     deviceToken:
@@ -4454,7 +4458,8 @@ components:
                   '
               delivered_at:
                 description: 'Phone''s clock. iOS''s own date on the alert, still in Notification Center when the
-                  app next ran. None for one cleared or replaced. Not when anyone saw or heard it.
+                  app next ran, or as it was tapped. None for one cleared or replaced before the app ran. Not when
+                  anyone saw or heard it.
 
                   '
     Area:
@@ -4902,10 +4907,14 @@ components:
                     type: integer
     AroundBuilding:
       type: object
-      description: 'The building at the map point (the call''s, or the looked-up place''s), null when the county
-        has none there. County records: its height from aerial photos, the rest from the tax roll, for the lot the
-        point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated, and
-        not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+      description: 'The building at the map point (the call''s, or the looked-up place''s), null when nothing is
+        known of one there. `name`, `floors` and `notes` are what the department recorded on its own building; it
+        is the one that lists the address, else the one whose outline the point is in, never the nearest. With them
+        the county''s fields may all be blank (the county has nothing there, or is not loaded, or what it has is
+        another building). County records: its height from aerial photos, the rest from the tax roll, for the lot
+        the point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated,
+        and not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never
+        sent.
 
         '
       required:
@@ -4922,14 +4931,17 @@ components:
       properties:
         at_point:
           type: boolean
-          description: True when that map point is inside this building; false when it is only the nearest one.
+          description: True when that map point is inside this building; false when it is not (the nearest one,
+            or one the department knows by its address).
         height_ft:
           type:
           - number
           - 'null'
+          description: The department's own height when it has set one, else the county's.
         height_as_of:
           type: string
-          description: When the height was measured, as the county words it; empty when not known.
+          description: When the height was measured, as the county words it, or the day the department set its own;
+            empty when not known.
         year_built:
           type:
           - integer
@@ -4952,6 +4964,16 @@ components:
         record_as_of:
           type: string
           description: The tax roll's date, as the county words it; empty with no record.
+        name:
+          type: string
+          description: The department's name for the building. Left out when it has none.
+        floors:
+          type: integer
+          description: As the department counted them. Left out when not recorded.
+        notes:
+          type: string
+          description: The department's notes on the building, free text with line breaks. Left out when there are
+            none.
     AroundHistory:
       type: object
       description: 'The department''s calls at this building. For an incident, only those made before it (duplicate
@@ -7011,6 +7033,16 @@ components:
         callsign:
           type: string
           description: Empty for none.
+        primary_unit:
+          type: string
+          description: 'The unit shown with their name (a board code, such as E99 or a chief''s number), as the
+            hub works it out: a chief officer''s car; else their company''s first rig that is not out of service
+            (an unmanned one is not; the first, if all are); else the one an admin set for them; else the one their
+            phone is tied to. #1441 (which rigs are manned) will use it. It gives no permission, location, recommendation
+            or status. With the `profiles` feature, left out when there is none. It can change without the person
+            changing: a client shows what the last read said. A callsign that says the same is not shown twice.
+
+            '
         company:
           $ref: '#/components/schemas/CompanyRef'
         rank:
@@ -7144,6 +7176,16 @@ components:
           $ref: '#/components/schemas/AroundBuilding'
         history:
           $ref: '#/components/schemas/AroundHistory'
+        place_notices:
+          type: array
+          minItems: 1
+          description: 'The notices up at the place''s building, as an event there has them (`Incident.place_notices`).
+            Left out when there are none, and by a hub that keeps no notices up; when they could not be read, `notices`
+            is in `failed`.
+
+            '
+          items:
+            $ref: '#/components/schemas/PlaceNotice'
         around:
           $ref: '#/components/schemas/Around'
         documents:
@@ -7162,8 +7204,8 @@ components:
           description: The parts the hub could not read this time; ask again. Empty when all were read.
           items:
             type: string
-            description: premise | preplan | hydrants | building | history | around | documents; clients must tolerate
-              a value they do not know.
+            description: premise | preplan | hydrants | building | history | around | documents | notices; clients
+              must tolerate a value they do not know.
         server_time:
           type: number
         rev:

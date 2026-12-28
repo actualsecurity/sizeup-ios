@@ -38,10 +38,34 @@ public struct PlaceSizeUp: Sendable {
     /// The notes or the pre-plan couldn't be read this time: there may be some.
     public let isNotesUnread: Bool
 
-    public var isWhole: Bool { !isNotesUnread && around.isWhole }
+    /// The notices up at the building couldn't be read this time: ask again.
+    public internal(set) var isNoticesUnread = false
+    public var isWhole: Bool { !isNotesUnread && !isNoticesUnread && around.isWhole }
+
+    /// This answer, with the last good one in place of what couldn't be read this time.
+    public func keeping(_ last: PlaceSizeUp?) -> PlaceSizeUp {
+        guard let last else { return self }
+        var kept = isNotesUnread ? last.call : call
+        kept.placeNotices = isNoticesUnread ? last.call.placeNotices : call.placeNotices
+        var next = PlaceSizeUp(place: place, call: kept, around: around.keeping(last.around), isNotesUnread: isNotesUnread)
+        next.isNoticesUnread = isNoticesUnread
+        return next
+    }
+
+    public var noteCount: Int { call.buildingCounts(around).notes }
+    public var documentCount: Int { call.buildingCounts(around).documents }
 
     public init(place: FoundPlace, call: SizeUp, around: Surroundings, isNotesUnread: Bool) {
         (self.place, self.call, self.around, self.isNotesUnread) = (place, call, around, isNotesUnread)
+    }
+}
+
+extension SizeUp {
+    /// What the Building tab holds to read, on a call and on a looked-up place alike: the notes that aren't up with the
+    /// hazards, and the site documents.
+    public func buildingCounts(_ around: Surroundings?) -> (notes: Int, documents: Int) {
+        let documents = if case .known(let listed)? = around?.documents { listed.count } else { 0 }
+        return (facts.values.joined().count { !$0.isHighPriority }, documents)
     }
 }
 
@@ -120,11 +144,15 @@ extension HubClient {
 extension PlaceSizeUp {
     init(_ answer: Components.Schemas.PlaceSizeUp, names: Names = .bundled) {
         let found = FoundPlace(answer.place)
+        var around = Surroundings(hydrants: answer.hydrants, building: answer.building, history: answer.history,
+                                  failed: answer.failed, serverTime: answer.serverTime, names: names)
+        around.documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
         self.init(place: found,
-                  call: SizeUp(at: found, notes: answer.premise ?? [], points: answer.preplan ?? [], asOf: answer.serverTime),
-                  around: Surroundings(hydrants: answer.hydrants, building: answer.building, history: answer.history,
-                                       failed: answer.failed, serverTime: answer.serverTime, names: names),
+                  call: SizeUp(at: found, notes: answer.premise ?? [], points: answer.preplan ?? [],
+                               notices: answer.placeNotices ?? [], asOf: answer.serverTime),
+                  around: around,
                   isNotesUnread: answer.premise == nil || answer.preplan == nil)
+        isNoticesUnread = answer.failed.contains("notices")
     }
 }
 

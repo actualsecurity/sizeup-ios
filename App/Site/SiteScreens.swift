@@ -4,6 +4,8 @@ import SwiftUI
 /// "Site information": pick a place, see what is recorded there, add to it. A call comes first: a new one is over every
 /// page of this, and going to it loses nothing typed here.
 struct SiteSheet: View {
+    /// Where it is over a looked-up place's page and not a sheet of the app's own: closes it, leaving that page.
+    var close: (() -> Void)?
     @Environment(SiteSession.self) private var site
     @Environment(LiveHub.self) private var live
     @State private var isSeen = false
@@ -25,11 +27,13 @@ struct SiteSheet: View {
                             case .edit(let target, let place): EditSiteScreen(target: target, place: place)
                             }
                         }
-                        .closeButton()
+                        .closeButton(close)
                     }
-                    .closeButton()
+                    .closeButton(close)
             }
         }
+        // (the camera and all else opened from here too)
+        .environment(\.isInSite, true)
         // (once: coming back from the camera, a call that came meanwhile is still news)
         .onAppear {
             guard !isSeen else { return }
@@ -48,11 +52,12 @@ struct NewCallBar: View {
     @Environment(LiveHub.self) private var live
     @Environment(SiteSession.self) private var site
     @Environment(Route.self) private var route
-    /// For what is opened from a call's page, which has no list of its own.
+    @Environment(\.isInSite) private var isInSite
+    /// For what is opened from a call's page or a place's, which have no list of their own.
     @State private var atFirst: Set<String>?
 
     private var news: SizeUp? {
-        let known = route.sheet == .site ? site.knownCalls : atFirst
+        let known = isInSite ? site.knownCalls : atFirst
         return known.flatMap { known in live.calls.first { !known.contains($0.id) } }
     }
 
@@ -95,14 +100,20 @@ struct NewCallBar: View {
 
 private extension View {
     /// Out of these screens from any of them; what isn't saved stays.
-    func closeButton() -> some View { modifier(CloseButton()) }
+    func closeButton(_ close: (() -> Void)?) -> some View { modifier(CloseButton(close: close)) }
+}
+
+extension EnvironmentValues {
+    /// Inside site information, and in all that is opened from it.
+    @Entry var isInSite = false
 }
 
 private struct CloseButton: ViewModifier {
+    let close: (() -> Void)?
     @Environment(Route.self) private var route
 
     func body(content: Content) -> some View {
-        content.toolbar { Button("Close") { route.sheet = nil }.tint(.primary) }
+        content.toolbar { Button("Close") { if let close { close() } else { route.sheet = nil } }.tint(.primary) }
     }
 }
 
