@@ -1173,11 +1173,70 @@ final class ScreenTests: XCTestCase {
         keep("listening")
         hub.goDown()
         hub.stopTelling()
-        XCTAssert(text("You're not hearing the radio").waitForExistence(timeout: 20))
+        // (the bar's one line)
+        XCTAssert(text("No connection: not heard").waitForExistence(timeout: 20))
         try audit()
         keep("listen-lost")
         app.buttons["Stop listening"].tap()
         XCTAssertFalse(app.buttons["Stop listening"].waitForExistence(timeout: 2))
+    }
+
+    func testWithManyChannelsTheListeningBarStaysOneLine() throws {
+        let now = Date.now.timeIntervalSince1970, id = "00000000-0000-0000-0000-000000000000"
+        let keys = (1...17).map { "p25:example:\($0)" }
+        func channels(silent: Int) -> StubHub.JSON {
+            ["live_available": true, "server_time": now, "rev": "\(silent)", "items": keys.enumerated().map { at, key -> StubHub.JSON in
+                var one: StubHub.JSON = ["key": key, "name": "Example Channel \(at + 1)", "group": "County", "system_label": "County", "service": "fire",
+                                         "ours": false, "live": false, "busy": false, "last_heard_at": NSNull(), "hear": at < silent ? "none" : "live"]
+                if at < silent { one["hear_why"] = "no_receiver" }
+                return one
+            }]
+        }
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["listen": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/channels", channels(silent: 0))
+        hub.answer("/listen/*/keep", ["listen_id": id, "lease_s": 12, "keep_every_s": 2, "live_available": true, "channels": keys])
+        let list = keys.map { "\"\($0)\"" }.joined(separator: ",")
+        hub.onAir([#"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":[\#(list)],"refused":[],"waiting":[],"server_time":\#(now)}"#])
+        app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        hub.startTelling()
+        // (picked already: seventeen rows aren't tapped)
+        app.launchArguments += ["-listen.channels", "(\(keys.map { "\"\($0)\"" }.joined(separator: ",")))"]
+        open()
+        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 30))
+        app.buttons["Listen"].tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Channel 1'")).firstMatch.waitForExistence(timeout: 10))
+        app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        let all = app.buttons.matching(NSPredicate(format: "label == 'Listening · 17 channels'")).firstMatch
+        XCTAssert(all.waitForExistence(timeout: 10))
+        XCTAssertLessThan(all.frame.height, 60)
+        XCTAssertGreaterThanOrEqual(app.buttons["Stop listening"].frame.height, 44)
+        try audit()
+        keep("listening-17")
+        // The words open Listen, where all are listed; three of them then can't be heard.
+        hub.answer("/channels", channels(silent: 3))
+        all.tap()
+        XCTAssert(text("No receiver").waitForExistence(timeout: 20))
+        app.buttons["Done"].tap()
+        let some = app.buttons.matching(NSPredicate(format: "label == '3 of 17 not heard'")).firstMatch
+        XCTAssert(some.waitForExistence(timeout: 10))
+        XCTAssertLessThan(some.frame.height, 60)
+        try audit()
+        keep("not-heard-17")
+        // Over the pages there is no bar, so never two; a mayday still shows there.
+        openSettings()
+        // (the page's own bar is still under it, out of reach: there is no second one)
+        let stops = app.buttons.matching(identifier: "Stop listening")
+        XCTAssertEqual(stops.count, 1)
+        XCTAssertFalse(stops.firstMatch.isHittable)
+        try board([StubHub.example("Incident")], alarms: [alarm("1")])
+        hub.tell("alarm")
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+        XCTAssertEqual(stops.count, 1)
+        keep("slide-up-mayday")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
     }
 
     func testEveryChannelSaysHowItIsHeardAndARecordingNeverPassesForLive() throws {
@@ -1220,7 +1279,8 @@ final class ScreenTests: XCTestCase {
         keep("live-channels")
         app.buttons["Done"].tap()
         XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
-        XCTAssert(text("recorded").exists)
+        // (on screen the tape says it; VoiceOver says it in words)
+        XCTAssert(text(", recorded").exists)
         keep("live-playing")
         app.buttons["Stop listening"].tap()
         // (the picks stay on the phone: the next test starts with none)
@@ -1722,7 +1782,7 @@ final class ScreenTests: XCTestCase {
         open()
         app.tabBars.buttons["Units"].tap()
         XCTAssert(text("Manned").waitForExistence(timeout: 10))
-        XCTAssert(text("3 crew").exists && text("Could be manned").exists && text("2 in the area").exists)
+        XCTAssert(text("3 crew").exists && text("Could be manned").exists && text("2 drivers in the area").exists)
         // Nothing is said of the one nobody is known for, and what is out of service stays last.
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Engine 62'")).firstMatch.exists)
         let order = ["Engine 60", "Engine 61", "Engine 62", "Out of service", "Ladder 31"], tops = order.map { text($0).frame.minY }

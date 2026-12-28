@@ -107,7 +107,10 @@ struct LiveRadioView: View {
                 }
                 Spacer()
                 if isTalking {
-                    Label(listener.speaking?.recordedAt == nil ? "Talking" : "Playing", systemImage: "waveform").font(.subheadline.bold())
+                    let isLive = listener.speaking?.recordedAt == nil
+                    Label { Text(isLive ? "Talking" : "Playing") } icon: { VoiceSymbol(name: isLive ? VoiceSymbol.live : VoiceSymbol.recording, isMoving: isLive) }
+                        .font(.subheadline.bold())
+                        .accessibilityLabel(isLive ? "Talking, live" : "Playing, recorded")
                 }
             }
             .frame(minHeight: 44)
@@ -119,7 +122,7 @@ struct LiveRadioView: View {
     }
 }
 
-/// Over every screen while Listen is on: what is heard, that it can't be, and the way to stop. After it stopped by
+/// Over every page while Listen is on: what is heard, that it can't be, and the way to stop. After it stopped by
 /// itself it stays and says why, until closed.
 struct ListenBar: View {
     @Environment(Listener.self) private var listener
@@ -131,9 +134,9 @@ struct ListenBar: View {
                 Button { route.sheet = .listen } label: {
                     Group {
                         if let stopped = listener.stopped, !listener.isOn {
-                            Label("Live radio stopped. \(stopped.words)", systemImage: "speaker.slash.fill")
+                            OneLine(said: .init("Live radio stopped. \(stopped.words)", "Live radio stopped", "speaker.slash.fill"))
                         } else {
-                            ListenState()
+                            OneLine(said: ListenState.words(listener))
                         }
                     }
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
@@ -141,8 +144,9 @@ struct ListenBar: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens live radio")
                 if listener.isOn {
-                    Button("Stop", systemImage: "stop.fill") { listener.stop() }.buttonStyle(.bordered).labelStyle(.titleAndIcon)
-                        .frame(minHeight: 44).tint(.primary)
+                    // (the height is inside the button: around it, it would not be there to press)
+                    Button { listener.stop() } label: { Label("Stop", systemImage: "stop.fill").frame(minHeight: 30) }
+                        .buttonStyle(.bordered).labelStyle(.titleAndIcon).fixedSize().tint(.primary)
                         .accessibilityLabel("Stop listening")
                 } else {
                     Button("Close", systemImage: "xmark") { listener.dismiss() }.buttonStyle(.bordered).labelStyle(.iconOnly)
@@ -152,7 +156,7 @@ struct ListenBar: View {
             .padding(.horizontal).padding(.vertical, 4)
             .foregroundStyle(isHeard ? Color.primary : .black)
             .background(isHeard ? AnyShapeStyle(.bar) : AnyShapeStyle(Color.stale), ignoresSafeAreaEdges: [])
-            .onChange(of: words) { if !isHeard { AccessibilityNotification.Announcement(words).post() } }
+            .onChange(of: words) { if !isHeard { AccessibilityNotification.Announcement(spoken).post() } }
         }
     }
 
@@ -160,22 +164,77 @@ struct ListenBar: View {
         listener.isHeard || listener.state == .connecting && listener.isLive
             && (listener.listened.isEmpty || listener.unheard.count < listener.listened.count)
     }
-    private var words: String { listener.isOn ? ListenState.words(listener).0 : "Live radio stopped. \(listener.stopped?.words ?? "")" }
+    private var words: String { listener.isOn ? ListenState.words(listener).words : "Live radio stopped. \(listener.stopped?.words ?? "")" }
+    /// Without the list of names, which may be long.
+    private var spoken: String { listener.isOn ? ListenState.words(listener).short : words }
 }
 
-/// One line saying how it stands.
+/// The bar's words, on one line whatever is picked (two with large text): the whole of them where they fit, else the
+/// short of it. A tap opens Listen, where all of it is.
+private struct OneLine: View {
+    let said: BarSaid
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            BarLabel(said: said, words: said.words).lineLimit(1).fixedSize()
+            BarLabel(said: said, words: said.short).lineLimit(1).fixedSize()
+            // (a narrow phone or large text: the short of it, made to fit)
+            // (cut in the middle, if at all: the time a recording was said stays)
+            BarLabel(said: said, words: said.short).lineLimit(textSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.6).truncationMode(.middle)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+}
+
+/// How it stands: the words, the short of them for one line, and the sign beside them.
+private struct BarSaid {
+    let words, short, image: String
+    var isMoving = false
+    /// "live" or "recorded", for VoiceOver, where a voice is heard: on screen the sign says it.
+    var voice: String?
+
+    init(_ words: String, _ short: String, _ image: String, isMoving: Bool = false, voice: String? = nil) {
+        (self.words, self.short, self.image, self.isMoving, self.voice) = (words, short, image, isMoving, voice)
+    }
+}
+
+private struct BarLabel: View {
+    let said: BarSaid
+    let words: String
+
+    var body: some View {
+        Label { Text(words) } icon: { VoiceSymbol(name: said.image, isMoving: said.isMoving) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(said.voice.map { "\(words), \($0)" } ?? words)
+    }
+}
+
+/// Live is the radio waves, moving while somebody talks; a recording is a tape. Told apart by shape.
+private struct VoiceSymbol: View {
+    static let live = "dot.radiowaves.left.and.right", recording = "recordingtape"
+    let name: String
+    let isMoving: Bool
+
+    var body: some View {
+        Image(systemName: name).symbolEffect(.variableColor.iterative, isActive: isMoving)
+    }
+}
+
+/// How it stands, in words.
 private struct ListenState: View {
     @Environment(Listener.self) private var listener
 
     var body: some View {
-        let (words, image) = Self.words(listener)
-        Label(words, systemImage: image)
+        let said = Self.words(listener)
+        BarLabel(said: said, words: said.words)
     }
 
     /// A recording: its channel and when it was said, so it never passes for live.
-    private static func played(_ heard: Listener.Heard) -> String {
+    private static func played(_ heard: Listener.Heard) -> BarSaid {
         let time = heard.recordedAt?.formatted(date: .omitted, time: .shortened) ?? ""
-        return (heard.isEmergency ? "Emergency · " : "") + "\(heard.name) · recorded \(time)"
+        let words = (heard.isEmergency ? "Emergency · " : "") + "\(heard.name) · \(time)"
+        return BarSaid(words, words, heard.isEmergency ? "exclamationmark.triangle.fill" : VoiceSymbol.recording, voice: "recorded")
     }
 
     /// Why none of them is heard, when it is the same for all.
@@ -185,30 +244,40 @@ private struct ListenState: View {
         return "Not live."
     }
 
-    static func words(_ listener: Listener) -> (String, String) {
+    /// Up to two by name; more are counted.
+    private static func names(_ channels: [LiveChannel]) -> String? {
+        channels.count <= 2 ? channels.map(\.name).joined(separator: ", ") : nil
+    }
+
+    /// `short`: for where there is one line. It never leaves out that something isn't heard.
+    static func words(_ listener: Listener) -> BarSaid {
+        let alert = "exclamationmark.triangle.fill"
         switch listener.state {
-        case .off: ("Not listening", "speaker.slash")
-        case .connecting: ("Connecting", "dot.radiowaves.left.and.right")
-        case .lost: ("No connection. You're not hearing the radio.", "wifi.slash")
-        case .full: ("Too many listening. You're not hearing the radio.", "exclamationmark.triangle.fill")
-        case .interrupted: ("Paused while the phone is in use", "pause.fill")
-        case .on where listener.speaking?.recordedAt != nil:
-            (played(listener.speaking!), listener.speaking!.isEmergency ? "exclamationmark.triangle.fill" : "play.circle")
-        case .on where !listener.isLive && !listener.recordingsCanCome: ("Live radio is down. Check the recordings.", "exclamationmark.triangle.fill")
-        case .on where !listener.listened.isEmpty && listener.unheard.count == listener.listened.count:
-            (silence(listener.unheard) + " You're not hearing the radio.", "exclamationmark.triangle.fill")
-        case .on where listener.isHeld: ("Quiet while a recording plays", "speaker.slash")
-        case .on where listener.hasSkipped: ("Skipped ahead to stay live", "forward.fill")
-        case .on where !listener.unheard.isEmpty && listener.speaking == nil:
-            ("Not heard: \(listener.unheard.map(\.name).joined(separator: ", "))", "exclamationmark.triangle.fill")
-        case .on where !listener.isLive && listener.speaking == nil: ("Nothing live. Recordings play as they come.", "play.circle")
-        case .on:
-            if let speaking = listener.speaking {
-                (speaking.isEmergency ? "Emergency · \(speaking.name)" : listener.behind.map { "\(speaking.name) · \($0) s behind" } ?? speaking.name,
-                 speaking.isEmergency ? "exclamationmark.triangle.fill" : "waveform")
-            } else {
-                ("Listening · \(listener.listened.map(\.name).joined(separator: ", "))", "dot.radiowaves.left.and.right")
-            }
+        case .off: return BarSaid("Not listening", "Not listening", "speaker.slash")
+        case .connecting: return BarSaid("Connecting", "Connecting", VoiceSymbol.live)
+        case .lost: return BarSaid("No connection. You're not hearing the radio.", "No connection: not heard", "wifi.slash")
+        case .full: return BarSaid("Too many listening. You're not hearing the radio.", "Full: not heard", alert)
+        case .interrupted: return BarSaid("Paused while the phone is in use", "Paused: phone in use", "pause.fill")
+        case .on: break
         }
+        let listened = listener.listened, unheard = listener.unheard
+        let counted = "\(unheard.count) of \(listened.count) not heard"
+        if let speaking = listener.speaking, speaking.recordedAt != nil { return played(speaking) }
+        if !listener.isLive && !listener.recordingsCanCome { return BarSaid("Live radio is down. Check the recordings.", "Live radio is down", alert) }
+        if !listened.isEmpty && unheard.count == listened.count { return BarSaid(silence(unheard) + " You're not hearing the radio.", counted, alert) }
+        if listener.isHeld { return BarSaid("Quiet while a recording plays", "Quiet for a recording", "speaker.slash") }
+        if listener.hasSkipped { return BarSaid("Skipped ahead to stay live", "Skipped ahead", "forward.fill") }
+        if let speaking = listener.speaking {
+            if speaking.isEmergency {
+                let words = "Emergency · \(speaking.name)"
+                return BarSaid(words, words, alert, voice: "live")
+            }
+            guard let behind = listener.behind else { return BarSaid(speaking.name, speaking.name, VoiceSymbol.live, isMoving: true, voice: "live") }
+            return BarSaid("\(speaking.name) · \(behind) s behind", "\(behind) s behind · \(speaking.name)", VoiceSymbol.live, isMoving: true, voice: "live")
+        }
+        if !unheard.isEmpty { return BarSaid(names(unheard).map { "Not heard: \($0)" } ?? counted, counted, alert) }
+        if !listener.isLive { return BarSaid("Nothing live. Recordings play as they come.", "Nothing live", VoiceSymbol.recording) }
+        let count = "Listening · \(listened.count) \(listened.count == 1 ? "channel" : "channels")"
+        return BarSaid(names(listened).map { "Listening · \($0)" } ?? count, count, VoiceSymbol.live)
     }
 }
