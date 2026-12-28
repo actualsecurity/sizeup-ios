@@ -153,6 +153,11 @@ public final class Listener {
         public let isEmergency: Bool
         /// Nil: live. Else when what is played back was said.
         public var recordedAt: Date? = nil
+        /// Who is talking in the sound that is coming out. Nil: not known.
+        public var talker: String? = nil
+
+        /// "Fire/EMS 15 · E60": the channel, and who, where that is known.
+        public var title: String { [name, talker].compactMap(\.self).joined(separator: " · ") }
     }
 
     private struct Recorded {
@@ -195,7 +200,11 @@ public final class Listener {
 
         mutating func hear(_ piece: Piece) {
             guard let at = piece.at else { return }
-            var new = Part(from: at, to: at + piece.sound.seconds), kept: [Part] = []
+            hear(Part(from: at, to: at + piece.sound.seconds))
+        }
+
+        mutating func hear(_ heard: Part) {
+            var new = heard, kept: [Part] = []
             for part in parts {
                 if part.to + Listener.between < new.from || new.to + Listener.between < part.from {
                     kept.append(part)
@@ -268,6 +277,8 @@ public final class Listener {
     }
 
     @ObservationIgnored private var lines: [String: Line] = [:]
+    /// By `sid`: who was said to talk on it, the earliest first.
+    @ObservationIgnored private var talkers: [String: [(at: Date, unit: String)]] = [:]
     @ObservationIgnored private var current: String?
     @ObservationIgnored private var listenID: String?
     @ObservationIgnored private var keepEvery: TimeInterval = 4
@@ -426,7 +437,7 @@ public final class Listener {
         skipping?.cancel()
         (state, waiting, refused, isLive, isHeld, hasSkipped) = (.off, [], [], true, false, false)
         forgetSound()
-        (spans, heardClips, playedClips, lastLine) = ([:], [:], [:], nil)
+        (spans, heardClips, playedClips, lastLine, talkers) = ([:], [:], [:], nil, [:])
         speaker.setLow(false)
         if let because {
             speaker.tell("Live radio stopped", because.words, after: 0)
@@ -619,6 +630,8 @@ public final class Listener {
             if spans[transmission.sid] == nil {
                 spans[transmission.sid] = Span(channel: transmission.channel, began: transmission.at)
             }
+            // (nothing was said in a start the station left out: its recording isn't played for that)
+            if transmission.quiet > 0 { spans[transmission.sid]?.hear(Part(from: 0, to: transmission.quiet)) }
             // (an emergency is heard now, whatever else is on)
             if transmission.isEmergency, current != transmission.sid {
                 onEmergency()
@@ -629,9 +642,11 @@ public final class Listener {
                    !queue.contains(where: \.transmission.isEmergency) {
                     makeRoom(for: 0)
                     (current, spoken) = (transmission.sid, transmission.sid)
-                    speaking = Heard(transmission)
+                    speaking = heard(transmission)
                 }
             }
+        case .talker(let sid, let unit, let at):
+            talkers[sid] = ((talkers[sid] ?? []).filter { $0.at != at } + [(at, unit)]).sorted { $0.at < $1.at }
         case .audio(let sid, let seq, let sound, let at):
             guard var one = lines[sid], seq >= one.next else { return }
             one.next = seq + 1
@@ -681,6 +696,7 @@ public final class Listener {
         heardClips = heardClips.filter { $0.value > old }
         spans = spans.filter { $0.value.began.addingTimeInterval($0.value.sent) > old }
         playedClips = playedClips.filter { $0.value.began.addingTimeInterval($0.value.sent) > old }
+        talkers = talkers.filter { spans[$0.key] != nil || lines[$0.key] != nil }
     }
 
     /// A recording to play, unless it was heard or already waits.
@@ -791,7 +807,7 @@ public final class Listener {
             }
             let sid = Self.clipLine + info.id
             lines[sid] = Line(transmission: .init(sid: sid, channel: info.channel, name: info.name, at: info.at,
-                                                  isEmergency: info.isEmergency, isRecording: true), sound: pieces, isOver: true)
+                                                  isEmergency: info.isEmergency, isRecording: true, unit: info.unit), sound: pieces, isOver: true)
             if playedClips[info.id] == nil { playedClips[info.id] = Span(channel: info.channel, began: info.at, sent: length) }
             if info.isEmergency {
                 // (as a live one: whatever else sounds stops)
@@ -1041,6 +1057,17 @@ public final class Listener {
         show()
     }
 
+    /// A transmission as it is heard `at` so many seconds into it: with who is talking by then. The hub says who before
+    /// the sound gets there, so a name is shown only once what comes out has reached it.
+    private func heard(_ transmission: ListenLine.Transmission, at: TimeInterval? = nil) -> Heard {
+        var heard = Heard(transmission)
+        if !transmission.isRecording {
+            let reached = transmission.at.addingTimeInterval((at ?? 0) + Self.between)
+            heard.talker = talkers[transmission.sid]?.last { $0.at <= reached }?.unit
+        }
+        return heard
+    }
+
     /// Whose sound is coming out now, not the last to arrive.
     private func label() {
         // (ours and an emergency are heard as they come: only what gave way to them runs late)
@@ -1048,7 +1075,7 @@ public final class Listener {
         behind = late > Self.backlog ? Int(late / 5) * 5 : nil
         if let next = queue.first {
             spoken = next.transmission.sid
-            speaking = Heard(next.transmission)
+            speaking = heard(next.transmission, at: next.piece.at)
         } else if spoken == nil || current != spoken || lines[spoken!] == nil {
             speaking = nil
         }
@@ -1165,12 +1192,12 @@ public final class Listener {
         switch state {
         case .on where speaking?.recordedAt != nil:
             let time = speaking!.recordedAt!.formatted(date: .omitted, time: .shortened)
-            speaker.show(speaking!.name, "Recorded \(time)", isLive: false)
+            speaker.show(speaking!.title, "Recorded \(time)", isLive: false)
         case .on where !isLive && !recordingsCanCome: say("Live radio unavailable", names)
         case .on where !isHeard: say("Not hearing the radio", "Not live: \(missing)")
         case .on:
             let detail = hasSkipped ? "Skipped ahead" : behind.map { "\($0) s behind" } ?? (!missing.isEmpty ? "Not heard: \(missing)" : speaking != nil ? "Live" : isLive ? names : "Recordings only")
-            say(speaking?.name ?? "Listening", detail)
+            say(speaking?.title ?? "Listening", detail)
         case .lost: say("No connection", "Trying again")
         case .full: say("Too many listening", "Trying again")
         case .interrupted: say("Paused", names)
@@ -1183,6 +1210,6 @@ public final class Listener {
 private extension Listener.Heard {
     init(_ transmission: ListenLine.Transmission) {
         self.init(channel: transmission.channel, name: transmission.name, isEmergency: transmission.isEmergency,
-                  recordedAt: transmission.isRecording ? transmission.at : nil)
+                  recordedAt: transmission.isRecording ? transmission.at : nil, talker: transmission.unit)
     }
 }

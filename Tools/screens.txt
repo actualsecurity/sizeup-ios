@@ -1,6 +1,6 @@
 # Screen tests for GitHub to run on a pull request, one name a line (ScreenTests.swift). Empty: none.
 testAnAirportAlertStandsAboveTheCallsAndOpensWithItsRadio
-testAnEndedAlertSaysHowItEndedAndIsFoundBelowTheCalls
+testAnEndedAlertSaysHowItEndedAndThePastOnesAreBehindMore
 testAnAircraftAlertOpensWhatWasHeardAndItsOwnWordsWithoutIt
 testSiteInformationTakesAPointAPhotoAndAPlan
 testAnAddressIsLookedUpWithNoCallAndANewCallIsOneTapAway
@@ -13,3 +13,4 @@ testALookedUpPlaceShowsWhatTheDepartmentAddedAsACallDoes
 testWhatIsFiledUnderAnotherAddressOfTheBuildingSaysSoAndIsNotCritical
 testTheUnitsSayWhoThereIsForThem
 testWithManyChannelsTheListeningBarStaysOneLine
+testTheBarSaysWhoIsTalking

@@ -8,6 +8,9 @@
  "at": 1767225000.0,
  "status": "open",
  "incident_id": null,
+ "dispatched": false,
+ "confidence": "high",
+ "confidence_percent": 100,
  "facts": [
   {
    "label": "Alert",

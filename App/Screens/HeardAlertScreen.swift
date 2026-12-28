@@ -1,17 +1,19 @@
 import SizeUpKit
 import SwiftUI
 
-/// One in the list of calls: above them while it may become one, below them afterwards. Never drawn as a call.
+/// One above the calls while it may become one, and among the past ones afterwards. Never drawn as a call.
 struct HeardAlertRow: View {
     let row: HeardAlerts.Row
     /// On the page of the call it is near.
     var isWithItsCall = false
+    /// Where it opens; nil: over whatever is on screen.
+    var open: ((HeardAlert.ID) -> Void)?
     @Environment(LiveHub.self) private var live
     @Environment(Route.self) private var route
 
     var body: some View {
         let alert = row.alert
-        Button { route.show(.heard(alert.id, nil)) } label: {
+        Button { if let open { open(alert.id) } else { route.show(.heard(alert.id, nil)) } } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Image(systemName: alert.isAirport ? "airplane" : "antenna.radiowaves.left.and.right").font(.title3).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -73,34 +75,6 @@ struct CallAlerts: View {
                         if !near.isEmpty { Section(title: "Heard nearby") { ForEach(near) { HeardAlertRow(row: $0, isWithItsCall: true) } } }
                     }
                 }
-            }
-        }
-    }
-}
-
-/// Those of the last day, under everything else and folded.
-struct EarlierAlerts: View {
-    let rows: [HeardAlerts.Row]
-    @State private var isOpen = false
-
-    var body: some View {
-        if !rows.isEmpty {
-            SwiftUI.Section {
-                Button { isOpen.toggle() } label: {
-                    HStack {
-                        Text("Airport and radio alerts, last 24 hours")
-                        Spacer()
-                        Text("\(rows.count)").monospacedDigit()
-                        Image(systemName: isOpen ? "chevron.up" : "chevron.down").accessibilityHidden(true)
-                    }
-                    .foregroundStyle(.quiet)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-                    .accessibilityElement(children: .combine)
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? "expanded" : "collapsed")
-                if isOpen { ForEach(rows) { HeardAlertRow(row: $0) } }
             }
         }
     }

@@ -138,6 +138,12 @@ final class LiveHub {
         return try await client.places(text)
     }
 
+    /// The calls closed in the last day.
+    func closedCalls() async throws(HubFailure) -> [ClosedCall] {
+        guard let client else { throw .signInNeeded }
+        return try await client.closedCalls()
+    }
+
     func placeSizeUp(_ id: String) async throws(HubFailure) -> PlaceAnswer {
         guard let client else { throw .signInNeeded }
         return try await client.placeSizeUp(id)
