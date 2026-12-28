@@ -2599,6 +2599,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_HERE_AGO"] = "120"
         // (a yes or no of an earlier test, minutes ago: nothing from before it is sent)
         app.launchArguments = ["-rigWordAt", "never"]
+        hub.tellTime("/me/rig/position")
         hub.startTelling()
     }
 

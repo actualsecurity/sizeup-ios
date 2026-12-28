@@ -10,6 +10,7 @@ final class StubHub: @unchecked Sendable {
     private let listener: NWListener
     private var answers: [String: JSON] = [:]
     private var delays: [String: Double] = [:]
+    private var timed: Set<String> = []
     private var recordings: [String: Data] = [:]
     private var pictures: [String: Data] = [:]
     private var isDown = false
@@ -43,6 +44,9 @@ final class StubHub: @unchecked Sendable {
 
     /// From now on `path` is answered that much later.
     func delay(_ path: String, seconds: Double) { queue.sync { delays["/api/v1" + path] = seconds } }
+
+    /// From now on `path` says the time it answers, as the hub does.
+    func tellTime(_ path: String) { queue.sync { _ = timed.insert("/api/v1" + path) } }
 
     /// A recording of nothing but silence: the Simulator plays through this Mac.
     func recording(_ id: String, seconds: Int) {
@@ -194,8 +198,10 @@ final class StubHub: @unchecked Sendable {
             let error: JSON = ["error": ["code": "not_found", "message": "No such thing"]]
             // (Xcode 26.6 does not see that only this queue ever has it)
             nonisolated(unsafe) let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
-            guard let delay = delays[path] else { return send(answer, on: connection) }
-            queue.asyncAfter(deadline: .now() + delay) { [self] in send(answer, on: connection) }
+            let isTimed = timed.contains(path) && json != nil
+            let go = { [self] in send(isTimed ? (answer.status, answer.json.merging(["server_time": Date.now.timeIntervalSince1970]) { $1 }, nil) : answer, on: connection) }
+            guard let delay = delays[path] else { return go() }
+            queue.asyncAfter(deadline: .now() + delay, execute: go)
         }
     }
 

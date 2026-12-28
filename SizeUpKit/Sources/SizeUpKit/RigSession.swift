@@ -42,7 +42,10 @@ public final class RigSession {
     @ObservationIgnored public var changed: () -> Void = {}
     /// This phone has started (a rig's name), or stopped (nil), being shown as the rig by the hub's own finding.
     @ObservationIgnored public var shown: (String?) -> Void = { _ in }
-    @ObservationIgnored private var told: String?
+    /// Nil: nothing told since the app started, when the word of an earlier run may still be on the lock screen.
+    @ObservationIgnored private var told: String??
+    /// The hub has said something of the rig since the app started.
+    @ObservationIgnored private var hasHeard = false
     /// This phone's person went with their rig to another call (#1401), or (nil) is no longer in it.
     @ObservationIgnored public var went: (RigAlong?) -> Void = { _ in }
     @ObservationIgnored private var toldAlong: RigAlong?
@@ -134,14 +137,16 @@ public final class RigSession {
         get { share.signs }
         set {
             guard newValue != share.signs else { return }
-            share.signs = newValue
+            if newValue { share.goBySigns(at: now()) } else { share.signs = false }
             tellShown()
+            changed()
         }
     }
 
     /// What came back with the person's own answer to a call.
     public func heard(withAnswer rig: MyRig, asOf: Date) {
         share.heard(withAnswer: rig, asOf: asOf, at: now())
+        hasHeard = hasHeard || share.rig != nil
         tellShown()
         changed()
     }
@@ -149,13 +154,7 @@ public final class RigSession {
     /// Where iOS last knew the phone to be, as the reading starts.
     public func lastKnown(_ fix: RigFix) {
         share.lastKnown(fix, at: now())
-        tick()
-    }
-
-    /// The question went from the lock screen with a yes that didn't reach the hub: it is asked again.
-    public func askAgain() {
-        toldAsk = nil
-        tellShown()
+        if share.signs { tick() }
     }
 
     /// Their "Responding with the rig", just said. The hub takes a place for it only within a couple of minutes, so the
@@ -184,9 +183,14 @@ public final class RigSession {
             toldAsk = .some(share.question)
             asks(share.question)
         }
-        guard share.shownAs != told else { return }
-        told = share.shownAs
-        shown(told)
+        let word = share.shownAs
+        if told == nil, word == nil {
+            // (one left by an earlier run stays for as long as it is true)
+            guard share.signs, hasHeard, !(share.isRig && share.isSending) else { return }
+        }
+        guard told == nil || told! != word else { return }
+        told = .some(word)
+        shown(word)
     }
 
     /// What hasn't reached the hub and may not be dropped.
@@ -252,6 +256,7 @@ public final class RigSession {
         share.heard(consent: consent, asOf: asOf)
         share.heard(rig, asOf: asOf, at: now())
         share.readBoard()
+        hasHeard = true
         tellShown()
         // (said while the hub couldn't be reached: said again)
         if isOwed, !share.isTelling { Task { await tell() } }
@@ -277,8 +282,10 @@ public final class RigSession {
                 defer { isSending = false }
                 do throws(HubFailure) {
                     let said = try await hub.send(due.fix, due.age)
-                    guard asked == run, tap == share.taps else { return }
-                    share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, isYesKept: said.isYesKept, at: now())
+                    // (nor one about the rig they had before)
+                    guard asked == run, tap == share.taps, share.isAbout(said.unitID) else { return }
+                    share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, isYesKept: said.isYesKept,
+                                   unitID: said.unitID, asOf: said.asOf, at: now())
                     share.onCall(said.rigCall)
                     tellShown()
                 } catch {

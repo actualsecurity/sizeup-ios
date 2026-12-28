@@ -133,9 +133,11 @@ public struct HubClient: Sendable {
         switch answer {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
-            return RigReply(share: said.share, reason: said.reason ?? "", kept: said.kept,
-                            phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false, isYesKept: said.yesKept ?? false,
-                            rigCall: said.incidentId)
+            var reply = RigReply(share: said.share, reason: said.reason ?? "", kept: said.kept,
+                                 phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false, isYesKept: said.yesKept ?? false,
+                                 rigCall: said.incidentId)
+            (reply.unitID, reply.asOf) = (said.unitId, Date(timeIntervalSince1970: said.serverTime))
+            return reply
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed
@@ -565,6 +567,6 @@ extension MyRig {
     init(_ rig: Components.Schemas.MyRig) {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
         (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
-        (call, isYesKept) = (rig.incidentId, rig.yesKept ?? false)
+        (call, isYesKept, unitID) = (rig.incidentId, rig.yesKept ?? false, rig.unitId)
     }
 }

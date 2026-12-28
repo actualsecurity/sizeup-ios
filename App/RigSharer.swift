@@ -70,12 +70,6 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// Their answer to the question on the lock screen, which goes with the tap: asked again if the hub didn't get a yes.
-    func answerQuestion(inRig: Bool) async {
-        await say(inRig: inRig)
-        if inRig, session.failure != nil { session.askAgain() }
-    }
-
     /// The person's tap.
     func say(inRig: Bool) async {
         if inRig { ask() }
@@ -211,7 +205,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
                 manager.showsBackgroundLocationIndicator = true
                 manager.startUpdatingLocation()
             }
-            if share.wantsLastKnown, let last = lastKnown { session.lastKnown(last) }
+            if share.wantsLastKnown || !share.signs, let last = lastKnown { session.lastKnown(last) }
             // (a rig standing still may get nothing new from iOS: the hub is still sent what there is, or asked)
             beat = Task { [weak self] in
                 while !Task.isCancelled {
