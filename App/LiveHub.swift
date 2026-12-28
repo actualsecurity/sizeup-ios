@@ -37,6 +37,8 @@ final class LiveHub {
     private(set) var boardAskedAt: Date?
     /// What the phone's share of a rig knew as that reading was asked for, and who says so.
     private(set) var boardRigMoment: RigShare.Moment?
+    /// The last list's word of the rig couldn't be read: `myRig` is the one before, and nothing new to tell of it.
+    @ObservationIgnored private(set) var isMyRigUnread = false
     @ObservationIgnored var rigMoment: @MainActor () -> RigShare.Moment? = { nil }
     /// Why the list and the alarms, or one call, couldn't be read last time. Apart: one can work while the other doesn't.
     private(set) var boardFailure: HubFailure?
@@ -399,7 +401,8 @@ final class LiveHub {
             alarms = board.alarms
             // (the units may have been read alone since this was asked for)
             if board.asOf >= unitList?.asOf ?? .distantPast { units = board.units }
-            (myRig, rigSharing) = (board.myRig, board.rigSharing)
+            if !board.isMyRigUnread { (myRig, rigSharing) = (board.myRig, board.rigSharing) }
+            isMyRigUnread = board.isMyRigUnread
             dispatching = board.dispatching
             if let list = board.heardAlerts {
                 for id in heardBook.take(list) { heardBells[id]?.ring() }

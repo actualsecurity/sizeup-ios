@@ -39,6 +39,8 @@ public struct HubClient: Sendable {
         public let asOf: Date
         /// Nil for a person tied to no rig and sharing none they picked, and from a hub without rigs.
         public var myRig: MyRig? = nil
+        /// The hub said something of the rig that can't be read: what was known of it stays.
+        public var isMyRigUnread = false
         /// Nil for a person who isn't asked whether to share.
         public var rigSharing: RigConsent? = nil
         /// Nil from a hub that doesn't say who is dispatching.
@@ -102,22 +104,32 @@ public struct HubClient: Sendable {
         case .ok(let ok):
             let snapshot = try reading { try ok.body.json }
             clock.heard(snapshot.serverTime, asked: asked, answered: .now)
-            var mine = snapshot.myRig.map(MyRig.init)
-            mine?.calls = snapshot.units.first { $0.id == snapshot.myRig?.unitId }.map { Set($0.incidentIds) }
-            let units = Rig.board(snapshot.units)
-            mine?.isOut = switch units.first(where: { $0.id == snapshot.myRig?.unitId })?.state {
+            // (each row is read by itself: Lenient.swift)
+            let rows: [Components.Schemas.Unit] = snapshot.units.compactMap { $0.read() }
+            let myRig: Components.Schemas.MyRig? = snapshot.myRig?.read()
+            var mine = myRig.map(MyRig.init)
+            mine?.calls = rows.first { $0.id == myRig?.unitId }.map { Set($0.incidentIds) }
+            let units = Rig.board(rows)
+            mine?.isOut = switch units.first(where: { $0.id == myRig?.unitId })?.state {
             case .onCall(let progress)?: progress == .responding || progress == .onScene
             case nil: nil
             default: false
             }
-            return Board(calls: snapshot.incidents.map { SizeUp($0, asOf: snapshot.serverTime) },
-                         alarms: Alarm.inOrder(snapshot.alarms.filter { !$0.quiet }.map(Alarm.init)),
+            let alarms = snapshot.alarms.enumerated().compactMap { Components.Schemas.Alarm.board($1, at: $0) }
+            let sharing: String? = snapshot.rigSharing?.read()
+            let dispatching: Components.Schemas.Dispatching? = snapshot.dispatching?.read()
+            return Board(calls: snapshot.incidents.enumerated().compactMap { SizeUp.board($1, at: $0, asOf: snapshot.serverTime) },
+                         alarms: Alarm.inOrder(alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: units,
                          asOf: Date(timeIntervalSince1970: snapshot.serverTime),
                          myRig: mine,
-                         rigSharing: snapshot.rigSharing.map { RigConsent(rawValue: $0) ?? .off },
-                         dispatching: snapshot.dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) },
-                         heardAlerts: snapshot.prealerts.map { HeardAlerts(items: $0.map(HeardAlert.init), asOf: Date(timeIntervalSince1970: snapshot.serverTime)) })
+                         isMyRigUnread: snapshot.myRig != nil && myRig == nil,
+                         rigSharing: sharing.map { RigConsent(rawValue: $0) ?? .off },
+                         dispatching: dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) },
+                         heardAlerts: snapshot.prealerts.map {
+                             HeardAlerts(items: $0.compactMap { row -> Components.Schemas.Prealert? in row.read() }.map(HeardAlert.init),
+                                         asOf: Date(timeIntervalSince1970: snapshot.serverTime))
+                         })
         case .unauthorized: throw .signInNeeded
         case .serviceUnavailable: throw .busy
         case .notModified: throw .unexpected
