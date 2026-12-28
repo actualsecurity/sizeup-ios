@@ -42,7 +42,8 @@ struct SizeupApp: App {
         _line = State(initialValue: AlertLine(hub: hub.client))
         let incoming = IncomingButton(hub: hub.client, store: hub.press, phone: .this)
         _incoming = State(initialValue: incoming)
-        _live = State(initialValue: LiveHub(client: hub.client, crew: crew, incoming: incoming))
+        let live = LiveHub(client: hub.client, crew: crew, incoming: incoming)
+        _live = State(initialValue: live)
         let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
         lock.isRefreshWanted = { crew.mayBeWaiting || auto.session.mayBeWaiting }
         crew.saidNotByHand = { lock.reflect() }
@@ -75,6 +76,7 @@ struct SizeupApp: App {
         alerts.onNotInRig = { await sharer.say(inRig: false) }
         alerts.onRigAnswer = { await sharer.say(inRig: $0) }
         crew.heardRig = { sharer.heard(withAnswer: $0, asOf: $1) }
+        live.rigMoment = { sharer.share.moment }
         _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
         let widget = HomeWidget(client: hub.client, crew: crew)
@@ -210,7 +212,7 @@ private struct Root: View {
         }
         .task { await account.followEnds() }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
-        .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf) } }
+        .onChange(of: live.boardAsOf) { _, asOf in if let asOf { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf, sent: live.boardRigMoment) } }
         .onChange(of: crew.followsRigs) { _, follows in if follows { sharer.hubFollows() } }
         .task(id: phase == .active && account.state == .signedIn) {
             if phase == .active, account.state == .signedIn { await sharer.readSigns() }

@@ -166,8 +166,9 @@ public final class RigSession {
         for wait in looks {
             try? await Task.sleep(for: wait)
             guard asked == run else { return }
+            let sent = share.moment
             if let said = try? await hub.read(), asked == run {
-                heard(said.rig, consent: share.consent, asOf: said.asOf)
+                heard(said.rig, consent: share.consent, asOf: said.asOf, sent: sent)
                 // (it is in it, or the hub has said why not)
                 if said.rig?.unit == unit, said.rig?.phase == .inRig || share.notMoved != nil { return }
             }
@@ -251,10 +252,10 @@ public final class RigSession {
         changed()
     }
 
-    /// What a read of the board said of the rig.
-    public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date) {
-        share.heard(consent: consent, asOf: asOf)
-        share.heard(rig, asOf: asOf, at: now())
+    /// What a read of the board said of the rig; `sent`: the share's moment as it was asked.
+    public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date, sent: RigShare.Moment? = nil) {
+        share.heard(consent: consent, asOf: asOf, sent: sent)
+        share.heard(rig, asOf: asOf, sent: sent, at: now())
         share.readBoard()
         hasHeard = true
         tellShown()
@@ -277,17 +278,22 @@ public final class RigSession {
         guard let hub else { return }
         if !isSending, let due = share.due(at: now()) {
             isSending = true
-            let (tap, asked) = (share.taps, run)
+            let (tap, asked, sent) = (share.taps, run, share.moment)
             Task {
                 defer { isSending = false }
                 do throws(HubFailure) {
                     let said = try await hub.send(due.fix, due.age)
-                    // (nor one about the rig they had before)
-                    guard asked == run, tap == share.taps, share.isAbout(said.unitID) else { return }
-                    share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, isYesKept: said.isYesKept,
-                                   unitID: said.unitID, asOf: said.asOf, at: now())
-                    share.onCall(said.rigCall)
+                    guard asked == run else { return }
+                    if tap != share.taps {
+                        // (from before the tap, whose own answer may not come)
+                        if !said.share, share.isSending { share.wantBoard() }
+                    } else if share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, isYesKept: said.isYesKept,
+                                             unitID: said.unitID, asOf: said.asOf, sent: sent, at: now()) {
+                        share.onCall(said.rigCall)
+                    }
                     tellShown()
+                    // (now: after a stop nothing ticks)
+                    if share.wantsBoard { askIfDue() }
                 } catch {
                     if asked == run { share.unsent(due.fix, at: now()) }
                     // (busy or out of reach: the next one is sent. A hub that won't take them at all: stop.)
@@ -298,17 +304,25 @@ public final class RigSession {
                 }
                 changed()
             }
-        } else if !isAsking, share.shouldAsk(at: now()) {
-            isAsking = true
-            let (tap, asked) = (share.taps, run)
-            Task {
-                defer { isAsking = false }
-                guard let said = try? await hub.read(), asked == run, tap == share.taps, !share.isLost else { return }
-                share.heard(said.rig, asOf: said.asOf, at: now())
-                share.readBoard()
-                tellShown()
-                changed()
-            }
+        } else {
+            askIfDue()
+        }
+    }
+
+    private func askIfDue() {
+        guard let hub, !isAsking, share.shouldAsk(at: now()) else { return }
+        isAsking = true
+        let (tap, asked, sent) = (share.taps, run, share.moment)
+        Task {
+            let said = try? await hub.read()
+            isAsking = false
+            guard let said, asked == run, tap == share.taps, !share.isLost else { return }
+            share.heard(said.rig, asOf: said.asOf, sent: sent, at: now())
+            share.readBoard()
+            tellShown()
+            changed()
+            // (a stop came while this was on its way)
+            if share.wantsBoard { askIfDue() }
         }
     }
 

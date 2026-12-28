@@ -48,9 +48,9 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     var share: RigShare { session.share }
 
-    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date) {
+    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date, sent: RigShare.Moment?) {
         // (a share stopped for want of an answer starts again only with the app open)
-        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf) }
+        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf, sent: sent) }
     }
 
     /// Came back with the person's own answer. Only with the app open: iOS lets nothing start otherwise.

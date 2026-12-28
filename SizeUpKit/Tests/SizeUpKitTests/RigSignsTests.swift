@@ -367,7 +367,16 @@ private actor SlowHub {
     var fails = false, sent: [RigFix] = []
     private var isHolding = false, waiting: CheckedContinuation<Void, Never>?
 
+    /// What the board says, and when by the hub's clock; nil: it can't be read.
+    var board: (rig: MyRig?, asOf: Date)?, reads = 0
+
     func set(reply: RigReply) { self.reply = reply }
+    func set(board: MyRig?, asOf: Date) { self.board = (board, asOf) }
+    func read() throws(HubFailure) -> (rig: MyRig?, asOf: Date) {
+        reads += 1
+        guard let board else { throw .unreachable }
+        return board
+    }
     func set(said: MyRig?, fails: Bool = false) { (self.said, self.fails) = (said, fails) }
     func hold() { isHolding = true }
     func letGo() { isHolding = false; waiting?.resume(); waiting = nil }
@@ -389,7 +398,7 @@ private actor SlowHub {
 @MainActor private func session(_ hub: SlowHub, signs: Bool = true) -> RigSession {
     let session = RigSession(hub: .init(tell: { _ throws(HubFailure) in try await hub.tell() },
                                         send: { fix, _ throws(HubFailure) in try await hub.take(fix) },
-                                        read: { () throws(HubFailure) in throw .unreachable },
+                                        read: { () throws(HubFailure) in try await hub.read() },
                                         consent: { on throws(HubFailure) in
                                             let said = try await hub.tell()
                                             return (on ? .on : .off, said.rig, said.asOf)
@@ -548,4 +557,127 @@ private func settled() async { try? await Task.sleep(for: .milliseconds(50)) }
     session.saw(fix(at: 5))
     await until { await !hub.sent.isEmpty }
     #expect(await hub.sent == [fix(at: 5)])
+}
+
+// What the second look found.
+
+private func unit(_ name: String, _ id: String, _ phase: RigPhase? = nil, isChoice: Bool = false, share: Bool = true) -> MyRig {
+    var rig = MyRig(unit: name, isShared: share, isThisPhone: true, reason: "on_call")
+    (rig.unitID, rig.isChoice, rig.phase, rig.call) = (id, isChoice, phase, "1042")
+    return rig
+}
+
+private func reply(share: Bool, _ id: String?, phase: RigPhase? = nil, asOf: TimeInterval = 4) -> RigReply {
+    var reply = RigReply(share: share, reason: share ? "on_call" : "not_on_call", kept: share, phase: phase)
+    (reply.unitID, reply.asOf) = (id, start + asOf)
+    return reply
+}
+
+/// The tie was moved to another rig, or a chief's pick is over, and the answer to a place is the first to say so.
+@Test(arguments: [true, false], [true, false])
+@MainActor func aStopThatNamesAnotherUnitStopsAtOnceAndTheBoardIsRead(_ signs: Bool, _ isChoice: Bool) async {
+    let hub = SlowHub(), session = session(hub, signs: signs)
+    session.heard(unit("E99", "5", .onWay, isChoice: isChoice), consent: .on, asOf: start)
+    await hub.set(reply: reply(share: false, "6"))
+    session.saw(fix(at: 4))
+    await until { !session.share.isSending }
+    #expect(!session.share.isSending && !session.share.isRig)
+    await until { await hub.reads == 1 }
+    #expect(await hub.reads == 1)
+    // The board says which rig it is now, and whether that one is out.
+    await hub.set(board: unit("L98", "6"), asOf: start + 5)
+    session.heard(unit("E99", "5", .onWay, isChoice: isChoice), consent: .on, asOf: start + 6, sent: session.share.moment)
+    session.saw(fix(at: 4))
+    await until { session.share.rig?.unit == "L98" }
+    #expect(session.share.rig?.unit == "L98" && session.share.isSending && session.share.shownAs == nil)
+}
+
+/// They changed their rig while a place was on its way: only an answer about the one before is over.
+@Test(arguments: [true, false])
+@MainActor func aStopForTheRigTheyHadBeforeDoesNotStopTheNewOne(_ signs: Bool) async {
+    for (id, goesOn) in [("5", true), ("7", false)] {
+        let hub = SlowHub(), session = session(hub, signs: signs)
+        session.heard(unit("E99", "5", .left, isChoice: true), consent: .on, asOf: start)
+        await hub.set(reply: reply(share: false, id))
+        await hub.hold()
+        session.saw(fix(at: 4))
+        await until { await hub.isWaiting }
+        session.heard(unit("L98", "6", .onWay, isChoice: true), consent: .on, asOf: start + 3)
+        await hub.letGo()
+        await until { await hub.reads == 1 }
+        #expect(await hub.reads == 1)
+        #expect(session.share.isSending == goesOn && session.share.rig?.unit == "L98", "\(id)")
+    }
+}
+
+/// The rig's own phone, and an answer or a board that leaves the phase out.
+@Test func aPhaseLeftOutLaterGoesByThePlace() {
+    var share = sharing(tied(.atFirehouse))
+    share.answered(share: true, reason: "on_call", phase: .inRig, at: start + 10)
+    #expect(share.isRig && share.shownAs == "E99")
+    share.answered(share: true, reason: "on_call", kept: true, at: start + 20)
+    #expect(share.isRig && share.shownAs == "E99")
+    share.heard(tied(), asOf: start + 25, at: start + 25)
+    #expect(share.isRig && share.shownAs == "E99")
+    share.answered(share: true, reason: "on_call", kept: false, at: start + 30)
+    #expect(!share.isRig && share.shownAs == nil)
+    share.heard(tied(), asOf: start + 35, at: start + 35)
+    #expect(!share.isRig)
+    // The hub no longer goes by the signs, and takes the places as it did before them.
+    share.answered(share: true, reason: "on_call", kept: true, at: start + 40)
+    #expect(share.isRig)
+
+    // Known from the board alone.
+    var read = sharing(tied(.inRig))
+    read.heard(tied(), at: start + 10)
+    #expect(read.isRig)
+    // A question ends it, and a board without one doesn't bring it back.
+    read.heard(tied(asks: true), at: start + 20)
+    read.heard(tied(), at: start + 30)
+    #expect(!read.isRig && read.shownAs == nil)
+}
+
+/// The hub's clock is set back by a quarter of an hour.
+@Test(arguments: [true, false])
+@MainActor func aStopIsHeardAfterTheHubsClockWasSetBack(_ byBoard: Bool) async {
+    let hub = SlowHub(), session = session(hub)
+    session.heard(tied(.left), consent: .on, asOf: start + 900)
+    if byBoard {
+        session.heard(tied(share: false), consent: .on, asOf: start, sent: session.share.moment)
+    } else {
+        await hub.set(reply: reply(share: false, nil, asOf: 0))
+        session.saw(fix(at: 4))
+        await until { !session.share.isSending }
+    }
+    #expect(!session.share.isSending)
+}
+
+/// The same after a tap, with the signs or not.
+@Test(arguments: [true, false])
+func aStopIsHeardAfterATapAndAClockSetBack(_ signs: Bool) {
+    var share = sharing(picked(.left), signs: signs)
+    let before = share.moment
+    let tap = share.tapped(inRig: true, at: start + 1)
+    let isTaken = share.confirmed(tap: tap, picked(.inRig), asOf: start + 900, at: start + 2)
+    #expect(isTaken && share.isSending)
+    // Asked before the hub had the tap: older, so it is over, and the board is read to be sure.
+    share.heard(nil, asOf: start + 899, sent: before, at: start + 3)
+    #expect(share.isSending && share.wantsBoard)
+    let now = share.moment
+    share.heard(consent: .off, asOf: start, sent: now)
+    share.heard(nil, asOf: start, sent: now, at: start + 4)
+    #expect(!share.isSending && !share.wantsBoard && share.consent == .off)
+}
+
+/// Two under way together are still put in order.
+@Test func ofTwoUnderWayTogetherTheOlderIsLeftOut() {
+    var share = sharing(tied(.left))
+    let sent = share.moment
+    share.heard(tied(.inRig), asOf: start + 10, sent: sent, at: start + 10)
+    let isTaken = share.answered(share: true, reason: "on_call", kept: false, phase: .left, asOf: start + 9, sent: sent, at: start + 11)
+    #expect(!isTaken && share.isRig && !share.wantsBoard)
+    let isStopTaken = share.answered(share: false, reason: "in_quarters", asOf: start + 9, sent: sent, at: start + 12)
+    #expect(!isStopTaken && share.isSending && share.wantsBoard)
+    let isNewTaken = share.answered(share: false, reason: "in_quarters", asOf: start + 8, sent: share.moment, at: start + 13)
+    #expect(isNewTaken && !share.isSending)
 }
