@@ -32,7 +32,7 @@ public struct HeardAlert: Hashable, Sendable, Identifiable {
 /// The hub's list of them, and when it was heard.
 public struct HeardAlerts: Sendable {
     /// The open ones first, each the newest first; the others ended in the last day.
-    public let items: [HeardAlert]
+    public internal(set) var items: [HeardAlert]
     /// The hub's time of saying this, and this phone's own count from when it was heard (which no clock setting moves).
     public let asOf: Date
     public var heard = ContinuousClock.now
@@ -75,6 +75,67 @@ public struct HeardAlerts: Sendable {
     }
 
     private static let kept = 24 * 3600.0
+}
+
+/// What this phone knows of them: the hub's list, and those read in full. One event can go by several ids (its alarm's, or
+/// its twin's where it was heard two ways), and the hub answers with the one it lists it under: that one goes on.
+public struct HeardBook: Sendable {
+    public private(set) var list = HeardAlerts.empty
+    /// Those opened, kept when a later read fails or they are listed no more.
+    public private(set) var details: [HeardAlert.ID: HeardDetail] = [:]
+    public private(set) var readAt: [HeardAlert.ID: Date] = [:]
+    public private(set) var failures: [HeardAlert.ID: HubFailure] = [:]
+    private var marks: [HeardAlert.ID: String] = [:]
+    /// The id the hub answered with, by the one asked for.
+    private var names: [String: HeardAlert.ID] = [:]
+    /// Those that left the list, as they last stood there.
+    private var left: [HeardAlert.ID: HeardAlert] = [:]
+
+    public init() {}
+
+    /// Which one an alert or a row is about, by the id it goes by now. Nothing known: the same, to ask the hub by.
+    public func id(for alert: PushAlert.ID) -> HeardAlert.ID {
+        var id = list.id(for: alert) ?? alert, seen: Set<HeardAlert.ID> = []
+        while !list.items.contains(where: { $0.id == id }), let next = names[id], seen.insert(id).inserted { id = next }
+        return id
+    }
+
+    /// As it is now, by the newer of the list and its own reading; else as it was last known.
+    public func alert(_ id: HeardAlert.ID) -> HeardAlert? {
+        let listed = list.items.first { $0.id == id }
+        guard let read = details[id] else { return listed ?? left[id] }
+        return list.asOf > read.asOf ? listed ?? read.alert : read.alert
+    }
+
+    /// The hub's mark of what was read of it.
+    public func mark(of id: HeardAlert.ID) -> String? { marks[id] }
+
+    /// Takes the hub's list. Those to be read again, where one is open: changed, or listed no more (its twin may be).
+    public mutating func take(_ new: HeardAlerts) -> Set<HeardAlert.ID> {
+        let old = list.items, ids = Set(new.items.map(\.id)), known = Set(old), gone = old.filter { !ids.contains($0.id) }
+        list = new
+        for item in gone { left[item.id] = item }
+        for id in ids { left[id] = nil }
+        return Set(new.items.filter { !known.contains($0) }.map(\.id)).union(gone.map(\.id))
+    }
+
+    /// Takes the hub's answer for `id`; nil: nothing new.
+    public mutating func take(_ read: (detail: HeardDetail, mark: String?)?, for id: HeardAlert.ID, at now: Date) {
+        let own = read?.detail.alert.id ?? id
+        if let read { (details[own], marks[own]) = (read.detail, read.mark) }
+        (failures[own], readAt[own]) = (nil, now)
+        guard own != id, let read else { return }
+        names[id] = own
+        names[own] = nil
+        // (a list from before that: one row for it, not two)
+        if list.asOf <= read.detail.asOf, let row = list.items.firstIndex(where: { $0.id == id }) {
+            if list.items.contains(where: { $0.id == own }) { list.items.remove(at: row) } else { list.items[row] = read.detail.alert }
+        }
+        // (nothing goes that is still on screen: a newer list may have it by the id asked for)
+        if self.id(for: id) == own { (details[id], marks[id], failures[id], readAt[id]) = (nil, nil, nil, nil) }
+    }
+
+    public mutating func fail(_ failure: HubFailure, for id: HeardAlert.ID) { failures[id] = failure }
 }
 
 /// One of them with all that was heard and seen.

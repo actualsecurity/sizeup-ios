@@ -157,6 +157,8 @@ struct HeardAlertScreen: View {
         }
         // (said over it already)
         if failure != nil, live.boardFailure == failure, live.boardAsOf?.clock == read.clock { return nil }
+        // (listed no more: it stays as it was last known)
+        if failure == .notServed { return "Last update \(read.day(from: now))" }
         if let failure { return "\(failure.title). Last update \(read.day(from: now))" }
         // (one whose radio is over is read no more: it stays as it was, and the list says when it changes)
         guard live.heardDetails[id]?.isRadioOpen == true, now.timeIntervalSince(read) > 15 else { return nil }

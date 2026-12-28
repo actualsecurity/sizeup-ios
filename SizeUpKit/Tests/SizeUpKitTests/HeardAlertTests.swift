@@ -151,3 +151,68 @@ private func detail(_ changes: [String: Any] = [:]) async throws -> (HeardDetail
         #expect(!isOne)
     }
 }
+
+/// What the hub answers to a read of one: under `id`, at its time `at`.
+private func answer(_ id: String, at: Double, _ changes: [String: Any] = [:]) async throws -> (detail: HeardDetail, mark: String?) {
+    (try await detail(["id": id, "server_time": at].merging(changes) { $1 }).0, "\"0b\"")
+}
+
+private func list(_ items: [[String: Any]]) async throws -> HeardAlerts { try #require(try await board(items).heardAlerts) }
+
+@MainActor @Test func aChangeOfWhoMaySeeThemIsReadFromTheListAlone() async throws {
+    var reader = NewsReader(), pressing = PressingNews(), book = HeardBook()
+    _ = reader.take("event: change")
+    let word = reader.take(#"data: {"seq":1,"epoch":"e","kind":"prealert","id":"access","rev":"","at":1,"server_time":1}"#)
+    let news = try #require(word)
+    #expect(news == .changed(kind: "prealert", id: "access"))
+    let isPressing = pressing.isPressing(news, listed: [])
+    #expect(!isPressing)
+    // The list then has what this person may see; "access" is none of them.
+    _ = book.take(try await list([one(), one(["id": "radio:5"])]))
+    let again = book.take(try await list([one()]))
+    #expect(again == ["radio:5"])
+    #expect(book.list.items.map(\.id) == ["aircraft:12"] && book.alert("access") == nil && book.details.isEmpty)
+}
+
+@Test func oneAnsweredUnderAnotherIdGoesOnByThatAndIsSaidOnce() async throws {
+    var book = HeardBook()
+    // (its push was tapped before anything was read)
+    #expect(book.id(for: "radio:5") == "radio:5")
+    book.take(try await answer("aircraft:12", at: 900), for: "radio:5", at: .now)
+    #expect(book.id(for: "radio:5") == "aircraft:12" && book.alert("aircraft:12") != nil && book.failures.isEmpty)
+    #expect(book.mark(of: "aircraft:12") != nil && book.mark(of: "radio:5") == nil)
+    _ = book.take(try await list([one()]))
+    #expect(book.id(for: "radio:5") == "aircraft:12")
+    // A list from before has it by the other id, alone or beside: one row either way.
+    for items in [[try one(["id": "radio:5"])], [try one(["id": "radio:5"]), try one()]] {
+        var late = HeardBook()
+        _ = late.take(try await list(items))
+        late.take(try await answer("aircraft:12", at: 1001), for: "radio:5", at: .now)
+        #expect(late.list.items.map(\.id) == ["aircraft:12"] && late.id(for: "radio:5") == "aircraft:12")
+    }
+    // (and back, when the hub lists it by the first again)
+    book.take(try await answer("radio:5", at: 1002), for: "aircraft:12", at: .now)
+    #expect(book.id(for: "aircraft:12") == "radio:5" && book.id(for: "radio:5") == "radio:5")
+}
+
+@Test func oneWhoseRowGoesToItsTwinIsTakenThereOrStaysAsItWas() async throws {
+    var book = HeardBook()
+    _ = book.take(try await list([one(["id": "radio:5", "title": "Example Police · Smoke reported"])]))
+    // (opened, and not yet read)
+    var unread = book
+    let rung = unread.take(try await list([one()]))
+    #expect(rung == ["radio:5", "aircraft:12"])
+    #expect(unread.alert("radio:5")?.title == "Example Police · Smoke reported")
+    unread.fail(.notServed, for: "radio:5")
+    #expect(unread.id(for: "radio:5") == "radio:5" && unread.alert("radio:5") != nil)
+    unread.take(try await answer("aircraft:12", at: 1001), for: "radio:5", at: .now)
+    #expect(unread.id(for: "radio:5") == "aircraft:12" && unread.list.items.count == 1)
+    // (read before: all of it stays while the hub has no answer for it)
+    book.take(try await answer("radio:5", at: 1000), for: "radio:5", at: .now)
+    let again = book.take(try await list([one()]))
+    #expect(again == ["radio:5", "aircraft:12"])
+    book.fail(.notServed, for: "radio:5")
+    #expect(book.id(for: "radio:5") == "radio:5" && book.alert("radio:5") != nil && book.details["radio:5"]?.radio.count == 2)
+    book.take(try await answer("aircraft:12", at: 1001), for: "radio:5", at: .now)
+    #expect(book.id(for: "radio:5") == "aircraft:12" && book.details["aircraft:12"]?.radio.count == 2 && book.details["radio:5"] == nil)
+}
