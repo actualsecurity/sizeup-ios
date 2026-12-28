@@ -86,14 +86,30 @@ public struct RigChoice: Hashable, Sendable {
     public let firehouses: [Place]
     /// Those still there to be taken, in the hub's order: the due ones first.
     public let rigs: [Rig]
+    /// Those "Responding with the rig" can name (#1401); nil: the hub doesn't offer it.
+    public let sceneRigs: [Rig]?
+    /// `rigs` holds only the ones an admin listed for this person.
+    public let isOwnList: Bool
 
     init(_ choice: Components.Schemas.RigChoice) {
         firehouses = choice.places.map(Place.init)
-        rigs = choice.rigs.map { Rig(id: $0.id, name: $0.name, title: $0.title, isSpare: $0.spare, isDue: $0.due, place: $0.placeId) }
+        let rig = { (r: Components.Schemas.RigOption) in Rig(id: r.id, name: r.name, title: r.title, isSpare: r.spare, isDue: r.due, place: r.placeId) }
+        rigs = choice.rigs.map(rig)
+        sceneRigs = choice.sceneRigs?.map(rig)
+        isOwnList = choice.fromList ?? false
     }
 
     /// Nil: those with no firehouse set.
     public func rigs(at place: String?) -> [Rig] { rigs.filter { $0.place == place } }
+}
+
+/// The unit the person's own answer puts on the call (#1422), and what became of it.
+public struct MyUnit: Hashable, Sendable {
+    public let name: String
+    /// "waiting", "on", "not_put", "off", or a word this version doesn't know.
+    public let state: String
+    public let why: String?
+    init(_ unit: Components.Schemas.MyUnit) { (name, state, why) = (unit.name, unit.state, unit.why) }
 }
 
 /// Who has answered for a call. Whoever isn't here hasn't been heard from, which is not the same as not coming.
@@ -107,6 +123,7 @@ public struct Coming: Hashable, Sendable {
     public let qualCounts: [QualCount]
     /// Nil: this person isn't asked.
     public let rigChoice: RigChoice?
+    public let myUnit: MyUnit?
     public let asOf: Date
     /// The highest count the hub has from this phone.
     public let last: Int?
@@ -118,6 +135,7 @@ public struct Coming: Hashable, Sendable {
         mine = list.mine.map(Answer.init)
         qualCounts = (list.qualCounts ?? []).map(QualCount.init)
         rigChoice = list.rigChoice.map(RigChoice.init)
+        myUnit = list.myUnit.map(MyUnit.init)
         asOf = Date(timeIntervalSince1970: list.serverTime)
         last = list.lastSeq
     }
@@ -206,8 +224,12 @@ extension Components.Schemas.ResponseWrite {
         case .arrived: (.arrived, nil)
         case .notComing: (.notComing, nil)
         }
-        // (the hub refuses them with any other answer)
-        let getting = answer == .toStation ? getting : nil
+        // (the hub refuses them with any other answer; to the scene a rig alone is "Responding with the rig")
+        let getting: Statement.Getting? = switch answer {
+        case .toStation: getting
+        case .toScene: getting?.rig.map { .init(place: nil, rig: $0) }
+        default: nil
+        }
         self.init(status: status, to: to, place: getting?.place, rig: getting?.rig, seq: seq, ageS: age)
     }
 }

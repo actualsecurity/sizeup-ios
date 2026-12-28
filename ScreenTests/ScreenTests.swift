@@ -2521,6 +2521,144 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
+    func testRespondingWithTheRigIsOneTapAndSaysWhatBecameOfIt() throws {
+        let now = Date.now.timeIntervalSince1970
+        func mine(_ reason: String, share: Bool = true, asks: Bool = false, phase: String = "in_rig") -> StubHub.JSON {
+            var rig: StubHub.JSON = ["unit_id": "5", "name": "L99", "share": share, "this_phone": true, "reason": reason, "by": "choice",
+                                     "incident_id": "1042"]
+            if share { rig["phase"] = phase }
+            if asks { rig["ask"] = true }
+            return rig
+        }
+        func serve(_ rig: StubHub.JSON) {
+            hub.answer("/snapshot", ["incidents": boardCalls, "units": [], "alarms": [], "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull(),
+                                     "rev": UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(), "my_rig": rig, "rig_sharing": "on"])
+            var reply: StubHub.JSON = ["share": rig["share"] ?? true, "unit_id": "5", "kept": false, "reason": rig["reason"] ?? "on_call", "server_time": now]
+            reply["phase"] = rig["phase"]
+            reply["ask"] = rig["ask"]
+            hub.answer("/me/rig/position", reply)
+        }
+        try openAnsweringSetUp(asksRig: true)
+        var list = try StubHub.example("ResponseList")
+        var choice = try XCTUnwrap(list["rig_choice"] as? StubHub.JSON)
+        var option = try XCTUnwrap((choice["rigs"] as? [StubHub.JSON])?.first)
+        (option["id"], option["name"]) = ("5", "L99")
+        choice["scene_rigs"] = [option]
+        (list["rig_choice"], list["mine"], list["items"]) = (choice, NSNull(), [StubHub.JSON]())
+        hub.answer("/incidents/1042/responders", list)
+        var result = try StubHub.example("ResponseResult")
+        var said = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (said["status"], said["to"], said["rig"], said["place"]) = ("responding", "scene", ["id": "5", "name": "L99"], nil)
+        (result["current"], result["server_time"]) = (said, now)
+        hub.answer("/me/incidents/1042/response", result)
+        var after = list
+        (after["mine"], after["items"], after["server_time"]) = (said, [said], now + 1)
+        after["my_unit"] = ["id": "5", "name": "L99", "state": "on"] as StubHub.JSON
+        hub.answer("/incidents/1042/responders", after, after: "/me/incidents/1042/response")
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open("1042")
+
+        // Offered beside To station and To scene, with the call still there to read and to drive to.
+        XCTAssert(app.buttons["Responding with L99"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["To station"].exists)
+        XCTAssert(app.buttons["To scene"].exists)
+        XCTAssert(text("100 Example Ave").isHittable)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        attach("rig-with")
+
+        // One tap says it: to the scene, with the rig. The rig is on this call, which the answer's line has said.
+        // (served after the tap: the banner it brings must not move the button from under it)
+        answer("Responding with L99")
+        serve(mine("on_call"))
+        XCTAssert(text("Your answer: Responding with L99").waitForExistence(timeout: 15))
+        XCTAssert(text("You're in L99").waitForExistence(timeout: 15))
+        let sent = hub.sent("/me/incidents/1042/response")
+        XCTAssertEqual(sent.first?["to"] as? String, "scene")
+        XCTAssertEqual(sent.first?["rig"] as? String, "5")
+        XCTAssert(app.buttons["Directions"].isHittable)
+        XCTAssertFalse(text("L99 is on the call").exists)
+        attach("rig-with-said")
+
+        // A rig on another call stays there, and that is said under the answer.
+        var busy = after
+        busy["my_unit"] = ["id": "5", "name": "L99", "state": "not_put", "why": "busy"] as StubHub.JSON
+        busy["server_time"] = now + 2
+        hub.answer("/incidents/1042/responders", busy)
+        hub.tell("incident")
+        XCTAssert(text("L99 is on another call").waitForExistence(timeout: 40))
+        attach("rig-busy")
+        after["server_time"] = now + 3
+        hub.answer("/incidents/1042/responders", after)
+        hub.tell("incident")
+        XCTAssert(text("L99 is on another call").waitForNonExistence(timeout: 40))
+
+        // Apart from the rig: asked.
+        serve(mine("on_call", asks: true, phase: "left"))
+        XCTAssert(text("Still in L99?").waitForExistence(timeout: 40))
+        XCTAssert(app.buttons["Not in the rig"].exists)
+        XCTAssert(app.buttons["I'm in the rig"].exists)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        // The answer can be changed with the question up.
+        XCTAssert(app.buttons["Change"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        // (the stand-in's clock stands still, so "Updating" comes and goes, and what it moves is deaf for a moment:
+        // the picture is taken between two moves)
+        var picture: XCUIScreenshot?
+        for _ in 0..<80 where picture == nil {
+            let before = app.buttons["Change"].isEnabled
+            let shot = app.screenshot()
+            if before, app.buttons["Change"].isEnabled { picture = shot } else { Thread.sleep(forTimeInterval: 0.3) }
+        }
+        let still = XCTAttachment(screenshot: try XCTUnwrap(picture))
+        (still.name, still.lifetime) = ("rig-still", .keepAlways)
+        add(still)
+
+        serve(mine("too_far", share: false))
+        XCTAssert(text("Too far from the district to put L99 on the map").waitForExistence(timeout: 40))
+        XCTAssert(text("100 Example Ave").isHittable)
+        XCTAssert(app.buttons["Directions"].isHittable)
+        attach("rig-too-far")
+    }
+
+    func testSeveralRigsToRespondWithAreAShortList() throws {
+        try openAnsweringSetUp(asksRig: true)
+        var list = try StubHub.example("ResponseList")
+        var choice = try XCTUnwrap(list["rig_choice"] as? StubHub.JSON)
+        let option = try XCTUnwrap((choice["rigs"] as? [StubHub.JSON])?.first)
+        choice["scene_rigs"] = [("5", "L99"), ("6", "E98"), ("7", "E97")].map { id, name in
+            option.merging(["id": id, "name": name]) { $1 }
+        }
+        (list["rig_choice"], list["mine"], list["items"]) = (choice, NSNull(), [StubHub.JSON]())
+        hub.answer("/incidents/1042/responders", list)
+        open("1042")
+        XCTAssert(app.buttons["Responding with the rig"].waitForExistence(timeout: 10))
+        answer("Responding with the rig")
+        XCTAssert(app.buttons["E98"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["L99"].exists)
+        XCTAssert(app.buttons["E97"].exists)
+        XCTAssertTrue(hub.sent("/me/incidents/1042/response").isEmpty)
+        attach("rig-list")
+    }
+
+    func testAChiefsToSceneSaysTheirCarIsOnTheCall() throws {
+        try openAnsweringSetUp()
+        let now = Date.now.timeIntervalSince1970
+        var list = try StubHub.example("ResponseList")
+        var result = try StubHub.example("ResponseResult")
+        var said = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (said["status"], said["to"], said["rig"], said["place"]) = ("responding", "scene", nil, nil)
+        (result["current"], result["server_time"]) = (said, now)
+        hub.answer("/me/incidents/1042/response", result)
+        (list["rig_choice"], list["mine"], list["items"], list["server_time"]) = (nil, said, [said], now + 1)
+        list["my_unit"] = ["id": "9", "name": "C99", "state": "on"] as StubHub.JSON
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        open("1042")
+        XCTAssert(app.buttons["To scene"].waitForExistence(timeout: 10))
+        answer("To scene")
+        XCTAssert(text("C99 is on the call").waitForExistence(timeout: 15))
+        XCTAssert(app.buttons["Directions"].isHittable)
+        attach("rig-chief")
+    }
+
     func testAnAnswerWithNoSignalSaysSoAndGoesLater() throws {
         try openAnswering()
         hub.goDown()

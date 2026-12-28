@@ -22,11 +22,13 @@ struct MyAnswer: View {
     let isSettling: Bool
     let settle: () -> Void
     let touch: (Bool) -> Void
+    @State private var isPickingRig = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let mine = crew.mine(call), !isChanging {
                 answered(mine)
+                myUnit
                 if crew.isAutomatic(call) {
                     HStack {
                         Text("Sent by a shortcut").font(.subheadline).foregroundStyle(.quiet)
@@ -39,8 +41,10 @@ struct MyAnswer: View {
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     if isShort {
                         GridRow { choice(.toStation); choice(.toScene); choice(.arrived); choice(.notComing) }
+                        if !sceneRigs.isEmpty { GridRow { withRig.gridCellColumns(4) } }
                     } else {
                         GridRow { choice(.toStation); choice(.toScene) }
+                        if !sceneRigs.isEmpty { GridRow { withRig.gridCellColumns(2) } }
                         GridRow { choice(.arrived); choice(.notComing) }
                     }
                 }
@@ -87,20 +91,63 @@ struct MyAnswer: View {
         .buttonStyle(.plain)
     }
 
+    private var sceneRigs: [RigChoice.Rig] { crew.coming[call]?.rigChoice?.sceneRigs ?? [] }
+
+    /// The rig of "Responding with the rig", when that is their answer.
+    private var myRigName: String? { crew.mine(call) == .toScene && crew.getting(call)?.rig != nil ? crew.gettingName(call) : nil }
+
+    /// One tap with one rig to name, else the short list.
+    private var withRig: some View {
+        let one = sceneRigs.count == 1 ? sceneRigs.first : nil
+        let isMine = myRigName != nil
+        return Button {
+            guard !isSettling else { return }
+            if let one { respond(with: one) } else { isPickingRig = true }
+        } label: {
+            Label(one.map { "Responding with \($0.name)" } ?? "Responding with the rig", systemImage: isMine ? "checkmark.circle.fill" : "truck.box.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(isMine && !isUnsent ? .white : .primary)
+                .background(isMine && !isUnsent ? Color.good : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(Touched(touch: touch))
+        .accessibilityAddTraits(isMine ? .isSelected : [])
+        .confirmationDialog("Which rig are you in?", isPresented: $isPickingRig, titleVisibility: .visible) {
+            ForEach(sceneRigs) { rig in Button(rig.name) { respond(with: rig) } }
+        }
+    }
+
+    private func respond(with rig: RigChoice.Rig) {
+        crew.say(.answer(.toScene, call: call, getting: .init(place: nil, rig: rig.id)))
+        lock.answered(.toScene, to: call, isNotice: live.listed(call)?.isNotice == true)
+        isChanging = false
+        Task { await sharer.respondedWith(rig.name, call: call) }
+    }
+
+    /// What became of the unit the person's answer puts on the call (#1422).
+    @ViewBuilder private var myUnit: some View {
+        // (on the call, with the rig they answered with: the line above has said it)
+        if !isUnsent, let unit = crew.coming[call]?.myUnit, !(unit.state == "on" && unit.name == myRigName) {
+            Text(unit.line).font(.subheadline.bold())
+        }
+    }
+
     private var sending: String { crew.isStuck ? String(localized: "Not sent yet") : String(localized: "Sending") }
 
     /// Once answered, one line.
     private func answered(_ answer: Statement.Answer) -> some View {
         let isSent = !isUnsent
+        let title = myRigName.map { String(localized: "Responding with \($0)") } ?? answer.title
         return HStack(spacing: 8) {
-            Label(isSent ? answer.title : "\(answer.title) · \(sending)", systemImage: isSent ? "checkmark.circle.fill" : "arrow.up.circle")
+            Label(isSent ? title : "\(title) · \(sending)", systemImage: isSent ? "checkmark.circle.fill" : "arrow.up.circle")
                 .font(.headline)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .foregroundStyle(isSent ? .white : .primary)
                 .background(isSent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) }
-                .accessibilityLabel(isSent ? "Your answer: \(answer.title)" : "Your answer: \(answer.title). \(sending)")
+                .accessibilityLabel(isSent ? "Your answer: \(title)" : "Your answer: \(title). \(sending)")
             Button { isChanging = true } label: {
                 Text("Change").font(.headline).padding(.horizontal, 16).frame(minHeight: 52)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
@@ -130,7 +177,7 @@ struct MyAnswer: View {
     }
 
     private func choice(_ answer: Statement.Answer) -> some View {
-        let isMine = crew.mine(call) == answer
+        let isMine = crew.mine(call) == answer && !(answer == .toScene && myRigName != nil)
         return Button {
             guard !isSettling else { return }
             let asksRig = answer == .toStation && isAskedForRig
@@ -291,6 +338,27 @@ struct MemberName: View {
         // (no spaces left behind a name with no titles)
         (member.titles.isEmpty ? name : Text("\(name)  \(titles)"))
             .accessibilityLabel(([member.name] + member.titles.map(\.name)).joined(separator: ", "))
+    }
+}
+
+extension MyUnit {
+    /// The fact about the unit, in a line.
+    var line: String {
+        switch state {
+        case "on": return String(localized: "\(name) is on the call")
+        case "waiting": return String(localized: "\(name) isn't on the call yet")
+        case "off": return String(localized: "\(name) was taken off the call")
+        default: break
+        }
+        return switch why {
+        case "no_location": String(localized: "Location isn't allowed, so \(name) isn't on the call")
+        case "busy": String(localized: "\(name) is on another call")
+        case "out_of_service": String(localized: "\(name) is out of service")
+        case "too_late": String(localized: "Your answer arrived too late for \(name)")
+        case "call_over": String(localized: "The call is over")
+        case "removed": String(localized: "\(name) was taken off the call")
+        default: String(localized: "\(name) isn't on the call")
+        }
     }
 }
 

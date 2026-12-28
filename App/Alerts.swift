@@ -269,6 +269,22 @@ enum AutoNotice {
     }
 }
 
+/// The rig this phone is in went to another call and its person with it (#1401). Without a sound: the call has its own
+/// alert. "Not in the rig" works on a locked phone.
+enum AlongNotice {
+    private static let id = "rig-along"
+
+    /// Nil: no longer in it, so the word of it goes too.
+    @MainActor static func tell(_ along: RigAlong?) {
+        let center = UNUserNotificationCenter.current()
+        guard let along else { return center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Responding with \(along.unit)")
+        content.categoryIdentifier = "shown"
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+}
+
 /// "You're in <rig>": the hub has found this phone in the rig by itself (#1380). The button works on
 /// a locked phone.
 enum ShownNotice {

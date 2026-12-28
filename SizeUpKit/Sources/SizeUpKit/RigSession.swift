@@ -43,6 +43,11 @@ public final class RigSession {
     /// This phone has started (a rig's name), or stopped (nil), being shown as the rig by the hub's own finding.
     @ObservationIgnored public var shown: (String?) -> Void = { _ in }
     @ObservationIgnored private var told: String?
+    /// This phone's person went with their rig to another call (#1401), or (nil) is no longer in it.
+    @ObservationIgnored public var went: (RigAlong?) -> Void = { _ in }
+    @ObservationIgnored private var toldAlong: RigAlong?
+    /// How long after "Responding with the rig" the hub is asked what became of it.
+    @ObservationIgnored var looks: [Duration] = [.seconds(2), .seconds(5), .seconds(10), .seconds(30)]
     /// Which sign-in: nothing asked before a `forget` is taken after it.
     @ObservationIgnored private var run = 0
 
@@ -115,7 +120,33 @@ public final class RigSession {
         await tell()
     }
 
+    public var follows: Bool {
+        get { share.follows }
+        set { if newValue != share.follows { share.follows = newValue } }
+    }
+
+    /// Their "Responding with the rig", just said. The hub takes a place for it only within a couple of minutes, so the
+    /// rig is asked for now rather than at the next read of the board.
+    public func saidWithRig(_ unit: String, call: SizeUp.ID) async {
+        share.saidWithRig(unit, call: call)
+        guard let hub else { return }
+        let asked = run
+        for wait in looks {
+            try? await Task.sleep(for: wait)
+            guard asked == run else { return }
+            if let said = try? await hub.read(), asked == run {
+                heard(said.rig, consent: share.consent, asOf: said.asOf)
+                // (it is in it, or the hub has said why not)
+                if said.rig?.unit == unit, said.rig?.phase == .inRig || share.notMoved != nil { return }
+            }
+        }
+    }
+
     private func tellShown() {
+        if share.along != toldAlong {
+            toldAlong = share.along
+            went(toldAlong)
+        }
         guard share.shownAs != told else { return }
         told = share.shownAs
         shown(told)
@@ -183,6 +214,7 @@ public final class RigSession {
     public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date) {
         share.heard(consent: consent, asOf: asOf)
         share.heard(rig, asOf: asOf, at: now())
+        share.readBoard()
         tellShown()
         // (said while the hub couldn't be reached: said again)
         if isOwed, !share.isTelling { Task { await tell() } }
@@ -210,6 +242,7 @@ public final class RigSession {
                     let said = try await hub.send(due.fix, due.age)
                     guard asked == run, tap == share.taps else { return }
                     share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, at: now())
+                    share.onCall(said.rigCall)
                     tellShown()
                 } catch {
                     // (busy or out of reach: the next one is sent. A hub that won't take them at all: stop.)
@@ -227,6 +260,7 @@ public final class RigSession {
                 defer { isAsking = false }
                 guard let said = try? await hub.read(), asked == run, tap == share.taps, !share.isLost else { return }
                 share.heard(said.rig, asOf: said.asOf, at: now())
+                share.readBoard()
                 tellShown()
                 changed()
             }

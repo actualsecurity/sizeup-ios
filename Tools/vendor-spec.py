@@ -36,10 +36,7 @@ PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
            "/api/v1/me/alert-times": "me-alert-times"}
 # The same for one more method of a path that has others: skipped once sizeup has moved it into that path's own file.
 MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
-# Fields designed and not in sizeup's spec yet, each an optional string: the app is ready before the hub is.
-PENDING_FIELDS = [(schema, "at_address", "Filed under this other address of the same building.")
-                  for schema in ("PremiseNote", "PreplanPoint", "SiteDocument", "SitePoint", "SiteNote")]
-# The same for a pre-alert: nobody sent yet, and how sure (sizeup's next change to it).
+# Fields of a pre-alert designed and not in sizeup's spec yet (nobody sent yet, and how sure): the app is ready first.
 PENDING_PREALERT = [("Prealert", "dispatched", "boolean"), ("PrealertDetail", "confidence", "string"),
                     ("PrealertDetail", "confidence_percent", "integer")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
@@ -49,6 +46,7 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
         ("IncomingPage", "status"), ("IncomingPage", "sources.kind"), ("Delivery", "state"),
         ("IncomingPageResult", "result"), ("IncomingPageCancelResult", "result"),
         ("IncomingPageDetailsResult", "result"),
+        ("MyUnit", "state"),
         ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("RigPerson", "state"),
         ("Snapshot", "rig_sharing"), ("RigSharingResult", "rig_sharing"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
@@ -102,8 +100,6 @@ def main() -> None:
         if git("ls-tree", "--name-only", sha, file):
             for method, operation in walk(load(file), file).items():
                 doc["paths"][path].setdefault(method, operation)
-    for schema, name, says in PENDING_FIELDS:
-        schemas[schema]["properties"].setdefault(name, {"type": "string", "description": says})
     for schema, name, kind in PENDING_PREALERT:
         parts = schemas[schema].get("allOf") or [schemas[schema]]
         next(p for p in parts if "properties" in p)["properties"].setdefault(name, {"type": kind})

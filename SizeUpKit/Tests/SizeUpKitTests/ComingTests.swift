@@ -150,7 +150,7 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(try await getting(mine: false, to: "scene").isEmpty)
 }
 
-@Test func theRigIsSentOnlyWithToStation() async throws {
+@Test func theRigIsSentWithToStationAndAloneToTheScene() async throws {
     func said(_ answer: Statement.Answer, _ getting: Statement.Getting?) async throws -> [String: Any] {
         let fake = FakeHub(200, try body("ResponseResult"))
         _ = try await fake.client().send(change(.answer(answer, call: "1", getting: getting)))
@@ -160,7 +160,11 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(both["place"] as? String == "example-engine-1" && both["rig"] as? String == "3")
     #expect(try await said(.toStation, .init(place: "example-engine-1"))["rig"] == nil)
     #expect(try await said(.toStation, nil).count == 4)
-    #expect(try await said(.toScene, .init(place: "example-engine-1", rig: "3")).count == 4)
+    // "Responding with the rig" (#1401): the rig and no firehouse.
+    let with = try await said(.toScene, .init(place: "example-engine-1", rig: "3"))
+    #expect(with["rig"] as? String == "3" && with["place"] == nil)
+    #expect(try await said(.toScene, .init(place: "example-engine-1")).count == 4)
+    #expect(try await said(.notComing, .init(place: nil, rig: "3"))["rig"] == nil)
 }
 
 /// Kept by a version of the app that didn't ask which rig.

@@ -483,3 +483,132 @@ func theBoardSaysWhetherATiedRigIsOut(status: String, isOut: Bool) async throws 
     let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: board))
     #expect(try await fake.client().board().myRig?.isOut == isOut)
 }
+
+private func riding(_ call: String?, asks: Bool = false, shared: Bool = true, reason: String = "on_call", phase: RigPhase = .inRig) -> MyRig {
+    var rig = MyRig(unit: "E99", isShared: shared, isThisPhone: true, reason: reason)
+    (rig.isChoice, rig.phase, rig.asks, rig.call) = (true, shared ? phase : nil, asks, call)
+    return rig
+}
+
+/// Taken along with the rig (#1401): told once for the new call, and only where the hub takes people along.
+@Test func aRigPutOnAnotherCallIsSaidOnce() {
+    var share = RigShare()
+    share.location = .granted
+    share.follows = true
+    let now = Date.now
+    share.heard(riding("1"), at: now)
+    #expect(share.along == nil)
+    share.heard(riding("2"), at: now)
+    #expect(share.along == RigAlong(unit: "E99", call: "2") && share.shownAs == nil)
+    share.heard(riding("2"), at: now)
+    #expect(share.along == RigAlong(unit: "E99", call: "2"))
+    // Asked "Still in it?": the word stays. Out of it: it goes.
+    share.heard(riding("2", asks: true, phase: .left), at: now)
+    #expect(share.along != nil)
+    share.heard(nil, at: now)
+    #expect(share.along == nil)
+
+    var old = RigShare()
+    old.heard(riding("1"), at: now)
+    old.heard(riding("2"), at: now)
+    #expect(old.along == nil)
+}
+
+/// Their own "Responding with the rig" is no news to them, on the first call or the next.
+@Test func theirOwnAnswerWithTheRigIsNotToldBack() {
+    var share = RigShare()
+    share.follows = true
+    let now = Date.now
+    share.saidWithRig("E99", call: "1")
+    share.heard(riding("1", phase: .left), at: now)
+    share.heard(riding("1"), at: now)
+    #expect(share.shownAs == nil)
+    share.saidWithRig("E99", call: "2")
+    share.heard(riding("2"), at: now)
+    #expect(share.along == nil && share.shownAs == nil)
+}
+
+@Test(arguments: ["too_far", "no_place"])
+func aRigNotMovedIsSaid(_ reason: String) {
+    var share = RigShare()
+    share.heard(riding("1", shared: false, reason: reason), at: .now)
+    #expect(share.notMoved?.unit == "E99" && share.notMoved?.why == reason)
+    share.heard(riding("1", shared: false, reason: "in_quarters"), at: .now)
+    #expect(share.notMoved == nil)
+}
+
+/// A tie is asked and told as a pick is (#1401).
+@Test func aTiedPhoneApartFromItsRigIsAsked() {
+    var share = RigShare()
+    share.location = .granted
+    let now = Date.now
+    share.heard(MyRig(unit: "E99", isShared: true, isThisPhone: true, reason: "on_call"), at: now)
+    #expect(share.rig?.asks == false)
+    share.answered(share: true, reason: "on_call", kept: false, asks: true, at: now)
+    #expect(share.rig?.asks == true)
+    let offered = share.offersIn
+    #expect(offered)
+    share.answered(share: true, reason: "on_call", at: now)
+    #expect(share.rig?.asks == false)
+}
+
+@Test(arguments: [true, false])
+func aTiedPhoneTooFarIsToldOnItsOwnPhoneOnly(_ isThisPhone: Bool) {
+    var share = RigShare()
+    share.heard(MyRig(unit: "E99", isShared: false, isThisPhone: isThisPhone, reason: "too_far"), at: .now)
+    #expect((share.notMoved?.why == "too_far") == isThisPhone)
+}
+
+private func inRig() -> (RigShare, Date) {
+    var share = RigShare()
+    share.location = .granted
+    share.follows = true
+    let now = Date.now
+    share.heard(riding("1"), at: now)
+    return (share, now)
+}
+
+/// The answer to a place says which call the rig is on: the board is read when that changes, and not otherwise.
+@Test func theBoardIsReadWhenAPlaceAnswerNamesAnotherCall() {
+    var (share, now) = inRig()
+    func due(_ after: TimeInterval) -> Bool {
+        share.answered(share: true, reason: "on_call", phase: .inRig, at: now.addingTimeInterval(after))
+        return share.shouldAsk(at: now.addingTimeInterval(after))
+    }
+    share.onCall("1")
+    var asked = due(300)
+    #expect(!asked)
+    share.onCall("2")
+    asked = due(305)
+    #expect(asked)
+    // (not read: again after a little, not at every tick)
+    asked = due(310)
+    #expect(!asked)
+    asked = due(316)
+    #expect(asked)
+    share.readBoard()
+    share.onCall("2")
+    asked = due(400)
+    #expect(!asked)
+    // (off every call is a change too)
+    share.onCall(nil)
+    asked = due(405)
+    #expect(asked)
+}
+
+@Test func aHubThatNamesNoCallIsReadEveryTwoMinutes() {
+    var (share, now) = inRig()
+    func due(_ after: TimeInterval) -> Bool {
+        share.answered(share: true, reason: "on_call", phase: .inRig, at: now.addingTimeInterval(after))
+        share.onCall(nil)
+        return share.shouldAsk(at: now.addingTimeInterval(after))
+    }
+    var asked = due(119)
+    #expect(!asked)
+    asked = due(121)
+    #expect(asked)
+    asked = due(180)
+    #expect(!asked)
+    asked = due(242)
+    #expect(asked)
+}

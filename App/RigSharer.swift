@@ -25,7 +25,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
     private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", offered = "rigAlwaysOffered"
-    private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed"
+    private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed", followed = "rigFollows"
 
     init(client: HubClient?) {
         session = RigSession(hub: client.map { RigSession.Hub($0) }, held: UserDefaults.standard.data(forKey: Self.held).flatMap { try? JSONDecoder().decode(RigHold.self, from: $0) },
@@ -34,6 +34,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
         session.shown = { ShownNotice.tell($0) }
+        session.went = { AlongNotice.tell($0) }
+        session.follows = UserDefaults.standard.bool(forKey: Self.followed)
         look()
     }
 
@@ -48,6 +50,20 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     func say(inRig: Bool) async {
         if inRig { ask() }
         await deliver(mustArrive: !inRig) { await session.say(inRig: inRig) }
+    }
+
+    /// The hub offers "Responding with the rig", so it takes people along with their rig (#1401).
+    func hubFollows() {
+        guard !session.follows else { return }
+        session.follows = true
+        UserDefaults.standard.set(true, forKey: Self.followed)
+    }
+
+    /// Their answer "Responding with the rig", just said.
+    func respondedWith(_ unit: String, call: String) async {
+        hubFollows()
+        ask()
+        await session.saidWithRig(unit, call: call)
     }
 
     /// "Stop using this phone".
@@ -128,6 +144,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     }
 
     func forget() {
+        UserDefaults.standard.removeObject(forKey: Self.followed)
+        session.follows = false
         session.forget()
         forgetAnswers()
     }

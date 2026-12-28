@@ -1,4 +1,4 @@
-# sizeup fc3adcc60f4bce6f22f3fbef317d930a05860414 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 08329ca8efef5c7a53c41736aeea9f62330dc80c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -7315,11 +7315,6 @@ components:
           description: Its board code.
         state:
           type: string
-          enum:
-          - waiting
-          - 'on'
-          - not_put
-          - 'off'
           description: 'waiting: not put on yet (still being written, or a picked rig until the person''s phone
             is at the firehouse). on: it is on the call, by this answer or already. not_put: it won''t be, see `why`.
             off: the app put it on and took it off again after a changed answer. Read an unknown value as not_put.
@@ -7890,7 +7885,12 @@ components:
           type: boolean
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            house or shop under its roof): that address, to show with it. `nearby` is then true, it comes after
+            all of this address''s own, and its `priority` is sent as 2 whatever is recorded: it is never critical
+            here. Site information has the recorded one.
+
+            '
     PreplanPoint:
       type: object
       description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
@@ -7937,7 +7937,12 @@ components:
           type: boolean
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            house or shop under its roof): that address, to show with it. `nearby` is then true, it comes after
+            all of this address''s own, and its `priority` is sent as 2 whatever is recorded: it is never critical
+            here. Site information has the recorded one.
+
+            '
     ProfileWrite:
       type: object
       description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
@@ -9059,7 +9064,10 @@ components:
           type: string
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses: that
+            address, to show with it. `nearby` is then true.
+
+            '
     SiteDocumentChange:
       type: object
       description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off
@@ -9208,7 +9216,11 @@ components:
           type: number
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            shop under its roof): that address, to show with it. `nearby` is then true. Its `priority` is as recorded,
+            but it never counts as critical for the place or call shown: an app leaves it out of the critical facts.
+
+            '
     SiteNoteAdd:
       type: object
       required:
@@ -9319,7 +9331,11 @@ components:
           type: number
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            shop under its roof): that address, to show with it. `nearby` is then true. Its `priority` is as recorded,
+            but it never counts as critical for the place or call shown: an app leaves it out of the critical facts.
+
+            '
     SitePointAdd:
       type: object
       required:
