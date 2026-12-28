@@ -38,7 +38,7 @@ PENDING = {"/api/v1/me/incidents/{id}/acknowledgement": "me-acknowledgement",
 MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
 # Fields designed and not in sizeup's spec yet, each an optional string: the app is ready before the hub is.
 PENDING_FIELDS = [(schema, "at_address", "Filed under this other address of the same building.")
-                  for schema in ("PremiseNote", "PreplanPoint", "SiteDocument", "SitePoint")]
+                  for schema in ("PremiseNote", "PreplanPoint", "SiteDocument", "SitePoint", "SiteNote")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("AreaResult", "result"), ("AreaMine", "sharing"),

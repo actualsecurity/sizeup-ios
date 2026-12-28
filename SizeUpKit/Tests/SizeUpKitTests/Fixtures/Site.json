@@ -79,7 +79,31 @@
    "can_change": true
   }
  ],
+ "notes": [
+  {
+   "id": "5",
+   "category": "hazard",
+   "category_label": "Hazard",
+   "text": "Propane cylinders in the rear shed.",
+   "priority": 1,
+   "review_due": false,
+   "nearby": false,
+   "version": 1,
+   "can_change": true,
+   "updated_at": 1764547200.0
+  }
+ ],
  "kinds": {
+  "notes": [
+   {
+    "kind": "hazard",
+    "label": "Hazard"
+   },
+   {
+    "kind": "access",
+    "label": "Access/Knox"
+   }
+  ],
   "points": [
    {
     "kind": "knox_box",
