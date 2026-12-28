@@ -39,6 +39,9 @@ MORE = [("/api/v1/me/rig/phone", "me-rig-phone-remove")]
 # Fields designed and not in sizeup's spec yet, each an optional string: the app is ready before the hub is.
 PENDING_FIELDS = [(schema, "at_address", "Filed under this other address of the same building.")
                   for schema in ("PremiseNote", "PreplanPoint", "SiteDocument", "SitePoint", "SiteNote")]
+# The same for a pre-alert: nobody sent yet, and how sure (sizeup's next change to it).
+PENDING_PREALERT = [("Prealert", "dispatched", "boolean"), ("PrealertDetail", "confidence", "string"),
+                    ("PrealertDetail", "confidence_percent", "integer")]
 # The hub may add a value to these later: read as plain text, or one new word would make the whole answer unreadable.
 OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult", "result"), ("DutyResult", "result"),
         ("AreaResult", "result"), ("AreaMine", "sharing"),
@@ -101,6 +104,9 @@ def main() -> None:
                 doc["paths"][path].setdefault(method, operation)
     for schema, name, says in PENDING_FIELDS:
         schemas[schema]["properties"].setdefault(name, {"type": "string", "description": says})
+    for schema, name, kind in PENDING_PREALERT:
+        parts = schemas[schema].get("allOf") or [schemas[schema]]
+        next(p for p in parts if "properties" in p)["properties"].setdefault(name, {"type": kind})
     for schema, prop in OPEN:
         at = schemas[schema]
         for step in prop.split("."):                                  # (a list: what each of it has)

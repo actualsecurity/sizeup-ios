@@ -15,6 +15,9 @@ struct BoardScreen: View {
     @Environment(RigSharer.self) private var sharer
 
     @State private var possible: [PossibleCall] = []
+    /// What was heard or seen and may become a call, and those that are over.
+    @State private var heard: [HeardAlerts.Row] = []
+    @State private var earlier: [HeardAlerts.Row] = []
     @State private var place = QuietPlace()
     @Environment(\.scenePhase) private var phase
 
@@ -32,6 +35,7 @@ struct BoardScreen: View {
             ScrollViewReader { list in
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
+                HeardRows(rows: heard)
                 RigRow()
                 // (asked in a quiet moment only; answered, it is gone for good)
                 switch ask {
@@ -43,8 +47,8 @@ struct BoardScreen: View {
                 }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if live.calls.calls.isEmpty, live.calls.contains(where: \.isNotice) || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
-                let quiet = live.alarms.filter { !$0.isUrgent }
+                if live.calls.calls.isEmpty, hasMore || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                let quiet = quietAlarms
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
                 }
@@ -60,13 +64,14 @@ struct BoardScreen: View {
                         }
                     } header: { ListHeading(title: "Notices") }
                 }
+                EarlierAlerts(rows: earlier)
             }
             .listStyle(.plain)
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { isScrolled = $1 }
             // (a notice's alert was tapped: its row, opened and in view)
             .task(id: route.notice) { await show(route.notice, in: list) }
             }
-            .overlay { if isEmpty, ask == nil, !live.calls.contains(where: \.isNotice) { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, ask == nil, !hasMore { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -84,6 +89,7 @@ struct BoardScreen: View {
             }
             .onChange(of: incoming.list?.heard) { look() }
             .onChange(of: live.calls.map(\.id)) { look() }
+            .onChange(of: live.heardAlerts.items) { look() }
             .onChange(of: incoming.shownInBar) { look() }
             .onChange(of: phase) { if phase == .background { place.left() } }
             .toolbar {
@@ -152,19 +158,31 @@ struct BoardScreen: View {
 
     /// Nothing of ours open, no mayday, and no warning of a call of any kind.
     private var isQuiet: Bool {
-        possible.isEmpty && !incoming.isWarned && incoming.word == nil && !live.calls.calls.contains(where: \.isOurs) && !live.alarms.contains(where: \.isUrgent)
+        possible.isEmpty && heard.isEmpty && !incoming.isWarned && incoming.word == nil && !live.calls.calls.contains(where: \.isOurs) && !live.alarms.contains(where: \.isUrgent)
     }
 
     /// No call to list, and nothing else in the list's place.
-    private var isEmpty: Bool { live.calls.calls.isEmpty && live.alarms.allSatisfy(\.isUrgent) }
+    private var isEmpty: Bool { live.calls.calls.isEmpty && quietAlarms.isEmpty }
+
+    /// Something stands over or under where the calls would be: "No open calls" is a row between them then.
+    private var hasMore: Bool { !heard.isEmpty || live.calls.contains(where: \.isNotice) || !earlier.isEmpty }
+
+    /// Those not said over the screen, nor in a row of their own that says more.
+    private var quietAlarms: [Alarm] {
+        let said = Set((heard + earlier).compactMap(\.alert.alarmID))
+        return live.alarms.filter { !$0.isUrgent && !said.contains($0.id) }
+    }
 
     private func look() {
         let now = PossibleCall.all(in: incoming.list, at: .now, calls: Set(live.calls.map(\.id)),
                                    except: incoming.shownInBar)
         if now != possible { possible = now }
+        let rows = live.heardAlerts.rows(at: .now, calls: Set(live.calls.map(\.id)), alarms: Banners.shown(of: live.alarms))
+        if rows.above != heard { heard = rows.above }
+        if rows.earlier != earlier { earlier = rows.earlier }
         isSixtyControl = live.dispatching?.who == .sixtyControl && live.boardFailure == nil && !live.isBoardOld(at: .now)
         place.look(isQuiet: isQuiet, isRead: live.boardAsOf != nil && !live.isBoardOld(at: .now),
-                   rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + live.alarms.map { "\($0.id)" }, at: .now)
+                   rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + heard.map(\.id) + live.alarms.map { "\($0.id)" }, at: .now)
     }
 
     @ViewBuilder private var nothing: some View {
@@ -188,10 +206,7 @@ private struct PossibleCallRow: View {
                 Text(call.isCanceled ? "Possible call canceled" : call.typeName.map { "\($0) · possible call" } ?? "Possible call").font(.title3.weight(.semibold))
                 if !call.note.isEmpty { Text(call.note) }
                 Text("Since \(call.since.clock) · \(from)").foregroundStyle(.quiet)
-                if let unread = call.unread {
-                    Label("Not updated for \(Duration.seconds(unread).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated)))", systemImage: "wifi.slash")
-                        .font(.subheadline.bold()).foregroundStyle(Color.critical)
-                }
+                if let unread = call.unread { NotUpdated(seconds: unread) }
             }
         }
         .padding(.vertical, 6)

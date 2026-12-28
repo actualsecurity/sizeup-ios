@@ -264,9 +264,7 @@ extension SizeUp {
         let address = answer.value1.address
         let facts = Self.facts(notes: more.premise, points: more.preplan, address: address)
         // (a transmission not transcribed yet, or with no words in it, says nothing to a reader)
-        let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map {
-            RadioLine(id: $0.id, at: Date(timeIntervalSince1970: $0.at), channel: $0.channel, who: $0.unit, words: $0.text, isEmergency: $0.emergency, hasAudio: $0.hasAudio)
-        }
+        let radio = more.radio.filter { !$0.text.isEmpty || $0.emergency }.map { RadioLine($0) }
         var pages = (more.pages ?? []).map {
             // (a page has only the code: of the call's own type, the call's name for it serves)
             CallPage(at: Date(timeIntervalSince1970: $0.at), kind: $0._type.isEmpty ? "" : names.type($0._type, $0._type == answer.value1._type ? answer.value1.typeName : nil), channel: $0.channel, words: $0.text,

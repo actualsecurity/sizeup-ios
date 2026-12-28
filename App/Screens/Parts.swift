@@ -36,15 +36,7 @@ struct StaleBanner: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { tick in
             let words = words(at: tick.date)
-            if !words.isEmpty {
-                VStack(alignment: .leading, spacing: 4) { ForEach(words, id: \.self) { Label($0, systemImage: "wifi.exclamationmark") } }
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal).padding(.vertical, 10)
-                    .background(Color.stale, ignoresSafeAreaEdges: [])
-                    .accessibilityElement(children: .combine)
-            }
+            if !words.isEmpty { StaleWords(words: words) }
         }
     }
 
@@ -62,6 +54,20 @@ struct StaleBanner: View {
             else if live.isBoardOld(at: time), let read = live.boardAsOf { words.append("Updating. Last update \(read.clock)") }
         }
         return words
+    }
+}
+
+struct StaleWords: View {
+    let words: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) { ForEach(words, id: \.self) { Label($0, systemImage: "wifi.exclamationmark") } }
+            .font(.subheadline.bold())
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal).padding(.vertical, 10)
+            .background(Color.stale, ignoresSafeAreaEdges: [])
+            .accessibilityElement(children: .combine)
     }
 }
 

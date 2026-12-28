@@ -74,6 +74,16 @@ private let lines = [line("d", at: 4), line("c", at: 3, hasAudio: false), line("
     #expect(radio.current?.id == "e")
 }
 
+@MainActor @Test func linesOfAnotherScreenDontStopWhatPlaysOn() async {
+    let speaker = Quiet(), radio = player(speaker)
+    radio.tap("b", in: lines)
+    await settle(radio)
+    radio.update([line("z", at: 9)])
+    speaker.onEnd?()
+    await settle(radio)
+    #expect(radio.current?.id == "d")
+}
+
 @MainActor @Test func aRecordingThatIsGoneIsPassedOverAndOfferedNoMore() async {
     let speaker = Quiet(), radio = player(speaker, gone: ["b"])
     radio.tap("a", in: lines)
