@@ -382,7 +382,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("N100EX").waitForExistence(timeout: 10))
     }
 
-    func testAnEndedAlertSaysHowItEndedAndIsFoundBelowTheCalls() throws {
+    func testAnEndedAlertSaysHowItEndedAndThePastOnesAreBehindMore() throws {
         let now = Date.now.timeIntervalSince1970
         let ended: StubHub.JSON = ["status": "ended", "ended_at": now - 5, "end_code": "landed", "end_text": "Aircraft landed"]
         let said = try alarm("7", ["what": "aircraft emergency", "source": "adsb", "incident_id": NSNull(), "ack_at": now, "ack_by": "ADS-B: over"])
@@ -393,7 +393,7 @@ final class ScreenTests: XCTestCase {
         open()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Aircraft landed")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 10))
-        // Said once: not as an alarm too. And the older one is folded away.
+        // Said once: not as an alarm too. And nothing of the older one is among the calls.
         XCTAssertFalse(text("Radio and aircraft notices").exists || text("Smoke reported").exists)
         row.tap()
         XCTAssert(text("N100EX").waitForExistence(timeout: 10))
@@ -403,13 +403,31 @@ final class ScreenTests: XCTestCase {
         // (with the map still loading it can run out of time on a slow machine: what it finds counts either way)
         do { try audit() } catch { try audit() }
         app.buttons["Done"].tap()
-        let fold = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "last 24 hours")).firstMatch
-        XCTAssert(fold.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(fold.frame.midY, text("7 Sample Rd").frame.maxY)
-        fold.tap()
-        XCTAssert(text("Smoke reported").waitForExistence(timeout: 5))
-        keep("heard-earlier")
+        XCTAssertFalse(text("24 hours").exists)
+        let closed = try StubHub.example("Incident").merging(["id": "1030", "status": "closed", "address": "9 Example Ct", "created_at": now - 9000, "closed_at": now - 7000, "disposition": "GOOD", "disposition_name": "Good intent"]) { $1 }
+        hub.answer("/incidents?limit=200&state=recent", ["items": [closed], "next": NSNull(), "server_time": now, "rev": "5d4c3b2a19080706"])
+        pick("Past calls and alerts")
+        XCTAssert(text("9 Example Ct").waitForExistence(timeout: 10) && text("Good intent").exists)
+        let past = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Smoke reported")).firstMatch
+        XCTAssert(past.waitForExistence(timeout: 5))
+        keep("past-calls-and-alerts")
         try audit()
+        // Opened over them: "Done" goes back to them, not to the calls.
+        past.tap()
+        XCTAssert(app.navigationBars["Alert"].waitForExistence(timeout: 10))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssert(app.navigationBars["Last 24 hours"].waitForExistence(timeout: 5) && past.waitForExistence(timeout: 5))
+    }
+
+    func testWithNoCallsNothingPastStandsOnTheirPage() throws {
+        let now = Date.now.timeIntervalSince1970
+        let old = try heardAlert(["title": "HPN Alert 1 · standby", "at": now - 7200, "status": "ended", "ended_at": now - 3600, "end_code": "landed", "end_text": "Aircraft landed"])
+        hub.answer("/snapshot", ["incidents": [Any](), "units": [Any](), "alarms": [Any](), "prealerts": [old], "server_time": now,
+                                 "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b"])
+        open()
+        XCTAssert(text("No open calls").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("HPN Alert 1").exists || text("24 hours").exists)
+        keep("no-calls-past-alerts")
     }
 
     func testAnAircraftAlertOpensWhatWasHeardAndItsOwnWordsWithoutIt() throws {

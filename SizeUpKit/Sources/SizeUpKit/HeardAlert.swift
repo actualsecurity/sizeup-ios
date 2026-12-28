@@ -48,7 +48,7 @@ public struct HeardAlerts: Sendable {
         public var id: HeardAlert.ID { alert.id }
     }
 
-    /// The ones above the calls now, and those findable below. The rules are a possible call's (`PossibleCall`): old news is
+    /// The ones above the calls now, and the past ones. The rules are a possible call's (`PossibleCall`): old news is
     /// marked, and older news doesn't stand there as if it were now; one that ended says so for a while, and goes.
     /// `calls`: those on the list, which take the place of theirs. `alarms`: those said over the screen already.
     public func rows(at instant: ContinuousClock.Instant, calls: Set<SizeUp.ID>, alarms: Set<Alarm.ID> = []) -> (above: [Row], earlier: [Row]) {
@@ -58,7 +58,7 @@ public struct HeardAlerts: Sendable {
             let row = Row(alert: item, unread: unread < PossibleCall.old || !item.isOpen ? nil : Int(unread / 10) * 10)
             if item.isOpen, item.alarmID.map(alarms.contains) == true { continue }
             let isAbove = if item.isOpen { item.callID == nil }
-                else { item.callID.map(calls.contains) != true && item.ended.map { now.timeIntervalSince($0) < PossibleCall.canceledFor } == true }
+                else { item.callID.map(calls.contains) != true && item.ended.map { now.timeIntervalSince($0) < Self.endedFor } == true }
             if isAbove, unread < PossibleCall.tooOld { above.append(row) }
             else if item.ended.map({ now.timeIntervalSince($0) < Self.kept }) ?? true { earlier.append(row) }
         }
@@ -92,6 +92,8 @@ public struct HeardAlerts: Sendable {
     }
 
     private static let kept = 24 * 3600.0
+    /// How long one that ended still says so above the calls.
+    static let endedFor = 300.0
 }
 
 /// What this phone knows of them: the hub's list, and those read in full. One event can go by several ids (its alarm's, or

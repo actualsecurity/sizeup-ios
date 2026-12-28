@@ -368,6 +368,7 @@ private struct Tabs: View {
             case .heard(let id, let alert): HeardAlertScreen(named: id, alert: alert)
             case .incoming: IncomingScreen()
             case .lookUp: LookUpScreen()
+            case .past: PastScreen()
             case .listen: ListenScreen()
             case .settings: SettingsScreen()
             case .site: SiteSheet()

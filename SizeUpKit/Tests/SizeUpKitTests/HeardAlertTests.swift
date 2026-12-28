@@ -44,7 +44,8 @@ private func rows(_ items: [[String: Any]], after: Int = 0, calls: Set<SizeUp.ID
 @Test func howItEndedIsSaidBrieflyAndStaysFindableForADay() async throws {
     let now = try await rows([ended(990)])
     #expect(now.above.first?.alert.ending == "Aircraft landed" && now.earlier.isEmpty)
-    let later = try await rows([ended(990)], after: 51)
+    #expect(try await rows([ended(990)], after: 289).above.count == 1)
+    let later = try await rows([ended(990)], after: 291)
     #expect(later.above.isEmpty && later.earlier.count == 1)
     // (its call is there: that is what became of it)
     let call = try await rows([ended(990, ["status": "accepted", "incident_id": "1042"])], calls: ["1042"])
