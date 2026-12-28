@@ -368,6 +368,7 @@ private struct Tabs: View {
             case .settings: SettingsScreen()
             case .site: SiteSheet()
             case .rigs(let call): RigChoiceScreen(call: call)
+            case .manning(let unit): ManningScreen(id: unit)
             }
         }
         .task(id: phase == .active) {
