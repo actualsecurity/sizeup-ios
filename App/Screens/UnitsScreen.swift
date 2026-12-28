@@ -24,7 +24,7 @@ struct UnitsScreen: View {
                     else { ProgressView() }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .navigationTitle("Units")
             .callDestination()
             .refreshable { await live.readBoard() }
@@ -101,9 +101,9 @@ private struct UnitRow: View {
                 if unit.state != .available, let since = unit.since { Text(since.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet) }
                 if let manning = unit.manning {
                     if let who {
-                        Button(action: who) { ManningWords(manning: manning, isTrailing: !isStacked).frame(minHeight: 44).contentShape(.rect) }
+                        Button(action: who) { ManningWords(manning: manning, isChief: unit.kind == "chief", isTrailing: !isStacked).frame(minHeight: 44).contentShape(.rect) }
                             .buttonStyle(.borderless)
-                    } else { ManningWords(manning: manning, isTrailing: !isStacked) }
+                    } else { ManningWords(manning: manning, isChief: unit.kind == "chief", isTrailing: !isStacked) }
                 }
             }
         }

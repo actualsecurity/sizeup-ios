@@ -87,8 +87,12 @@ public final class RadioPlayer {
         }
     }
 
-    /// More was said while one was playing: it is played on to as well.
-    public func update(_ lines: [RadioLine]) { self.lines = lines }
+    /// More was said while one was playing: it is played on to as well. (Lines of another screen, under the one it
+    /// plays on, change nothing.)
+    public func update(_ lines: [RadioLine]) {
+        if let current, !lines.contains(where: { $0.id == current.id }) { return }
+        self.lines = lines
+    }
 
     public func stop() {
         fetching?.cancel()

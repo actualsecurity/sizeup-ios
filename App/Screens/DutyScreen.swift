@@ -36,7 +36,7 @@ struct DutyScreen: View {
                 }
                 .listStyle(.plain)
             }
-            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .navigationTitle("Duty")
         }
     }

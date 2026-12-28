@@ -19,6 +19,14 @@ final class LiveHub {
     private var placesMark: String?
     private var placesReadAt: Date?
     private(set) var opened: [SizeUp.ID: SizeUp] = [:]
+    /// What was heard or seen and may become a call. Kept while the hub doesn't say: it has its own age.
+    private var heardBook = HeardBook()
+    var heardAlerts: HeardAlerts { heardBook.list }
+    /// Those opened, in full; one that can't be read stays as it was, until the hub says it is gone.
+    var heardDetails: [HeardAlert.ID: HeardDetail] { heardBook.details }
+    var heardReadAt: [HeardAlert.ID: Date] { heardBook.readAt }
+    var heardFailure: [HeardAlert.ID: HubFailure] { heardBook.failures }
+    private var heardBells: [HeardAlert.ID: Bell] = [:]
     /// What the hub knows around a call; none until it has answered. A failed read never replaces a good one.
     private(set) var surroundings: [SizeUp.ID: Around] = [:]
     /// The hub's clock when it last answered with the list; nil until it has.
@@ -85,6 +93,18 @@ final class LiveHub {
     /// Now by the hub's clock: how long a call has run must not depend on the phone's.
     func now(_ phone: Date = .now) -> Date { phone.addingTimeInterval(hubIsAhead) }
 
+    /// As it was said last, in the list or on its own; nil before either has been read.
+    func heardAlert(_ id: HeardAlert.ID) -> HeardAlert? { heardBook.alert(id) }
+
+    /// Not there any more, or not for this person.
+    func isHeardGone(_ id: HeardAlert.ID) -> Bool { heardBook.isGone(id) }
+
+    /// Which one an alert is about. Before the list or the hub has said so, it is asked for as the alert goes by.
+    func heardID(for alert: PushAlert.ID) -> HeardAlert.ID { heardBook.id(for: alert) }
+
+    /// The one that says the same as this alarm, and more.
+    func heardAlert(of alarm: Alarm) -> HeardAlert? { heardAlerts.items.first { $0.alarmID == alarm.id } }
+
     /// Signed out: everything goes.
     func forget() {
         (calls, alarms, units, myRig) = ([], [], [], nil)
@@ -92,6 +112,7 @@ final class LiveHub {
         (dispatching, unitList) = (nil, nil)
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
+        heardBook = HeardBook()
         (boardAsOf, boardReadAt, boardAskedAt, boardFailure) = (nil, nil, nil, nil)
         pressingNews = PressingNews()
         canLookUp = false
@@ -226,6 +247,9 @@ final class LiveHub {
             callBells[id]?.ring(isUrgent: true)
         case .changed("alarm", _): boardBell.ring(isUrgent: true)
         case .changed("dispatching", _): boardBell.ring(isUrgent: true)
+        // (it is in the list, which then wakes the screen that shows it)
+        // (only the list says which: the id may be no one's, as when who may see them changed)
+        case .changed("prealert", _): boardBell.ring(isUrgent: true)
         // (sixty people answer within a minute: nobody reads a whole call again for that)
         case .changed("responders", let call): crew.hear(call: call)
         case .changed("duty", _): crew.hear(call: nil)
@@ -254,6 +278,39 @@ final class LiveHub {
             return await readCall(id)
         } usually: {
             await news(on: bell, since: heard, isGood: callFailure[id] == nil)
+        }
+    }
+
+    /// Reads one that was heard until cancelled: every few seconds while its radio may go on, since nothing tells of
+    /// that, and after it only when something of it changed in the list.
+    func follow(heard id: HeardAlert.ID) async {
+        let bell = heardBells[id] ?? Bell()
+        heardBells[id] = bell
+        var rung = bell.rings
+        await keepReading {
+            rung = bell.rings
+            return await read(heard: id)
+        } usually: {
+            // (a hub without them, or without this one: looked for now and then)
+            let isMissing = heardFailure[id] != nil, isOver = !isMissing && heardDetails[id]?.isRadioOpen == false
+            var answer = Bell.Answer.nothing
+            repeat { answer = await bell.wait(since: rung, upTo: isMissing ? .seconds(30) : .seconds(5)) } while isOver && answer == .nothing && !Task.isCancelled
+            // (every phone hears of a change at the same moment)
+            if answer != .nothing { try? await Task.sleep(for: .milliseconds(.random(in: 0...800))) }
+        }
+    }
+
+    private func read(heard id: HeardAlert.ID) async -> HubFailure? {
+        do throws(HubFailure) {
+            guard let client else { throw .signInNeeded }
+            let read = try await client.heardAlert(id, since: heardBook.mark(of: id))
+            guard !Task.isCancelled else { return nil }
+            // (asked for by its alarm's or its twin's id, it answers with its own, and is read by that from then on)
+            heardBook.take(read, for: id, at: now())
+            return nil
+        } catch {
+            if !Task.isCancelled { heardBook.fail(error, for: id) }
+            return error
         }
     }
 
@@ -335,6 +392,9 @@ final class LiveHub {
             if board.asOf >= unitList?.asOf ?? .distantPast { units = board.units }
             (myRig, rigSharing) = (board.myRig, board.rigSharing)
             dispatching = board.dispatching
+            if let list = board.heardAlerts {
+                for id in heardBook.take(list) { heardBells[id]?.ring() }
+            }
             boardAsOf = board.asOf
             boardReadAt = .now
             boardAskedAt = asked

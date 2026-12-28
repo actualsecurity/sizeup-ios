@@ -171,6 +171,8 @@ final class Alerts: NSObject {
         guard let text = ProcessInfo.processInfo.environment["SIZEUP_ALERT"],
               let facts = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
         await ask()
+        // `SIZEUP_ALERT_ASKED`: this file is made once iOS has its answer.
+        if let asked = ProcessInfo.processInfo.environment["SIZEUP_ALERT_ASKED"] { FileManager.default.createFile(atPath: asked, contents: nil) }
         // `SIZEUP_ALERT_WHEN`: not before this file is there. A test makes it once what the alert has to get past is up.
         let cue = ProcessInfo.processInfo.environment["SIZEUP_ALERT_WHEN"]
         // (a task of its own: the wait outlasts whatever covers the screen that asked)

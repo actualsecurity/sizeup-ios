@@ -1,4 +1,4 @@
-# sizeup f49d0ec93a838df9a81cfe18311259b879f3ba67 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 08329ca8efef5c7a53c41736aeea9f62330dc80c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -44,9 +44,9 @@ paths:
       summary: The screens' first load
       description: 'The open incidents, the units and the alarms, in one answer, with the hub''s clock and the change
         log''s epoch (null until there is one). Needs a signed-in device, the `reads` feature and the least role
-        (`read`); another role gets nothing more here than the console shows it. But for `my_rig` (#1285), the snapshot
-        is the same for every role: its cached lists carry no premise notes, pre-plan points or radio rows (those
-        are in an incident''s detail, per role). `ETag` is the snapshot''s rev.
+        (`read`); another role gets nothing more here than the console shows it. But for `my_rig` (#1285) and `prealerts`
+        (#1461), the snapshot is the same for every role: its cached lists carry no premise notes, pre-plan points
+        or radio rows (those are in an incident''s detail, per role). `ETag` is the snapshot''s rev.
 
         '
       parameters:
@@ -840,6 +840,73 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: The CAD could not answer (`unavailable`), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/prealerts/{id}:
+    get:
+      operationId: getPrealert
+      summary: One pre-alert
+      description: 'A pre-alert of the snapshot''s list, or an older one the hub still has, with what was heard
+        and seen (#1461). A screen that shows one reads it again with `If-None-Match` every 5 s while `radio_open`
+        is true, and on a `prealert` change: its radio is not announced on the stream. Needs a signed-in device,
+        the `reads` feature and the least role (`read`); a radio intel one, a person who may have the app''s `radio`
+        alerts.
+
+        '
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'The pre-alert''s id, which is its alert''s. An ADS-B emergency''s alert has its alarm''s (aircraft:squawk-7):
+          that is answered too while the pre-alert is listed, with the pre-alert''s own `id`. So is the id of one
+          that is not listed because the same event is, with the `id` of the one listed.
+
+          '
+        schema:
+          type: string
+          pattern: ^(aircraft:(squawk-)?|radio:)[0-9]{1,12}$
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The pre-alert.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrealertDetail'
+        '304':
+          description: Not modified (the `If-None-Match` rev is current). No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such pre-alert, or not one this person may see (`not_found`).
           content:
             application/json:
               schema:
@@ -5444,8 +5511,11 @@ components:
           - unit
           - alarm
           - dispatching
+          - prealert
           description: 'An unknown kind is read as other and ignored. `dispatching` (id `current`, with the `dispatching`
-            feature): who is dispatching changed; read the snapshot again.
+            feature): who is dispatching changed; read the snapshot again. `prealert` (its id, #1461): one was raised,
+            changed or ended; read the snapshot again. With the id `access`: who may see radio intel changed; the
+            same.
 
             '
         id:
@@ -7523,6 +7593,258 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    Prealert:
+      type: object
+      description: 'A pre-alert (#1461, docs/mobile-api.md section 4.5): something heard or seen that may become
+        a call. Airport pre-alerts and radio intel have this one shape; `source` says which. It stands above the
+        calls while `status` is open and `incident_id` is null. Radio intel is there only for a person who may have
+        the app''s `radio` alerts.
+
+        '
+      required:
+      - id
+      - source
+      - kind
+      - source_name
+      - title
+      - about
+      - at
+      - status
+      - incident_id
+      - rev
+      properties:
+        id:
+          type: string
+          description: 'The id of its alert (PushPayload `id`): aircraft:12, radio:45. GET /api/v1/prealerts/{id}
+            has the rest.'
+        source:
+          type: string
+          description: airport or intel. Clients must tolerate a value they do not know.
+        kind:
+          type: string
+          description: 'What it is, as a code of the hub''s (alert_level, squawk, emergency, crash ...): for a symbol,
+            never for words. Clients must tolerate a value they do not know.'
+        source_name:
+          type: string
+          description: 'Who it is from, to show: 60 Control, HPN ATC, ADS-B, the radio group''s name.'
+        title:
+          type: string
+          description: 'To show: HPN Alert 1 · standby.'
+        about:
+          type: string
+          description: One line of what it is about, to show; empty when nothing more is known.
+        at:
+          type: number
+          description: Since when, hub clock.
+        status:
+          type: string
+          description: open, accepted (made into a call), dismissed, expired or ended. Read any other value as ended.
+        ended_at:
+          type: number
+          description: When it ended. Left out while open.
+        end_code:
+          type: string
+          description: 'How it ended: event (a call was made of it), landed, left, lost, cleared, canceled, called_off,
+            misheard, dismissed, expired or ended. Left out while open. Clients must tolerate a value they do not
+            know.'
+        end_text:
+          type: string
+          description: 'The same in fixed words, to show: Aircraft landed. Left out while open.'
+        incident_id:
+          type:
+          - string
+          - 'null'
+          description: 'The call made from it. It has taken the pre-alert over, also once that call is closed (after
+            a merge, the one it went into). null: none, or only one that was dismissed; while open it then stands
+            above the calls.'
+        near_incident_id:
+          type: string
+          description: 'A call of ours at its place, to say so. It takes nothing over: the pre-alert stands above
+            the calls as any other. Left out when there is none.'
+        alarm_id:
+          type: string
+          description: The emergency alarm about the same aircraft, so a screen can show the two as one. Left out
+            when there is none.
+        drill:
+          type: boolean
+          description: 'true: a drill. Left out otherwise.'
+        rev:
+          $ref: '#/components/schemas/Rev'
+        dispatched:
+          type: boolean
+    PrealertAircraft:
+      type: object
+      description: An aircraft in words, as last known. Each part but the first two is left out when it is not known.
+      required:
+      - callsign
+      - type
+      properties:
+        callsign:
+          type: string
+          description: As heard or as ADS-B has it; may be empty.
+        type:
+          type: string
+          description: May be empty.
+        distance:
+          type: string
+          description: 4.2 NM from HPN.
+        altitude:
+          type: string
+          description: 1,400 ft, or On the ground.
+        match:
+          type: string
+          description: 'How sure it is that this is the aircraft: ADS-B match 92%; Heard, not on ADS-B.'
+        as_of:
+          type: number
+          description: When the distance and altitude were so, hub clock.
+    PrealertDetail:
+      description: 'One pre-alert with what was heard and seen: the fields of its row (Prealert, whose `rev` this
+        one''s is not) and the rest. It never says who dismissed or accepted it, and has no note, comment or caller.
+
+        '
+      allOf:
+      - $ref: '#/components/schemas/Prealert'
+      - type: object
+        required:
+        - facts
+        - aircraft_words
+        - transmissions
+        - server_time
+        properties:
+          facts:
+            type: array
+            description: What is known, in order, to show as label and text.
+            items:
+              type: object
+              required:
+              - label
+              - text
+              properties:
+                label:
+                  type: string
+                text:
+                  type: string
+          place:
+            $ref: '#/components/schemas/PrealertPlace'
+          aircraft_words:
+            type: array
+            description: 'The aircraft it is about, in words, as last known; empty when none is. An `aircraft` object
+              with a position and the time of that position may be added beside it later: a client ignores it until
+              it knows it.
+
+              '
+            items:
+              $ref: '#/components/schemas/PrealertAircraft'
+          transmissions:
+            type: array
+            description: 'What it was raised from and the radio after it: on the channel it was heard on, then on
+              the one it moved to. Oldest first. The audio is at /api/v1/clips/{id}/audio where `has_audio` is true.
+
+              '
+            items:
+              $ref: '#/components/schemas/PrealertTransmission'
+          following:
+            type: object
+            description: 'The channel its radio is followed on now, to open a live listen with (`channel_key`, GET
+              /api/v1/listen). It may go on for a few minutes after the end. Left out when no channel is followed.
+
+              '
+            required:
+            - channel
+            - since
+            properties:
+              channel:
+                type: string
+                description: To show.
+              channel_key:
+                type: string
+                description: As /api/v1/channels keys it. Left out while it is not known, or when the person may
+                  not hear it.
+              since:
+                type: number
+                description: Followed there since then, hub clock.
+          moved:
+            type: object
+            description: Where its radio went from the channel it was heard on. Left out when it has not moved,
+              or the hub does not say.
+            required:
+            - channel
+            - at
+            - how
+            properties:
+              channel:
+                type: string
+                description: To show.
+              at:
+                type: number
+              channel_key:
+                type: string
+                description: As following's.
+              how:
+                type: string
+                description: 'said: told on the radio to switch. event: the channel of the call it became. Clients
+                  must tolerate a value they do not know.'
+          radio_open:
+            type: boolean
+            description: 'true: more radio may come, so read it again. Left out by a hub that does not say: read
+              as the status being open.'
+          radio_capped:
+            type: boolean
+            description: 'true: older transmissions after it were left out. Left out otherwise.'
+          server_time:
+            type: number
+          confidence:
+            type: string
+          confidence_percent:
+            type: integer
+    PrealertPlace:
+      type: object
+      description: Where a pre-alert is. A point is approximate unless it says otherwise, and never more exact than
+        what was said. An unconfirmed radio intel place is rounded to 3 decimals, with radius_m 150 or more.
+      required:
+      - label
+      - town
+      - lat
+      - lon
+      - radius_m
+      - approximate
+      properties:
+        label:
+          type: string
+          description: To show; may be empty.
+        town:
+          type: string
+        lat:
+          type:
+          - number
+          - 'null'
+          description: 'Null: no point, only words.'
+        lon:
+          type:
+          - number
+          - 'null'
+        radius_m:
+          type:
+          - number
+          - 'null'
+        approximate:
+          type: boolean
+    PrealertTransmission:
+      description: A transmission in a pre-alert's detail.
+      allOf:
+      - $ref: '#/components/schemas/RadioRow'
+      - type: object
+        required:
+        - evidence
+        - phase
+        properties:
+          evidence:
+            type: boolean
+            description: 'true: one it was raised from, or that was added to it. false: it came after.'
+          phase:
+            type: string
+            description: 'heard: on the channel it was heard on. moved: on the channel it was told to switch to.
+              event: the radio of the call it became. Read an unknown value as heard.'
     PremiseNote:
       type: object
       description: A premise note on a building (hazard, access, medical ...), as the reader's role may see it.
@@ -7563,7 +7885,12 @@ components:
           type: boolean
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            house or shop under its roof): that address, to show with it. `nearby` is then true, it comes after
+            all of this address''s own, and its `priority` is sent as 2 whatever is recorded: it is never critical
+            here. Site information has the recorded one.
+
+            '
     PreplanPoint:
       type: object
       description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
@@ -7610,7 +7937,12 @@ components:
           type: boolean
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            house or shop under its roof): that address, to show with it. `nearby` is then true, it comes after
+            all of this address''s own, and its `priority` is sent as 2 whatever is recorded: it is never critical
+            here. Site information has the recorded one.
+
+            '
     ProfileWrite:
       type: object
       description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
@@ -8732,7 +9064,10 @@ components:
           type: string
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses: that
+            address, to show with it. `nearby` is then true.
+
+            '
     SiteDocumentChange:
       type: object
       description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off
@@ -8881,7 +9216,11 @@ components:
           type: number
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            shop under its roof): that address, to show with it. `nearby` is then true. Its `priority` is as recorded,
+            but it never counts as critical for the place or call shown: an app leaves it out of the critical facts.
+
+            '
     SiteNoteAdd:
       type: object
       required:
@@ -8992,7 +9331,11 @@ components:
           type: number
         at_address:
           type: string
-          description: Filed under this other address of the same building.
+          description: 'Present only when this is in the building but filed under another of its addresses (or another
+            shop under its roof): that address, to show with it. `nearby` is then true. Its `priority` is as recorded,
+            but it never counts as critical for the place or call shown: an app leaves it out of the critical facts.
+
+            '
     SitePointAdd:
       type: object
       required:
@@ -9184,8 +9527,8 @@ components:
       type: object
       description: 'The screens'' first load: the open incidents (at most 200), the units, the alarms, the hub''s
         clock and the change log''s epoch (null until there is one). `rev` is a hash of the three lists'' item revs
-        (and of `my_rig`, `dispatching` and the units'' `manning` where there are any): if it is unchanged, so is
-        everything here but `server_time`.
+        (and of `my_rig`, `dispatching`, `prealerts` and the units'' `manning` where there are any): if it is unchanged,
+        so is everything here but `server_time`.
 
         '
       required:
@@ -9221,6 +9564,17 @@ components:
             '
         dispatching:
           $ref: '#/components/schemas/Dispatching'
+        prealerts:
+          type: array
+          maxItems: 50
+          description: 'The pre-alerts open now and those ended in the last 24 hours (#1461), the open ones first,
+            each the newest first. The person''s own: radio intel only for whom may have the app''s `radio` alerts.
+            `rev` and the ETag cover it. Not required: an older hub has none, and a hub that could not read them
+            leaves it out, so keep what was shown.
+
+            '
+          items:
+            $ref: '#/components/schemas/Prealert'
         server_time:
           type: number
         epoch:
@@ -9253,20 +9607,20 @@ components:
             server_time:
               type: number
         change:
-          type: object
-          required:
-          - seq
-          - epoch
-          - kind
-          - id
-          - rev
-          - at
-          - server_time
           allOf:
           - $ref: '#/components/schemas/Change'
-          properties:
-            server_time:
-              type: number
+          - type: object
+            required:
+            - seq
+            - epoch
+            - kind
+            - id
+            - rev
+            - at
+            - server_time
+            properties:
+              server_time:
+                type: number
         heartbeat:
           type: object
           required:

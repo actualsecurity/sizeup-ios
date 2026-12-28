@@ -358,11 +358,14 @@ private struct Tabs: View {
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
             if hasDuty { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }
+        // (before the sheets, which therefore don't have it)
+        .environment(\.isOnTabs, true)
         .sheet(item: $route.sheet) { sheet in
             switch sheet {
             case .alertSettings: AlertSettingsScreen()
             case .emergencies: EmergenciesScreen()
             case .alert(let alert): AlertScreen(alert: alert)
+            case .heard(let id, let alert): HeardAlertScreen(named: id, alert: alert)
             case .incoming: IncomingScreen()
             case .lookUp: LookUpScreen()
             case .listen: ListenScreen()

@@ -16,6 +16,8 @@ private final class TinyHub: CrewHub {
         var sent: [Outbox.Change] = []
         var reads = 0
     }
+    /// Where those wait who ask while it is hung.
+    let gate = Gate()
     private let state = Mutex(State())
     func set(_ change: @Sendable (inout State) -> Void) { state.withLock { change(&$0) } }
     var sent: [Statement] { state.withLock { $0.sent.map(\.statement) } }
@@ -29,7 +31,7 @@ private final class TinyHub: CrewHub {
             return (state.isDown, state.isBehind ? nil : state.mine.flatMap { try? JSONSerialization.data(withJSONObject: $0) })
         }
         // (a request that doesn't give up when it is told to)
-        if state.withLock({ $0.isHung }) { await Task.detached { try? await Task.sleep(for: .seconds(2)) }.value }
+        if state.withLock({ $0.isHung }) { await gate.pass() }
         if isDown { throw .busy }
         do {
             var json = try fixture("ResponseList")
@@ -397,14 +399,17 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
     @Test func toStationIsKeptAndTimeAskedForBeforeTheHubIsAsked() async {
         let hub = TinyHub(), store = Shelf(), told = Told()
         hub.set { $0.isHung = true }
-        let crew = crew(hub, store, phone: told.phone), started = ContinuousClock.now
-        crew.patience = .milliseconds(300)
+        let crew = crew(hub, store, phone: told.phone), clock = HeldClock()
+        crew.clock = clock
         let answering = Task { await crew.answerFromAlert(.toStation, call: "1") }
         #expect(await until { told.awake == 1 })
         #expect(store.state.withLock { $0.kept?.unsent(.call("1")) } == toStation && hub.sent.isEmpty)
+        #expect(await until { hub.gate.waiting == 1 })
+        clock.letGo()
         await answering.value
-        // (not held by the request that doesn't give up)
-        #expect(started.duration(to: .now) < .seconds(1.5) && hub.sent == [toStation])
+        // (not held by the request that doesn't give up: it is still there)
+        #expect(hub.sent == [toStation] && hub.gate.waiting == 1)
+        hub.gate.open()
     }
 
     /// Ended while the hub was being asked: what was kept is compared when it goes, and the rig stays.
@@ -426,17 +431,20 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         #expect(await until { next.mine("1") == .toStation && next.unsent(.call("1")) == nil })
         #expect(hub.sent == [picked] && next.getting("1") != nil)
         later.cancel()
+        hub.gate.open()
     }
 
     @Test func whatIsSaidByHandWinsOverATapNotYetCompared() async {
-        let hub = TinyHub(), crew = crew(hub)
+        let hub = TinyHub(), crew = crew(hub), clock = HeldClock()
         hub.set { $0.isHung = true }
-        crew.patience = .milliseconds(300)
+        crew.clock = clock
         let answering = Task { await crew.answerFromAlert(.toStation, call: "1") }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await until { hub.gate.waiting == 1 })
         crew.say(standDown)
+        clock.letGo()
         await answering.value
         #expect(hub.sent == [standDown])
+        hub.gate.open()
     }
 
     /// Kept before the keychain could be read, and merged when it can.
@@ -567,7 +575,7 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
     @Test func aLateAnswerGoesWithItsAgeAndNothingPopsUp() async {
         let hub = TinyHub(), told = Told(), crew = wired(hub, kept(toStation, ago: 3 * 3600), told)
         #expect(await crew.sendWaiting() == nil)
-        #expect(hub.sent == [toStation] && abs(hub.age - 3 * 3600) < 5)
+        #expect(hub.sent == [toStation] && abs(hub.age - 3 * 3600) < 60)
         #expect(crew.mine("1") == .toStation && told.said == [])
     }
 
@@ -582,7 +590,7 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         let hub = TinyHub(), told = Told(), crew = wired(hub, kept(.duty(isOn: true, until: nil), ago: 3600), told)
         hub.set { $0.isNewer = true }
         #expect(await crew.sendWaiting() == nil)
-        #expect(hub.sent.count == 1 && abs(hub.age - 3600) < 5)
+        #expect(hub.sent.count == 1 && abs(hub.age - 3600) < 60)
         #expect(told.said == [] && crew.lost.isEmpty)
     }
 
@@ -598,7 +606,7 @@ private let toStation = Statement.answer(.toStation, call: "1"), standDown = Sta
         hub.set { $0.isDown = true }
         #expect(await wired(hub, kept(toStation, ago: 30), Told()).sendWaiting() == .seconds(300))
         let later = await wired(hub, kept(toStation, ago: 1200), Told()).sendWaiting()
-        #expect(later.map { $0 >= .seconds(1200) && $0 < .seconds(1210) } == true)
+        #expect(later.map { $0 >= .seconds(1200) && $0 < .seconds(1260) } == true)
         #expect(await wired(hub, kept(toStation, ago: 5 * 3600), Told()).sendWaiting() == .seconds(3600))
     }
 

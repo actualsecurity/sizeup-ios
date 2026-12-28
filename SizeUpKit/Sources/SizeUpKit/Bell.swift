@@ -19,12 +19,12 @@ public final class Bell {
     }
 
     /// `heard`: the rings already answered to. One since then is answered at once.
-    public func wait<C: Clock>(since heard: Rings, upTo limit: Duration, clock: C = ContinuousClock()) async -> Answer where C.Duration == Duration {
+    public func wait(since heard: Rings, upTo limit: Duration, clock: any Clock<Duration> = ContinuousClock()) async -> Answer {
         if rings == heard { await sleep(limit, clock) }
         return rings.urgent != heard.urgent ? .urgent : rings != heard ? .news : .nothing
     }
 
-    private func sleep<C: Clock>(_ limit: Duration, _ clock: C) async where C.Duration == Duration {
+    private func sleep(_ limit: Duration, _ clock: any Clock<Duration>) async {
         let id = UUID()
         let timer = Task {
             try? await clock.sleep(for: limit)

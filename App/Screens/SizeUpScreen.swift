@@ -69,7 +69,7 @@ struct SizeUpScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id, isPage: true) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if call != nil || alerts.about[id] != nil {
                 VStack(spacing: 0) {
@@ -237,6 +237,7 @@ struct SizeUpScreen: View {
             case .sizeUp:
                 // (first under the hazards)
                 ForEach(call.placeNotices) { PlaceNoticeCard(notice: $0) }
+                CallAlerts(call: call.id)
                 if isLoading { loading }
                 if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
                 map(call)
