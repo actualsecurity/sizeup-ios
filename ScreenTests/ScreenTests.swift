@@ -1307,7 +1307,8 @@ final class ScreenTests: XCTestCase {
         }
         app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
         XCTAssert(text("recorded").waitForExistence(timeout: 15))
-        XCTAssert(text("Playing").exists)
+        // (beside the channel: who, where the hub says, for "Playing")
+        XCTAssert(text("E60, recorded").exists)
         XCTAssert(text("No receiver").exists)
         XCTAssert(text("1 of 4 plays after each transmission").exists)
         try audit()
