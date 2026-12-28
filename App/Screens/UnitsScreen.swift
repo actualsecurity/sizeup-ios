@@ -24,7 +24,7 @@ struct UnitsScreen: View {
                     else { ProgressView() }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .navigationTitle("Units")
             .callDestination()
             .refreshable { await live.readBoard() }

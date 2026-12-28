@@ -119,7 +119,7 @@ struct LiveRadioView: View {
     }
 }
 
-/// Over every screen while Listen is on: what is heard, that it can't be, and the way to stop. After it stopped by
+/// Over every page while Listen is on: what is heard, that it can't be, and the way to stop. After it stopped by
 /// itself it stays and says why, until closed.
 struct ListenBar: View {
     @Environment(Listener.self) private var listener
@@ -142,8 +142,9 @@ struct ListenBar: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens live radio")
                 if listener.isOn {
-                    Button("Stop", systemImage: "stop.fill") { listener.stop() }.buttonStyle(.bordered).labelStyle(.titleAndIcon)
-                        .fixedSize().frame(minHeight: 44).tint(.primary)
+                    // (the height is inside the button: around it, it would not be there to press)
+                    Button { listener.stop() } label: { Label("Stop", systemImage: "stop.fill").frame(minHeight: 30) }
+                        .buttonStyle(.bordered).labelStyle(.titleAndIcon).fixedSize().tint(.primary)
                         .accessibilityLabel("Stop listening")
                 } else {
                     Button("Close", systemImage: "xmark") { listener.dismiss() }.buttonStyle(.bordered).labelStyle(.iconOnly)

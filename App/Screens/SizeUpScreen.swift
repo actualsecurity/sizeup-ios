@@ -69,7 +69,7 @@ struct SizeUpScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id) }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id, isPage: true) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if call != nil || alerts.about[id] != nil {
                 VStack(spacing: 0) {

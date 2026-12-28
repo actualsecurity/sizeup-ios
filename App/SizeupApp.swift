@@ -357,6 +357,8 @@ private struct Tabs: View {
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
             if hasDuty { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }
+        // (before the sheets, which therefore don't have it)
+        .environment(\.isOnTabs, true)
         .sheet(item: $route.sheet) { sheet in
             switch sheet {
             case .alertSettings: AlertSettingsScreen()

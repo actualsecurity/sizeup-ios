@@ -72,7 +72,7 @@ struct BoardScreen: View {
             .task(id: route.notice) { await show(route.notice, in: list) }
             }
             .overlay { if isEmpty, ask == nil, !hasMore { nothing.allowsHitTesting(false) } }
-            .safeAreaInset(edge: .top, spacing: 0) { Banners() }
+            .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
             .callDestination()

@@ -1198,6 +1198,7 @@ final class ScreenTests: XCTestCase {
         let list = keys.map { "\"\($0)\"" }.joined(separator: ",")
         hub.onAir([#"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":[\#(list)],"refused":[],"waiting":[],"server_time":\#(now)}"#])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
+        hub.startTelling()
         // (picked already: seventeen rows aren't tapped)
         app.launchArguments += ["-listen.channels", "(\(keys.map { "\"\($0)\"" }.joined(separator: ",")))"]
         open()
@@ -1223,6 +1224,17 @@ final class ScreenTests: XCTestCase {
         XCTAssertLessThan(some.frame.height, 60)
         try audit()
         keep("not-heard-17")
+        // Over the pages there is no bar, so never two; a mayday still shows there.
+        openSettings()
+        XCTAssertFalse(app.buttons["Stop listening"].exists)
+        XCTAssertFalse(some.exists)
+        try board([StubHub.example("Incident")], alarms: [alarm("1")])
+        hub.tell("alarm")
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Stop listening"].exists)
+        keep("slide-up-mayday")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Stop listening"].waitForExistence(timeout: 5))
     }
 
     func testEveryChannelSaysHowItIsHeardAndARecordingNeverPassesForLive() throws {
