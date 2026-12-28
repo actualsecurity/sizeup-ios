@@ -165,7 +165,7 @@ public final class Listener {
     }
 
     private struct Recorded {
-        let info: ListenLine.Recording
+        var info: ListenLine.Recording
         /// When the phone heard of it: the hub names only fresh ones, and its clock and the station's may differ.
         let named = ContinuousClock.now
         var sound: [ListenLine.Sound]? = nil
@@ -284,7 +284,8 @@ public final class Listener {
     /// time is up, its channel's later live sound is kept and not yet played. Once here, it goes first when that sound's
     /// turn comes, however long that takes.
     private struct Awaited {
-        let ref, channel: String
+        var ref: String
+        let channel: String
         let at: Date?
         let hold: TimeInterval
         /// The transmissions of its channel that were already being heard: they go on.
@@ -528,10 +529,10 @@ public final class Listener {
         show()
     }
 
-    /// Nothing more is waited for: what was kept for it plays.
+    /// Nothing more is waited for: what was kept plays, after what is already here for it.
     private func release() {
         guard !awaited.isEmpty else { return }
-        giveUpOn { _ in true }
+        for ref in awaited.map(\.ref) { runOut(ref) }
         goOn()
     }
 
@@ -656,6 +657,9 @@ public final class Listener {
             offset = opened.serverTime.map { $0 - Date().timeIntervalSince1970 } ?? 0
             state = .on
             keep(opened.id)
+            // (a name a listen gave says nothing in the next one)
+            for n in recordings.indices { recordings[n].info.ref = nil }
+            for n in awaited.indices where awaited[n].timer == nil { awaited[n].ref = "" }
             // (of a lost connection's transmissions, only those named again go on)
             for sid in lines.keys { lines[sid]?.isOver = true }
         case .stream(let transmission):
@@ -767,15 +771,25 @@ public final class Listener {
         recordings.insert(entry, at: at ?? recordings.count)
     }
 
+    /// Back where it would have been as named.
+    private func putAmongOthers(_ id: String) {
+        guard let from = recordings.firstIndex(where: { $0.info.id == id && !$0.info.isEmergency }) else { return }
+        let entry = recordings.remove(at: from)
+        let at = recordings.firstIndex { !$0.info.isEmergency && !isWaitedFor($0.info.id) && $0.named > entry.named }
+        recordings.insert(entry, at: at ?? recordings.count)
+    }
+
     private func expect(_ ref: String, channel: String, at: Date?, hold: TimeInterval) {
         // (held quiet for a recording the person asked for, nothing live is kept: there is nothing to put in order)
         guard picked.contains(channel), !isHeld, heardClips[ref] == nil, !awaited.contains(where: { $0.ref == ref }) else { return }
         let spared = lines.filter { $0.value.transmission.channel == channel && $0.value.next > 0 }
         var one = Awaited(ref: ref, channel: channel, at: at, hold: min(hold, Self.longestHold), spared: Set(spared.keys))
         // (it may be named already, and wait for its turn or for its fetch's)
-        let named = recordings.first { $0.info.id == ref || $0.info.ref == ref }
+        let named = recordings.first { $0.info.channel == channel && ($0.info.id == ref || $0.info.ref == ref) }
         let started = Self.clipLine + ref
-        one.clip = named?.info.id ?? (lines[started] != nil || queue.contains { $0.transmission.sid == started } ? ref : nil)
+        let onItsWay = lines[started]?.transmission.channel == channel
+            || queue.contains { $0.transmission.sid == started && $0.transmission.channel == channel }
+        one.clip = named?.info.id ?? (onItsWay ? ref : nil)
         awaited.append(one)
         arm(ref, for: one.hold)
         guard let named, let n = recordings.firstIndex(where: { $0.info.id == named.info.id }) else { return }
@@ -817,7 +831,13 @@ public final class Listener {
     /// The time is up: what isn't here is waited for no more. What is here waits for nothing but its turn.
     private func runOut(_ ref: String) {
         guard let n = awaited.firstIndex(where: { $0.ref == ref }) else { return }
-        guard isHere(awaited[n]) else { return giveUpOn { $0.ref == ref } }
+        guard isHere(awaited[n]) else {
+            let clip = awaited[n].clip
+            giveUpOn { $0.ref == ref }
+            // (no longer ahead of the others: a slow download mustn't keep them waiting)
+            if let clip { putAmongOthers(clip) }
+            return
+        }
         awaited[n].timer?.cancel()
         (awaited[n].timer, awaited[n].isCounting) = (nil, true)
     }
@@ -944,10 +964,24 @@ public final class Listener {
             recordings[n].waitsUntil = until
             if ContinuousClock.now >= until { return n }
         }
-        guard let first = recordings.first, first.sound != nil, !first.info.isEmergency, !isHeld, !isGivingWay, queue.isEmpty,
-              current.flatMap({ lines[$0] }) == nil,
-              !lines.contains(where: { isReady($0.key, $0.value) }) else { return nil }
-        return 0
+        guard !isHeld, !isGivingWay, queue.isEmpty, current.flatMap({ lines[$0] }) == nil,
+              !lines.contains(where: { isReady($0.key, $0.value) }),
+              let n = recordings.firstIndex(where: { !follows($0.info) }),
+              recordings[n].sound != nil, !recordings[n].info.isEmergency else { return nil }
+        return n
+    }
+
+    /// Whether live sound of its channel that is held back goes before it: that began before it, or is the same one.
+    /// (What that sound waits for goes before it all the same: `bringFirst`.)
+    private func follows(_ recording: ListenLine.Recording) -> Bool {
+        guard !recording.isEmergency else { return false }
+        let its = streams(of: recording)
+        return lines.contains { sid, line in
+            guard !line.sound.isEmpty, line.transmission.channel == recording.channel else { return false }
+            let waitedFor = earlier(than: sid, line)
+            guard !waitedFor.isEmpty, !waitedFor.contains(where: { $0.clip == recording.id }) else { return false }
+            return its.contains(sid) || line.transmission.at <= recording.at.addingTimeInterval(Self.between)
+        }
     }
 
     /// Puts the next recording among what is to be heard.
@@ -1206,7 +1240,9 @@ public final class Listener {
         let hasWaited = hasWaited || queue.contains { $0.transmission.sid != transmission.sid || $0.hasWaited }
         // (too far behind to pass as live: what hasn't been heard goes. Never an emergency's.)
         if !transmission.isEmergency, !queue.contains(where: \.transmission.isEmergency),
-           queue.reduce(piece.sound.seconds, { $0 + $1.piece.sound.seconds }) > (hasWaited ? Self.longBacklog : Self.backlog) { skip() }
+           // (a recording ahead of it is no backlog either)
+           queue.reduce(piece.sound.seconds, { $0 + ($1.transmission.isRecording ? 0 : $1.piece.sound.seconds) })
+               > (hasWaited ? Self.longBacklog : Self.backlog) { skip() }
         send(Queued(transmission: transmission, piece: piece, hasWaited: hasWaited))
     }
 

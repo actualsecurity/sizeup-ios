@@ -1676,3 +1676,102 @@ private func aMoment() async { try? await Task.sleep(for: .milliseconds(150)) }
     line.sayAll([coming("x")] + later())
     await until { speaker.played == [1600, 800] }
 }
+
+private func said(_ id: String, _ channel: String = "b", at: Date, ref: String? = nil) -> ListenLine {
+    .recording(.init(channel: channel, name: channel == "a" ? "Example Fire" : "Example Police", id: id, at: at, length: 0.2,
+                     from: 0, isEmergency: false, ref: ref))
+}
+
+@Test @MainActor func aLongRecordingAheadOfKeptSoundIsNoBacklog() async {
+    let (listener, line, speaker) = await ordering()
+    line.clips = ["x": wav(61 * 8000)]
+    speaker.isPrompt = false
+    line.sayAll([coming("x")] + later())
+    line.say(recorded("x", length: 61))
+    await until { speaker.played.last == 800 }
+    speaker.did = []
+    line.say(sound("later", 1, 801))
+    await until { speaker.played == [801] }
+    #expect(!speaker.did.contains("hush") && !listener.hasSkipped)
+}
+
+@Test @MainActor func theKeptOnesOwnRecordingDoesNotGoAheadOfIt() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600), "later": wav(800)]
+    let at = Date().addingTimeInterval(-3)
+    line.sayAll([coming("x")] + later(at: at))
+    line.say(said("later", at: at))
+    await until { line.fetched == ["later"] }
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+    line.sayAll([said("x", at: at.addingTimeInterval(-2)), .end(sid: "later")])
+    await until { speaker.played == [1600, 800] }
+    await aMoment()
+    #expect(speaker.played == [1600, 800])
+}
+
+@Test @MainActor func oneSaidAfterKeptSoundDoesNotGoAheadOfIt() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600), "y": wav(1602)]
+    let at = Date().addingTimeInterval(-3)
+    line.sayAll([coming("x")] + later("one", at: at) + [.end(sid: "one"), coming("y")]
+        + later("two", at: at.addingTimeInterval(2), count: 802) + [.end(sid: "two")])
+    line.say(said("y", at: at.addingTimeInterval(1)))
+    await until { line.fetched == ["y"] }
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+    line.say(said("x", at: at.addingTimeInterval(-2)))
+    await until { speaker.played == [1600, 800, 1602, 802] }
+}
+
+@Test @MainActor func aNameFromTheListenBeforeMeansNothing() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["old": wav(1600)]
+    // (an alert: the recording waits, fetched)
+    line.sayAll([.alert, said("old", at: Date().addingTimeInterval(-10), ref: "r")])
+    await until { line.fetched == ["old"] }
+    line.out?.finish()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    line.sayAll([coming("r")] + later())
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+}
+
+@Test @MainActor func aNameOnAnotherChannelMeansNothing() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["old": wav(1600)]
+    line.sayAll([.alert, said("old", "a", at: Date().addingTimeInterval(-10), ref: "r")])
+    await until { line.fetched == ["old"] }
+    line.sayAll([coming("r")] + later())
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+}
+
+@Test @MainActor func aLostConnectionPlaysWhatIsHereFirst() async {
+    let (_, line, speaker) = await talkedOver(["x": wav(1600)], coming: ["x"])
+    line.say(recorded("x"))
+    await until { line.fetched == ["x"] }
+    await aMoment()
+    line.out?.finish()
+    await until { line.asked.count == 2 }
+    line.open("two")
+    await aMoment()
+    speaker.finishOne()
+    await until { speaker.played == [700, 1600, 800] }
+}
+
+@Test @MainActor func aSlowOneWhoseTimeIsUpKeepsNoOtherChannelWaiting() async {
+    let (_, line, speaker) = await ordering()
+    (line.clips, line.slow) = (["y": wav(1602)], ["x"])
+    line.sayAll(later("fire", "a", count: 700))
+    await until { speaker.played == [700] }
+    line.say(said("y", "a", at: Date().addingTimeInterval(-10)))
+    await until { line.fetched == ["y"] }
+    line.sayAll([coming("x", hold: 0.3)] + later() + [.end(sid: "later")])
+    line.say(recorded("x"))
+    // (past the hold)
+    try? await Task.sleep(for: .milliseconds(600))
+    line.say(.end(sid: "fire"))
+    await until { speaker.played == [700, 800, 1602] }
+}
