@@ -34,6 +34,7 @@ Gives a responder the critical information about a call before they get on scene
   open, out of backups, and deleted when the call closes or leaves the phone, when the document is no longer listed, on
   sign-out and at the next launch. Nothing wakes the app to do this: a call that closes while the app is away keeps its copy
   until the app is next on screen. The app offers no save, share or "open in". (The map keeps its tiles.)
+- **How long an alert took to arrive is told only when nothing else waits** (`AlertTimes`): after the calls are read, best effort, and only where the hub asks for it. Until then the phone keeps the alert's own number and three times, for a day at most, out of backups; signing out removes them.
 - **A mayday is over every screen until the all clear.** Acknowledging it only says someone has seen it.
 - **A hydrant known to give no water is never offered as one to use.** An assumed class never looks tested, and a straight line is never shown as hose.
 - **A lost connection never empties the screen.** What was last known stays, under a banner saying when it is from.

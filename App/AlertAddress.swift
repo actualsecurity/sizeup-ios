@@ -22,9 +22,14 @@ final class AlertAddress: NSObject, UIApplicationDelegate {
     /// screen at all.
     static var woken: (@MainActor () async -> Void)?
 
+    /// Told as iOS hands the app an alert that wakes it, with the time: kept for how long it took (`AlertTimes`).
+    static var timed: (@MainActor (_ userInfo: [AnyHashable: Any], _ at: Date) -> Void)?
+
     /// An alert that asks for it (`content-available`) wakes the app, or starts it. Not after the person force-quit it, and
     /// not with Background App Refresh off.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        // (.inactive: a tap is opening the app, and this is when the person tapped, not when the alert arrived)
+        if application.applicationState != .inactive { Self.timed?(userInfo, .now) }
         Self.arrived?(application.applicationState == .active)
         guard application.applicationState != .active, let woken = Self.woken else { return .noData }
         let work = Task { await woken() }
