@@ -103,7 +103,8 @@ struct BuildingCheck: View {
                         site.picks[draft.place] = one
                         additions.choose(one, at: draft.place)
                     }
-                    if draft.choice?.spot == true {
+                    // (a note has nowhere to keep a place's name)
+                    if draft.choice?.spot == true, sort != .note {
                         PlaceName(name: .init { additions.drafts[sort]?.buildingName ?? "" } set: { name in additions.edit(sort) { $0.buildingName = name } })
                     }
                 }
@@ -160,6 +161,10 @@ struct BuildingCheck: View {
     }
 }
 
+private extension SiteItem {
+    var isNote: Bool { if case .note = what { true } else { false } }
+}
+
 /// One that waits for the person to say where it belongs.
 struct WhichBuilding: View {
     let item: SiteItem
@@ -185,7 +190,7 @@ struct WhichBuilding: View {
                         BigButton(title: "Send", symbol: "checkmark") { take(spot) }
                     } else if let building {
                         BuildingPick(building: building, choice: nil) { one in
-                            if one.spot { spot = one } else { take(one) }
+                            if one.spot, !item.isNote { spot = one } else { take(one) }
                         }
                     } else if let failure {
                         Text("Can't ask which building. \(failure == .unreachable ? "No connection." : failure.title)").font(.headline)

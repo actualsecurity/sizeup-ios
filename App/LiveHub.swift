@@ -53,6 +53,10 @@ final class LiveHub {
     private let crew: Crew
     private let incoming: IncomingButton
     private let boardBell = Bell()
+    /// Rings when who there is for the rigs changed.
+    private let manningBell = Bell()
+    /// The units as last read alone, with the hub's mark of them.
+    private var unitList: UnitList?
     /// One for each call opened: two screens may show the same one.
     private var callBells: [SizeUp.ID: Bell] = [:]
     /// Rings for what can't wait out a back-off.
@@ -105,7 +109,7 @@ final class LiveHub {
     func forget() {
         (calls, alarms, units, myRig) = ([], [], [], nil)
         (rigSharing, people) = (nil, [])
-        dispatching = nil
+        (dispatching, unitList) = (nil, nil)
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
         heardBook = HeardBook()
@@ -148,6 +152,36 @@ final class LiveHub {
         } usually: {
             await news(on: boardBell, since: heard, isGood: boardFailure == nil)
         }
+    }
+
+    /// Reads the units alone as soon as who there is for them changed, until cancelled: only while they are on screen.
+    /// Otherwise the next reading of the board has it.
+    func followManning() async {
+        var heard = manningBell.rings
+        while !Task.isCancelled {
+            guard await manningBell.wait(since: heard, upTo: .seconds(600)) != .nothing else { continue }
+            heard = manningBell.rings
+            await readUnits()
+        }
+    }
+
+    /// (a failure isn't said: the board is read every few seconds, and says it)
+    private func readUnits() async {
+        do throws(HubFailure) {
+            guard let client else { return }
+            let read = try await client.units(since: unitList?.mark)
+            guard !Task.isCancelled else { return }
+            if let read { unitList = read }
+            // (nothing new: the units are as they were at that mark, whatever the board had since)
+            guard let list = unitList, read == nil || list.asOf >= boardAsOf ?? .distantPast else { return }
+            units = list.units
+        } catch {}
+    }
+
+    /// Who was there minutes ago says nothing of now.
+    private func dropOldManning() {
+        guard let read = boardReadAt, Date.now.timeIntervalSince(read) > 300, units.contains(where: { $0.manning != nil }) else { return }
+        for index in units.indices { units[index].manning = nil }
     }
 
     /// Until something changed, or for a few seconds. The app looks now and then also while the hub tells: a line can be
@@ -206,6 +240,7 @@ final class LiveHub {
             ringAll()
             crew.lookAgain()
             incoming.lookAgain()
+        case .manning: manningBell.ring()
         case .changed("incoming_page", _): incoming.hearNews()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
@@ -343,6 +378,7 @@ final class LiveHub {
     /// At once. Returns why it couldn't be read.
     @discardableResult
     func readBoard() async -> HubFailure? {
+        dropOldManning()
         do throws(HubFailure) {
             guard let client else { throw .signInNeeded }
             let asked = Date.now
@@ -352,7 +388,8 @@ final class LiveHub {
             guard !Task.isCancelled else { return nil }          // (signed out meanwhile, perhaps)
             calls = board.calls
             alarms = board.alarms
-            units = board.units
+            // (the units may have been read alone since this was asked for)
+            if board.asOf >= unitList?.asOf ?? .distantPast { units = board.units }
             (myRig, rigSharing) = (board.myRig, board.rigSharing)
             dispatching = board.dispatching
             if let list = board.heardAlerts {

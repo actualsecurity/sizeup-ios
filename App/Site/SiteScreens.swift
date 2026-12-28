@@ -20,6 +20,7 @@ struct SiteSheet: View {
                         Group {
                             switch step {
                             case .place(let place): SitePlaceScreen(place: place).id(place)
+                            case .note: AddNoteScreen()
                             case .point: AddPointScreen()
                             case .photo: AddPhotoScreen()
                             case .plan: AddPlanScreen()
@@ -149,6 +150,27 @@ private struct SiteRow: View {
             .font(.title3).frame(maxWidth: .infinity, minHeight: 56).contentShape(.rect)
         }
         .tint(.primary)
+    }
+}
+
+private struct NoteRow: View {
+    let note: SiteRecord.Note
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                // (another address's is never critical here: its mark is not the red one)
+                if note.category.isHazard { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(note.atAddress == nil ? Color.critical : .primary).accessibilityHidden(true) }
+                Text(note.priority == .normal ? note.category.name : "\(note.category.name) · \(note.priority.name) priority")
+            }
+            .font(.title3.bold())
+            Text(note.text).font(.title3)
+            if let expires = note.expires { Text("Until \(expires.formatted(date: .abbreviated, time: .omitted))").font(.subheadline.italic()) }
+            if let other = note.atAddress { Text("At \(other)").font(.subheadline.bold()) }
+            else if note.isNearby { Text("May be next door").font(.subheadline.italic()) }
+            if note.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -402,6 +424,7 @@ private struct SitePlaceScreen: View {
     private var shown: SiteRecord? {
         guard var shown = record else { return nil }
         let gone = site.changes.gone
+        shown.notes.removeAll { gone.contains($0.recorded.target) }
         shown.points.removeAll { gone.contains($0.recorded.target) }
         shown.photos.removeAll { gone.contains($0.recorded.target) }
         shown.plans.removeAll { gone.contains($0.recorded.target) }
@@ -420,6 +443,12 @@ private struct SitePlaceScreen: View {
                         Button("OK") { site.changes.acknowledgeGone() }.buttonStyle(.bordered).frame(minHeight: 44)
                     }
                 }
+                // (what crews should know comes first)
+                if let notes = shown?.notes, !notes.isEmpty {
+                    Section(title: "Address notes") {
+                        ForEach(notes) { note in ItemRow(item: note.recorded, place: place) { NoteRow(note: note) } }
+                    }
+                }
                 SiteMap(look: .init(point: place.point), points: shown?.points ?? [], photos: shown?.photos ?? [],
                         outline: site.picks[place]?.spot == false ? record?.building?.outline ?? [] : [], showsAll: true) { _, _ in } tapped: { id in
                     photo = shown?.photos.first { $0.id == id }
@@ -434,6 +463,7 @@ private struct SitePlaceScreen: View {
                 // (with no answer about the building it can still be added: asked before it is sent)
                 if additions.mayAdd, record?.building == nil || site.picks[place] != nil {
                     // (only what the hub takes now: it takes no files while it has nowhere to keep them)
+                    if additions.offer?.notes.isEmpty == false { BigButton(title: "Add note", symbol: "note.text") { start(.note) } }
                     if additions.offer?.points.isEmpty == false { BigButton(title: "Add point", symbol: "mappin.and.ellipse") { start(.point) } }
                     if additions.offer?.documents.contains(where: { $0.code == SiteDocumentKind.photo.code }) == true {
                         BigButton(title: "Add photo", symbol: "camera.fill") { start(.photo) }
@@ -476,7 +506,8 @@ private struct SitePlaceScreen: View {
                                 Text([point.kind.name, point.floor.isEmpty ? "" : "Floor \(point.floor)"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.title3.bold())
                                 let words = [point.label == point.kind.name ? "" : point.label, point.note].filter { !$0.isEmpty }.joined(separator: ". ")
                                 if !words.isEmpty { Text(words) }
-                                if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
+                                if let other = point.atAddress { Text("At \(other)").font(.subheadline.bold()) }
+                                else if point.isNearby { Text("May be next door").font(.subheadline.italic()) }
                                 if point.isReviewDue { Text("Needs review").font(.subheadline.italic()) }
                             }
                             .accessibilityElement(children: .combine)
@@ -488,7 +519,8 @@ private struct SitePlaceScreen: View {
                 Section(title: "Documents") {
                     ForEach(record.plans) { one in
                         ItemRow(item: one.recorded, place: place) {
-                            SiteRow(words: [one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)", one.isNearby ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
+                            SiteRow(words: [one.atAddress.map { "At \($0)" } ?? "", one.title, one.floor.isEmpty ? "" : "Floor \(one.floor)",
+                                            one.isNearby && one.atAddress == nil ? "May be next door" : ""].filter { !$0.isEmpty }.joined(separator: " · "), symbol: "doc") { plan = one }
                         }
                     }
                     ForEach(record.photos) { one in
@@ -546,6 +578,7 @@ private struct Waiting: View {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.name).font(.title3.bold())
+                        if case .note = item.what { Text(item.note).lineLimit(3) }
                         let at = item.buildingName.flatMap { $0.isEmpty ? nil : $0 } ?? (item.place.address.isEmpty ? item.choice?.label ?? "" : item.place.address)
                         if !at.isEmpty { Text(at).foregroundStyle(.quiet) }
                         if additions.fileGone.contains(item.id) {

@@ -28,6 +28,8 @@ public struct Rig: Hashable, Sendable, Identifiable {
     public let isAssumed: Bool
     /// One of the department's own, on its own board. "DPT" and a number is not a rig.
     public let isOurs: Bool
+    /// Who there is for it. Nil: nothing is known, or it has left.
+    public var manning: Manning?
 }
 
 extension SizeUp {
@@ -41,6 +43,7 @@ extension SizeUp {
 extension Rig {
     init(_ unit: Components.Schemas.Unit, names: Names) {
         isAssumed = unit.assumed ?? false
+        manning = unit.manning.flatMap(Manning.init)
         id = unit.id
         isOurs = unit.board == "main" && unit.name.wholeMatch(of: /DPT\d+/) == nil
         name = unit.name

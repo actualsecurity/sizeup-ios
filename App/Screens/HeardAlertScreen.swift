@@ -18,6 +18,7 @@ struct HeardAlertRow: View {
                     if alert.isDrill { Text("DRILL").font(.headline) }
                     Text(alert.title).font(.title3.weight(.semibold))
                     if !alert.about.isEmpty { Text(alert.about) }
+                    if alert.isUndispatched { Text("Not dispatched").font(.headline) }
                     if let end = alert.end(from: live.now()) { Text(end).font(.headline) }
                     if let near = alert.nearID, !isWithItsCall { Text(live.nearby(near)).font(.headline) }
                     Text("Since \(alert.since.day(from: live.now())) · \(alert.source)").foregroundStyle(.quiet)
@@ -196,6 +197,7 @@ private struct HeardHeading: View {
             if alert.isDrill { Text("DRILL").font(.headline) }
             Text(alert.title).font(.title2.bold()).foregroundStyle(alert.isOpen ? Color.emergency : .primary)
             if !alert.about.isEmpty { Text(alert.about).font(.title3.bold()).textSelection(.enabled) }
+            if alert.isUndispatched { Text("Not dispatched").font(.title3.bold()) }
             if let end = alert.end(from: live.now()) { Text(end).font(.title3.bold()) }
             if let near = alert.nearID { Text(live.nearby(near)).font(.title3.bold()) }
             Text("Since \(alert.since.day(from: live.now())) · \(alert.source)").font(.title3).foregroundStyle(.quiet)

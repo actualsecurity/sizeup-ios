@@ -7,6 +7,8 @@ final class Route {
     enum Place { case calls, units, duty }
     enum Sheet: Hashable, Identifiable {
         case alertSettings, emergencies, incoming, lookUp, listen, settings, site
+        /// Who there is for a unit.
+        case manning(Rig.ID)
         case alert(PushAlert)
         /// Heard or seen, with no call yet; and its alert, when that was tapped.
         case heard(PushAlert.ID, PushAlert?)

@@ -25,6 +25,8 @@ public struct HeardAlert: Hashable, Sendable, Identifiable {
     /// The emergency alarm that says the same.
     public let alarmID: Alarm.ID?
     public let isDrill: Bool
+    /// Nobody has been sent. False also when the hub doesn't know.
+    public let isUndispatched: Bool
     /// Another one when anything of this has changed.
     let mark: String
 }
@@ -226,6 +228,7 @@ extension HeardAlert {
         nearID = one.nearIncidentId.flatMap { $0.isEmpty ? nil : $0 }
         alarmID = one.alarmId.flatMap { $0.isEmpty ? nil : $0 }
         isDrill = one.drill ?? false
+        isUndispatched = isOpen && one.dispatched == false
         mark = one.rev
     }
 }
@@ -236,7 +239,9 @@ extension HeardDetail {
         let more = answer.value2
         let alert = HeardAlert(answer.value1)
         self.alert = alert
-        facts = more.facts.map { Fact(label: $0.label, text: $0.text) }
+        // (how sure the alert itself is comes first)
+        let sure = joined(more.confidence?.capitalized, more.confidencePercent.map { "\($0)%" })
+        facts = (sure.isEmpty ? [] : [Fact(label: String(localized: "Confidence"), text: sure)]) + more.facts.map { Fact(label: $0.label, text: $0.text) }
         place = joined(more.place?.label, more.place?.town)
         let isApproximate = more.place?.approximate ?? false
         isPlaceApproximate = isApproximate

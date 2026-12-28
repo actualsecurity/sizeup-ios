@@ -1,4 +1,4 @@
-# sizeup 393562685654de45cfabd4ca2f5be018cd121cdc api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup fc3adcc60f4bce6f22f3fbef317d930a05860414 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -7280,9 +7280,9 @@ components:
           description: Only for a choice, decided by the hub (section 6.2). Read an unknown value as none.
         ask:
           type: boolean
-          description: 'Only for a choice. True: ask "Are you in <name>?" and send the answer with PUT /api/v1/me/rig/phone.
-            Left out: false. With `rig_follow` it is true only when this phone and the rig are apart, for a tied
-            phone too: "Still in <name>?".
+          description: 'Only for a choice, and with `rig_follow` a tie. True: ask "Are you in <name>?" and send
+            the answer with PUT /api/v1/me/rig/phone. Left out: false. With `rig_follow` it is true only when this
+            phone and the rig are apart, for a tied phone too: "Still in <name>?".
 
             '
         place:
@@ -7295,10 +7295,11 @@ components:
             '
     MyUnit:
       type: object
-      description: 'Only with the `chief_cars` feature, and only about the signed-in person''s own answer: the unit
-        that answer puts on the call, their own car (to the scene) or the rig they picked (to the station), and
-        what became of it. Written by the hub after the answer is saved, so it follows the answer by a moment (docs/mobile-api.md
-        section 10.3).
+      description: 'Only with the `chief_cars` or `rig_follow` feature, and only about the signed-in person''s own
+        answer: the unit that answer puts on the call, and what became of it. With `rig_follow`, the rig of "Responding
+        with the rig" (to the scene), for anyone; with `chief_cars`, a chief''s own car (to the scene) or the rig
+        they picked (to the station). Written by the hub after the answer is saved, so it follows the answer by
+        a moment (docs/mobile-api.md section 10.3).
 
         '
       required:
@@ -7674,6 +7675,8 @@ components:
           description: 'true: a drill. Left out otherwise.'
         rev:
           $ref: '#/components/schemas/Rev'
+        dispatched:
+          type: boolean
     PrealertAircraft:
       type: object
       description: An aircraft in words, as last known. Each part but the first two is left out when it is not known.
@@ -7795,6 +7798,10 @@ components:
             description: 'true: older transmissions after it were left out. Left out otherwise.'
           server_time:
             type: number
+          confidence:
+            type: string
+          confidence_percent:
+            type: integer
     PrealertPlace:
       type: object
       description: Where a pre-alert is. A point is approximate unless it says otherwise, and never more exact than
@@ -7881,6 +7888,9 @@ components:
           - 'null'
         nearby:
           type: boolean
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     PreplanPoint:
       type: object
       description: A pre-plan point on a building (Knox box, FDC, shutoffs ...), as the reader's role may see it.
@@ -7925,6 +7935,9 @@ components:
           type: boolean
         nearby:
           type: boolean
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     ProfileWrite:
       type: object
       description: 'The signed-in person''s company, the only part of a profile they set. Rank and qualifications
@@ -8535,7 +8548,16 @@ components:
           description: 'Only for a choice (#1380): as MyRig''s.'
         ask:
           type: boolean
-          description: 'Only for a choice: as MyRig''s.'
+          description: As MyRig's.
+        incident_id:
+          type:
+          - string
+          - 'null'
+          description: 'Only with the `rig_follow` feature (#1401): the call the unit is on now, null for none.
+            A position answer is what a phone in a rig hears most, so a move to another call is seen here; the app
+            then reads the board. Left out: the app reads the board now and then instead.
+
+            '
         server_time:
           type: number
     RigFixes:
@@ -9035,6 +9057,9 @@ components:
           description: The way a photo faces, degrees clockwise from true north.
         note:
           type: string
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     SiteDocumentChange:
       type: object
       description: 'Only what is sent is changed. `lat` and `lon` go together; both null takes the document off
@@ -9181,6 +9206,9 @@ components:
           description: This person may change or remove it.
         updated_at:
           type: number
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     SiteNoteAdd:
       type: object
       required:
@@ -9289,6 +9317,9 @@ components:
           description: This person may change or remove it.
         updated_at:
           type: number
+        at_address:
+          type: string
+          description: Filed under this other address of the same building.
     SitePointAdd:
       type: object
       required:

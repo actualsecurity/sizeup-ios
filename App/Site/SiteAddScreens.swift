@@ -101,6 +101,78 @@ private extension SiteDraft {
     func outline(_ building: SiteBuilding?) -> [[Point]] { choice?.spot == false ? building?.outline ?? [] : [] }
 }
 
+// MARK: a note
+
+/// An address note: no place on the map, only which building.
+struct AddNoteScreen: View {
+    @Environment(SiteSession.self) private var site
+    @Environment(SiteAdditions.self) private var additions
+    @State private var lookup = SiteLookup.reading
+    @State private var isAsking = false
+
+    var body: some View {
+        ScrollView {
+            if let draft = additions.drafts[.note] {
+                VStack(alignment: .leading, spacing: 16) {
+                    BuildingCheck(sort: .note, lookup: $lookup, isAsking: $isAsking)
+                    NoteKinds(kinds: additions.offer?.notes ?? [], picked: draft.noteKind ?? additions.offer?.notes.first) { kind in
+                        additions.edit(.note) { $0.noteKind = kind }
+                    }
+                    Words(title: "Note", text: .init { additions.drafts[.note]?.note ?? "" } set: { words in additions.edit(.note) { $0.note = words } },
+                          limit: SiteLimit.addressNote)
+                    Priorities(picked: draft.priority ?? .normal) { priority in additions.edit(.note) { $0.priority = priority } }
+                }
+                .padding()
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .modifier(SaveBar(isReady: additions.drafts[.note]?.isBegun == true && additions.mayAdd && additions.offer?.notes.isEmpty == false
+                          && lookup.allowsSave(additions.drafts[.note]?.choice) && !isAsking) {
+            try additions.save(.note)
+            site.done(.note)
+        })
+        .navigationTitle("Add note").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct NoteKinds: View {
+    let kinds: [SiteNoteKind]
+    let picked: SiteNoteKind?
+    let pick: (SiteNoteKind) -> Void
+
+    var body: some View {
+        Section(title: "Category") {
+            ForEach(kinds) { kind in
+                Button { pick(kind) } label: {
+                    Label(kind.name, systemImage: kind.code == picked?.code ? "largecircle.fill.circle" : "circle").font(.title3)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }
+                .tint(.primary)
+                .accessibilityAddTraits(kind.code == picked?.code ? .isSelected : [])
+            }
+        }
+    }
+}
+
+struct Priorities: View {
+    let picked: SiteNotePriority
+    let pick: (SiteNotePriority) -> Void
+
+    var body: some View {
+        Section(title: "Priority") {
+            HStack {
+                ForEach(SiteNotePriority.allCases, id: \.self) { one in
+                    Button { pick(one) } label: { Text(one.name).font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 36) }
+                        .buttonStyle(.bordered)
+                        .tint(picked == one ? .accentColor : .gray)
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(picked == one ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
 // MARK: a point
 
 struct AddPointScreen: View {
@@ -118,6 +190,9 @@ struct AddPointScreen: View {
                             Text(kind.name).font(.title2.bold())
                             Spacer()
                             Button("Change") { additions.edit(.point) { $0.kind = nil } }.buttonStyle(.bordered).frame(minHeight: 44)
+                        }
+                        if kind.code == "hazard", additions.offer?.notes.isEmpty == false {
+                            Text("A hazard with no exact spot is better as a note.").font(.headline)
                         }
                         BuildingCheck(sort: .point, lookup: $lookup, isAsking: $isAsking)
                         Text("Move the map until the cross is on it.").font(.headline)

@@ -98,3 +98,18 @@ private func made(_ calls: [SizeUp], opened: [SizeUp.ID: SizeUp] = [:], last: Gl
     #expect(first.calls[0].hazard == "Hazard: Example oxygen tanks")
     #expect(made([listed], last: first).calls[0].hazard == first.calls[0].hazard)
 }
+
+@Test func theWidgetTakesThisAddresssOwnHazardBeforeAnothers() throws {
+    let listed = try call(["id": "1042", "status": "active"])
+    // (another address's note, and notes come before points: it must still not stand in for this address's own point)
+    let other = note(1, "hazard", 1, "Example propane").merging(["at_address": "109 Example Ave", "nearby": true]) { $1 }
+    let own = item(2, "hazard", 1, label: "Example oxygen tanks")
+    let full = try call(["id": "1042", "status": "active", "premise": [other], "preplan": [own]])
+    #expect(full.facts[.hazards]?.map(\.id) == ["point-2", "note-1"])
+    #expect(full.critical.map(\.id) == ["point-2"])
+    #expect(full.facts[.hazards]?.last?.nearby == nil)
+    #expect(made([listed], opened: ["1042": full]).calls[0].hazard == "Hazard: Example oxygen tanks")
+    let alone = try call(["id": "1042", "status": "active", "premise": [other], "preplan": [[String: Any]]()])
+    #expect(alone.critical.isEmpty)
+    #expect(made([listed], opened: ["1042": alone]).calls[0].hazard == "At 109 Example Ave: Hazard: Example propane")
+}

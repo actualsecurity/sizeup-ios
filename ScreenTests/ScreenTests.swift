@@ -326,8 +326,8 @@ final class ScreenTests: XCTestCase {
         let others = try [("4", "Smoke reported", "Example Ave"), ("5", "Vehicle accident", "Sample Rd"), ("6", "Wires down", "Example St")].map { id, what, place in
             try heardAlert(["id": "radio:\(id)", "source": "intel", "source_name": "Example Police", "title": "Example Police · \(what)", "about": place, "at": now - 400])
         }
-        try heardBoard([try heardAlert()] + others)
-        hub.answer("/prealerts/*", try heardDetail())
+        try heardBoard([try heardAlert(["dispatched": false])] + others)
+        hub.answer("/prealerts/*", try heardDetail(["dispatched": false, "confidence": "high", "confidence_percent": 100]))
         open()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "HPN Alert 1")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 10))
@@ -345,6 +345,7 @@ final class ScreenTests: XCTestCase {
         row.tap()
         XCTAssert(text("N100EX").waitForExistence(timeout: 10))
         XCTAssert(text("ADS-B match 92%").exists && text("1,400 ft").exists)
+        XCTAssert(text("Not dispatched").exists && text("High · 100%").exists)
         keep("heard-open")
         XCTAssert(reach("What raised the alert"))
         XCTAssert(reach("Citation with a flaps problem"))
@@ -879,6 +880,37 @@ final class ScreenTests: XCTestCase {
         show("Building")
         XCTAssert(text("Critical").waitForExistence(timeout: 5))
         try audit()
+    }
+
+    func testWhatIsFiledUnderAnotherAddressOfTheBuildingSaysSoAndIsNotCritical() throws {
+        var call = try StubHub.example("IncidentDetail")
+        let now = Date.now.timeIntervalSince1970
+        (call["created_at"], call["server_time"]) = (now - 200, now)
+        let note = try XCTUnwrap((call["premise"] as? [StubHub.JSON])?.first)
+        let own = note.merging(["id": "8", "category": "hazard", "priority": 1, "text": "Own invented hazard."]) { $1 }
+        // (priority 1 from the hub would still not make another address's critical)
+        let other = note.merging(["id": "9", "category": "hazard", "priority": 1, "text": "Other invented hazard.", "nearby": true,
+                                  "at_address": "109 Example Ave"]) { $1 }
+        call["premise"] = [other, own]
+        hub.answer("/incidents/1042", call)
+        var around = try StubHub.example("SizeUp")
+        around["server_time"] = now
+        var documents = try XCTUnwrap(StubHub.example("SizeUpDocuments")["documents"] as? [StubHub.JSON])
+        documents[0]["at_address"] = "109 Example Ave"
+        around["documents"] = documents
+        hub.answer("/incidents/1042/size-up", around)
+        open("1042")
+        XCTAssert(text("Own invented hazard.").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("Other invented hazard.").isHittable)
+        keepShot("other-address-call")
+        show("Building")
+        XCTAssert(reach("Other invented hazard."))
+        XCTAssert(reach("At 109 Example Ave"))
+        keepShot("other-address-notes")
+        XCTAssert(reach("Example first floor"))
+        for _ in 0..<4 where text("Example first floor").frame.maxY > app.buttons["Building"].frame.minY { app.swipeUp(velocity: .slow) }
+        keepShot("other-address-documents")
+        try look(textSizes: false, above: app.buttons["Building"].frame.minY, from: app.scrollViews.firstMatch.frame.minY, line: #line)
     }
 
     func testAnAnswerCountsAtOnceHoweverSlowTheCall() throws {
@@ -1661,6 +1693,52 @@ final class ScreenTests: XCTestCase {
             unit("3", "L31", ["title": "Ladder 31", "status": "OS", "out_of_service": "Pump test"]), unit("4", "X9", ["board": "ma-other"]),
             unit("5", "C1", ["title": "Chief of Department", "status": "NR"]),
         ])
+    }
+
+    func testTheUnitsSayWhoThereIsForThem() throws {
+        let now = Date.now.timeIntervalSince1970
+        let driver: StubHub.JSON = ["id": "7", "name": "Alex Sample", "callsign": "", "rank": ["id": "lieutenant", "short": "LT", "name": "Lieutenant"]]
+        func units(_ first: StubHub.JSON) throws -> [StubHub.JSON] {
+            let rows: [(String, String, String, String, StubHub.JSON?)] = [
+                ("1", "E60", "Engine 60", "AV", first), ("2", "E61", "Engine 61", "AV", ["state": "could_be", "area": 2]),
+                ("3", "E62", "Engine 62", "AV", nil), ("4", "L31", "Ladder 31", "OS", nil),
+            ]
+            return try rows.map { id, name, title, status, manning in
+                var one = try StubHub.example("Unit").merging(["id": id, "name": name, "title": title, "board": "main", "status": status, "incident_ids": [String](),
+                                                               "out_of_service": status == "OS" ? "Pump test" : ""]) { $1 }
+                for key in ["state", "status_name", "status_role"] { one[key] = nil }
+                one["manning"] = manning
+                return one
+            }
+        }
+        try board(boardCalls, units: try units(["state": "manned", "by": [driver], "crew": 3]))
+        app.launchEnvironment["SIZEUP_IDLE"] = "60"
+        hub.startTelling()
+        open()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Manned").waitForExistence(timeout: 10))
+        XCTAssert(text("3 crew").exists && text("Could be manned").exists && text("2 in the area").exists)
+        // Nothing is said of the one nobody is known for, and what is out of service stays last.
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Engine 62'")).firstMatch.exists)
+        let order = ["Engine 60", "Engine 61", "Engine 62", "Out of service", "Ladder 31"], tops = order.map { text($0).frame.minY }
+        XCTAssertEqual(tops, tops.sorted(), "\(order)")
+        attach("manning-units")
+        try audit()
+        // Only the units are read again: the board's own answer still has it as it was.
+        hub.answer("/units", ["items": try units(["state": "coming", "coming": [["person": driver, "at": now, "eta_at": now + 300]], "crew_coming": 1]),
+                              "next": NSNull(), "server_time": now + 5, "rev": "1a1b2c3d4e5f6a7b"])
+        let start = Date.now
+        while hub.listenerCount == 0, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+        hub.tellManning()
+        XCTAssert(text("Driver coming").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("3 crew").exists)
+        text("Engine 60").tap()
+        XCTAssert(text("Alex Sample").waitForExistence(timeout: 5))
+        XCTAssert(text("Lieutenant").exists && text("ETA").exists && text("1 crew coming").exists)
+        attach("manning-who")
+        try audit()
+        app.buttons["Done"].tap()
+        XCTAssert(text("Engine 61").waitForExistence(timeout: 5))
     }
 
     /// On the call only by the full department rule: lighter, and said.
@@ -3056,6 +3134,33 @@ final class ScreenTests: XCTestCase {
         press("Add plan")
         press("Invented plan")
         XCTAssert(reach("Everything inside this file goes with it"))
+    }
+
+    func testAnAddressNoteIsAddedChangedAndRemoved() throws {
+        openSite("on")
+        pick("Site information")
+        goWhereIAm()
+        press("Add note")
+        let note = app.textFields["Note"].firstMatch
+        for _ in 0..<6 where !note.isHittable { app.swipeUp(velocity: .slow) }
+        keepShot("note-new")
+        note.tap()
+        note.typeText("Invented hazard words.")
+        press("Save")
+        // At the top of the place's page, above the map.
+        XCTAssert(app.staticTexts["Address notes"].waitForExistence(timeout: 10))
+        XCTAssert(text("Invented hazard words.").waitForExistence(timeout: 10))
+        keepShot("note-listed")
+        choose("Edit", of: "Hazard note")
+        press("High")
+        keepShot("note-edit")
+        press("Save")
+        XCTAssert(text("High priority").waitForExistence(timeout: 10))
+        keepShot("note-changed")
+        choose("Remove", of: "Hazard note")
+        XCTAssert(text("An admin can restore it on the website").waitForExistence(timeout: 5))
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssert(text("Invented hazard words.").waitForNonExistence(timeout: 10))
     }
 
     func testAChangeSomebodyElseBeatKeepsWhatWasChosenThroughANewCall() throws {

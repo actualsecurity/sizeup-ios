@@ -6,23 +6,28 @@ import Observation
 
 /// One recorded thing, as the hub names it.
 public struct SiteTarget: Hashable, Sendable {
-    /// Photos and plans are both documents there.
-    public enum Sort: Hashable, Sendable { case point, document }
+    /// Photos and plans are both documents there. A note is an address note.
+    public enum Sort: Hashable, Sendable { case point, document, note }
     public let sort: Sort
     public let id: String
     public init(_ sort: Sort, _ id: String) { (self.sort, self.id) = (sort, id) }
 }
 
-/// What of it a person can change. A point has a kind and no title or direction; a document the other way round.
+/// What of it a person can change. A point has a kind and no title or direction; a document the other way round; an
+/// address note has a category, a priority and its words (`note`).
 public struct SiteFields: Equatable, Sendable {
     public var kind: SitePointKind?
     public var title, floor, note: String
     public var point: Point?
     /// Degrees from true north; nil: no direction.
     public var heading: Double?
+    public var category: SiteNoteKind?
+    public var priority: SiteNotePriority?
 
-    public init(kind: SitePointKind? = nil, title: String = "", floor: String = "", note: String = "", point: Point? = nil, heading: Double? = nil) {
+    public init(kind: SitePointKind? = nil, title: String = "", floor: String = "", note: String = "", point: Point? = nil, heading: Double? = nil,
+                category: SiteNoteKind? = nil, priority: SiteNotePriority? = nil) {
         (self.kind, self.title, self.floor, self.note, self.point, self.heading) = (kind, title, floor, note, point, heading)
+        (self.category, self.priority) = (category, priority)
     }
 }
 
@@ -36,50 +41,62 @@ public struct SiteRecorded: Equatable, Sendable {
     public let kindName: String
     /// Matched by place, not by the building: it may be the neighbour's.
     public let isNearby: Bool
+    /// Filed under another address in the same building.
+    public let atAddress: String?
 
-    public init(target: SiteTarget, version: Int, canChange: Bool, fields: SiteFields, kindName: String = "", isNearby: Bool = false) {
+    public init(target: SiteTarget, version: Int, canChange: Bool, fields: SiteFields, kindName: String = "", isNearby: Bool = false, atAddress: String? = nil) {
         (self.target, self.version, self.canChange, self.fields, self.kindName, self.isNearby) = (target, version, canChange, fields, kindName, isNearby)
+        self.atAddress = atAddress
     }
 
     /// "Gas shutoff", "Photo: Rear door".
     public var name: String {
         if let kind = fields.kind { return kind.name }
+        if let category = fields.category { return "\(category.name) note" }
         return fields.title.isEmpty || fields.title == kindName ? kindName : "\(kindName): \(fields.title)"
     }
 
     /// The name with what tells two alike apart: "Knox box, floor 2, may be next door".
     public var fullName: String {
-        [name, fields.floor.isEmpty ? "" : "floor \(fields.floor)", isNearby ? "may be next door" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        [name, fields.floor.isEmpty ? "" : "floor \(fields.floor)", atAddress.map { "at \($0)" } ?? (isNearby ? "may be next door" : "")].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
 extension SiteRecord {
     public func item(_ target: SiteTarget) -> SiteRecorded? {
         switch target.sort {
+        case .note: notes.first { $0.id == target.id }.map(\.recorded)
         case .point: points.first { $0.id == target.id }.map(\.recorded)
         case .document: photos.first { $0.id == target.id }.map(\.recorded) ?? plans.first { $0.id == target.id }.map(\.recorded)
         }
     }
 }
 
+extension SiteRecord.Note {
+    public var recorded: SiteRecorded {
+        SiteRecorded(target: SiteTarget(.note, id), version: version, canChange: canChange,
+                     fields: SiteFields(note: text, category: category, priority: priority), isNearby: isNearby, atAddress: atAddress)
+    }
+}
+
 extension SiteRecord.SitePoint {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.point, id), version: version, canChange: canChange,
-                     fields: SiteFields(kind: kind, floor: floor, note: note, point: point), isNearby: isNearby)
+                     fields: SiteFields(kind: kind, floor: floor, note: note, point: point), isNearby: isNearby, atAddress: atAddress)
     }
 }
 
 extension SiteRecord.Photo {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.document, id), version: version, canChange: canChange,
-                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: SiteDocumentKind.photo.name, isNearby: isNearby)
+                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: SiteDocumentKind.photo.name, isNearby: isNearby, atAddress: atAddress)
     }
 }
 
 extension SiteRecord.Plan {
     public var recorded: SiteRecorded {
         SiteRecorded(target: SiteTarget(.document, id), version: version, canChange: canChange,
-                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: kindName, isNearby: isNearby)
+                     fields: SiteFields(title: title, floor: floor, note: note, point: point, heading: heading), kindName: kindName, isNearby: isNearby, atAddress: atAddress)
     }
 }
 
@@ -92,10 +109,13 @@ public struct SiteChange: Equatable, Sendable {
     public var point: Point?
     /// `.some(nil)`: no direction.
     public var heading: Double??
+    public var category: SiteNoteKind?
+    public var priority: SiteNotePriority?
 
     public init(version: Int, kind: SitePointKind? = nil, title: String? = nil, floor: String? = nil, note: String? = nil,
-                point: Point? = nil, heading: Double?? = nil) {
+                point: Point? = nil, heading: Double?? = nil, category: SiteNoteKind? = nil, priority: SiteNotePriority? = nil) {
         (self.version, self.kind, self.title, self.floor, self.note, self.point, self.heading) = (version, kind, title, floor, note, point, heading)
+        (self.category, self.priority) = (category, priority)
     }
 
     public var isEmpty: Bool { self == SiteChange(version: version) }
@@ -115,7 +135,9 @@ public struct SiteChange: Equatable, Sendable {
             if own != was.title { title = own }
         }
         if fields.floor != was.floor { floor = words(fields.floor, was.floor, SiteLimit.floor) }
-        if fields.note != was.note { note = words(fields.note, was.note, SiteLimit.note) }
+        if fields.note != was.note { note = words(fields.note, was.note, item.target.sort == .note ? SiteLimit.addressNote : SiteLimit.note) }
+        if fields.category != was.category { category = fields.category }
+        if fields.priority != was.priority { priority = fields.priority }
         if fields.point != was.point { point = fields.point }
         if item.target.sort == .document, fields.heading != was.heading { heading = .some(fields.heading) }
     }
@@ -230,6 +252,8 @@ public final class SiteChanges {
         if sends.note == nil { mine.note = now.fields.note }
         if sends.point == nil { mine.point = now.fields.point }
         if sends.heading == nil { mine.heading = now.fields.heading }
+        if sends.category == nil { mine.category = now.fields.category }
+        if sends.priority == nil { mine.priority = now.fields.priority }
         (edit.item, edit.mine, edit.before, edit.problem) = (now, mine, was, nil)
         // (it already says what the person wanted, as after an answer that got lost)
         edits[now.target] = edit.isChanged ? edit : nil

@@ -166,6 +166,43 @@ private func point(_ name: String, at seconds: Double) -> SiteItem {
         #expect(additions.waiting.isEmpty && hub.got.count == 1)
     }
 
+    private func reopened(_ hub: FakeSiteHub, _ shelf: SiteShelf) -> SiteAdditions { additions(hub, shelf) }
+
+    @Test func aNoteNeedsOnlyItsWords() async throws {
+        let hub = FakeSiteHub(), shelf = shelf()
+        defer { shelf.empty() }
+        hub.offered = .success(SiteOffer(points: [], documents: [], notes: [SiteNoteKind("access", name: "Access"), SiteNoteKind("hazard", name: "Hazard")]))
+        let additions = additions(hub, shelf)
+        await additions.look()
+        additions.begin(SiteDraft(.note, at: place))
+        #expect(additions.drafts[.note]?.isBegun == false)
+        #expect(throws: HubFailure.unexpected) { try additions.save(.note) }
+        additions.edit(.note) { $0.note = "Invented words." }
+        // Kept through a closed app, and taken out again it does not come back.
+        #expect(reopened(hub, shelf).drafts[.note]?.note == "Invented words.")
+        additions.edit(.note) { $0.note = " " }
+        #expect(reopened(hub, shelf).drafts[.note] == nil)
+        additions.edit(.note) { $0.note = "Invented words." }
+        try additions.save(.note)
+        let item = try #require(additions.waiting.first)
+        // (a hazard unless another is picked, at normal)
+        #expect(item.what == .note(SiteNoteKind("hazard", name: "Hazard"), .normal) && item.spot == nil && item.note == "Invented words.")
+        #expect(!(await additions.sendAll()))
+        #expect(hub.tries == [item.id] && additions.waiting.isEmpty)
+    }
+
+    @Test func hazardsStandFirstThenByPriority() {
+        let hazard = SiteNoteKind("hazard", name: "Hazard"), other = SiteNoteKind("other", name: "Other")
+        let record = SiteRecord(notes: [.init(id: "1", category: other, text: "a", priority: .low), .init(id: "2", category: other, text: "b", priority: .high),
+                                        .init(id: "3", category: hazard, text: "c", priority: .low)])
+        #expect(record.notes.map(\.id) == ["3", "2", "1"] && !record.isEmpty)
+    }
+
+    @Test func whatAnEarlierVersionKeptStillOpens() throws {
+        let old = try JSONDecoder().decode(SiteOffer.self, from: Data(#"{"points":[],"documents":[],"plans":true}"#.utf8))
+        #expect(old.notes.isEmpty)
+    }
+
     private func photo(_ name: String, at seconds: Double) -> SiteItem {
         SiteItem(.photo(title: name, heading: nil), at: place, floor: name, added: Date(timeIntervalSince1970: seconds))
     }

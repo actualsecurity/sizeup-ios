@@ -263,3 +263,14 @@ private func list(_ items: [[String: Any]]) async throws -> HeardAlerts { try #r
     let (nameless, _) = try await detail(["aircraft_words": [["callsign": "", "type": "", "match": "Probable: no callsign heard"]]])
     #expect(nameless.aircraft.first?.name == "")
 }
+
+@Test func thatNobodyWasSentAndHowSureItIsAreSaidWhenTheHubSaysThem() async throws {
+    func isSaid(_ changes: [String: Any]) async throws -> Bool? { try await rows([one(changes)]).above.first?.alert.isUndispatched }
+    #expect(try await isSaid(["dispatched": false]) == true)
+    #expect(try await isSaid(["dispatched": true]) == false)
+    #expect(try await isSaid([:]) == false)
+    let (sure, _) = try await detail(["confidence": "high", "confidence_percent": 100])
+    #expect(sure.facts.first == .init(label: "Confidence", text: "High · 100%") && sure.facts.count == 2)
+    let (word, _) = try await detail(["confidence": "medium", "confidence_percent": NSNull()])
+    #expect(word.facts.first?.text == "Medium")
+}
