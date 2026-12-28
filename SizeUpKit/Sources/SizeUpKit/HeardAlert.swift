@@ -79,10 +79,10 @@ public struct HeardAlerts: Sendable {
     /// This many stand above the calls: a call must be in sight under them.
     public static let mostAbove = 2
 
-    /// An aircraft's emergency before the others, which stay as the hub has them: the open ones, the newest first.
+    /// An aircraft's emergency, the airport's alerts, what was heard on the radio, and those that are over: in each the newest first.
     public static func firstFirst(_ rows: [Row]) -> [Row] {
-        let isFirst = { (row: Row) in row.alert.isOpen && row.alert.alarmID != nil }
-        return rows.filter(isFirst) + rows.filter { !isFirst($0) }
+        func rank(_ alert: HeardAlert) -> Int { !alert.isOpen ? 3 : alert.alarmID != nil ? 0 : alert.isAirport ? 1 : 2 }
+        return rows.sorted { (rank($0.alert), $1.alert.since) < (rank($1.alert), $0.alert.since) }
     }
 
     /// The one that alert is about; nil while the list doesn't have it. An aircraft's emergency goes out as its alarm's.
@@ -189,6 +189,8 @@ public struct HeardDetail: Sendable {
 
     public let alert: HeardAlert
     public let facts: [Fact]
+    /// It says how sure the alert is, as the alert itself does. Not from a hub before that: the alert says more then.
+    public let saysHowSure: Bool
     /// Empty: none was heard.
     public let place: String
     public let isPlaceApproximate: Bool
@@ -241,6 +243,7 @@ extension HeardDetail {
         self.alert = alert
         // (how sure the alert itself is comes first)
         let sure = joined(more.confidence?.capitalized, more.confidencePercent.map { "\($0)%" })
+        saysHowSure = !sure.isEmpty
         facts = (sure.isEmpty ? [] : [Fact(label: String(localized: "Confidence"), text: sure)]) + more.facts.map { Fact(label: $0.label, text: $0.text) }
         place = joined(more.place?.label, more.place?.town)
         let isApproximate = more.place?.approximate ?? false

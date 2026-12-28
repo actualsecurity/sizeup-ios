@@ -136,13 +136,13 @@ struct HeardAlertScreen: View {
                     let known = live.heardAlert(id), detail = live.heardDetails[id]
                     if live.isHeardGone(id) || known == nil && alert == nil { Text("No longer available").font(.title3.bold()) }
                     else if let known { HeardHeading(alert: known) }
+                    // (it may say more than the hub does here: it goes only when all of it is there)
+                    if let alert, detail?.saysHowSure != true { AlertCard(alert: alert) }
                     if let detail {
                         HeardFacts(detail: detail)
                         HeardRadio(detail: detail)
-                    } else {
-                        // (it may say more than its row does: it goes only when all of it is there)
-                        if let alert { AlertCard(alert: alert) }
-                        if known != nil, live.heardFailure[id] == nil { ProgressView().frame(maxWidth: .infinity) }
+                    } else if known != nil, live.heardFailure[id] == nil {
+                        ProgressView().frame(maxWidth: .infinity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

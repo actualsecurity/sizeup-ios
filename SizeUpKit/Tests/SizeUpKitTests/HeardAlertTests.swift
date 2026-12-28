@@ -232,15 +232,18 @@ private func list(_ items: [[String: Any]]) async throws -> HeardAlerts { try #r
     #expect(!book.isGone("radio:5") && book.alert("radio:5") != nil)
 }
 
-@Test func twoStandAboveTheCallsAnAircraftsEmergencyFirst() async throws {
-    let items = try ["radio:9", "radio:8", "aircraft:12", "radio:7"].map { id in
-        try one(id == "aircraft:12" ? ["alarm_id": "7"] : ["id": id])
-    }
+@Test func twoStandAboveTheCallsTheAircraftsEmergencyAndTheAirportFirst() async throws {
+    // (as the hub has them: the newest first)
+    let items = [try one(["id": "radio:9", "source": "intel", "at": 990.0]), try one(["id": "radio:8", "source": "intel", "at": 980.0]),
+                 try one(["id": "aircraft:14", "at": 970.0]), try one(["id": "aircraft:13", "at": 960.0]),
+                 try one(["id": "aircraft:12", "alarm_id": "7", "at": 950.0])]
     let above = try await rows(items).above
-    #expect(HeardAlerts.firstFirst(above).map(\.id) == ["aircraft:12", "radio:9", "radio:8", "radio:7"])
-    #expect(HeardAlerts.mostAbove == 2)
-    // (one that is over waits like any other)
-    let over = try await rows([one(["id": "radio:9"]), ended(990, ["alarm_id": "7"])]).above
+    #expect(HeardAlerts.firstFirst(above).map(\.id) == ["aircraft:12", "aircraft:14", "aircraft:13", "radio:9", "radio:8"])
+    // (an open Alert 1 is not folded behind two later ones from the radio)
+    let radio = try await rows([items[0], items[1], items[3]]).above
+    #expect(HeardAlerts.firstFirst(radio).prefix(HeardAlerts.mostAbove).map(\.id) == ["aircraft:13", "radio:9"] && HeardAlerts.mostAbove == 2)
+    // (one that is over waits for all that are open)
+    let over = try await rows([one(["id": "radio:9", "source": "intel"]), ended(990, ["alarm_id": "7"])]).above
     #expect(HeardAlerts.firstFirst(over).map(\.id) == ["radio:9", "aircraft:12"])
 }
 
@@ -270,7 +273,10 @@ private func list(_ items: [[String: Any]]) async throws -> HeardAlerts { try #r
     #expect(try await isSaid(["dispatched": true]) == false)
     #expect(try await isSaid([:]) == false)
     let (sure, _) = try await detail(["confidence": "high", "confidence_percent": 100])
-    #expect(sure.facts.first == .init(label: "Confidence", text: "High · 100%") && sure.facts.count == 2)
+    #expect(sure.facts.first == .init(label: "Confidence", text: "High · 100%") && sure.facts.count == 2 && sure.saysHowSure)
     let (word, _) = try await detail(["confidence": "medium", "confidence_percent": NSNull()])
-    #expect(word.facts.first?.text == "Medium")
+    #expect(word.facts.first?.text == "Medium" && word.saysHowSure)
+    // (a hub that says neither: the alert's own words have to stay beside it)
+    let (neither, _) = try await detail(["confidence": NSNull(), "confidence_percent": NSNull()])
+    #expect(!neither.saysHowSure && neither.facts.first?.label == "Alert")
 }

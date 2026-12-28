@@ -322,9 +322,9 @@ final class ScreenTests: XCTestCase {
         hub.onAir([#"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":["\#(key)"],"refused":[],"waiting":[],"server_time":1}"#])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
         hub.recording("example-1", seconds: 30)
-        // (three more, heard before it: folded, or no call would be in sight)
+        // (three more, heard after it: folded, or no call would be in sight; the airport's still stands first)
         let others = try [("4", "Smoke reported", "Example Ave"), ("5", "Vehicle accident", "Sample Rd"), ("6", "Wires down", "Example St")].map { id, what, place in
-            try heardAlert(["id": "radio:\(id)", "source": "intel", "source_name": "Example Police", "title": "Example Police · \(what)", "about": place, "at": now - 400])
+            try heardAlert(["id": "radio:\(id)", "source": "intel", "source_name": "Example Police", "title": "Example Police · \(what)", "about": place, "at": now - Double(id)! * 10])
         }
         try heardBoard([try heardAlert(["dispatched": false])] + others)
         hub.answer("/prealerts/*", try heardDetail(["dispatched": false, "confidence": "high", "confidence_percent": 100]))
@@ -425,9 +425,14 @@ final class ScreenTests: XCTestCase {
         var detail = try heardDetail(), plane = try XCTUnwrap((detail["aircraft_words"] as? [StubHub.JSON])?.first)
         plane["match"] = "Probable: no callsign heard"
         detail["aircraft_words"] = [plane]
+        // (a hub that doesn't say how sure it is: the alert did, and stays)
         hub.answer("/prealerts/*", detail)
         XCTAssert(text("Probable N100EX").waitForExistence(timeout: 40))
+        XCTAssert(text("Alert from").exists)
         keep("heard-probable")
+        (detail["confidence"], detail["confidence_percent"], detail["rev"]) = ("high", 100, "0f1e2d3c4b5a6979")
+        hub.answer("/prealerts/*", detail)
+        XCTAssert(text("High · 100%").waitForExistence(timeout: 40))
         XCTAssertFalse(text("Alert from").exists)
     }
 
@@ -1811,9 +1816,16 @@ final class ScreenTests: XCTestCase {
         // (the app holds the alert until `first` is done, however long that takes; `meanwhile` races its delay)
         let cue = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         if first != nil { app.launchEnvironment["SIZEUP_ALERT_WHEN"] = cue.path }
+        let asked = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        app.launchEnvironment["SIZEUP_ALERT_ASKED"] = asked.path
         open(call)
         let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
+        // (iOS asks once on each phone, and late on one that has just been started)
+        let allow = phone.buttons["Allow"], start = Date.now
+        while !FileManager.default.fileExists(atPath: asked.path), Date.now.timeIntervalSince(start) < 30 {
+            if allow.exists { allow.tap() }
+            usleep(300_000)
+        }
         meanwhile()
         first?()
         if first != nil { try Data().write(to: cue) }
