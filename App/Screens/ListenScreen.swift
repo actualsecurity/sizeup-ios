@@ -108,9 +108,10 @@ struct LiveRadioView: View {
                 Spacer()
                 if isTalking {
                     let isLive = listener.speaking?.recordedAt == nil
-                    Label { Text(isLive ? "Talking" : "Playing") } icon: { VoiceSymbol(name: isLive ? VoiceSymbol.live : VoiceSymbol.recording, isMoving: isLive) }
+                    let who = listener.speaking?.talker
+                    Label { Text(who ?? (isLive ? "Talking" : "Playing")) } icon: { VoiceSymbol(name: isLive ? VoiceSymbol.live : VoiceSymbol.recording, isMoving: isLive) }
                         .font(.subheadline.bold())
-                        .accessibilityLabel(isLive ? "Talking, live" : "Playing, recorded")
+                        .accessibilityLabel("\(who ?? (isLive ? "Talking" : "Playing")), \(isLive ? "live" : "recorded")")
                 }
             }
             .frame(minHeight: 44)
@@ -233,7 +234,7 @@ private struct ListenState: View {
     /// A recording: its channel and when it was said, so it never passes for live.
     private static func played(_ heard: Listener.Heard) -> BarSaid {
         let time = heard.recordedAt?.formatted(date: .omitted, time: .shortened) ?? ""
-        let words = (heard.isEmergency ? "Emergency · " : "") + "\(heard.name) · \(time)"
+        let words = (heard.isEmergency ? "Emergency · " : "") + "\(heard.title) · \(time)"
         return BarSaid(words, words, heard.isEmergency ? "exclamationmark.triangle.fill" : VoiceSymbol.recording, voice: "recorded")
     }
 
@@ -269,11 +270,11 @@ private struct ListenState: View {
         if listener.hasSkipped { return BarSaid("Skipped ahead to stay live", "Skipped ahead", "forward.fill") }
         if let speaking = listener.speaking {
             if speaking.isEmergency {
-                let words = "Emergency · \(speaking.name)"
+                let words = "Emergency · \(speaking.title)"
                 return BarSaid(words, words, alert, voice: "live")
             }
-            guard let behind = listener.behind else { return BarSaid(speaking.name, speaking.name, VoiceSymbol.live, isMoving: true, voice: "live") }
-            return BarSaid("\(speaking.name) · \(behind) s behind", "\(behind) s behind · \(speaking.name)", VoiceSymbol.live, isMoving: true, voice: "live")
+            guard let behind = listener.behind else { return BarSaid(speaking.title, speaking.title, VoiceSymbol.live, isMoving: true, voice: "live") }
+            return BarSaid("\(speaking.title) · \(behind) s behind", "\(behind) s behind · \(speaking.title)", VoiceSymbol.live, isMoving: true, voice: "live")
         }
         if !unheard.isEmpty { return BarSaid(names(unheard).map { "Not heard: \($0)" } ?? counted, counted, alert) }
         if !listener.isLive { return BarSaid("Nothing live. Recordings play as they come.", "Nothing live", VoiceSymbol.recording) }
