@@ -329,7 +329,7 @@ struct BuildingBrief: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Building").font(.subheadline.bold()).foregroundStyle(.quiet)
-                    if !building.isAtCall {
+                    if building.mayBeAnother {
                         Label("Nearest building. May not be this address.", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold())
                     }
                     Text(words).font(.headline)
@@ -345,7 +345,9 @@ struct BuildingBrief: View {
     }
 
     private var words: String {
-        let known = [building.use, building.heightFeet.map { "\($0) ft" }, building.yearBuilt.map { "Built \($0)" }].compactMap(\.self)
-        return known.isEmpty ? String(localized: "Use, age and size not known") : known.joined(separator: " · ")
+        let known: [String?] = [building.name.isEmpty ? nil : building.name, building.use, building.heightFeet.map { "\($0) ft" },
+                     building.floorWords, building.yearBuilt.map { "Built \($0)" }]
+        let said = known.compactMap(\.self)
+        return said.isEmpty ? String(localized: "Use, age and size not known") : said.joined(separator: " · ")
     }
 }

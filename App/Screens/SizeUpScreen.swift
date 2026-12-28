@@ -394,7 +394,7 @@ struct FactSections: View {
 }
 
 /// A notice up at this building: two lines, and the rest on a tap.
-private struct PlaceNoticeCard: View {
+struct PlaceNoticeCard: View {
     let notice: PlaceNotice
     @Environment(LiveHub.self) private var live
     @State private var isAll = false

@@ -126,6 +126,7 @@ struct PlaceScreen: View {
                 Label("Couldn't read all notes and pre-plan. Trying again.", systemImage: "exclamationmark.triangle.fill").font(.headline)
             }
             if tab == .sizeUp {
+                ForEach(call.placeNotices) { PlaceNoticeCard(notice: $0) }
                 LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place",
                            photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: 300)
                 WaterSection(water: around.water, oldSince: failure != nil ? around.waterAsOf : nil)
@@ -189,9 +190,7 @@ struct PlaceScreen: View {
             switch answer {
             case .found(let found):
                 // (a part that couldn't be read this time doesn't take away what was)
-                let around = found.around.keeping(known?.around)
-                known = PlaceSizeUp(place: found.place, call: found.isNotesUnread ? known?.call ?? found.call : found.call,
-                                    around: around, isNotesUnread: found.isNotesUnread)
+                known = found.keeping(known)
                 (limit, failure) = (nil, nil)
             case .limit(let until): (limit, failure) = (until, nil)
             case .gone: isGone = true

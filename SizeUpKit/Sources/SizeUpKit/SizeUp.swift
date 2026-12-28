@@ -145,7 +145,7 @@ public struct SizeUp: Sendable, Identifiable {
     /// What it is about and until when, on a notice that says so. Nil from an older hub.
     public let standing: Standing?
     /// The notices up at this call's building.
-    public let placeNotices: [PlaceNotice]
+    public internal(set) var placeNotices: [PlaceNotice]
     /// Who has acknowledged this notice, the earliest first.
     public let acknowledged: [Acknowledgement]
     public let kind, detail: String
@@ -204,9 +204,7 @@ extension SizeUp {
         self.isOpen = isOpen
         let isNotice = call.notice == true && !call.emergency
         standing = isNotice ? (call.noticeInfo?.value1).map { Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))) } : nil
-        placeNotices = isNotice || !isOpen ? [] : (call.placeNotices ?? []).map {
-            PlaceNotice(id: $0.incidentId, standing: Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))))
-        }
+        placeNotices = isNotice || !isOpen ? [] : (call.placeNotices ?? []).map(PlaceNotice.init)
         isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
         kind = names.type(call._type, call.typeName)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype, call.subtypeName)
@@ -248,13 +246,14 @@ extension SizeUp {
     }
 
     /// A looked-up place, for the parts of a call's screen that show what is known there. No call: no type, units or time.
-    init(at place: FoundPlace, notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint], asOf: Double) {
+    init(at place: FoundPlace, notes: [Components.Schemas.PremiseNote], points: [Components.Schemas.PreplanPoint],
+         notices: [Components.Schemas.PlaceNotice] = [], asOf: Double) {
         let address = place.detail.isEmpty ? place.label : place.detail
         (id, number, isEmergency, isOpen, kind, detail) = ("place", nil, false, false, "", "")
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
         (isNotice, acknowledged, isOurs, pages) = (false, [], false, [])
-        (standing, placeNotices) = (nil, [])
+        (standing, placeNotices) = (nil, notices.map(PlaceNotice.init))
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 
@@ -276,6 +275,13 @@ extension SizeUp {
             pages[index].recording = radio.first { $0.at == pages[index].at && $0.channel == pages[index].channel && !$0.isEmergency }
         }
         self.init(answer.value1, asOf: more.serverTime, facts: facts, radio: radio.sorted { $0.at > $1.at }, pages: pages, names: names)
+    }
+}
+
+extension PlaceNotice {
+    init(_ notice: Components.Schemas.PlaceNotice) {
+        self.init(id: notice.incidentId,
+                  standing: Standing(title: notice.title, until: notice.untilAt.map(Date.init(timeIntervalSince1970:))))
     }
 }
 

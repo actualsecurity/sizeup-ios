@@ -38,7 +38,19 @@ public struct PlaceSizeUp: Sendable {
     /// The notes or the pre-plan couldn't be read this time: there may be some.
     public let isNotesUnread: Bool
 
-    public var isWhole: Bool { !isNotesUnread && around.isWhole }
+    /// The notices up at the building couldn't be read this time: ask again.
+    public internal(set) var isNoticesUnread = false
+    public var isWhole: Bool { !isNotesUnread && !isNoticesUnread && around.isWhole }
+
+    /// This answer, with the last good one in place of what couldn't be read this time.
+    public func keeping(_ last: PlaceSizeUp?) -> PlaceSizeUp {
+        guard let last else { return self }
+        var kept = isNotesUnread ? last.call : call
+        kept.placeNotices = isNoticesUnread ? last.call.placeNotices : call.placeNotices
+        var next = PlaceSizeUp(place: place, call: kept, around: around.keeping(last.around), isNotesUnread: isNotesUnread)
+        next.isNoticesUnread = isNoticesUnread
+        return next
+    }
 
     /// What the Building tab holds to read: the notes that aren't up with the hazards, and the site documents.
     public var noteCount: Int { call.facts.values.joined().count { !$0.isHighPriority } }
@@ -128,9 +140,11 @@ extension PlaceSizeUp {
                                   failed: answer.failed, serverTime: answer.serverTime, names: names)
         around.documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
         self.init(place: found,
-                  call: SizeUp(at: found, notes: answer.premise ?? [], points: answer.preplan ?? [], asOf: answer.serverTime),
+                  call: SizeUp(at: found, notes: answer.premise ?? [], points: answer.preplan ?? [],
+                               notices: answer.placeNotices ?? [], asOf: answer.serverTime),
                   around: around,
                   isNotesUnread: answer.premise == nil || answer.preplan == nil)
+        isNoticesUnread = answer.failed.contains("notices")
     }
 }
 

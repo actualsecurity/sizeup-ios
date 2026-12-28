@@ -2622,6 +2622,9 @@ final class ScreenTests: XCTestCase {
         note.merge(["id": "8", "category": "other", "priority": 2, "text": "Invented note for the example."]) { $1 }
         notes.append(note)
         there["premise"] = notes
+        var building = try XCTUnwrap(there["building"] as? StubHub.JSON)
+        building.merge(["name": "Example Hall", "floors": 3, "notes": "Invented building note."]) { $1 }
+        there["building"] = building
         hub.answer("/places/size-up", there)
         text("100 Example Ave").tap()
         XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
@@ -2645,6 +2648,9 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Faces north").waitForExistence(timeout: 10))
         app.navigationBars["Photo"].buttons["Done"].tap()
         XCTAssert(text("Rear door · Floor 1").waitForExistence(timeout: 5))
+        XCTAssert(reach("Example Hall"))
+        XCTAssert(reach("Invented building note."))
+        XCTAssert(reach("3 floors"))
     }
 
     func testTheLookUpLimitSaysUntilWhen() throws {

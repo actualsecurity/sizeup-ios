@@ -23,7 +23,6 @@ struct BuildingTab: View {
     var body: some View {
         if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
         if additions.mayAdd, let spot { SiteButton(waiting: additions.waiting(at: spot).count, action: openSite) }
-        // (the building's own name, floors and notes go here, when the hub sends them)
         FactSections(call: call)
         if areNotesRead, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
         // (not where all that's around couldn't be read: the sections below say that already)

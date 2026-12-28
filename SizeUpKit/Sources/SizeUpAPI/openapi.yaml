@@ -1,4 +1,4 @@
-# sizeup 29b3111c101e3a8c0578feee060eface8ea508ba api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 5ab2207a2155cb2c10a1bbdc87a16daaa65402fe api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3628,9 +3628,9 @@ paths:
     put:
       operationId: putMySitePoint
       summary: Add a point
-      description: 'A Knox box, a stairway, a shutoff and so on, where it is. For dispatchers, admins and a person
-        with the permission "Add site information". The same key always gets the point it made, as it now is, and
-        never makes a second one, however late the retry. Feature `site_info`.
+      description: 'A Knox box, a stairway, a shutoff and so on, where it is. Needs the permission "Add site information",
+        whatever the person''s role. The same key always gets the point it made, as it now is, and never makes a
+        second one, however late the retry. Feature `site_info`.
 
         '
       parameters:
@@ -3711,9 +3711,9 @@ paths:
     put:
       operationId: putMySitePointChange
       summary: Change a point
-      description: 'Only the fields sent are changed. A dispatcher or admin may change any point they see; a person
-        who only has "Add site information", the ones they added. When the point already is as asked, the answer
-        is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
+      description: 'Only the fields sent are changed. Needs the permission "Add site information": with it a dispatcher
+        or admin may change any point they see, anyone else the ones they added. When the point already is as asked,
+        the answer is 200 whatever `version` says, so a send repeated after a lost connection is not a conflict.
 
         '
       parameters:
@@ -3882,10 +3882,10 @@ paths:
         its name (a phone''s HEIC is refused: the app sends a JPEG). Its details are in the header `X-Sizeup-Doc`.
         The hub stores a picture without its metadata (where and on what it was taken; only its right way up is
         kept), and a PDF saved again with only its pages: a picture inside a PDF keeps its own metadata. The only
-        place kept is `lat` and `lon` as sent. For dispatchers, admins and a person with "Add site information".
-        The same key always gets the document it made and never stores a second one. One upload at a time from a
-        person, and the hub takes one at a time: the app sends them one after another, with a long timeout, and
-        retries with the same key.
+        place kept is `lat` and `lon` as sent. Needs the permission "Add site information", whatever the person''s
+        role. The same key always gets the document it made and never stores a second one. One upload at a time
+        from a person, and the hub takes one at a time: the app sends them one after another, with a long timeout,
+        and retries with the same key.
 
         '
       parameters:
@@ -4788,10 +4788,14 @@ components:
                     type: integer
     AroundBuilding:
       type: object
-      description: 'The building at the map point (the call''s, or the looked-up place''s), null when the county
-        has none there. County records: its height from aerial photos, the rest from the tax roll, for the lot the
-        point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated, and
-        not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never sent.
+      description: 'The building at the map point (the call''s, or the looked-up place''s), null when nothing is
+        known of one there. `name`, `floors` and `notes` are what the department recorded on its own building; it
+        is the one that lists the address, else the one whose outline the point is in, never the nearest. With them
+        the county''s fields may all be blank (the county has nothing there, or is not loaded, or what it has is
+        another building). County records: its height from aerial photos, the rest from the tax roll, for the lot
+        the point is in (blank when the building is not on that lot, or the roll''s records there differ). Dated,
+        and not survey-accurate: the app shows each `..._as_of` beside what it dates. The owner''s name is never
+        sent.
 
         '
       required:
@@ -4808,14 +4812,17 @@ components:
       properties:
         at_point:
           type: boolean
-          description: True when that map point is inside this building; false when it is only the nearest one.
+          description: True when that map point is inside this building; false when it is not (the nearest one,
+            or one the department knows by its address).
         height_ft:
           type:
           - number
           - 'null'
+          description: The department's own height when it has set one, else the county's.
         height_as_of:
           type: string
-          description: When the height was measured, as the county words it; empty when not known.
+          description: When the height was measured, as the county words it, or the day the department set its own;
+            empty when not known.
         year_built:
           type:
           - integer
@@ -4838,6 +4845,16 @@ components:
         record_as_of:
           type: string
           description: The tax roll's date, as the county words it; empty with no record.
+        name:
+          type: string
+          description: The department's name for the building. Left out when it has none.
+        floors:
+          type: integer
+          description: As the department counted them. Left out when not recorded.
+        notes:
+          type: string
+          description: The department's notes on the building, free text with line breaks. Left out when there are
+            none.
     AroundHistory:
       type: object
       description: 'The department''s calls at this building. For an incident, only those made before it (duplicate
@@ -6897,6 +6914,16 @@ components:
         callsign:
           type: string
           description: Empty for none.
+        primary_unit:
+          type: string
+          description: 'The unit shown with their name (a board code, such as E99 or a chief''s number), as the
+            hub works it out: a chief officer''s car; else their company''s first rig that is not out of service
+            (an unmanned one is not; the first, if all are); else the one an admin set for them; else the one their
+            phone is tied to. #1441 (which rigs are manned) will use it. It gives no permission, location, recommendation
+            or status. With the `profiles` feature, left out when there is none. It can change without the person
+            changing: a client shows what the last read said. A callsign that says the same is not shown twice.
+
+            '
         company:
           $ref: '#/components/schemas/CompanyRef'
         rank:
@@ -7030,6 +7057,16 @@ components:
           $ref: '#/components/schemas/AroundBuilding'
         history:
           $ref: '#/components/schemas/AroundHistory'
+        place_notices:
+          type: array
+          minItems: 1
+          description: 'The notices up at the place''s building, as an event there has them (`Incident.place_notices`).
+            Left out when there are none, and by a hub that keeps no notices up; when they could not be read, `notices`
+            is in `failed`.
+
+            '
+          items:
+            $ref: '#/components/schemas/PlaceNotice'
         around:
           $ref: '#/components/schemas/Around'
         documents:
@@ -7048,8 +7085,8 @@ components:
           description: The parts the hub could not read this time; ask again. Empty when all were read.
           items:
             type: string
-            description: premise | preplan | hydrants | building | history | around | documents; clients must tolerate
-              a value they do not know.
+            description: premise | preplan | hydrants | building | history | around | documents | notices; clients
+              must tolerate a value they do not know.
         server_time:
           type: number
         rev:
@@ -8135,7 +8172,7 @@ components:
               description: Show the add buttons.
             change_any:
               type: boolean
-              description: 'A dispatcher or admin: what others added too.'
+              description: 'A dispatcher or admin who may add: what others added too.'
             admin_only:
               type: boolean
               description: 'An admin: may mark a document admin-only.'
