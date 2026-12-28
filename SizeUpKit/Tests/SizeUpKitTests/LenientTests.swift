@@ -115,6 +115,14 @@ enum Fault: CaseIterable {
     #expect(board.calls[2].remarks == board.calls[3].remarks && !board.calls[3].remarks.hasPrefix("Not all"))
 }
 
+@Test func aYesInsideACallsUnitMayBeSaidAsANumber() async throws {
+    var units = try #require(try row("Incident")["units"] as? [[String: Any]])
+    units[1]["assumed"] = 1
+    let call = try #require(try await snapshot(["incidents": [try row("Incident", ["units": units])]]).calls.first)
+    #expect(call.units.map(\.name) == ["E60", "E61"] && call.units.last?.isAssumed == true)
+    #expect(call.remarks == "Smoke from the second floor, occupants out")
+}
+
 @Test func aClosingTimeClosesACallWhoseStatusCantBeRead() async throws {
     let board = try await snapshot(["incidents": [try row("Incident", ["status": 5, "closed_at": 1767225800]),
                                                   try row("Incident", ["id": "2", "status": 5]),

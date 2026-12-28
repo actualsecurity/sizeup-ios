@@ -33,13 +33,28 @@ extension OpenAPIValueContainer {
                 fields = one
                 lost.remove(name)
             } else if let list = value as? [Any] {
-                one[name] = list.filter { entry in
+                func reads(_ entry: Any) -> Bool {
                     var alone = fields
                     alone[name] = [entry]
                     return decoded(alone) != nil
                 }
-                if decoded(one) != nil { fields = one }
-                lost.insert(name)
+                // (the same of a no and a yes inside an entry)
+                one[name] = list.compactMap { entry -> Any? in
+                    if reads(entry) { return entry }
+                    guard var said = entry as? [String: Any] else { return nil }
+                    for (key, value) in said {
+                        guard let number = value as? Int, number == 0 || number == 1 else { continue }
+                        var other = said
+                        other[key] = number == 1
+                        if reads(other) { said = other }
+                    }
+                    return reads(said) ? said : nil
+                }
+                if decoded(one) != nil {
+                    fields = one
+                    // (nothing short, nothing to tell)
+                    if (one[name] as? [Any])?.count == list.count { lost.remove(name) } else { lost.insert(name) }
+                }
             }
         }
         return decoded(fields).map { ($0, lost) }
