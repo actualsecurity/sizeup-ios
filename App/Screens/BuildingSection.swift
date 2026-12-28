@@ -1,7 +1,8 @@
 import SizeUpKit
 import SwiftUI
 
-/// What the county knows of the building: how high, how old, what it's used for.
+/// What is known of the building: the department's name and notes, then the county's records of how high, how old,
+/// what it's used for.
 struct BuildingSection: View {
     let building: Known<Building>
 
@@ -16,15 +17,25 @@ struct BuildingSection: View {
     }
 }
 
+extension Building {
+    /// "3 floors", when the department has counted them.
+    var floorWords: String? { floors.map { $0 == 1 ? String(localized: "1 floor") : String(localized: "\($0) floors") } }
+}
+
 private struct Records: View {
     let building: Building
 
     var body: some View {
-        if !building.isAtCall {
+        if !building.name.isEmpty { Text(building.name).font(.headline) }
+        if !building.notes.isEmpty { Text(building.notes).textSelection(.enabled) }
+        if building.mayBeAnother {
             Label("Nearest building. May not be this address.", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold())
         }
         if let feet = building.heightFeet {
-            Line(name: "Height", value: "\(feet) ft", note: building.heightAsOf.isEmpty ? "Date not known" : "Measured \(building.heightAsOf)")
+            Line(name: "Height", value: ["\(feet) ft", building.floorWords].compactMap(\.self).joined(separator: " · "),
+                 note: building.heightAsOf.isEmpty ? "Date not known" : "Measured \(building.heightAsOf)")
+        } else if let floors = building.floors {
+            Line(name: "Floors", value: String(floors))
         }
         if let use = building.use { Line(name: "Use", value: use) }
         if !building.style.isEmpty { Line(name: "Style", value: building.style) }

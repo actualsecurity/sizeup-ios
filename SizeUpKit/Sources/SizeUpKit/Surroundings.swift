@@ -67,6 +67,13 @@ public struct Building: Hashable, Sendable {
     public let style: String
     public let heat, fuel: String
     public let recordAsOf: String
+    /// What the department recorded on its own building: empty, nil and empty when it hasn't.
+    public let name: String
+    public let floors: Int?
+    public let notes: String
+
+    /// The nearest building only, which may not be the one that called. One the department knows is this address's.
+    public var mayBeAnother: Bool { !isAtCall && name.isEmpty && floors == nil && notes.isEmpty }
 
     /// Whether the tax roll says anything about it.
     public var hasRecord: Bool {
@@ -119,7 +126,8 @@ extension Surroundings {
                 isAtCall: building.atPoint, heightFeet: building.heightFt.map { Int($0.rounded()) }, heightAsOf: building.heightAsOf,
                 yearBuilt: building.yearBuilt, lotLivingSquareFeet: building.livingAreaSqft,
                 use: building.useCode.isEmpty ? nil : PropertyClass.name(building.useCode),
-                style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf)
+                style: building.style, heat: building.heat, fuel: building.fuel, recordAsOf: building.recordAsOf,
+                name: building.name ?? "", floors: building.floors, notes: building.notes ?? "")
         }
         self.history = Known(history, "history", failed: failed) { history in
             History(

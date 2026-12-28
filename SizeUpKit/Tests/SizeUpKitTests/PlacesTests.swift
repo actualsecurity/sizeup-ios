@@ -33,6 +33,71 @@ private func answering(_ name: String, _ status: Int = 200, retryAfter: String? 
     #expect(there.isNotesUnread && !there.isWhole)
 }
 
+@Test func aPlacesSiteDocumentsAreReadAndCounted() async throws {
+    var body = try fixture("PlaceSizeUp")
+    body["documents"] = try fixture("SizeUpDocuments")["documents"]
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: body))
+    guard case .found(let there) = try await fake.client().placeSizeUp("x") else { Issue.record("not found"); return }
+    guard case .known(let documents) = there.around.documents else { Issue.record("no documents"); return }
+    #expect(documents.map(\.title) == ["Example first floor", "Example rear door"])
+    #expect(there.noteCount == 1 && there.documentCount == 2 && there.isWhole)
+    // (a call's tab counts by the same rule)
+    let (counted, bare) = (there.call.buildingCounts(there.around), there.call.buildingCounts(nil))
+    #expect(counted.notes == 1 && counted.documents == 2 && bare.documents == 0)
+}
+
+@Test func aPlacesDocumentsThatCouldNotBeReadDontHideItsNotes() async throws {
+    var body = try fixture("PlaceSizeUp")
+    (body["documents"], body["failed"]) = (NSNull(), ["documents"])
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: body))
+    guard case .found(let there) = try await fake.client().placeSizeUp("x") else { Issue.record("not found"); return }
+    #expect(there.around.documents == .unread && !there.isWhole)
+    #expect(!there.isNotesUnread && there.noteCount == 1 && there.documentCount == 0)
+}
+
+private func place(_ change: (inout [String: Any]) throws -> Void) async throws -> PlaceSizeUp {
+    var body = try fixture("PlaceSizeUp")
+    try change(&body)
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: body))
+    guard case .found(let there) = try await fake.client().placeSizeUp("x") else { throw HubFailure.unexpected }
+    return there
+}
+
+@Test func theDepartmentsOwnBuildingAndTheNoticesThereAreRead() async throws {
+    let there = try await place { body in
+        var building = try #require(body["building"] as? [String: Any])
+        (building["at_point"], building["name"], building["floors"], building["notes"]) = (false, "Example Hall", 3, "Invented note.\nSecond line.")
+        body["building"] = building
+        body["place_notices"] = [["incident_id": "990", "title": "Hydrant out of service", "until_at": NSNull(), "open_ended": true]]
+    }
+    guard case .known(let building) = there.around.building else { Issue.record("no building"); return }
+    #expect(building.name == "Example Hall" && building.floors == 3 && building.notes == "Invented note.\nSecond line.")
+    #expect(!building.mayBeAnother)
+    #expect(there.call.placeNotices.map(\.id) == ["990"])
+
+    // (couldn't be read this time: what was there stays, and it is asked again)
+    let unread = try await place { $0["failed"] = ["notices"] }
+    #expect(!unread.isWhole && unread.keeping(there).call.placeNotices.map(\.id) == ["990"])
+}
+
+@Test func whatTheDepartmentHasNotRecordedIsNotThere() async throws {
+    let there = try await place { _ in }
+    guard case .known(let building) = there.around.building else { Issue.record("no building"); return }
+    #expect(building.name.isEmpty && building.floors == nil && building.notes.isEmpty)
+    #expect(there.call.placeNotices.isEmpty && !there.isNoticesUnread)
+}
+
+@Test func aHazardMarkedOnTheMapIsListedWithTheHazardsAndKeepsItsPin() async throws {
+    let there = try await place { body in
+        var points = try #require(body["preplan"] as? [[String: Any]])
+        (points[0]["kind"], points[0]["priority"]) = ("hazard", 2)
+        body["preplan"] = points
+    }
+    let hazards = there.call.facts[.hazards, default: []]
+    #expect(hazards.map(\.kind) == ["hazard", "hazard"] && hazards.last?.point != nil)
+    #expect(there.call.facts[.other] == nil)
+}
+
 @Test func theLookUpLimitSaysUntilWhenAndAShortWaitIsJustBusy() async throws {
     let now = Date(timeIntervalSince1970: 1_767_225_600)
     let limit = FakeHub(429, Data(#"{"error": {"code": "rate_limited", "message": "x"}}"#.utf8), retryAfter: "540")

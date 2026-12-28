@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The building's floor plans, sheets and photos.
 struct DocumentsSection: View {
-    let call: SizeUp.ID
+    /// nil for a looked-up place, which has none: nothing of it is kept.
+    let call: SizeUp.ID?
     /// Asked at each download: the call may have closed since this was drawn.
     let isOpen: @MainActor () -> Bool
     let documents: Known<[SiteDocument]>
