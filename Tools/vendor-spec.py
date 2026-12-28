@@ -6,7 +6,7 @@
 The spec is many files joined by relative $refs, which swift-openapi-generator does not follow. Every file under
 schemas/ becomes #/components/schemas/<Name>, so a shape used twice is one Swift type; anything else is inlined.
 Also vendored, from the same commit: the spec's example answers (the tests' fixtures) and the names of the codes the API
-sends (sizeup's data/cad_lists.json), until the API sends names itself.
+sends (sizeup's data/cad_lists.json), for a hub too old to send names itself.
 Needs PyYAML: use sizeup's .venv/bin/python. Never edit the output by hand."""
 import json
 import posixpath
