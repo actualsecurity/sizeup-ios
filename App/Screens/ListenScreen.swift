@@ -177,18 +177,18 @@ private struct OneLine: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            SaidLabel(said: said, words: said.words).lineLimit(1).fixedSize()
-            SaidLabel(said: said, words: said.short).lineLimit(1).fixedSize()
+            BarLabel(said: said, words: said.words).lineLimit(1).fixedSize()
+            BarLabel(said: said, words: said.short).lineLimit(1).fixedSize()
             // (a narrow phone or large text: the short of it, made to fit)
             // (cut in the middle, if at all: the time a recording was said stays)
-            SaidLabel(said: said, words: said.short).lineLimit(textSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.6).truncationMode(.middle)
+            BarLabel(said: said, words: said.short).lineLimit(textSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.6).truncationMode(.middle)
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
 
 /// How it stands: the words, the short of them for one line, and the sign beside them.
-private struct Said {
+private struct BarSaid {
     let words, short, image: String
     var isMoving = false
     /// "live" or "recorded", for VoiceOver, where a voice is heard: on screen the sign says it.
@@ -199,7 +199,7 @@ private struct Said {
     }
 }
 
-private struct SaidLabel: View {
+private struct BarLabel: View {
     let said: BarSaid
     let words: String
 
@@ -227,11 +227,11 @@ private struct ListenState: View {
 
     var body: some View {
         let said = Self.words(listener)
-        SaidLabel(said: said, words: said.words)
+        BarLabel(said: said, words: said.words)
     }
 
     /// A recording: its channel and when it was said, so it never passes for live.
-    private static func played(_ heard: Listener.Heard) -> Said {
+    private static func played(_ heard: Listener.Heard) -> BarSaid {
         let time = heard.recordedAt?.formatted(date: .omitted, time: .shortened) ?? ""
         let words = (heard.isEmergency ? "Emergency · " : "") + "\(heard.name) · \(time)"
         return BarSaid(words, words, heard.isEmergency ? "exclamationmark.triangle.fill" : VoiceSymbol.recording, voice: "recorded")
@@ -250,7 +250,7 @@ private struct ListenState: View {
     }
 
     /// `short`: for where there is one line. It never leaves out that something isn't heard.
-    static func words(_ listener: Listener) -> Said {
+    static func words(_ listener: Listener) -> BarSaid {
         let alert = "exclamationmark.triangle.fill"
         switch listener.state {
         case .off: return BarSaid("Not listening", "Not listening", "speaker.slash")
