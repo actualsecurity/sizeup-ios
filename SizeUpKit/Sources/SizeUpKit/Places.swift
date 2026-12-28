@@ -40,6 +40,10 @@ public struct PlaceSizeUp: Sendable {
 
     public var isWhole: Bool { !isNotesUnread && around.isWhole }
 
+    /// What the Building tab holds to read: the notes that aren't up with the hazards, and the site documents.
+    public var noteCount: Int { call.facts.values.joined().count { !$0.isHighPriority } }
+    public var documentCount: Int { if case .known(let listed) = around.documents { listed.count } else { 0 } }
+
     public init(place: FoundPlace, call: SizeUp, around: Surroundings, isNotesUnread: Bool) {
         (self.place, self.call, self.around, self.isNotesUnread) = (place, call, around, isNotesUnread)
     }
@@ -120,10 +124,12 @@ extension HubClient {
 extension PlaceSizeUp {
     init(_ answer: Components.Schemas.PlaceSizeUp, names: Names = .bundled) {
         let found = FoundPlace(answer.place)
+        var around = Surroundings(hydrants: answer.hydrants, building: answer.building, history: answer.history,
+                                  failed: answer.failed, serverTime: answer.serverTime, names: names)
+        around.documents = Known(answer.documents, "documents", failed: answer.failed) { $0.map(SiteDocument.init) }
         self.init(place: found,
                   call: SizeUp(at: found, notes: answer.premise ?? [], points: answer.preplan ?? [], asOf: answer.serverTime),
-                  around: Surroundings(hydrants: answer.hydrants, building: answer.building, history: answer.history,
-                                       failed: answer.failed, serverTime: answer.serverTime, names: names),
+                  around: around,
                   isNotesUnread: answer.premise == nil || answer.preplan == nil)
     }
 }

@@ -6,6 +6,8 @@ struct PlaceScreen: View {
     let place: FoundPlace
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
+    @Environment(Route.self) private var route
+    @Environment(SiteAdditions.self) private var additions
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -13,6 +15,8 @@ struct PlaceScreen: View {
 
     @State private var tab = CallTab.sizeUp
     @State private var isReadingHazards = false
+    /// Here, not in the section: the place may be read anew while someone is reading a plan.
+    @State private var looking: Viewable?
     @State private var known: PlaceSizeUp?
     @State private var limit: Date?
     @State private var isGone = false
@@ -50,9 +54,19 @@ struct PlaceScreen: View {
         .navigationTitle("Place")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isReadingHazards) { if let call = known?.call { AllHazards(facts: call.critical, address: place.label) } }
+        .fullScreenCover(item: $looking, onDismiss: {
+            route.viewerGone()
+            Task { [documents = live.documents] in await documents.doneLooking() }
+        }) { DocumentViewer(document: $0) }
+        .onChange(of: route.leave) { looking = nil }
         // (a mayday or a new call is over the page, never behind a sheet of it)
-        .onChange(of: Pressing(urgent: live.urgent, calls: live.calls)) { old, new in if new.interrupts(old) { isReadingHazards = false } }
-        .task(id: phase == .active) { if phase == .active { await follow() } }
+        .onChange(of: Pressing(urgent: live.urgent, calls: live.calls)) { old, new in
+            if new.interrupts(old) { isReadingHazards = false }
+            // (a mayday shows over a plan too, a new call doesn't: the plan makes way for it)
+            if !new.calls.isSubset(of: old.calls) { looking = nil }
+        }
+        // (again when the page is back in front, and when something was sent: it may be of this place)
+        .task(id: Reading(isActive: phase == .active, sent: additions.sent)) { if phase == .active { await follow() } }
     }
 
     private var top: some View {
@@ -103,6 +117,13 @@ struct PlaceScreen: View {
                 if !call.critical.isEmpty { Section(title: "Critical") { Hazards(facts: call.critical, limit: nil, isAll: .constant(false)) } }
                 FactSections(call: call)
                 if !known.isNotesUnread, call.facts.isEmpty { Text("No notes or pre-plan for this address").foregroundStyle(.quiet) }
+                // (not where all that's around couldn't be read: the sections below say that already)
+                if around.documents != .notKnown, around.documents != .unread || around.building != .unread {
+                    DocumentsSection(call: nil, documents: around.documents, store: live.documents) {
+                        route.isViewing = true
+                        looking = $0
+                    }
+                }
                 BuildingSection(building: around.building)
                 HistorySection(history: around.history)
             }
@@ -119,8 +140,10 @@ struct PlaceScreen: View {
     }
 
     private var news: [CallTab: TabNews] {
-        let notes = known?.call.facts.values.joined().count { !$0.isHighPriority } ?? 0
-        return [.building: TabNews(count: notes, spoken: notes == 0 ? "" : String(localized: "\(notes) notes"))]
+        let notes = known?.noteCount ?? 0, documents = known?.documentCount ?? 0
+        let spoken = [notes == 0 ? nil : String(localized: "\(notes) notes"),
+                      documents == 0 ? nil : String(localized: "\(documents) documents")]
+        return [.building: TabNews(count: notes + documents, spoken: spoken.compactMap(\.self).joined(separator: ", "))]
     }
 
     /// "at 15:42", and the day when it isn't today.
@@ -161,4 +184,10 @@ struct PlaceScreen: View {
             if !Task.isCancelled { failure = error }
         }
     }
+}
+
+/// A place is read anew when either changes.
+private struct Reading: Equatable {
+    let isActive: Bool
+    let sent: Int
 }

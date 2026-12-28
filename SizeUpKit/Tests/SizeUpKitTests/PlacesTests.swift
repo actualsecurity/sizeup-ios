@@ -33,6 +33,25 @@ private func answering(_ name: String, _ status: Int = 200, retryAfter: String? 
     #expect(there.isNotesUnread && !there.isWhole)
 }
 
+@Test func aPlacesSiteDocumentsAreReadAndCounted() async throws {
+    var body = try fixture("PlaceSizeUp")
+    body["documents"] = try fixture("SizeUpDocuments")["documents"]
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: body))
+    guard case .found(let there) = try await fake.client().placeSizeUp("x") else { Issue.record("not found"); return }
+    guard case .known(let documents) = there.around.documents else { Issue.record("no documents"); return }
+    #expect(documents.map(\.title) == ["Example first floor", "Example rear door"])
+    #expect(there.noteCount == 1 && there.documentCount == 2 && there.isWhole)
+}
+
+@Test func aPlacesDocumentsThatCouldNotBeReadDontHideItsNotes() async throws {
+    var body = try fixture("PlaceSizeUp")
+    (body["documents"], body["failed"]) = (NSNull(), ["documents"])
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: body))
+    guard case .found(let there) = try await fake.client().placeSizeUp("x") else { Issue.record("not found"); return }
+    #expect(there.around.documents == .unread && !there.isWhole)
+    #expect(!there.isNotesUnread && there.noteCount == 1 && there.documentCount == 0)
+}
+
 @Test func theLookUpLimitSaysUntilWhenAndAShortWaitIsJustBusy() async throws {
     let now = Date(timeIntervalSince1970: 1_767_225_600)
     let limit = FakeHub(429, Data(#"{"error": {"code": "rate_limited", "message": "x"}}"#.utf8), retryAfter: "540")

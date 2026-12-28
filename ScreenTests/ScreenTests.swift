@@ -2608,6 +2608,26 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.textFields["Address or place"].waitForNonExistence(timeout: 5))
     }
 
+    func testALookedUpPlacesDocumentsOpen() throws {
+        try openLookUp()
+        plan()
+        var there = try StubHub.example("PlaceSizeUp")
+        there["server_time"] = Date.now.timeIntervalSince1970
+        there["documents"] = try StubHub.example("SizeUpDocuments")["documents"]
+        hub.answer("/places/size-up", there)
+        text("100 Example Ave").tap()
+        XCTAssert(text("Looked up. No call.").waitForExistence(timeout: 10))
+        show("Building")
+        XCTAssert(reach("Example first floor"))
+        XCTAssertEqual(app.buttons["Building"].value as? String, "1 notes, 2 documents")
+        try audit()
+        keepShot("lookup-documents")
+        text("Example first floor").tap()
+        XCTAssert(planOnScreen.waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssert(text("Example first floor").waitForExistence(timeout: 5))
+    }
+
     func testTheLookUpLimitSaysUntilWhen() throws {
         hub.limit("/places/size-up", seconds: 540)
         try openLookUp()
