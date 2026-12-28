@@ -1408,3 +1408,210 @@ private func quiet(_ sid: String, _ at: Date, _ seconds: Double) -> ListenLine {
     try? await Task.sleep(for: .milliseconds(100))
     #expect(speaker.numbers == Array(6..<20))
 }
+
+// MARK: - A recording on its way: what comes after it on its channel waits.
+
+/// The later transmission, of another length than anything else: 0.1 s.
+private func later(_ sid: String = "later", _ channel: String = "b", at: Date = Date(), count: Int = 800,
+                   emergency: Bool = false) -> [ListenLine] {
+    [.stream(.init(sid: sid, channel: channel, name: channel == "a" ? "Example Fire" : "Example Police", at: at, isEmergency: emergency)),
+     sound(sid, 0, count, at: at)]
+}
+
+private func coming(_ ref: String, _ channel: String = "b", at: Date? = nil, hold: Double = 10) -> ListenLine {
+    .coming(ref: ref, channel: channel, at: at, hold: hold)
+}
+
+/// With the clock as it is: what a hold is given is what it lasts.
+@MainActor private func ordering(timing: Listener.Timing = .quick,
+                                 random: @escaping @Sendable () -> Double = { 0 }) async -> (Listener, Line, Silent) {
+    let (line, speaker) = (Line(), Silent())
+    let listener = Listener(radio: line, speaker: speaker, store: UserDefaults(suiteName: UUID().uuidString)!,
+                            random: random, timing: timing)
+    await listener.look()
+    ["a", "b"].forEach { listener.pick($0, true) }
+    listener.start()
+    await until { line.asked.count == 1 }
+    line.open()
+    await until { listener.state == .on }
+    return (listener, line, speaker)
+}
+
+/// Long enough for a line to be taken in, and for anything that shouldn't happen to have happened.
+private func aMoment() async { try? await Task.sleep(for: .milliseconds(150)) }
+
+@Test func whatSaysARecordingIsComingIsRead() {
+    let line = #"{"type":"coming","ref":"r1","channel":"b","at":100,"hold_s":2.5,"something":"new"}"#
+    #expect(ListenLine(line) == coming("r1", at: Date(timeIntervalSince1970: 100), hold: 2.5))
+    #expect(ListenLine(#"{"type":"coming","ref":"r1","channel":"b","hold_s":8}"#) == coming("r1", hold: 8))
+    #expect(ListenLine(#"{"type":"coming","ref":"r1","channel":"b"}"#) == nil)
+    #expect(ListenLine(#"{"type":"not_coming","ref":"r1"}"#) == .notComing(ref: "r1"))
+    guard case .recording(let recording) = ListenLine(#"{"type":"recording","id":"c","channel":"b","at":1,"ref":"r1"}"#) else {
+        Issue.record("not read")
+        return
+    }
+    #expect(recording.ref == "r1")
+}
+
+@Test @MainActor func whatFollowsAMissedOneWaitsForItsRecordingWhichIsFetchedAtOnce() async {
+    // (a second's wait of its own would be far longer than the test's)
+    let (_, line, speaker) = await ordering(random: { 1000 })
+    line.clips = ["x": wav(1600)]
+    line.sayAll([coming("x")] + later())
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+    line.say(recorded("x"))
+    await until { speaker.played == [1600, 800] }
+    // (no more waiting: the next is heard as it comes)
+    line.say(sound("later", 1, 801))
+    await until { speaker.played.last == 801 }
+}
+
+@Test @MainActor func aRecordingIsKnownByTheTimeItWasSaidOrByTheName() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600), "y": wav(1602)]
+    let at = Date().addingTimeInterval(-5)
+    line.sayAll([coming("r1", at: at)] + later())
+    line.say(.recording(.init(channel: "b", name: "Example Police", id: "x", at: at, length: 0.2, from: 0, isEmergency: false)))
+    await until { speaker.played == [1600, 800] }
+    line.say(.end(sid: "later"))
+    line.sayAll([coming("r2")] + later("third", count: 802))
+    line.say(.recording(.init(channel: "b", name: "Example Police", id: "y", at: Date(), length: 0.2, from: 0,
+                              isEmergency: false, ref: "r2")))
+    await until { speaker.played == [1600, 800, 1602, 802] }
+}
+
+@Test @MainActor func twoMissedInARowAreBothPlayedFirstInTheOrderTheyWereSaid() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600), "y": wav(1602)]
+    line.sayAll([coming("x"), coming("y")] + later())
+    // (named the other way round)
+    line.say(recorded("y", ago: 5))
+    await aMoment()
+    #expect(!speaker.played.contains(800))
+    line.say(recorded("x", ago: 9))
+    await until { speaker.played.count == 3 }
+    #expect(speaker.played.last == 800)
+}
+
+@Test @MainActor func oneThatIsNotComingLetsWhatWaitedPlayAtOnce() async {
+    let (_, line, speaker) = await ordering()
+    line.sayAll([coming("x"), coming("y")] + later())
+    line.say(.notComing(ref: "x"))
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+    line.say(.notComing(ref: "y"))
+    await until { speaker.played == [800] }
+}
+
+@Test @MainActor func whenTheTimeIsUpItPlaysAndALateRecordingFollowsAsBefore() async {
+    let (_, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600)]
+    line.sayAll([coming("x", hold: 0.4)] + later())
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+    await until { speaker.played == [800] }
+    line.sayAll([.end(sid: "later"), recorded("x")])
+    await until { speaker.played == [800, 1600] }
+}
+
+@Test @MainActor func theTimeCountsFromTheStartOfWhatWaits() async {
+    let (_, line, speaker) = await ordering()
+    // (keyed up longer ago than the hold: not held at all)
+    line.sayAll([coming("x", hold: 2)] + later(at: Date().addingTimeInterval(-3)))
+    let from = ContinuousClock.now
+    await until { speaker.played == [800] }
+    #expect(ContinuousClock.now - from < .seconds(1))
+}
+
+@Test @MainActor func nothingElseEverWaits() async {
+    let (_, line, speaker) = await ordering()
+    // (another channel is heard as ever)
+    line.sayAll([coming("x")] + later("fire", "a", count: 700))
+    await until { speaker.played == [700] }
+    line.say(.end(sid: "fire"))
+    // (an emergency on the very channel)
+    line.sayAll(later("help", count: 900, emergency: true))
+    await until { speaker.played == [700, 900] }
+}
+
+@Test @MainActor func oneAlreadyBeingHeardGoesOnAndOnlyWhatFollowsWaits() async {
+    let (_, line, speaker) = await ordering()
+    line.sayAll(later("first", count: 700))
+    await until { speaker.played == [700] }
+    line.sayAll([coming("x")] + later())
+    line.say(sound("first", 1, 701))
+    await until { speaker.played == [700, 701] }
+    line.say(.end(sid: "first"))
+    await aMoment()
+    #expect(speaker.played == [700, 701])
+    line.say(.notComing(ref: "x"))
+    await until { speaker.played == [700, 701, 800] }
+}
+
+@Test @MainActor func whatIsKeptIsAllPlayedWithItsTalkerChanging() async {
+    let (listener, line, speaker) = await ordering()
+    line.clips = ["x": wav(1600)]
+    speaker.isPrompt = false
+    let at = Date()
+    line.sayAll([coming("x"), .stream(.init(sid: "later", channel: "b", name: "Example Police", at: at, isEmergency: false)),
+                 .talker(sid: "later", unit: "Unit 1", at: at), sound("later", 0, 800, at: at),
+                 .talker(sid: "later", unit: "Unit 2", at: at.addingTimeInterval(0.1)),
+                 sound("later", 1, 801, at: at.addingTimeInterval(0.1)), .end(sid: "later")])
+    line.say(recorded("x"))
+    await until { speaker.played == [1600] }
+    #expect(listener.speaking?.recordedAt != nil)
+    speaker.finishOne()
+    await until { speaker.played == [1600, 800, 801] }
+    #expect(listener.speaking?.talker == "Unit 1")
+    speaker.finishOne()
+    await until { listener.speaking?.talker == "Unit 2" }
+}
+
+@Test @MainActor func aRecordingThatCannotBeFetchedHoldsNothing() async {
+    let (_, line, speaker) = await ordering()
+    line.sayAll([coming("x")] + later())
+    line.say(recorded("x"))
+    await until { speaker.played == [800] }
+}
+
+@Test @MainActor func aLostConnectionPlaysWhatWasKept() async {
+    let (listener, line, speaker) = await ordering()
+    line.sayAll([coming("x")] + later())
+    await aMoment()
+    #expect(speaker.played.isEmpty)
+    line.out?.finish()
+    await until { speaker.played == [800] }
+    #expect(listener.state != .off)
+}
+
+@Test @MainActor func stopAndQuietDuringAHoldLeaveNothingWaiting() async {
+    let (listener, line, speaker) = await ordering()
+    line.sayAll([coming("x", hold: 0.3)] + later())
+    await aMoment()
+    listener.stop()
+    try? await Task.sleep(for: .milliseconds(400))
+    #expect(speaker.played.isEmpty)
+
+    let (other, its, heard) = await ordering()
+    its.sayAll([coming("x")] + later())
+    await aMoment()
+    other.hold(true)
+    other.hold(false)
+    // (what was kept is dropped as all live sound is, and what comes next is not held)
+    its.sayAll(later("next", count: 802))
+    await until { heard.played == [802] }
+}
+
+@Test @MainActor func aChannelLeftOutDuringAHoldIsForgotten() async {
+    let (listener, line, speaker) = await ordering()
+    line.sayAll([coming("x")] + later())
+    await aMoment()
+    listener.pick("b", false)
+    await until { line.asked.count == 2 }
+    listener.pick("b", true)
+    await until { line.asked.count == 3 }
+    line.open("three")
+    line.sayAll(later("next", count: 802))
+    await until { speaker.played == [802] }
+}

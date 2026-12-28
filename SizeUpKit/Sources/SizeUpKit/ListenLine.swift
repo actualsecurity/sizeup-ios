@@ -22,6 +22,8 @@ public enum ListenLine: Equatable, Sendable {
         public let isEmergency: Bool
         /// Who said it, as the radio rows name them: the final word on it. Nil: not known.
         var unit: String? = nil
+        /// The `coming` line's name for it, where the hub says it.
+        var ref: String? = nil
     }
 
     public struct Transmission: Equatable, Sendable {
@@ -49,6 +51,11 @@ public enum ListenLine: Equatable, Sendable {
     /// Something is sounding an alert: make way.
     case alert
     case recording(Recording)
+    /// An earlier transmission of the channel, said `at` (nil: not said), is on its way as a recording: what comes on the
+    /// channel after it may wait for it, until `hold` seconds after its own start.
+    case coming(ref: String, channel: String, at: Date?, hold: TimeInterval)
+    /// It isn't coming after all.
+    case notComing(ref: String)
     case status(isLive: Bool, waiting: [String])
     case close(reason: String)
 
@@ -112,6 +119,7 @@ public enum ListenLine: Equatable, Sendable {
         var clips: [Clip]?
         var reason: String?
         var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?, unit: String?, quiet_s: Double?
+        var ref: String?, hold_s: Double?
     }
 
     public init?(_ line: some StringProtocol) {
@@ -126,7 +134,7 @@ public enum ListenLine: Equatable, Sendable {
             guard let id = wire.id, let channel = wire.channel, let at = wire.at else { return nil }
             self = .recording(Recording(channel: channel, name: wire.name ?? channel, id: id, at: Date(timeIntervalSince1970: at),
                                         length: wire.dur_s ?? 0, from: wire.from_s ?? 0, isEmergency: wire.emergency ?? false,
-                                        unit: wire.unit.flatMap { $0.isEmpty ? nil : $0 }))
+                                        unit: wire.unit.flatMap { $0.isEmpty ? nil : $0 }, ref: wire.ref))
         case "stream":
             guard let sid = wire.sid, let channel = wire.channel else { return nil }
             self = .stream(Transmission(sid: sid, channel: channel, name: wire.name ?? channel,
@@ -146,6 +154,12 @@ public enum ListenLine: Equatable, Sendable {
                 if let id = clip.id, let offset = clip.offset_s { clips[id] = offset }
             }
             self = .end(sid: sid, clips: clips)
+        case "coming":
+            guard let ref = wire.ref, let channel = wire.channel, let hold = wire.hold_s, hold > 0 else { return nil }
+            self = .coming(ref: ref, channel: channel, at: wire.at.map { Date(timeIntervalSince1970: $0) }, hold: hold)
+        case "not_coming":
+            guard let ref = wire.ref else { return nil }
+            self = .notComing(ref: ref)
         case "alert": self = .alert
         case "status": self = .status(isLive: wire.live_available ?? false, waiting: wire.waiting ?? [])
         case "close": self = .close(reason: wire.reason ?? "")
