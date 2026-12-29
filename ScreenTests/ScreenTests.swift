@@ -1472,6 +1472,8 @@ final class ScreenTests: XCTestCase {
         show("Crew")
         XCTAssert(reach(named))
         XCTAssert(text("To station").exists)
+        // The call's units say it as the Units page does: VoiceOver in words.
+        XCTAssert(text("Out of service").exists)
         attach("unit-members")
         try audit()
         answer("To station")

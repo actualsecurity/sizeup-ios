@@ -1,6 +1,13 @@
 import Foundation
 import SizeUpAPI
 
+/// A unit's status as it is said: out of service is "OOS" on screen, as on the map, and VoiceOver reads the words.
+public enum StatusWords {
+    public static func isOut(_ status: String) -> Bool { status == "Out of service" || status == "OOS" }
+    public static func shown(_ status: String) -> String { isOut(status) ? "OOS" : status }
+    public static func spoken(_ status: String) -> String { isOut(status) ? "Out of service" : status }
+}
+
 /// A unit on the department's board, or anyone's that is on a call.
 public struct Rig: Hashable, Sendable, Identifiable {
     public enum State: Hashable, Sendable {

@@ -81,6 +81,11 @@ struct ListHeading: View {
     var body: some View { Text(title).font(.subheadline.bold()).foregroundStyle(.quiet).textCase(nil) }
 }
 
+extension Text {
+    /// A unit's status: "OOS" for the eye, the words for VoiceOver.
+    static func status(_ status: String) -> Text { Text(StatusWords.shown(status)).accessibilityLabel(StatusWords.spoken(status)) }
+}
+
 extension Date {
     /// "15:16": 24-hour whatever the phone is set to, as it is said on the radio.
     var clock: String {

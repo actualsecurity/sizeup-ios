@@ -129,7 +129,7 @@ struct MyAnswer: View {
     @ViewBuilder private var myUnit: some View {
         // (on the call, with the rig they answered with: the line above has said it)
         if !isUnsent, let unit = crew.coming[call]?.myUnit, !(unit.state == "on" && unit.name == myRigName) {
-            Text(unit.line).font(.subheadline.bold())
+            Text(unit.line()).font(.subheadline.bold()).accessibilityLabel(unit.line(spoken: true))
         }
     }
 
@@ -359,8 +359,8 @@ extension LiveHub {
 }
 
 extension MyUnit {
-    /// The fact about the unit, in a line.
-    var line: String {
+    /// The fact about the unit, in a line. `spoken`: as VoiceOver reads it, "OOS" in words.
+    func line(spoken: Bool = false) -> String {
         switch state {
         case "on": return String(localized: "\(name) is on the call")
         case "waiting": return String(localized: "\(name) isn't on the call yet")
@@ -370,7 +370,7 @@ extension MyUnit {
         return switch why {
         case "no_location": String(localized: "Location isn't allowed, so \(name) isn't on the call")
         case "busy": String(localized: "\(name) is on another call")
-        case "out_of_service": String(localized: "\(name) is out of service")
+        case "out_of_service": spoken ? String(localized: "\(name) is out of service") : String(localized: "\(name) is OOS")
         case "too_late": String(localized: "Your answer arrived too late for \(name)")
         case "call_over": String(localized: "The call is over")
         case "removed": String(localized: "\(name) was taken off the call")

@@ -98,8 +98,7 @@ private struct UnitRow: View {
             if !isStacked { Spacer() }
             VStack(alignment: isStacked ? .leading : .trailing, spacing: 1) {
                 if !isSaidByHeading {
-                    Text(isOutWord ? "OOS" : unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary)
-                        .accessibilityLabel(unit.status)
+                    Text.status(unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary)
                 }
                 if !unit.reason.isEmpty { Text(unit.reason).font(.subheadline).multilineTextAlignment(isStacked ? .leading : .trailing) }
                 if unit.state != .available, let since = unit.since { Text(since.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet) }
@@ -114,13 +113,11 @@ private struct UnitRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var isOutWord: Bool { unit.status == "Out of service" || unit.status == "OOS" }
-
     /// Under its own heading only: on a call, "Available" is news.
     private var isSaidByHeading: Bool {
         switch unit.state {
         case .available: unit.status == "Available"
-        case .outOfService: isOutWord
+        case .outOfService: StatusWords.isOut(unit.status)
         case .onCall, .other: false
         }
     }

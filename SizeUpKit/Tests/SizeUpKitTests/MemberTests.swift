@@ -3,6 +3,12 @@ import Testing
 @testable import SizeUpKit
 import SizeUpAPI
 
+@Test func outOfServiceIsOOSOnScreenAndInWordsAloud() {
+    #expect(StatusWords.shown("Out of service") == "OOS" && StatusWords.spoken("OOS") == "Out of service")
+    #expect(StatusWords.spoken("Out of service") == "Out of service")
+    #expect(StatusWords.shown("Unmanned") == "Unmanned" && StatusWords.spoken("Available") == "Available")
+}
+
 /// What stands after a person's name (#111, as the website writes it).
 struct MemberTests {
     private func member(_ name: String = "Alex Sample", unit: String? = "E99", callsign: String = "") -> Member {

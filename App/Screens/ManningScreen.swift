@@ -39,7 +39,7 @@ struct ManningScreen: View {
                     if let unit {
                         VStack(alignment: .leading, spacing: 2) {
                             if !unit.title.isEmpty { Text(unit.title).foregroundStyle(.quiet) }
-                            Text(unit.status).font(.title3.bold())
+                            Text.status(unit.status).font(.title3.bold())
                             if let since = unit.since { Text("Since \(since.day(from: live.now()))").foregroundStyle(.quiet) }
                         }
                         .accessibilityElement(children: .combine)
