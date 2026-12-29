@@ -104,3 +104,71 @@ private func sharing() -> RigShare {
     #expect(try await tap.client().rigPhone(inRig: true).rig == mine)
     await #expect(throws: HubFailure.busy) { try await FakeHub(503, Data(#"{"error": {"code": "updating", "message": "x"}}"#.utf8)).client().rigPhone(inRig: true) }
 }
+
+// -- a tied person shown in their own car --
+
+private func tiedOnTheWay() -> MyRig {
+    var mine = rig()
+    (mine.isSharingOwnCar, mine.ownCar, mine.place) = (true, .onWay, "Example Engine Co. 1")
+    return mine
+}
+
+@Test func aTiedPersonsNoAboutTheirOwnCarNeverStopsTheRig() {
+    var share = RigShare()
+    share.location = .granted
+    share.heard(consent: .on)
+    share.heard(tiedOnTheWay(), at: start)
+    #expect(share.shownInOwnCar == .onWay && share.isReading)
+    share.removed(sharing: true, at: start + 1)
+    // (not shown any more, and still sending for the rig, with no hub to tell)
+    #expect(share.shownInOwnCar == nil && share.removing == .sharing && share.isReading && !share.stopsRig)
+    share.saw(fix(3))
+    #expect(share.due(at: start + 4) != nil)
+}
+
+@Test func aNoStillStopsEveryoneElse() {
+    var share = RigShare()
+    share.location = .granted
+    var car = rig()
+    car.isSharingOwnCar = false            // a chief's car: the yes is what shares it
+    share.heard(consent: .on)
+    share.heard(car, at: start)
+    share.removed(sharing: true, at: start + 1)
+    #expect(share.stopsRig && !share.isSending)
+}
+
+@Test func anAnswerToAPlaceSaysWhetherTheyAreShown() {
+    var share = RigShare()
+    share.location = .granted
+    share.heard(consent: .on)
+    share.heard(tiedOnTheWay(), at: start)
+    share.answered(share: true, reason: "on_call", kept: false, ownCar: .atFirehouse, at: start + 5)
+    #expect(share.shownInOwnCar == .atFirehouse && !share.isCounted)
+    share.answered(share: true, reason: "on_call", kept: false, at: start + 10)
+    #expect(share.shownInOwnCar == nil)
+}
+
+@Test func aChangedTieIsAskedAboutAgainOnAPhoneThatHasAnswered() {
+    var answered = RigAnswered(of: "")                 // (a yes or no from before the tie, or from an earlier version)
+    var share = RigShare()
+    share.heard(consent: .unasked)
+    #expect(answered.covers(share))                    // (no tie: asked once, also if the hub should forget it)
+    share.heard(tiedOnTheWay(), at: start)
+    var looked = answered.look(share)                  // (nothing said for this tie yet: nothing to keep)
+    #expect(!answered.covers(share) && !looked)
+    share.heard(consent: .on)
+    looked = answered.look(share)
+    #expect(looked && answered.covers(share))
+    share.heard(consent: .unasked)
+    #expect(answered.covers(share))
+    let other = RigAnswered(of: "another rig")
+    #expect(!other.covers(share))
+    #expect(RigAsk(share: share, isAnswered: other.covers(share), isAlways: false, isAllowOffered: false, isAlwaysOffered: false,
+                   isOffClosed: false, isAlertsAsked: true, isQuiet: true) == .share)
+}
+
+@Test func anOlderHubSaysNothingOfOwnCars() {
+    var share = sharing()
+    share.removed(sharing: true, at: start + 1)
+    #expect(share.stopsRig && share.shownInOwnCar == nil)
+}

@@ -2859,6 +2859,39 @@ final class ScreenTests: XCTestCase {
         attach("signs-tied-rig")
     }
 
+    func testATiedPersonIsShownOnTheirWayAndTheirNoLeavesTheRig() throws {
+        var mine: StubHub.JSON = ["unit_id": "5", "name": "E99", "share": true, "this_phone": true, "reason": "on_call", "incident_id": "1042",
+                                  "sharing_own_car": true, "own_car": "on_way", "place": ["id": "example-engine-1", "name": "Example Engine Co. 1"]]
+        signsOn()
+        serveSigns(mine)
+        let now = Date.now.timeIntervalSince1970
+        hub.answer("/me/rig/position", ["share": true, "unit_id": "5", "kept": false, "reason": "on_call", "own_car": "on_way", "server_time": now])
+        open("1042")
+        XCTAssert(text("You're shown on your way").waitForExistence(timeout: 15))
+        XCTAssert(text("To Example Engine Co. 1").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Not in the rig"].exists)
+        attach("tied-on-the-way")
+        // Their no: off the list, and the phone stays the rig's.
+        (mine["own_car"], mine["place"]) = (nil, nil)
+        hub.answer("/me/rig/sharing", ["rig_sharing": "off", "my_rig": mine, "server_time": now + 2])
+        hub.answer("/snapshot", ["incidents": boardCalls, "units": [], "alarms": [], "server_time": now + 4, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b",
+                                 "my_rig": mine, "rig_sharing": "off"], after: "/me/rig/sharing")
+        hub.answer("/me/rig/position", ["share": true, "unit_id": "5", "kept": false, "reason": "on_call", "server_time": now + 3])
+        app.terminate()
+        app.launchEnvironment["SIZEUP_CALL"] = nil
+        app.launch()
+        openSettings()
+        let toggle = app.switches["Show me on my way"]
+        XCTAssert(reach("Show me on my way") && toggle.waitForExistence(timeout: 5))
+        XCTAssert(text("This phone is E99's").exists)
+        attach("tied-settings")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: toggle)], timeout: 10), .completed)
+        XCTAssertEqual(hub.sent("/me/rig/sharing").first?["on"] as? Bool, false)
+        XCTAssert(text("This phone is E99's").exists)
+        XCTAssertFalse(text("Your location is not being shared").exists)
+    }
+
     func testRespondingWithTheRigIsOneTapAndSaysWhatBecameOfIt() throws {
         let now = Date.now.timeIntervalSince1970
         func mine(_ reason: String, share: Bool = true, asks: Bool = false, phase: String = "in_rig") -> StubHub.JSON {

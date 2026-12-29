@@ -295,7 +295,8 @@ public final class RigSession {
                         // (from before the tap, whose own answer may not come)
                         if !said.share, share.isSending { share.wantBoard() }
                     } else if share.answered(share: said.share, reason: said.reason, kept: said.kept, phase: said.phase, asks: said.asks, isYesKept: said.isYesKept,
-                                             unitID: said.unitID, asOf: said.asOf, sent: sent, at: now()) {
+                                             unitID: said.unitID, ownCar: said.ownCar,
+                                             asOf: said.asOf, sent: sent, at: now()) {
                         share.onCall(said.rigCall)
                     }
                     tellShown()

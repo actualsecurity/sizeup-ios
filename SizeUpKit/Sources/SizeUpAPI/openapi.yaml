@@ -1,4 +1,4 @@
-# sizeup b4793d18cf0ff4bf4afe95c4b7905116704c6d36 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup f2ef3855ff525b493459c1eaff99006f463d40a2 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3517,9 +3517,11 @@ paths:
       summary: Share my location while responding, or not
       description: 'The consent for location from the rig choice (#1380, docs/mobile-api.md section 6.2). Only on
         the person''s own tap. Yes is for the phone that says it; no takes back every phone of the person and ends
-        sharing at once. Sent again it changes nothing. A person who is not asked (tied to a unit, or neither a
-        driver nor an officer) gets rig_sharing null and nothing is shared; with `chief_cars` a person tied to a
-        chief''s car is asked (section 10.3). Served only with the `response_location` feature.
+        sharing at once. Sent again it changes nothing. A person tied to a unit is asked on the unit''s chosen phone
+        only (their yes shows them in their own car on the way; their no never stops the unit''s location, section
+        6.2), and with `chief_cars` a person tied to a chief''s car is asked (section 10.3). Anybody else who is
+        neither a driver nor an officer, and a tied person''s other phones, get rig_sharing null. Served only with
+        the `response_location` feature.
 
         '
       requestBody:
@@ -6871,6 +6873,14 @@ components:
           provisional:
             type: boolean
             description: It may turn out to be noise (`end` outcome `dropped`).
+          quiet_s:
+            type: number
+            exclusiveMinimum: 0
+            description: 'Optional. The first sample comes this many seconds after `at` because nothing was said
+              before it: that start counts as heard. A first sample later than `at` + `quiet_s` (absent: later than
+              `at`) missed something.
+
+              '
       - title: audio
         description: About a quarter of a second of 8 kHz mono audio.
         required:
@@ -6983,6 +6993,73 @@ components:
               does not plays from here to the end.'
           emergency:
             type: boolean
+          unit:
+            type: string
+            description: Who talked, as the radio rows name them; left out when not known.
+          ref:
+            type: string
+            description: 'Only when a `coming` line named this transmission: its `ref`.'
+      - title: coming
+        description: 'A transmission on a picked channel that has no live stream, said when the next one there is
+          about to be sent: after that one''s `stream` line and before its first audio. Hold that channel only,
+          until the `recording` with this `ref`, `not_coming`, or `hold_s` after the later one''s `at`; then play
+          in order. Never hold an emergency. Only on a listen opened with `recordings=true`.
+
+          '
+        required:
+        - type
+        - ref
+        - channel
+        - at
+        - hold_s
+        properties:
+          type:
+            const: coming
+          ref:
+            type: string
+            description: Names this one; no other listen's `coming` has it.
+          channel:
+            type: string
+            description: The channel's key.
+          at:
+            type: number
+            description: Unix seconds the missing one was keyed.
+          hold_s:
+            type: number
+            exclusiveMinimum: 0
+            description: Seconds, counted from the later one's `at`.
+      - title: not_coming
+        description: 'Nothing more will come for this `coming`: go on. Its stream came after all, it has no sound,
+          or time ran out.'
+        required:
+        - type
+        - ref
+        properties:
+          type:
+            const: not_coming
+          ref:
+            type: string
+      - title: talker
+        description: 'Who is talking on a `stream` this listen is being sent: once known, and again when another
+          is. `at` is when they began: show the name when what is played reaches it. No line: not known. Never a
+          bare radio ID.
+
+          '
+        required:
+        - type
+        - sid
+        - unit
+        - at
+        properties:
+          type:
+            const: talker
+          sid:
+            type: string
+          unit:
+            type: string
+          at:
+            type: number
+            description: Unix seconds, on the same clock as the stream's `at`.
       - title: alert
         description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
           alert.
@@ -7059,7 +7136,8 @@ components:
           type: array
           minItems: 1
           description: 'With manned, those it is manned by (on duty, or there after answering a call); with could_be,
-            those on duty who drive it. Left out with coming, and when there is none (could_be from the area alone).
+            those on duty who drive it. Left out with coming, and when there is none: could_be from the area alone,
+            and a chief''s car manned because its chief is in the area (never named from the area).
 
             '
           items:
@@ -7085,8 +7163,10 @@ components:
         area:
           type: integer
           minimum: 1
-          description: How many who drive it are in the area and not on duty. A number only, never who. Left out
-            when none.
+          description: 'How many who drive it are in the area and not on duty. A number only, never who. Left out
+            when none, and on a chief''s car whose chief is in the area (it is manned).
+
+            '
         crew_coming:
           type: integer
           minimum: 1
@@ -7097,7 +7177,10 @@ components:
         crew:
           type: integer
           minimum: 1
-          description: How many others are on duty at the firehouse beside those in `by`. Left out when none.
+          description: 'How many others are on duty at the firehouse beside those in `by`: with manned, at the rig''s
+            own firehouse, wherever its driver is. Left out when none.
+
+            '
     Me:
       type: object
       required:
@@ -7295,12 +7378,26 @@ components:
             phone and the rig are apart, for a tied phone too: "Still in <name>?".
 
             '
+        sharing_own_car:
+          type: boolean
+          description: 'True for a tied person''s chosen phone (not a chief''s car): its `rig_sharing` is about
+            being shown in their own car alone, so their no never stops this unit''s location (section 6.2). Left
+            out: false.
+
+            '
+        own_car:
+          type: string
+          description: 'Only for a tied person''s chosen phone with `rig_sharing` on, with `response_location` (section
+            6.2, "A tied person on their way"): they are shown in their own car, on the way or at the firehouse.
+            Left out: they are not. Read an unknown value as none.
+
+            '
         place:
           $ref: '#/components/schemas/DutyPlace'
         incident_id:
           type: string
-          description: 'Only for a choice: the call it was picked for. With `rig_follow` for a tied phone too, and
-            it moves to the call the rig is put on next while this phone is in it.
+          description: 'For a choice, the call it was picked for; with `own_car`, the call they answered. With `rig_follow`
+            for a tied phone too, and it moves to the call the rig is put on next while this phone is in it.
 
             '
     MyUnit:
@@ -8563,6 +8660,9 @@ components:
         yes_kept:
           type: boolean
           description: As MyRig's.
+        own_car:
+          type: string
+          description: As MyRig's. `kept` is about the rig's place alone.
         ask:
           type: boolean
           description: As MyRig's.
