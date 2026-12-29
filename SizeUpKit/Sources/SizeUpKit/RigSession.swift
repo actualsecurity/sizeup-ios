@@ -336,7 +336,8 @@ public final class RigSession {
                 sent = share.moment
                 said = try? await hub.read()
             }
-            isAsking = false
+            // (after a sign-out it is the next one's to hold and free)
+            if asked == run { isAsking = false }
             guard let said, asked == run, tap == share.taps, !share.isLost else { return }
             if share.heard(said.rig, asOf: said.asOf, sent: sent, at: now()) { share.readBoard() }
             tellShown()
@@ -369,6 +370,7 @@ public final class RigSession {
     /// Signed out: everything stops and nothing is kept.
     public func forget() {
         run += 1
+        isAsking = false
         let location = share.location
         share = RigShare()
         share.location = location

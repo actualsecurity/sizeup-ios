@@ -191,10 +191,13 @@ public struct RigShare: Sendable {
 
     /// What was known when something was asked of the hub.
     public struct Moment: Sendable {
+        fileprivate let signIn: UUID
         fileprivate let words: Int
         fileprivate let unit, unitID: String?
     }
-    public var moment: Moment { Moment(words: words, unit: rig?.unit, unitID: rig?.unitID) }
+    /// Signing out makes a new share: what was asked under the one before is told apart by this.
+    private let signIn = UUID()
+    public var moment: Moment { Moment(signIn: signIn, words: words, unit: rig?.unit, unitID: rig?.unitID) }
 
     /// Whether an answer is older than one already taken. The hub's times say so only of two that were under way
     /// together: its clock may be set back, and what was asked after the last answer came is always newer.
@@ -347,6 +350,8 @@ public struct RigShare: Sendable {
     /// next read of the board (#1482). A board read before that answer is not taken after it.
     public mutating func heard(withAnswer said: MyRig, asOf: Date, sent: Moment? = nil, at now: Date) {
         guard signs, said.isShared, said.isThisPhone == true, !said.isChoice || consent == .on, !isTelling, removing == nil else { return }
+        // (sent under an earlier sign-in: the rig is another person's)
+        if let sent, sent.signIn != signIn { return }
         if isOver(asOf, sent: sent) { return }
         takeAfterTap(said, asOf: asOf, at: now)
     }

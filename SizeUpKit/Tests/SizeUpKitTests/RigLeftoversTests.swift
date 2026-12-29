@@ -33,6 +33,8 @@ private actor Hub {
     func holdNext() { holdsNext = true }
     func letGo() { waiting?.resume(); waiting = nil }
     var isHolding: Bool { waiting != nil }
+    /// The read held now, to be let go of apart from a later one.
+    func takeHeld() -> CheckedContinuation<Void, Never>? { defer { waiting = nil }; return waiting }
     func flag(_ on: Bool) { flag = on }
 
     func send() -> RigReply {
@@ -196,4 +198,47 @@ func theReadAfterAStopIsTriedAgain(_ failures: Int) async {
     #expect(begun == 1 && held == 0)
     #expect((session.share.rig == nil) == (failures == 2))
     #expect(await hub.sends == 1)
+}
+
+/// An answer still on its way through a sign-out and the next sign-in: its rig is the person's before.
+@Test @MainActor func anAnswerSentUnderAnEarlierSignInIsNeverTaken() {
+    let session = session(Hub(), Clock())
+    session.heard(rig(share: false), consent: .on, asOf: start)
+    let sent = session.share.moment
+    session.forget()
+    (session.signs, session.location) = (true, .granted)
+    session.heard(nil, consent: .on, asOf: start + 5)
+    session.heard(withAnswer: rig(), asOf: start + 10, sent: sent)
+    #expect(session.share.rig == nil && !session.share.isReading)
+    // (one sent since is)
+    session.heard(withAnswer: rig(), asOf: start + 11, sent: session.share.moment)
+    #expect(session.share.isReading)
+}
+
+/// A read still under way at sign-out doesn't hold back the next sign-in's own, nor free it when it ends.
+@Test @MainActor func aReadUnderWayAtSignOutDoesNotHoldTheNextOne() async {
+    let (hub, clock) = (Hub(), Clock())
+    let session = session(hub, clock)
+    session.heard(rig(), consent: .on, asOf: start)
+    await hub.holdNext()
+    clock.now = start + 121
+    session.tick()
+    await until { await hub.isHolding }
+    let old = await hub.takeHeld()
+    session.forget()
+    (session.signs, session.location) = (true, .granted)
+    session.heard(rig(), consent: .on, asOf: start + 121)
+    await hub.holdNext()
+    clock.now = start + 250
+    session.tick()
+    await until { await hub.reads == 2 }
+    #expect(await hub.reads == 2)
+    // (the old one ends; the new one is still under way, so no third is asked)
+    old?.resume()
+    await settle()
+    clock.now = start + 400
+    session.tick()
+    await settle()
+    #expect(await hub.reads == 2)
+    await hub.letGo()
 }
