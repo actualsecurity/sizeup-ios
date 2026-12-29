@@ -148,6 +148,25 @@ private func tiedOnTheWay() -> MyRig {
     #expect(share.shownInOwnCar == nil)
 }
 
+@Test func aChangedTieIsAskedAboutAgainOnAPhoneThatHasAnswered() {
+    var answered = RigAnswered(of: "")                 // (a yes or no from before the tie, or from an earlier version)
+    var share = RigShare()
+    share.heard(consent: .unasked)
+    #expect(answered.covers(share))                    // (no tie: asked once, also if the hub should forget it)
+    share.heard(tiedOnTheWay(), at: start)
+    var looked = answered.look(share)                  // (nothing said for this tie yet: nothing to keep)
+    #expect(!answered.covers(share) && !looked)
+    share.heard(consent: .on)
+    looked = answered.look(share)
+    #expect(looked && answered.covers(share))
+    share.heard(consent: .unasked)
+    #expect(answered.covers(share))
+    let other = RigAnswered(of: "another rig")
+    #expect(!other.covers(share))
+    #expect(RigAsk(share: share, isAnswered: other.covers(share), isAlways: false, isAllowOffered: false, isAlwaysOffered: false,
+                   isOffClosed: false, isAlertsAsked: true, isQuiet: true) == .share)
+}
+
 @Test func anOlderHubSaysNothingOfOwnCars() {
     var share = sharing()
     share.removed(sharing: true, at: start + 1)

@@ -19,6 +19,28 @@ public enum RigAsk: Equatable, Sendable {
     }
 }
 
+/// What the yes or no on this phone was said about: the rig's location, or being shown in one's own car while tied to a
+/// named rig. The hub asks again when the tie changes, so one "answered" for the phone is not enough.
+public struct RigAnswered: Equatable, Sendable {
+    public private(set) var of: String?
+
+    public init(of: String? = nil) { self.of = of }
+
+    public func covers(_ share: RigShare) -> Bool { of == Self.subject(share) }
+
+    /// A yes or no that stands is taken for what is asked about now. True: it is something to keep.
+    public mutating func look(_ share: RigShare) -> Bool {
+        guard share.consent == .on || share.consent == .off, !covers(share) else { return false }
+        of = Self.subject(share)
+        return true
+    }
+
+    private static func subject(_ share: RigShare) -> String {
+        guard let rig = share.rig, rig.isSharingOwnCar else { return "" }
+        return rig.unit
+    }
+}
+
 /// When a question may take a place among rows the person taps: as the list comes up, or once it has lain still.
 public struct QuietPlace: Sendable {
     static let still: TimeInterval = 60

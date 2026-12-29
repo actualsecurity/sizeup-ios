@@ -172,7 +172,7 @@ struct RigQuestion: View {
 
     private var words: LocalizedStringKey {
         if let rig = sharer.share.rig, rig.isSharingOwnCar {
-            return "Shows you on your way to the firehouse. Everyone signed in sees it on the map. \(rig.unit)'s location works either way."
+            return "Shows you in your own car, on your way to the firehouse. Everyone signed in sees it on the map. \(rig.unit)'s location works either way."
         }
         return "On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map."
     }
@@ -274,7 +274,7 @@ struct RigSettingsSection: View {
                     Toggle("Show me on my way", isOn: Binding(
                         get: { sharer.share.removing != .sharing && consent == .on }, set: { on in Task { await sharer.agree(on) } }))
                         .frame(minHeight: 44)
-                    Text("In your own vehicle, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
+                    Text("In your own car, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
                         .font(.subheadline).foregroundStyle(.quiet)
                     if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
                 }

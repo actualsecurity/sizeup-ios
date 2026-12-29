@@ -13,7 +13,9 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// iOS allows "Always".
     private(set) var isAlways = false
     /// The person has said yes or no to sharing: not asked again on this phone.
-    private(set) var isAnswered = UserDefaults.standard.bool(forKey: answered)
+    private var said = RigAnswered(of: UserDefaults.standard.string(forKey: answeredFor)
+        ?? (UserDefaults.standard.bool(forKey: answered) ? "" : nil))     // (an earlier version kept only that it was)
+    var isAnswered: Bool { said.covers(share) }
     /// Of the cards after a yes, each offered once: location at all, "Always", and that the iPhone refuses it.
     private(set) var isAllowOffered = UserDefaults.standard.bool(forKey: allowOffered)
     private(set) var isAlwaysOffered = UserDefaults.standard.bool(forKey: offered)
@@ -25,7 +27,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var beat: Task<Void, Never>?
-    private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", offered = "rigAlwaysOffered"
+    private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", answeredFor = "rigAnsweredFor", offered = "rigAlwaysOffered"
     private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed", followed = "rigFollows"
     private static let bySigns = "rigSigns", provedShare = "rigProved", lastWord = "rigWordAt"
 
@@ -170,8 +172,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// Signed out: the next person on this phone has said nothing yet.
     func forgetAnswers() {
         asking?.cancel()
-        (isAnswered, isAllowOffered, isAlwaysOffered, isOffClosed) = (false, false, false, false)
-        for key in [Self.answered, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
+        (said, isAllowOffered, isAlwaysOffered, isOffClosed) = (RigAnswered(), false, false, false)
+        for key in [Self.answered, Self.answeredFor, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     func forget() {
@@ -197,10 +199,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.set(share.proved, forKey: Self.provedShare)
         UserDefaults.standard.set(share.wordAt, forKey: Self.lastWord)
         UserDefaults.standard.set(share.signs, forKey: Self.bySigns)
-        if share.consent == .on || share.consent == .off, !isAnswered {
-            isAnswered = true
-            UserDefaults.standard.set(true, forKey: Self.answered)
-        }
+        if said.look(share) { UserDefaults.standard.set(said.of, forKey: Self.answeredFor) }
         let wants = share.isReading
         guard wants != isReading else { return }
         isReading = wants
