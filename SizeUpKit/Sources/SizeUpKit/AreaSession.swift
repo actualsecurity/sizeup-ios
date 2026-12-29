@@ -185,10 +185,10 @@ public final class AreaSession {
             guard kept.isOn, !kept.isPaused else { await watch?.stop(); return }
             await watch?.check()
             await send()
-            await learnPerson(through: hub)
         } catch {
             await ended(by: error)
         }
+        if kept.isOn { await learnPerson(through: hub) }
     }
 
     /// Who is signed in, asked once: a "no" is theirs and not the phone's.
@@ -300,7 +300,7 @@ public final class AreaSession {
                 regions = area.regions
                 // (from nothing: only what is found from now on is said)
                 await watch?.start(area.regions, home: nil)
-                await watch?.recheck()
+                await watch?.check()
                 await send()
             } catch {
                 await ended(by: error)

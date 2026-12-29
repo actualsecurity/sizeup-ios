@@ -1,6 +1,7 @@
 #if os(iOS)
 import CoreLocation
 import Foundation
+import UIKit
 
 /// The CoreLocation side of `Presence`: asks iOS to watch the hub's circles and says when there is something to send.
 /// No logic of its own.
@@ -88,7 +89,10 @@ public final class RegionWatch: RegionWatching {
     }
 
     /// A look while the app runs anyway, so that what was said doesn't run out.
-    public func check() async { await look(.opened) }
+    public func check() async {
+        // (reached from a launch in the background too: only an app on screen was opened)
+        await look(UIApplication.shared.applicationState == .active ? .opened : .woken)
+    }
 
     public func recheck() async { await look(.woken) }
 
