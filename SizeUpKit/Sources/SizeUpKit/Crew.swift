@@ -229,11 +229,29 @@ public final class Crew {
     public func gettingName(_ call: String) -> String? {
         guard let getting = getting(call) else { return nil }
         let choice = coming[call]?.rigChoice, mine = answers[call]
-        // (one that has left since is no longer in the choice)
-        let rig = getting.rig.flatMap { id in (choice.map { $0.rigs + ($0.sceneRigs ?? []) })?.first { $0.id == id }?.name ?? (mine?.rig?.id == id ? mine?.rig?.name : nil) }
+        let rig = getting.rig.flatMap { pickedName($0, call) }
         let place = getting.place.flatMap { id in choice?.firehouses.first { $0.id == id }?.name ?? (mine?.firehouse?.id == id ? mine?.firehouse?.name : nil) }
         let words = [rig, place].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    private func pickedName(_ rig: String, _ call: String) -> String? {
+        let choice = coming[call]?.rigChoice, mine = answers[call]
+        // (one that has left since is no longer in the choice)
+        return (choice.map { $0.rigs + ($0.sceneRigs ?? []) })?.first { $0.id == rig }?.name ?? (mine?.rig?.id == rig ? mine?.rig?.name : nil)
+    }
+
+    /// The rig this person is on for a call, by its board code, for the notices on its way: the one they picked for this
+    /// call, said or still on its way; with none picked, the rig or car they are tied to (`tied`, the hub's `my_rig`).
+    /// Nil with neither. `units`: the board, for a pick made before who is coming was read.
+    public func rig(for call: String, tied: MyRig?, units: [Rig]) -> String? {
+        if !isWithdrawing(call), let picked = getting(call)?.rig {
+            return pickedName(picked, call) ?? units.first { $0.id == picked }?.name
+        }
+        guard let tied else { return nil }
+        // (a pick the hub told of is no tie: it counts for its own call, until this phone knows what was said of it)
+        if tied.isChoice, tied.call != call || unsent(.call(call)) != nil || answers[call] != nil { return nil }
+        return tied.unit
     }
 
     /// Why the last `send` didn't get it there.
