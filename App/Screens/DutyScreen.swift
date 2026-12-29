@@ -23,11 +23,10 @@ struct DutyScreen: View {
                                 HStack(alignment: .firstTextBaseline) {
                                     VStack(alignment: .leading, spacing: 1) {
                                         MemberName(member: entry.member)
-                                        if !entry.member.callsign.isEmpty { Text(entry.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
                                         if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
                                     }
                                     Spacer()
-                                    if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit() }
+                                    if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit().layoutPriority(1) }
                                 }
                                 .accessibilityElement(children: .combine)
                             }

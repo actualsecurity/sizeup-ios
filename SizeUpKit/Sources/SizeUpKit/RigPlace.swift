@@ -32,6 +32,14 @@ public struct RigPerson: Hashable, Sendable, Identifiable {
     public let call: SizeUp.ID
     public let point: Point
     public let isStale: Bool
+    /// Who they are, for what is written after the name. Nil only where made by hand.
+    public private(set) var member: Member?
+    /// Their unit is a chief officer's: the screen's to say, which has the board.
+    public var isChief = false
+
+    /// The name, unit, rank and qualifications in a line, and the same as it is read out.
+    public var written: String { member?.written(isChief: isChief) ?? name }
+    public var spoken: String { member?.spoken(isChief: isChief, callsign: false) ?? name }
 
     public init(id: String, name: String, rig: String, call: SizeUp.ID, point: Point, isStale: Bool) {
         (self.id, self.name, self.rig, self.call, self.point, self.isStale) = (id, name, rig, call, point, isStale)
@@ -41,6 +49,7 @@ public struct RigPerson: Hashable, Sendable, Identifiable {
         guard person.state == "on_way", let latitude = person.lat, let longitude = person.lon else { return nil }
         self.init(id: person.person.id, name: person.person.name, rig: person.rig.name, call: person.incidentId,
                   point: Point(latitude: latitude, longitude: longitude), isStale: person.stale)
+        member = Member(person.person)
     }
 }
 

@@ -39,7 +39,7 @@ struct ManningScreen: View {
                     if let unit {
                         VStack(alignment: .leading, spacing: 2) {
                             if !unit.title.isEmpty { Text(unit.title).foregroundStyle(.quiet) }
-                            Text(unit.status).font(.title3.bold())
+                            Text.status(unit.status).font(.title3.bold())
                             if let since = unit.since { Text("Since \(since.day(from: live.now()))").foregroundStyle(.quiet) }
                         }
                         .accessibilityElement(children: .combine)
@@ -74,7 +74,7 @@ struct ManningScreen: View {
                     HStack(alignment: .firstTextBaseline) {
                         person(one.member)
                         Spacer()
-                        Text(one.eta.map { "ETA \($0.clock)" } ?? "Since \(one.at.clock)").font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
+                        Text(one.eta.map { "ETA \($0.clock)" } ?? "Since \(one.at.clock)").font(.subheadline).monospacedDigit().foregroundStyle(.quiet).layoutPriority(1)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -85,11 +85,7 @@ struct ManningScreen: View {
     }
 
     private func person(_ member: Member) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            MemberName(member: member)
-            if !member.callsign.isEmpty { Text(member.callsign).font(.subheadline).foregroundStyle(.quiet) }
-        }
-        .accessibilityElement(children: .combine)
+        MemberName(member: member)
     }
 }
 

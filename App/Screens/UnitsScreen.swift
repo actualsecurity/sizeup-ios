@@ -14,7 +14,8 @@ struct UnitsScreen: View {
                 if !onCalls.isEmpty { SwiftUI.Section { ForEach(onCalls) { OnCallRow(unit: $0).lineFromEdge() } } header: { ListHeading(title: "On calls") } }
                 group("Available", live.units.filter { $0.state == .available })
                 group("Other", live.units.filter { $0.state == .other })
-                group("Out of service", live.units.filter { $0.state == .outOfService })
+                // (last, and said as on the map: "OOS" for the eye, the words for VoiceOver)
+                group("OOS", live.units.filter { $0.state == .outOfService }, spoken: "Out of service")
             }
             .listStyle(.plain)
             .overlay {
@@ -32,8 +33,8 @@ struct UnitsScreen: View {
         }
     }
 
-    @ViewBuilder private func group(_ title: LocalizedStringKey, _ units: [Rig]) -> some View {
-        if !units.isEmpty { SwiftUI.Section { ForEach(units) { row($0).lineFromEdge() } } header: { ListHeading(title: title) } }
+    @ViewBuilder private func group(_ title: LocalizedStringKey, _ units: [Rig], spoken: LocalizedStringKey? = nil) -> some View {
+        if !units.isEmpty { SwiftUI.Section { ForEach(units) { row($0).lineFromEdge() } } header: { ListHeading(title: title).accessibilityLabel(Text(spoken ?? title)) } }
     }
 
     /// A tap says who there is for it; with nobody known there is nothing to tap.
@@ -96,7 +97,9 @@ private struct UnitRow: View {
             }
             if !isStacked { Spacer() }
             VStack(alignment: isStacked ? .leading : .trailing, spacing: 1) {
-                if !isSaidByHeading { Text(unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary) }
+                if !isSaidByHeading {
+                    Text.status(unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary)
+                }
                 if !unit.reason.isEmpty { Text(unit.reason).font(.subheadline).multilineTextAlignment(isStacked ? .leading : .trailing) }
                 if unit.state != .available, let since = unit.since { Text(since.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet) }
                 if let manning = unit.manning {
@@ -114,7 +117,7 @@ private struct UnitRow: View {
     private var isSaidByHeading: Bool {
         switch unit.state {
         case .available: unit.status == "Available"
-        case .outOfService: unit.status == "Out of service"
+        case .outOfService: StatusWords.isOut(unit.status)
         case .onCall, .other: false
         }
     }

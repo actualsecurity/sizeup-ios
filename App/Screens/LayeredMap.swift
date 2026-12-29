@@ -14,6 +14,7 @@ struct LayeredMap: View {
     /// Of the map with what is written over it.
     let height: CGFloat
     @Environment(HubLayers.self) private var hub
+    @Environment(LiveHub.self) private var live
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
     @AppStorage("map.railroad") private var railroad: Choice = .whenItMatters
@@ -30,7 +31,7 @@ struct LayeredMap: View {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses, people: people, photos: photos, onPhoto: onPhoto,
+            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty, name: name)
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }

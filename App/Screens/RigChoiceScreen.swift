@@ -103,7 +103,7 @@ private struct RigsAtFirehouse: View {
                     if rig.isDue { Text("Dispatched").font(.subheadline.bold()) }
                     if rig.isSpare { Text("Spare").font(.subheadline.bold()) }
                     // (still to be had: a driver and an officer ride together)
-                    if !others.isEmpty { Label(others.map(\.name).joined(separator: ", "), systemImage: "person.fill").font(.subheadline.bold()) }
+                    if !others.isEmpty { Label(others.map { [$0.name, $0.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ") }.joined(separator: ", "), systemImage: "person.fill").font(.subheadline.bold()) }
                 }
                 Spacer()
                 if isPicked { Image(systemName: "checkmark").accessibilityHidden(true) }

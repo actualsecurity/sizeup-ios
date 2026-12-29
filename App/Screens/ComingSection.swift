@@ -129,7 +129,7 @@ struct MyAnswer: View {
     @ViewBuilder private var myUnit: some View {
         // (on the call, with the rig they answered with: the line above has said it)
         if !isUnsent, let unit = crew.coming[call]?.myUnit, !(unit.state == "on" && unit.name == myRigName) {
-            Text(unit.line).font(.subheadline.bold())
+            Text(unit.line()).font(.subheadline.bold()).accessibilityLabel(unit.line(spoken: true))
         }
     }
 
@@ -255,7 +255,7 @@ struct AcknowledgedSection: View {
             Section(title: "Acknowledged") {
                 ForEach(call.acknowledged) { one in
                     HStack(alignment: .firstTextBaseline) {
-                        Text(one.person == crew.person ? "You" : one.name).font(.title3.bold())
+                        if one.person == crew.person { Text("You").font(.title3.bold()) } else { MemberName(member: one.member) }
                         Spacer()
                         Text(one.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
                     }
@@ -312,7 +312,6 @@ struct ComingSection: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 1) {
                         MemberName(member: answer.member)
-                        if !answer.member.callsign.isEmpty { Text(answer.member.callsign).font(.subheadline).foregroundStyle(.quiet) }
                         if let rig = answer.rig { Label(rig.name, systemImage: "truck.box.fill").font(.headline) }
                         if let place = answer.firehouse { Label(place.name, systemImage: "house.fill").font(.subheadline) }
                     }
@@ -321,6 +320,8 @@ struct ComingSection: View {
                         Text(answer.title).font(.headline).foregroundStyle(answer.said == .notComing ? Color.quiet : .primary)
                         Text(answer.eta.map { "ETA \($0.clock)" } ?? answer.at.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet)
                     }
+                    // (the answer is never squeezed by a long name)
+                    .layoutPriority(1)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -328,22 +329,38 @@ struct ComingSection: View {
     }
 }
 
-/// A member's name, with their rank and qualifications beside it.
+/// A member's name, with their unit, callsign, rank and qualifications after it.
 struct MemberName: View {
     let member: Member
+    @Environment(LiveHub.self) private var live
 
     var body: some View {
-        let name = Text(member.name).font(.title3.bold())
-        let titles = Text(member.titles.map(\.short).joined(separator: " · ")).font(.subheadline.bold()).foregroundStyle(.quiet)
-        // (no spaces left behind a name with no titles)
-        (member.titles.isEmpty ? name : Text("\(name)  \(titles)"))
-            .accessibilityLabel(([member.name] + member.titles.map(\.name)).joined(separator: ", "))
+        let isChief = live.isChief(member), after = member.after(isChief: isChief)
+        var line = Text(member.name).font(.title3.bold())
+        if !after.unit.isEmpty { line = Text("\(line)  \(Text(after.unit).font(.headline))") }
+        if !after.callsign.isEmpty { line = Text("\(line)  \(Text(after.callsign).font(.subheadline).foregroundStyle(.quiet))") }
+        if !after.titles.isEmpty {
+            line = Text("\(line)  \(Text(after.titles.map(\.short).joined(separator: "\u{A0}· ")).font(.subheadline.bold()).foregroundStyle(.quiet))")
+        }
+        return line.accessibilityLabel(member.spoken(isChief: isChief))
+    }
+}
+
+extension LiveHub {
+    /// By the board: their unit is a chief officer's.
+    func isChief(_ member: Member) -> Bool { units.contains { $0.kind == "chief" && $0.name == member.unit } }
+
+    /// Someone for the map, a chief officer told apart.
+    func marked(_ person: RigPerson) -> RigPerson {
+        var person = person
+        person.isChief = person.member.map(isChief) ?? false
+        return person
     }
 }
 
 extension MyUnit {
-    /// The fact about the unit, in a line.
-    var line: String {
+    /// The fact about the unit, in a line. `spoken`: as VoiceOver reads it, "OOS" in words.
+    func line(spoken: Bool = false) -> String {
         switch state {
         case "on": return String(localized: "\(name) is on the call")
         case "waiting": return String(localized: "\(name) isn't on the call yet")
@@ -353,7 +370,7 @@ extension MyUnit {
         return switch why {
         case "no_location": String(localized: "Location isn't allowed, so \(name) isn't on the call")
         case "busy": String(localized: "\(name) is on another call")
-        case "out_of_service": String(localized: "\(name) is out of service")
+        case "out_of_service": spoken ? String(localized: "\(name) is out of service") : String(localized: "\(name) is OOS")
         case "too_late": String(localized: "Your answer arrived too late for \(name)")
         case "call_over": String(localized: "The call is over")
         case "removed": String(localized: "\(name) was taken off the call")
