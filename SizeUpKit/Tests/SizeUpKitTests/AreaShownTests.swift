@@ -74,9 +74,11 @@ private func watching(inside: Bool) -> Presence {
 @Test(arguments: [Double?.some(10), Double?.some(2.1), nil]) func aLookThatDoesNotShowAPhoneStandingStillStartsNoStay(speed: Double?) {
     var presence = watching(inside: false)
     presence.saw(there(speed), at: moment(30))
-    #expect(presence.report(at: moment(30))?.at == "")
+    // (with no speed it may be standing there: nothing is said of firehouses then, rather than "at none")
+    let said: String? = speed == nil ? nil : ""
+    #expect(presence.report(at: moment(30))?.at == said && presence.report(at: moment(30))?.inside == true)
     presence.heard(town.key, inside: true, at: moment(31))
-    #expect(presence.report(at: moment(31))?.at == "")
+    #expect(presence.report(at: moment(31))?.at == said)
     // A stay already there is still said by it.
     var staying = watching(inside: true)
     staying.saw(there(speed), at: moment(30))

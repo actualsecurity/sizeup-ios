@@ -13,10 +13,10 @@ struct AutoDutyScreen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let need = auto.need { missing(need) }
+                    if let need = auto.need { missing(need) } else if let search = auto.session.search { finding(search) }
                     if let trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
                     part("What it does", [
-                        "After 5 minutes at a firehouse, you show as on duty there.",
+                        "After 2 minutes at a firehouse, you show as on duty there.",
                         "You go off duty 30 minutes after you leave. During one of our calls you stay on, for up to 4 hours.",
                         "In our area, you show as in the area.",
                         "You stay on duty while your iPhone reports you're there, and go off \(hoursUnheard) hours after its last report.",
@@ -67,6 +67,22 @@ struct AutoDutyScreen: View {
         if session.turnOnFailed { return "Couldn't turn it on. Check your connection and try again." }
         if session.wasStopped { return "Automatic duty is off. It was turned off, or another of your phones does it now." }
         return nil
+    }
+
+    @ViewBuilder private func finding(_ search: AreaSession.Search) -> some View {
+        switch search {
+        case .looking:
+            HStack(spacing: 10) {
+                ProgressView().accessibilityHidden(true)
+                Text("Finding your location…").font(.headline)
+            }
+        case .failed:
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Can't find your location. Go outside or try again.", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical)
+                Button { auto.session.startSearch() } label: { Text("Try again").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
     }
 
     private func missing(_ need: LocationNeed) -> some View {

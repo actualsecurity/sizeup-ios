@@ -106,6 +106,21 @@ private actor Hub: AreaHub {
     func recheck() { rechecks += 1; if sees { isFound = true } }
     func stop() { (isWatching, isFound) = (false, false) }
     func report() -> Presence.Report? { isWatching && isFound ? found : nil }
+    /// A search: waits until `end`, or until something is found.
+    var seeks = 0
+    private var seeking: CheckedContinuation<Bool, Never>?
+    var isSeeking: Bool { seeking != nil }
+    private var told: (@MainActor () async -> Void)?
+    func seek(found: @MainActor () async -> Void) async -> Bool {
+        seeks += 1
+        return await withoutActuallyEscaping(found) { found in
+            told = found
+            defer { told = nil }
+            return await withCheckedContinuation { seeking = $0 }
+        }
+    }
+    func find() async { sees = true; isFound = true; await told?() }
+    func end(isOver: Bool) { seeking?.resume(returning: isOver); seeking = nil }
 }
 
 private final class Shelf: AreaStore {
@@ -626,4 +641,96 @@ private func member(_ id: String, _ name: String) -> Member {
     await hub.releaseArea()
     await reading.value
     #expect(!session.isAskable && !session.isOffered)
+}
+
+/// On, with a phone that finds nothing: indoors.
+@MainActor private func turnedOnFindingNothing(_ hub: Hub, _ watch: Watch) async -> AreaSession {
+    let session = await session(hub, watch)
+    watch.sees = false
+    watch.stop()
+    await session.turnOn()
+    while !watch.isSeeking { await Task.yield() }
+    return session
+}
+
+@Test @MainActor func turnedOnWithNothingFoundItGoesOnLookingAndSendsWhatItFinds() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await turnedOnFindingNothing(hub, watch)
+    #expect(session.search == .looking && watch.seeks == 1)
+    #expect(await hub.reports.isEmpty)
+    // (one search at a time)
+    session.startSearch()
+    await watch.find()
+    #expect(session.search == nil && watch.seeks == 1)
+    #expect(await hub.reports.map(\.at) == ["example-1"])
+    watch.end(isOver: false)
+    await session.searched()
+    #expect(session.search == nil)
+}
+
+@Test @MainActor func aMinuteWithNothingIsSaidAndCanBeTriedAgain() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await turnedOnFindingNothing(hub, watch)
+    watch.end(isOver: true)
+    await session.searched()
+    #expect(session.search == .failed)
+    session.startSearch()
+    while !watch.isSeeking { await Task.yield() }
+    #expect(session.search == .looking && watch.seeks == 2)
+    watch.end(isOver: false)
+}
+
+@Test @MainActor func theAppInFrontAgainLooksFurtherWhileThereIsNothingToSay() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await turnedOnFindingNothing(hub, watch)
+    session.stopSearch()
+    watch.end(isOver: false)
+    #expect(session.search == nil)
+    await session.refresh()
+    session.startSearch()
+    while !watch.isSeeking { await Task.yield() }
+    #expect(session.search == .looking && watch.seeks == 2)
+    watch.end(isOver: false)
+}
+
+@Test @MainActor func nothingIsLookedForOrSentAfterOffOrASignOut() async {
+    for signOut in [false, true] {
+        let (hub, watch) = (Hub(), Watch())
+        let session = await turnedOnFindingNothing(hub, watch)
+        if signOut { await session.forget() } else { await session.turnOff() }
+        #expect(session.search == nil && !watch.isWatching)
+        await watch.find()
+        watch.end(isOver: true)
+        session.startSearch()
+        #expect(session.search == nil && watch.seeks == 1)
+        #expect(await hub.reports.isEmpty)
+    }
+}
+
+@Test @MainActor func offAndOnSeveralTimesEndsInWhatWasTappedLast() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    for _ in 0..<3 {
+        await session.turnOn()
+        await session.turnOff()
+    }
+    #expect(!session.isOn && !watch.isWatching)
+    await session.turnOn()
+    #expect(session.isOn && watch.isWatching && session.search == nil && !session.isUnsent)
+    #expect(await hub.shared.map(\.sharing) == [.on, .off, .on, .off, .on, .off, .on])
+    #expect(await hub.reports.count == 4)
+}
+
+/// At a firehouse with no speed: in the area is said, so no line says it is looking, and it looks on for the firehouse.
+@Test @MainActor func inTheAreaWithTheFirehouseNotSettledItLooksOnAndSaysNoLine() async {
+    let (hub, watch) = (Hub(), Watch())
+    watch.found = Presence.Report(inside: true, at: nil, forSeconds: nil, ageSeconds: 0)
+    let session = await session(hub, watch)
+    await session.turnOn()
+    while !watch.isSeeking { await Task.yield() }
+    #expect(session.search == nil && watch.seeks == 1)
+    #expect(await hub.reports.map(\.at).allSatisfy { $0 == nil })
+    watch.end(isOver: true)
+    await session.searched()
+    #expect(session.search == nil)
 }

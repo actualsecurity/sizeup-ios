@@ -23,6 +23,8 @@ private let two = Presence.Region(id: "example-2", kind: .firehouse, latitude: 1
         added.append(region.id)
     }
     func remove(_ key: String) { held[key] = nil }
+    func said(_ key: String) -> CircleWord? { nil }
+    func words() -> AsyncStream<CircleWord> { AsyncStream { $0.finish() } }
 }
 
 @MainActor private final class Wanted { var regions = [one, two] }

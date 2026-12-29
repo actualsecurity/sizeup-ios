@@ -58,7 +58,12 @@ final class AutoDuty {
         await look()
         await session.refresh()
         noteWaiting()
+        // (whatever was looked at or not, a phone with nothing to say looks further while the app is in front)
+        session.startSearch()
     }
+
+    /// The app left the screen: the looking ends with it.
+    func leftScreen() { session.stopSearch() }
 
     /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then
     /// (`AlwaysLocation`).
@@ -163,20 +168,33 @@ final class AutoDuty {
 
 #if DEBUG
 /// `SIZEUP_HERE`: for the screen tests, a phone that is where it says, with no iOS circles and no question asked.
+/// "none": one that can't be found; a search for it gives up after `SIZEUP_FIND_S` seconds.
 @MainActor private final class MadeWatch: RegionWatching {
     private var presence = Presence()
-    private let here: Presence.Fix
+    private let here: Presence.Fix?
 
     init?() {
-        guard let made = ProcessInfo.processInfo.environment["SIZEUP_HERE"]?.split(separator: ",").compactMap({ Double($0) }), made.count == 2 else { return nil }
-        here = Presence.Fix(latitude: made[0], longitude: made[1], accuracy: 10)
+        guard let said = ProcessInfo.processInfo.environment["SIZEUP_HERE"] else { return nil }
+        let made = said.split(separator: ",").compactMap { Double($0) }
+        guard said == "none" || made.count == 2 else { return nil }
+        here = made.count == 2 ? Presence.Fix(latitude: made[0], longitude: made[1], accuracy: 10) : nil
     }
 
     func start(_ regions: [Presence.Region], home: String?) async { presence.watch(regions) }
     func answered() async {}
     func resume() async {}
-    func check() async { presence.saw(here) }
-    func recheck() async { presence.saw(here, by: .woken) }
+    func check() async { if let here { presence.saw(here) } }
+    func recheck() async { if let here { presence.saw(here, by: .woken) } }
+    func seek(found: @MainActor () async -> Void) async -> Bool {
+        await check()
+        if report() != nil {
+            await found()
+            return false
+        }
+        let seconds = ProcessInfo.processInfo.environment["SIZEUP_FIND_S"].flatMap(Double.init) ?? 60
+        try? await Task.sleep(for: .seconds(seconds))
+        return !Task.isCancelled
+    }
     func stop() async { presence.forget() }
     func report() -> Presence.Report? { presence.report() }
 }

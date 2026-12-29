@@ -1,10 +1,23 @@
+import Foundation
+
+/// What iOS says of one circle: in it, out of it, or that it can't say.
+struct CircleWord: Sendable {
+    let key: String
+    let inside: Bool?
+    let date: Date
+}
+
 /// The circles iOS holds for the app (`CLMonitor`).
-@MainActor protocol Circles {
+@MainActor protocol Circles: Sendable {
     func keys() async -> [String]
     /// Whether the one of this name is that circle.
     func holds(_ region: Presence.Region) async -> Bool
     func add(_ region: Presence.Region) async
     func remove(_ key: String) async
+    /// What iOS has on record of this one.
+    func said(_ key: String) async -> CircleWord?
+    /// What it says from now on. Asked for once.
+    func words() async -> AsyncStream<CircleWord>
 }
 
 /// Makes iOS's circles those that are wanted. One pass at a time, each by what is wanted then: one asked for while
