@@ -151,6 +151,7 @@ public struct HubClient: Sendable {
             var reply = RigReply(share: said.share, reason: said.reason ?? "", kept: said.kept,
                                  phase: said.phase.flatMap(RigPhase.init), asks: said.ask ?? false, isYesKept: said.yesKept ?? false,
                                  rigCall: said.incidentId)
+            reply.ownCar = said.ownCar.flatMap(RigPhase.init)
             (reply.unitID, reply.asOf) = (said.unitId, Date(timeIntervalSince1970: said.serverTime))
             return reply
         case .unauthorized: throw .signInNeeded
@@ -583,5 +584,6 @@ extension MyRig {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
         (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
         (call, isYesKept, unitID) = (rig.incidentId, rig.yesKept ?? false, rig.unitId)
+        (isSharingOwnCar, ownCar) = (rig.sharingOwnCar ?? false, rig.ownCar.flatMap(RigPhase.init))
     }
 }

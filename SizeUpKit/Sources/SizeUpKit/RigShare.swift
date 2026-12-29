@@ -27,6 +27,10 @@ public struct MyRig: Equatable, Sendable {
     public var place: String? = nil
     /// Of a choice: the call it was picked for.
     public var call: SizeUp.ID? = nil
+    /// Of a tie: the person's yes or no is about being shown in their own car alone. A no stops nothing of the rig's.
+    public var isSharingOwnCar = false
+    /// Of a tie: they are shown in their own car, on the way or at the firehouse.
+    public var ownCar: RigPhase? = nil
 
     public init(unit: String, isShared: Bool, isThisPhone: Bool?, reason: String) {
         (self.unit, self.isShared, self.isThisPhone, self.reason) = (unit, isShared, isThisPhone, reason)
@@ -42,6 +46,8 @@ public struct RigReply: Sendable {
     public let reason: String
     public var kept = true
     public var phase: RigPhase? = nil
+    /// As MyRig's.
+    public var ownCar: RigPhase? = nil
     public var asks = false
     public var isYesKept = false
     /// The call the rig is on now; nil: none, or a hub that doesn't say.
@@ -279,7 +285,7 @@ public struct RigShare: Sendable {
     /// Why their "Responding with the rig" moved no rig: "too_far" or "no_place"; nil: nothing to say.
     public var notMoved: (unit: String, why: String)? {
         // (of a tie, only on the phone that is the rig's: the word is about its place)
-        guard let rig, rig.isChoice || rig.isThisPhone == true, !rig.isShared, removing == nil, !isHeld,
+        guard let rig, rig.isChoice || rig.isThisPhone == true, !rig.isShared, !stopsRig, !isHeld,
               ["too_far", "no_place"].contains(rig.reason) else { return nil }
         return (rig.unit, rig.reason)
     }
@@ -299,8 +305,18 @@ public struct RigShare: Sendable {
         }
     }
 
+    /// A phone taken off, or a no to sharing, that stops this phone's places until the hub has it. A tied person's no
+    /// about their own car never does: the rig's sharing goes on.
+    public var stopsRig: Bool { removing != nil && !(removing == .sharing && rig?.isSharingOwnCar == true) }
+
+    /// A tied person shown in their own car; gone at once on their no.
+    public var shownInOwnCar: RigPhase? {
+        guard removing != .sharing, consent != .off, let rig, rig.isShared, rig.isThisPhone == true, !rig.asks, !isRig else { return nil }
+        return rig.ownCar
+    }
+
     /// The hub wants this phone's places.
-    public var isSending: Bool { !isHeld && removing == nil && !isLost && rig?.isShared == true && rig?.isThisPhone == true }
+    public var isSending: Bool { !isHeld && !stopsRig && !isLost && rig?.isShared == true && rig?.isThisPhone == true }
     /// And the phone may read them: only then does it say it is sharing.
     public var isReading: Bool { isSending && location == .granted }
 
@@ -349,7 +365,8 @@ public struct RigShare: Sendable {
     /// The person's own answer to a call came back with the rig they are getting: sharing starts at once, not at the
     /// next read of the board (#1482). A board read before that answer is not taken after it.
     public mutating func heard(withAnswer said: MyRig, asOf: Date, sent: Moment? = nil, at now: Date) {
-        guard signs, said.isShared, said.isThisPhone == true, !said.isChoice || consent == .on, !isTelling, removing == nil else { return }
+        guard signs, said.isShared, said.isThisPhone == true, !said.isChoice || consent == .on, !isTelling,
+              removing == nil || removing == .sharing && said.isSharingOwnCar else { return }
         // (sent under an earlier sign-in: the rig is another person's)
         if let sent, sent.signIn != signIn { return }
         if isOver(asOf, sent: sent) { return }
@@ -411,7 +428,8 @@ public struct RigShare: Sendable {
     /// A stop is left out only if it is surely over: about the rig they had when it was sent and have no more, or older.
     @discardableResult
     public mutating func answered(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false,
-                                  isYesKept: Bool = false, unitID: String? = nil, asOf: Date? = nil, sent: Moment? = nil, at now: Date) -> Bool {
+                                  isYesKept: Bool = false, unitID: String? = nil, ownCar: RigPhase? = nil, asOf: Date? = nil,
+                                  sent: Moment? = nil, at now: Date) -> Bool {
         doubtsSigns = false
         guard var rig else { return false }
         if signs, isOver(asOf, sent: sent) {
@@ -437,6 +455,8 @@ public struct RigShare: Sendable {
         // (of a tie, left out means that the hub can't tell now)
         else if signs { rig.phase = phase }
         (rig.asks, rig.isYesKept) = (asks, isYesKept)
+        // (every answer to a place says it while it is so)
+        rig.ownCar = share ? ownCar : nil
         if share && kept { isCounted = true }
         // (a hub that did say a phase and doesn't now: it goes by this place)
         if signs, share, !kept, phase == nil, saysPhase { isCounted = false }
@@ -474,6 +494,12 @@ public struct RigShare: Sendable {
     @discardableResult
     public mutating func removed(sharing: Bool = false, at now: Date) -> Int {
         taps += 1
+        // (a tied person's no about their own car: the rig's places, and their word about the rig, stay as they are)
+        if sharing, rig?.isSharingOwnCar == true {
+            removing = .sharing
+            rig?.ownCar = nil
+            return taps
+        }
         removing = sharing ? .sharing : rig?.isThisPhone == false ? .other : .own
         (saidIn, shownAs, isCounted) = (false, nil, false)
         (held, pending, isLost) = (nil, nil, false)

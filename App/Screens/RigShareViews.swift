@@ -10,7 +10,7 @@ struct RigBanner: View {
 
     var body: some View {
         let unsure = sharer.share.isUnsure && sharer.share.rig?.isShared == true && sharer.share.rig?.isThisPhone == true
-        if sharer.share.removing != nil, sharer.share.removing != .sharing || sharer.share.rig != nil {
+        if sharer.share.stopsRig, sharer.share.removing != .sharing || sharer.share.rig != nil {
             // (until Sizeup has it: the person is told it hasn't yet)
             VStack(alignment: .leading, spacing: 2) {
                 Label("Your location is not being shared", systemImage: "location.slash.fill").font(.headline)
@@ -53,7 +53,7 @@ struct RigBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // (on the way there is nothing to say yet: "Not coming", or Settings, ends it)
-                if !(rig.isChoice && rig.phase == .onWay) {
+                if !(rig.isChoice && rig.phase == .onWay || sharer.share.shownInOwnCar == .onWay) {
                     HStack(spacing: 8) {
                         if sharer.share.offersIn, !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
                         button("Not in the rig", inRig: false)
@@ -65,7 +65,9 @@ struct RigBanner: View {
     }
 
     private func title(_ rig: MyRig) -> LocalizedStringKey {
-        if !sharer.share.isReading { return rig.isChoice ? "Your location is not being shared" : "\(rig.unit) is not being shared" }
+        if !sharer.share.isReading { return rig.isChoice || sharer.share.shownInOwnCar != nil ? "Your location is not being shared" : "\(rig.unit) is not being shared" }
+        // (a tied person in their own car: said as for anybody on the way)
+        if let own = sharer.share.shownInOwnCar { return own == .atFirehouse ? "You're at the firehouse" : "You're shown on your way" }
         if sharer.session.signs { return title(bySigns: rig) }
         // (a hub that takes people along asks only when phone and rig are apart, and a tie only such a hub asks)
         if rig.asks { return !rig.isChoice || sharer.session.follows ? "Still in \(rig.unit)?" : "Are you in \(rig.unit)?" }
@@ -105,6 +107,10 @@ struct RigBanner: View {
     }
 
     private func detail(_ rig: MyRig) -> LocalizedStringKey? {
+        if let own = sharer.share.shownInOwnCar {
+            guard own == .onWay else { return "Your location isn't on the map." }
+            return rig.place.map { "To \($0)" }
+        }
         if sharer.session.signs { return detail(bySigns: rig) }
         guard rig.isChoice else {
             if rig.asks { return "Your location isn't on the map." }
@@ -119,6 +125,7 @@ struct RigBanner: View {
     }
 
     private func isPlaceUsed(_ rig: MyRig) -> Bool {
+        if sharer.share.shownInOwnCar == .onWay { return true }
         if sharer.session.signs { return sharer.share.isRig || rig.isChoice && (rig.phase == .onWay || rig.phase == .inRig && rig.reason == "standby") }
         return rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : !rig.asks && sharer.share.isCounted
     }
@@ -146,7 +153,7 @@ struct RigQuestion: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Share your location while responding?").font(.headline)
-            Text("On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map.")
+            Text(words)
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)          // (all of it is read before saying yes)
             HStack(spacing: 8) {
@@ -161,6 +168,13 @@ struct RigQuestion: View {
         .padding(12)
         .background(.quaternary, in: .rect(cornerRadius: 12))
         .disabled(sharer.session.isBusy)
+    }
+
+    private var words: LocalizedStringKey {
+        if let rig = sharer.share.rig, rig.isSharingOwnCar {
+            return "Shows you on your way to the firehouse. Everyone signed in sees it on the map. \(rig.unit)'s location works either way."
+        }
+        return "On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map."
     }
 }
 
@@ -228,7 +242,8 @@ struct RigSettingsSection: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let consent = sharer.share.consent {
+        // (a tied person has their rig's part, with the switch for their own car in it)
+        if let consent = sharer.share.consent, sharer.share.rig?.isSharingOwnCar != true {
             let isOn = sharer.share.removing != .sharing && consent == .on
             SwiftUI.Section {
                 Toggle("Share my location while responding", isOn: Binding(
@@ -244,7 +259,7 @@ struct RigSettingsSection: View {
         } else if let rig = sharer.share.rig, !rig.isChoice {
             SwiftUI.Section {
                 Text(rig.unit).font(.headline)
-                if sharer.share.removing != nil {
+                if sharer.share.stopsRig {
                     Text("Waiting for a connection to take the phone off.")
                 } else {
                     switch rig.isThisPhone {
@@ -255,12 +270,21 @@ struct RigSettingsSection: View {
                     case nil: Text("No phone shares \(rig.unit)'s location yet")
                     }
                 }
-                if rig.isThisPhone != true || sharer.share.removing != nil {
+                if let consent = sharer.share.consent, rig.isSharingOwnCar {
+                    Toggle("Show me on my way", isOn: Binding(
+                        get: { sharer.share.removing != .sharing && consent == .on }, set: { on in Task { await sharer.agree(on) } }))
+                        .frame(minHeight: 44)
+                    Text("In your own vehicle, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
+                        .font(.subheadline).foregroundStyle(.quiet)
+                    if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
+                }
+                if rig.isThisPhone != true || sharer.share.stopsRig {
                     Text("Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
                         .font(.subheadline).foregroundStyle(.quiet)
                     Button(rig.isThisPhone == false ? "Use this phone instead" : "Use this phone") { Task { await sharer.say(inRig: true) } }
                         .bold().frame(minHeight: 44)
                 }
+                // (not while a no is still owed: taking the phone off would take its place)
                 if rig.isThisPhone != nil, sharer.share.removing == nil {
                     Button(rig.isThisPhone == true ? "Stop using this phone" : "Stop using the other phone", role: .destructive) {
                         Task { await sharer.remove() }
@@ -272,7 +296,7 @@ struct RigSettingsSection: View {
                 } else if let failure = sharer.session.failure {
                     Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical)
                 }
-                LocationAllowed(isShared: rig.isThisPhone == true && sharer.share.removing == nil)
+                LocationAllowed(isShared: rig.isThisPhone == true && !sharer.share.stopsRig)
             } header: { ListHeading(title: "Location") }
             .disabled(sharer.session.isBusy)
         }
@@ -316,7 +340,7 @@ struct RigRow: View {
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, sharer.share.removing == nil, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
+        if let rig = sharer.share.rig, !sharer.share.stopsRig, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
             if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("You're not in \(rig.unit)").font(.headline)

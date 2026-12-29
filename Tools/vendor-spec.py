@@ -45,6 +45,7 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
         ("IncomingPageDetailsResult", "result"),
         ("MyUnit", "state"),
         ("MyRig", "by"), ("MyRig", "phase"), ("RigFixResult", "phase"), ("RigPerson", "state"),
+        ("MyRig", "own_car"), ("RigFixResult", "own_car"),
         ("Snapshot", "rig_sharing"), ("RigSharingResult", "rig_sharing"),
         *(("PushChoices", kind) for kind in ("dispatch", "prealert", "emergency", "aircraft", "radio"))]
 # Read by the app one at a time (a list: each row of it), so that one it can't read never takes the calls, or the page,
