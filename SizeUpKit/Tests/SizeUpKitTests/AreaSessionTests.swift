@@ -20,7 +20,13 @@ private actor Hub: AreaHub {
     /// The firehouse of the person's company, and why it can't be read.
     var home: String?
     var homeFailure: HubFailure?
-    func homeFirehouse() throws(HubFailure) -> String? {
+    /// The profile doesn't answer until `releaseProfile`.
+    var isProfileHeld = false
+    private var heldProfile: CheckedContinuation<Void, Never>?
+    var isProfileWaiting: Bool { heldProfile != nil }
+    func releaseProfile() { isProfileHeld = false; heldProfile?.resume(); heldProfile = nil }
+    func homeFirehouse() async throws(HubFailure) -> String? {
+        if isProfileHeld { await withCheckedContinuation { heldProfile = $0 } }
         if let homeFailure { throw homeFailure }
         return home
     }
@@ -422,6 +428,35 @@ private final class Waits: Sendable {
     await session.refresh()
     await session.turnOn()
     #expect(session.isOn && watch.home == nil)
+}
+
+@Test @MainActor func theFirstReportDoesNotWaitForTheProfile() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    await hub.set { ($0.isProfileHeld, $0.home) = (true, "example-2") }
+    let turning = Task { await session.turnOn() }
+    while await !hub.isProfileWaiting { await Task.yield() }
+    #expect(await hub.reports.count == 1)
+    #expect(!session.isBusy && watch.isWatching)
+    await hub.releaseProfile()
+    await turning.value
+    #expect(session.isOn && watch.home == "example-2")
+}
+
+@Test(arguments: [false, true]) @MainActor func turnedOffByTheHubWhileTheProfileIsReadNothingIsWatched(isGone: Bool) async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    await hub.set { ($0.isProfileHeld, $0.home) = (true, "example-2") }
+    let turning = Task { await session.turnOn() }
+    while await !hub.isProfileWaiting { await Task.yield() }
+    // (a circle's news meanwhile, and the answer ends it)
+    if isGone { await hub.set { $0.isServed = false } } else { await hub.set { $0.answer = .stopped } }
+    await session.send()
+    #expect(!session.isOn && !watch.isWatching)
+    let starts = watch.starts
+    await hub.releaseProfile()
+    await turning.value
+    #expect(!session.isOn && !watch.isWatching && watch.starts == starts)
 }
 
 @Test func signingOutLeavesTheWordThatItTurnedThisOff() {
