@@ -85,7 +85,6 @@ struct SizeupApp: App {
         crew.rigMoment = { sharer.share.moment }
         live.rigMoment = { sharer.share.moment }
         _sharer = State(initialValue: sharer)
-        sharer.placed = { if auto.session.isConfirmDue { Task { await auto.confirm() } } }
         // (an alert wakes the app: also a chance to send what didn't go)
         let widget = HomeWidget(client: hub.client, crew: crew)
         self.widget = widget
@@ -108,9 +107,9 @@ struct SizeupApp: App {
             async let home: Void = widget.readAgain()
             _ = await (card, home)
             await auto.resume()
-            await auto.confirm()
-            // (last: it gets only the time iOS has left)
+            // (it gets only the time iOS has left, and goes before the look, which takes some)
             await tellTimes()
+            await auto.confirm()
         }
         alerts.onTimed = { send, date in if account.state != .signedOut { times.tapped(send, delivered: date) } }
         timing = AlertTiming(times: times, look: lookAtAlerts, tell: tellTimes)

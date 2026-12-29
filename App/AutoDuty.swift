@@ -70,9 +70,11 @@ final class AutoDuty {
 
     /// Woken for something else: says again that the person is still here (`AreaSession.confirm`).
     func confirm() async {
-        guard session.isConfirmDue else { return }
-        await inTime { await session.confirm() }
-        await askToBeWoken()
+        await inTime {
+            // (first, and also when nothing is due: the refresh that woke the app is used up)
+            await askToBeWoken()
+            await session.confirm()
+        }
     }
 
     /// A background refresh in an hour or so, which iOS grants or doesn't. Never over one asked for already, or while the
@@ -171,6 +173,7 @@ final class AutoDuty {
     func answered() async {}
     func resume() async {}
     func check() async { presence.saw(here) }
+    func recheck() async { presence.saw(here, by: .woken) }
     func stop() async { presence.forget() }
     func report() -> Presence.Report? { presence.report() }
 }

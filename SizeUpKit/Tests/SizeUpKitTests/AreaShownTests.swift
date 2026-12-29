@@ -36,3 +36,70 @@ import Testing
     presence.saw(Presence.Fix(latitude: 10, longitude: 20.1, accuracy: 10), at: later)
     #expect(presence.report(at: later)?.ageSeconds == 0)
 }
+
+private let station = Presence.Region(id: "example-1", kind: .firehouse, latitude: 10, longitude: 20, radius: 200)
+private let town = Presence.Region(id: "area", kind: .area, latitude: 10, longitude: 20, radius: 3000)
+private func moment(_ minutes: Double) -> Tap { Tap(boot: "a", clock: minutes * 60, wall: Date(timeIntervalSince1970: 1_700_000_000 + minutes * 60)) }
+private func there(_ speed: Double? = 0, age: TimeInterval = 0) -> Presence.Fix { Presence.Fix(latitude: 10, longitude: 20, accuracy: 10, speed: speed, age: age) }
+/// Out of the firehouse, well inside the area.
+private let downTown = Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 10)
+
+private func watching(inside: Bool) -> Presence {
+    var presence = Presence()
+    presence.watch([station, town], at: moment(0))
+    presence.heard(station.key, inside: inside, at: moment(0))
+    presence.heard(town.key, inside: true, at: moment(0))
+    return presence
+}
+
+@Test func aWakesLookNeverStartsAStayAlsoNotThroughLaterNews() {
+    var presence = watching(inside: false)
+    presence.saw(there(), by: .woken, at: moment(30))
+    #expect(presence.report(at: moment(30)) == .init(inside: true, at: "", forSeconds: 1800, ageSeconds: 1800))
+    presence.heard(town.key, inside: true, at: moment(31))
+    #expect(presence.report(at: moment(31))?.at == "")
+}
+
+@Test func aWakesLookRepeatsTheStaySaidAndSaysWhenItIsOver() {
+    var presence = watching(inside: true)
+    presence.saw(there(), by: .woken, at: moment(60))
+    #expect(presence.report(at: moment(60)) == .init(inside: true, at: "example-1", forSeconds: 3600, ageSeconds: 0))
+    presence.saw(downTown, by: .woken, at: moment(70))
+    #expect(presence.report(at: moment(70)) == .init(inside: true, at: "", forSeconds: 0, ageSeconds: 0))
+    // (nor is a stay just left taken up again by a wake)
+    presence.saw(there(), by: .woken, at: moment(72))
+    #expect(presence.report(at: moment(72))?.at == "")
+}
+
+@Test(arguments: [Double?.some(10), Double?.some(2.1), nil]) func aLookThatDoesNotShowAPhoneStandingStillStartsNoStay(speed: Double?) {
+    var presence = watching(inside: false)
+    presence.saw(there(speed), at: moment(30))
+    #expect(presence.report(at: moment(30))?.at == "")
+    presence.heard(town.key, inside: true, at: moment(31))
+    #expect(presence.report(at: moment(31))?.at == "")
+    // A stay already there is still said by it.
+    var staying = watching(inside: true)
+    staying.saw(there(speed), at: moment(30))
+    #expect(staying.report(at: moment(30))?.at == "example-1" && staying.report(at: moment(30))?.ageSeconds == 0)
+    presence.saw(there(2), at: moment(40))
+    #expect(presence.report(at: moment(40))?.at == "example-1")
+}
+
+@Test(arguments: [Presence.Look.opened, .woken]) func leavingIsSaidAlsoAtTheEdgeOfTheArea(look: Presence.Look) {
+    let edge = Presence.Region(id: "edge", kind: .area, latitude: 10, longitude: 20.1, radius: 3000)
+    var presence = Presence()
+    presence.watch([station, edge], at: moment(0))
+    presence.heard(station.key, inside: true, at: moment(0))
+    presence.heard(edge.key, inside: true, at: moment(0))
+    presence.saw(.init(latitude: 10, longitude: 20.1 + 3000 / (111_320 * cos(10 * .pi / 180)), accuracy: 30), by: look, at: moment(60))
+    #expect(presence.report(at: moment(60))?.at == "")
+}
+
+@Test func whatALookFindsIsAsOldAsItsFixAndWithNoCirclesItFindsNothing() {
+    var presence = watching(inside: true)
+    presence.saw(there(age: 40), by: .woken, at: moment(60))
+    #expect(presence.report(at: moment(60))?.ageSeconds == 40)
+    var none = Presence()
+    none.saw(there(), at: moment(1))
+    #expect(none == Presence())
+}

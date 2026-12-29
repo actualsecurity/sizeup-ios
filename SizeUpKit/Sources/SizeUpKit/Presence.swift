@@ -24,10 +24,18 @@ public struct Presence: Codable, Equatable, Sendable {
     /// One look at where the phone is. Never kept, never sent.
     public struct Fix: Hashable, Sendable {
         let latitude, longitude, accuracy: Double
+        /// In metres a second; nil when iOS doesn't say.
+        let speed: Double?
+        /// How old the fix was when it was taken.
+        let age: TimeInterval
 
-        public init(latitude: Double, longitude: Double, accuracy: Double) {
+        public init(latitude: Double, longitude: Double, accuracy: Double, speed: Double? = 0, age: TimeInterval = 0) {
             (self.latitude, self.longitude, self.accuracy) = (latitude, longitude, accuracy)
+            (self.speed, self.age) = (speed, age)
         }
+
+        /// Only a phone known to be about still is arriving somewhere: with no speed, nothing says it isn't driving past.
+        var isStill: Bool { speed.map { $0 <= 2 } ?? false }
 
         /// iOS may give only the neighbourhood: no use among firehouses.
         var isGood: Bool { accuracy >= 0 && accuracy <= 150 }
@@ -104,25 +112,46 @@ public struct Presence: Codable, Equatable, Sendable {
         settle(fix: fix, at: now)
     }
 
+    /// Why the phone looks: the person has the app open, or iOS woke it for something else.
+    public enum Look: Sendable { case opened, woken }
+
     /// A look at where the phone is, while it runs anyway. It says only what it is sure of.
-    public mutating func saw(_ fix: Fix, at now: Tap = .now) {
-        guard fix.isGood else { return }
-        var isSurelyIn = false, isSurelyOut = true
+    ///
+    /// Arriving at a firehouse is told by iOS's circles, and by a look only with the app opened and the phone about
+    /// still. A wake's look puts the phone in no circle it wasn't in: it says again what was said, or that it is over.
+    public mutating func saw(_ fix: Fix, by look: Look = .opened, at now: Tap = .now) {
+        guard fix.isGood, !regions.isEmpty else { return }
+        let mayArrive = look == .opened && fix.isStill
+        var next = self, isSurelyIn = false, isSurelyOut = true, isAtAnother = false
         for region in regions {
             let distance = fix.distance(to: region)
-            if distance + fix.accuracy <= region.radius { (isInside[region.key], isSurelyIn) = (true, true) }
-            if distance - fix.accuracy > region.radius { isInside[region.key] = false } else { isSurelyOut = false }
+            if distance + fix.accuracy <= region.radius {
+                isSurelyIn = true
+                if mayArrive || isInside[region.key] == true || (look == .opened && region.kind == .area) { next.isInside[region.key] = true }
+                else if region.kind == .firehouse { isAtAnother = true }
+            }
+            if distance - fix.accuracy > region.radius { next.isInside[region.key] = false } else { isSurelyOut = false }
         }
-        // In the area or not has to follow from this look alone: else what was known before would be sent as new.
-        guard isSurelyIn || isSurelyOut else { return }
+        if mayArrive { isInside = next.isInside }
         // Only a look that settles the stay counted makes it newly found: else an old one would be sent as new.
+        var isLeaving = false
         if let stay {
             guard let house = regions.first(where: { $0.kind == .firehouse && $0.id == stay.firehouse }) else { return }
             let distance = fix.distance(to: house)
-            guard distance + fix.accuracy <= house.radius || distance - fix.accuracy > house.radius else { return }
+            isLeaving = distance - fix.accuracy > house.radius
+            guard isLeaving || distance + fix.accuracy <= house.radius else { return }
         }
-        found = now
-        settle(fix: fix, at: now)
+        // In the area or not has to follow from this look alone, or what was known before would be sent as new. But
+        // leaving a firehouse is said also where the look can't tell of the area.
+        guard isSurelyIn || isSurelyOut || isLeaving else { return }
+        // (nor "at no firehouse" of one who may just have come to one)
+        if !mayArrive, !isLeaving, stay == nil, isAtAnother || (isSurelyIn && next.inArea != true) { return }
+        self = next
+        let then = Tap(boot: now.boot, clock: now.clock - fix.age, wall: now.wall.addingTimeInterval(-fix.age))
+        if found.map({ $0.age(at: now) > fix.age }) ?? true { found = then }
+        if mayArrive { return settle(fix: fix, at: now) }
+        drop(at: now)
+        if isLeaving || (stay == nil && away == nil && allOutOfFirehouses) { leave(at: now) }
     }
 
     /// Whether two firehouses' circles both hold the phone, so that a look at where it is would help.

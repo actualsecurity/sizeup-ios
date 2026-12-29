@@ -35,7 +35,16 @@ private actor Hub: AreaHub {
 
     func set(_ change: @Sendable (isolated Hub) -> Void) { change(self) }
 
-    func area() throws(HubFailure) -> AreaState {
+    var who: String? = "1"
+    func person() -> String? { who }
+    /// The list of who is in doesn't answer until `releaseArea`.
+    var isAreaHeld = false
+    private var heldArea: CheckedContinuation<Void, Never>?
+    var isAreaWaiting: Bool { heldArea != nil }
+    func releaseArea() { isAreaHeld = false; heldArea?.resume(); heldArea = nil }
+
+    func area() async throws(HubFailure) -> AreaState {
+        if isAreaHeld { await withCheckedContinuation { heldArea = $0 } }
         if let failure { throw failure }
         guard isServed else { throw .notServed }
         guard isReachable else { throw .unreachable }
@@ -77,6 +86,9 @@ private actor Hub: AreaHub {
     func start(_ regions: [Presence.Region], home: String?) { (isWatching, starts) = (true, starts + 1) }
     func resume() { isWatching = true }
     func check() { if sees { isFound = true } }
+    /// Looks of a wake.
+    var rechecks = 0
+    func recheck() { rechecks += 1; if sees { isFound = true } }
     func stop() { (isWatching, isFound) = (false, false) }
     func report() -> Presence.Report? { isWatching && isFound ? found : nil }
 }
@@ -497,4 +509,41 @@ private final class Hours: Sendable {
 
 private func member(_ id: String, _ name: String) -> Member {
     Member(try! JSONDecoder().decode(Components.Schemas.Person.self, from: Data(#"{"id":"\#(id)","name":"\#(name)","callsign":""}"#.utf8)))
+}
+
+@Test @MainActor func aWakeLooksAsAWakeDoes() async {
+    let (hub, watch, hours) = (Hub(), Watch(), Hours())
+    let session = await session(hub, watch)
+    session.clock = { hours.now }
+    await session.turnOn()
+    #expect(watch.rechecks == 0)
+    hours.pass(3600)
+    await session.confirm()
+    #expect(watch.rechecks == 1)
+}
+
+@Test @MainActor func aNoIsThePersonsOwnNotThePhones() async {
+    let (hub, shelf) = (Hub(), Shelf())
+    let session = AreaSession(hub: hub, watch: Watch(), store: shelf)
+    await session.refresh()
+    session.decline()
+    await session.forget()
+    await session.refresh()
+    #expect(!session.isAskable)
+    await session.forget()
+    await hub.set { $0.who = "2" }
+    await session.refresh()
+    #expect(session.isAskable)
+}
+
+@Test @MainActor func anAnswerThatArrivesAfterASignOutAsksNobody() async {
+    let hub = Hub()
+    let session = AreaSession(hub: hub, watch: Watch(), store: Shelf())
+    await hub.set { $0.isAreaHeld = true }
+    let reading = Task { await session.refresh() }
+    while await !hub.isAreaWaiting { await Task.yield() }
+    await session.forget()
+    await hub.releaseArea()
+    await reading.value
+    #expect(!session.isAskable && !session.isOffered)
 }

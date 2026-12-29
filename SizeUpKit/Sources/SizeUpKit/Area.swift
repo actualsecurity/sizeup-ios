@@ -42,6 +42,8 @@ public enum AreaAnswer: Equatable, Sendable {
 }
 
 public protocol AreaHub: Sendable {
+    /// The person's id as others see them; nil where the hub doesn't say.
+    func person() async throws(HubFailure) -> String?
     func area() async throws(HubFailure) -> AreaState
     func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer
     func reportArea(_ report: Presence.Report, seq: Int) async throws(HubFailure) -> AreaAnswer
