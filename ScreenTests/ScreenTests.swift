@@ -1375,6 +1375,85 @@ final class ScreenTests: XCTestCase {
 
     private func row(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch }
 
+    /// #111: name, unit, rank and qualifications wherever people are listed; a chief officer by name and number.
+    func testAPersonsUnitStandsByTheirName() throws {
+        let now = Date.now.timeIntervalSince1970
+        let lieutenant: StubHub.JSON = ["id": "lieutenant", "short": "LT", "name": "Lieutenant"]
+        let chauffeur: [StubHub.JSON] = [["id": "ecc", "short": "ECC", "name": "Engine Company Chauffeur"]]
+        let driver: StubHub.JSON = ["id": "9", "name": "Alexandria Sample", "callsign": "55", "primary_unit": "E99", "rank": lieutenant, "quals": chauffeur]
+        let chief: StubHub.JSON = ["id": "12", "name": "Casey Example", "callsign": "", "primary_unit": "9901",
+                                   "rank": ["id": "chief", "short": "CHIEF", "name": "Chief"]]
+        var car = try unit("7", "9901", "Chief of Department", "AV")
+        car["kind"] = "chief"
+        var engine = try unit("1", "E60", "Engine 60", "AV")
+        engine["manning"] = ["state": "manned", "by": [driver]]
+        try board(boardCalls, units: [engine, unit("3", "L31", "Ladder 31", "OS", ["out_of_service": "Pump test"]), car])
+        try openAnsweringSetUp(asksRig: true)
+        var list = try StubHub.example("ResponseList"), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        items[0]["person"] = driver
+        items[0]["rig"] = ["id": "5", "name": "L99"]
+        items[1]["person"] = chief
+        list["items"] = items
+        hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
+        hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["items"] = [["person": driver, "since": now - 60, "until": now + 7200], ["person": chief, "since": now - 60, "until": now + 7200]]
+        hub.answer("/duty", roster)
+        open()
+        let named = "Alexandria Sample, E99, 55, Lieutenant, Engine Company Chauffeur"
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Duty"].tap()
+        // (a phone just made asks for location here)
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Don’t Allow"]
+        if ask.waitForExistence(timeout: 5) { ask.tap() }
+        XCTAssert(text(named).waitForExistence(timeout: 10))
+        // A chief officer: name and number only.
+        XCTAssert(text("Casey Example, 9901").exists)
+        XCTAssertFalse(text("Casey Example, 9901, Chief").exists)
+        attach("unit-duty")
+        try audit()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Manned").waitForExistence(timeout: 10))
+        let heading = text("Out of service")
+        XCTAssertGreaterThan(heading.frame.minY, text("Engine 60").frame.maxY)
+        XCTAssertGreaterThan(text("Pump test").frame.minY, heading.frame.minY)
+        attach("unit-units-oos")
+        try audit()
+        text("Engine 60").tap()
+        XCTAssert(text(named).waitForExistence(timeout: 5))
+        attach("unit-manning")
+        app.buttons["Done"].tap()
+        app.tabBars.buttons["Calls"].tap()
+        text("100 Example Ave").tap()
+        show("Crew")
+        XCTAssert(reach(named))
+        XCTAssert(text("To station").exists)
+        attach("unit-members")
+        try audit()
+        answer("To station")
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
+        XCTAssert(text("Alexandria Sample E99").waitForExistence(timeout: 5))
+        attach("unit-rig-others")
+    }
+
+    /// Who has seen a notice is written the same way.
+    func testWhoHasSeenANoticeIsNamedWithTheirUnit() throws {
+        signInAsMember()
+        var seen = try upNotice().notice
+        seen["acknowledged"] = [["person": ["id": "7", "name": "Alex Sample", "callsign": "", "primary_unit": "E99",
+                                            "rank": ["id": "lieutenant", "short": "LT", "name": "Lieutenant"]], "at": Date.now.timeIntervalSince1970]]
+        try board([seen])
+        open()
+        XCTAssert(row("Alarm offline").waitForExistence(timeout: 10))
+        row("Alarm offline").tap()
+        XCTAssert(reach("Alex Sample, E99, Lieutenant"))
+        attach("unit-acknowledged")
+        try audit()
+    }
+
     func testANoticeSitsUnderTheCallsAndOpensInPlace() throws {
         signInAsMember()
         var fire = try StubHub.example("IncidentDetail")

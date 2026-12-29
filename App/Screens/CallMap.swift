@@ -325,7 +325,7 @@ final class PersonAnnotation: MLNPointAnnotation {
         self.person = person
         super.init()
         coordinate = person.point.coordinate
-        title = person.name
+        title = person.written
         subtitle = String(localized: "On the way for \(person.rig)")
     }
 
@@ -349,7 +349,7 @@ private final class PersonView: MLNAnnotationView {
         addSubview(image)
         layer.zPosition = 0.8
         isAccessibilityElement = true
-        accessibilityLabel = String(localized: "\(person.name), on the way for \(person.rig)")
+        accessibilityLabel = String(localized: "\(person.spoken), on the way for \(person.rig)")
     }
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }

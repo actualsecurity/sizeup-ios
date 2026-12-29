@@ -178,6 +178,7 @@ public struct SizeUp: Sendable, Identifiable {
 /// One member has seen a notice. It says nothing of coming.
 public struct Acknowledgement: Sendable, Hashable, Identifiable {
     public let person, name: String
+    public let member: Member
     public let at: Date
     public var id: String { person }
 }
@@ -200,7 +201,7 @@ extension SizeUp {
         isEmergency = call.emergency
         isNotice = call.notice == true && !call.emergency
         acknowledged = (call.acknowledged ?? []).map {
-            Acknowledgement(person: $0.person.id, name: $0.person.name.isEmpty ? $0.person.callsign : $0.person.name, at: Date(timeIntervalSince1970: $0.at))
+            Acknowledgement(person: $0.person.id, name: $0.person.name.isEmpty ? $0.person.callsign : $0.person.name, member: Member($0.person), at: Date(timeIntervalSince1970: $0.at))
         }
         let isOpen = !["closed", "dismissed"].contains(call.status)
         self.isOpen = isOpen

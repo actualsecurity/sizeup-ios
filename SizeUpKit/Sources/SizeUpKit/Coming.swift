@@ -6,12 +6,37 @@ public struct Member: Hashable, Sendable, Identifiable {
     public let id, name, callsign: String
     /// Rank, then qualifications, as the admins have them. None without profiles.
     public let titles: [Title]
+    /// Their primary unit, by board code: "E99", or a chief's number. Empty for none.
+    public let unit: String
 
     init(_ person: Components.Schemas.Person) {
         titles = (person.rank.map { [Title($0)] } ?? []) + (person.quals ?? []).map(Title.init)
         id = person.id
         name = person.name.isEmpty ? "Name not set" : person.name
         callsign = person.callsign
+        unit = person.primaryUnit ?? ""
+    }
+
+    /// What stands after the name, in this order, as the website writes it: the unit, the callsign, then rank and
+    /// qualifications. Nothing is said twice. A chief officer (their unit is a chief's): the unit only.
+    public func after(isChief: Bool) -> (unit: String, callsign: String, titles: [Title]) {
+        func same(_ one: String, _ other: String) -> Bool {
+            one.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(other.trimmingCharacters(in: .whitespaces)) == .orderedSame
+        }
+        let isChief = isChief && !unit.isEmpty
+        return (same(unit, name) ? "" : unit, isChief || same(callsign, unit) ? "" : callsign, isChief ? [] : titles)
+    }
+
+    /// In one line, for a map's label: no callsign there, as on the website.
+    public func written(isChief: Bool) -> String {
+        let after = after(isChief: isChief)
+        return ([name, after.unit] + after.titles.map(\.short)).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// The same as it is read out, the titles in full.
+    public func spoken(isChief: Bool, callsign: Bool = true) -> String {
+        let after = after(isChief: isChief)
+        return ([name, after.unit, callsign ? after.callsign : ""] + after.titles.map(\.name)).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
