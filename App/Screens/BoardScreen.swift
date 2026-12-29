@@ -223,8 +223,7 @@ private struct PossibleCallRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: call.isCanceled ? "phone.down" : "phone.arrow.down.left").font(.title3).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                // (the kind first, as in the alert)
-                Text(call.isCanceled ? "Possible call canceled" : call.typeName.map { "\($0) · possible call" } ?? "Possible call").font(.title3.weight(.semibold))
+                Text(call.title).font(.title3.weight(.semibold))
                 if !call.note.isEmpty { Text(call.note) }
                 Text("Since \(call.since.clock) · \(from)").foregroundStyle(.quiet)
                 if let unread = call.unread { NotUpdated(seconds: unread) }
