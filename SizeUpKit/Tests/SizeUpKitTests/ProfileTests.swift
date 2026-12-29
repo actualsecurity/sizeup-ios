@@ -43,6 +43,11 @@ private func meta(_ features: [String: Bool]) -> Data {
     #expect(sent["company"] as? String == company)
 }
 
+@Test func theOwnCompanysFirehouseIsToldFromTheProfile() async throws {
+    let profile = try await FakeHub(200, try body("MyProfile")).client().setCompany("example-engine-co")
+    #expect(profile.homeFirehouse == "example-engine-1")
+}
+
 @Test(arguments: [("72000", TimeInterval?.some(72000)), (nil, nil)]) func theDailyLimitIsNotBusy(header: String?, wait: TimeInterval?) async {
     let said = Data(#"{"error":{"code":"rate_limited","message":"try again later"}}"#.utf8)
     let fake = FakeHub(429, said, retryAfter: header)

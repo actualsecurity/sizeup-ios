@@ -8,6 +8,8 @@ public struct Profile: Hashable, Sendable {
         public let id, name: String
         /// Its home firehouse's name; nil for none set.
         public let home: String?
+        /// That firehouse's id: the one its circle goes by.
+        let homeID: String?
     }
 
     public let member: Member
@@ -18,8 +20,11 @@ public struct Profile: Hashable, Sendable {
     init(_ mine: Components.Schemas.MyProfile) {
         member = Member(mine.person)
         company = mine.person.company?.id
-        companies = mine.companies.map { Company(id: $0.id, name: $0.name, home: $0.home?.name) }
+        companies = mine.companies.map { Company(id: $0.id, name: $0.name, home: $0.home?.name, homeID: $0.home?.id) }
     }
+
+    /// Their own company's firehouse; nil with no company, or none set for it.
+    var homeFirehouse: String? { companies.first { $0.id == company }?.homeID }
 }
 
 /// Why a change of company wasn't saved.

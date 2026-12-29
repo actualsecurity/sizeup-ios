@@ -180,7 +180,8 @@ public struct Presence: Codable, Equatable, Sendable {
         }
     }
 
-    /// The one a fix clearly picks; else the stay already counted; else the only one; else the home firehouse.
+    /// The one a fix clearly picks; else the stay already counted; else the only one; else, with the home
+    /// firehouse among them, a counted one just left or that home.
     private func choose(among near: [Region], fix: Fix?, at now: Tap) -> String? {
         if near.count > 1, let fix, fix.isGood {
             let sorted = near.map { ($0.id, fix.distance(to: $0)) }.sorted { $0.1 < $1.1 }
@@ -188,7 +189,10 @@ public struct Presence: Codable, Equatable, Sendable {
         }
         if let stay, stay.since.age(at: now) >= Self.counted, near.contains(where: { $0.id == stay.firehouse }) { return stay.firehouse }
         if near.count == 1 { return near[0].id }
-        return near.first { $0.id == home }?.id
+        guard let homeHere = near.first(where: { $0.id == home })?.id else { return nil }
+        // (a stay just left is still that one, not to be lost to the home firehouse)
+        if stay == nil, let left, left.stay.since.age(at: left.at) >= Self.counted, near.contains(where: { $0.id == left.stay.firehouse }) { return left.stay.firehouse }
+        return homeHere
     }
 
     private mutating func arrive(_ firehouse: String, at now: Tap) {

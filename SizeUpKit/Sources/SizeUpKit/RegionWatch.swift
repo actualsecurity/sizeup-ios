@@ -14,7 +14,6 @@ public final class RegionWatch: RegionWatching {
     /// There is something new to say (`report`). It has seconds: iOS gives about ten when it wakes the app.
     public var news: @MainActor () async -> Void = {}
     private var presence: Presence
-    private var monitor: CLMonitor?
     private var session: CLServiceSession?
     private var events: Task<Void, Never>?
 
@@ -61,22 +60,10 @@ public final class RegionWatch: RegionWatching {
     public func resume() async {
         guard load(), !presence.regions.isEmpty else { return }
         if session == nil { session = Self.askAlways() }
+        await keeper.match()
         let monitor = await opened()
-        let wanted = Dictionary(presence.regions.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        for key in await monitor.identifiers {
-            let condition = await monitor.record(for: key)?.condition as? CLMonitor.CircularGeographicCondition
-            // (gone from the list, or moved: iOS starts over on it)
-            if let region = wanted[key], let condition, condition.center.latitude == region.latitude,
-               condition.center.longitude == region.longitude, condition.radius == region.radius { continue }
-            await monitor.remove(key)
-        }
-        let watched = Set(await monitor.identifiers)
-        // (iOS watches at most 20 for one app)
-        for region in presence.regions.prefix(20) where !watched.contains(region.key) {
-            let circle = CLMonitor.CircularGeographicCondition(center: CLLocationCoordinate2D(latitude: region.latitude, longitude: region.longitude), radius: region.radius)
-            await monitor.add(circle, identifier: region.key, assuming: .unknown)
-        }
-        if events == nil {
+        // (turned off meanwhile: nothing is listened for)
+        if events == nil, !presence.regions.isEmpty {
             events = Task { [weak self] in
                 do {
                     for try await event in await monitor.events { await self?.heard(event) }
@@ -110,22 +97,24 @@ public final class RegionWatch: RegionWatching {
         events?.cancel()
         events = nil
         session = nil
-        if !presence.regions.isEmpty || monitor != nil {
-            let monitor = await opened()
-            for key in await monitor.identifiers { await monitor.remove(key) }
-        }
+        let mayBeWatched = !presence.regions.isEmpty || opening != nil
+        // (forgotten before anything is waited for: what runs meanwhile finds nothing wanted)
         presence.forget()
         file.remove()
+        guard mayBeWatched else { return }
+        keeper.clear()
+        await keeper.match()
     }
+
+    private lazy var keeper = CircleKeeper(open: { [unowned self] in Monitored(monitor: await opened()) },
+                                           wanted: { [unowned self] in presence.regions })
 
     /// Only one monitor of a name may be open.
     private var opening: Task<CLMonitor, Never>?
 
     private func opened() async -> CLMonitor {
         if opening == nil { opening = Task { await CLMonitor("SizeupRegions") } }
-        let monitor = await opening!.value
-        self.monitor = monitor
-        return monitor
+        return await opening!.value
     }
 
     private func heard(_ event: CLMonitor.Event) async {
@@ -178,5 +167,23 @@ public final class RegionWatch: RegionWatching {
         defer { limit.cancel() }
         return await reading.value
     }
+}
+
+private struct Monitored: Circles {
+    let monitor: CLMonitor
+
+    func keys() async -> [String] { await monitor.identifiers }
+
+    func holds(_ region: Presence.Region) async -> Bool {
+        guard let circle = await monitor.record(for: region.key)?.condition as? CLMonitor.CircularGeographicCondition else { return false }
+        return circle.center.latitude == region.latitude && circle.center.longitude == region.longitude && circle.radius == region.radius
+    }
+
+    func add(_ region: Presence.Region) async {
+        let circle = CLMonitor.CircularGeographicCondition(center: CLLocationCoordinate2D(latitude: region.latitude, longitude: region.longitude), radius: region.radius)
+        await monitor.add(circle, identifier: region.key, assuming: .unknown)
+    }
+
+    func remove(_ key: String) async { await monitor.remove(key) }
 }
 #endif

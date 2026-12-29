@@ -82,6 +82,23 @@ private func outside(home: String? = nil) -> Presence {
     #expect(presence.report(at: tap(30))?.at == "example-1")
 }
 
+/// Counted at one, away from both for a moment, then one look finds it in its circle and the home one's.
+@Test(arguments: [(30.0, "example-1", 2040.0), (3.0, "example-2", 0.0)]) func aCountedStayJustLeftIsNotLostToTheHomeFirehouse(left: Double, at: String, for seconds: Double) {
+    var presence = outside(home: "example-2")
+    presence.heard(one.key, inside: true, at: tap(1))
+    presence.heard(one.key, inside: false, at: tap(1 + left))
+    presence.saw(.init(latitude: 10.0015, longitude: 20, accuracy: 20), at: tap(7 + left - 2))
+    #expect(presence.report(at: tap(7 + left - 2))?.at == at)
+}
+
+@Test func withNoHomeKnownAStayJustLeftIsNotTakenUpBetweenTwo() {
+    var presence = outside()
+    presence.heard(one.key, inside: true, at: tap(1))
+    presence.heard(one.key, inside: false, at: tap(30))
+    presence.saw(.init(latitude: 10.0015, longitude: 20, accuracy: 20), at: tap(35))
+    #expect(presence.report(at: tap(35))?.at == "")
+}
+
 @Test func notKnowingIsNotLeaving() {
     var presence = outside()
     presence.heard(area.key, inside: true, at: tap(1))
