@@ -82,11 +82,13 @@ final class AutoDuty {
     /// call's card is up: that asks for its own, sooner, and iOS keeps only the last.
     private func askToBeWoken() async {
         guard session.isOn, !session.isPaused else { return }
+        let name = LockScreen.refresh
         let isAsked = await withCheckedContinuation { done in
-            BGTaskScheduler.shared.getPendingTaskRequests { done.resume(returning: $0.contains { $0.identifier == LockScreen.refresh }) }
+            // (iOS answers on a thread of its own: nothing of the main actor's in here)
+            BGTaskScheduler.shared.getPendingTaskRequests { @Sendable asked in done.resume(returning: asked.contains { $0.identifier == name }) }
         }
         guard !isAsked, !Activity<CallAttributes>.activities.contains(where: { $0.activityState == .active || $0.activityState == .stale }) else { return }
-        let request = BGAppRefreshTaskRequest(identifier: LockScreen.refresh)
+        let request = BGAppRefreshTaskRequest(identifier: name)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 3600)
         try? BGTaskScheduler.shared.submit(request)
     }
