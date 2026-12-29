@@ -122,11 +122,28 @@ public struct Standing: Hashable, Sendable {
     }
 }
 
-/// A notice that is up at the same building as a call.
+/// A notice that is up where a call is: at its building, on its street, or on a rig's way to it.
 public struct PlaceNotice: Hashable, Sendable, Identifiable {
     /// The notice's own event.
     public let id: String
     public let standing: Standing
+    /// Where on the street; nil at the same building, and when it isn't known. Not repeated in the title.
+    public var place: String? = nil
+    /// It is on a rig's way to the call, not at it.
+    public var isOnWay = false
+
+    /// The line under the title: where it is, and that it is on the way, so it isn't taken for one at the scene.
+    public var placeLine: String? {
+        guard isOnWay else { return place }
+        return place.map { String(localized: "On the way · \($0)") } ?? String(localized: "On the way")
+    }
+}
+
+/// A street notice on the likely way of some rigs to a call: only for a person on one of them.
+public struct RouteNotice: Hashable, Sendable {
+    public let notice: PlaceNotice
+    /// Board codes, "E99".
+    public let units: Set<String>
 }
 
 /// What a responder needs before getting on scene, in the order it is needed.
@@ -146,8 +163,10 @@ public struct SizeUp: Sendable, Identifiable {
     public let isNotice: Bool
     /// What it is about and until when, on a notice that says so. Nil from an older hub.
     public let standing: Standing?
-    /// The notices up at this call's building.
+    /// The notices up at this call's building, and on its street.
     public internal(set) var placeNotices: [PlaceNotice]
+    /// The street notices on the way there, each with its rigs: shown by `notices(onRig:)`.
+    public internal(set) var routeNotices: [RouteNotice]
     /// Who has acknowledged this notice, the earliest first.
     public let acknowledged: [Acknowledgement]
     public let kind, detail: String
@@ -207,7 +226,10 @@ extension SizeUp {
         self.isOpen = isOpen
         let isNotice = call.notice == true && !call.emergency
         standing = isNotice ? (call.noticeInfo?.value1).map { Standing(title: $0.title, until: $0.untilAt.map(Date.init(timeIntervalSince1970:))) } : nil
-        placeNotices = isNotice || !isOpen ? [] : (call.placeNotices ?? []).map(PlaceNotice.init)
+        // (each notice is read by itself, and one that can't be is left out: Lenient.swift)
+        let isShown = isOpen && !isNotice
+        placeNotices = isShown ? (call.placeNotices ?? []).compactMap { $0.read().map { PlaceNotice($0) } } : []
+        routeNotices = isShown ? (call.routeNotices ?? []).compactMap { $0.read().map { RouteNotice($0) } } : []
         isOurs = ["CAD feed", "60 Control page"].contains(call.source) || call.emergency
         kind = names.type(call._type, call.typeName)
         detail = call.subtype.isEmpty ? "" : names.subtype(call.subtype, call.subtypeName)
@@ -256,7 +278,7 @@ extension SizeUp {
         (self.address, street, crossStreets, self.place, point) = (place.label, address, place.whereabouts, "", place.point)
         (remarks, created, self.asOf, units, radio) = ("", Date(timeIntervalSince1970: asOf), Date(timeIntervalSince1970: asOf), [], [])
         (isNotice, acknowledged, isOurs, pages) = (false, [], false, [])
-        (standing, placeNotices) = (nil, notices.map(PlaceNotice.init))
+        (standing, placeNotices, routeNotices) = (nil, notices.map { PlaceNotice($0) }, [])
         facts = Self.facts(notes: notes, points: points, address: address)
     }
 
@@ -279,10 +301,35 @@ extension SizeUp {
     }
 }
 
+extension SizeUp {
+    /// The notices to show on this call to somebody on `rig`, each once: those here, then those on that rig's way.
+    /// With no rig, only those here.
+    public func notices(onRig rig: String?) -> [PlaceNotice] {
+        var seen: Set<String> = []
+        let onWay = rig.map { rig in routeNotices.filter { $0.units.contains(rig) }.map(\.notice) } ?? []
+        return (placeNotices + onWay).filter { seen.insert($0.id).inserted }
+    }
+}
+
 extension PlaceNotice {
     init(_ notice: Components.Schemas.PlaceNotice) {
-        self.init(id: notice.incidentId,
-                  standing: Standing(title: notice.title, until: notice.untilAt.map(Date.init(timeIntervalSince1970:))))
+        self.init(id: notice.incidentId, title: notice.title, untilAt: notice.untilAt, place: notice.place)
+    }
+
+    /// The hub ends a street notice's title with where it is, which has a line of its own here.
+    init(id: String, title: String, untilAt: Double?, place: String?) {
+        let place = place.flatMap { $0.isEmpty ? nil : $0 }
+        var title = title
+        if let place, title.hasSuffix(", \(place)") { title.removeLast(place.count + 2) }
+        self.init(id: id, standing: Standing(title: title, until: untilAt.map(Date.init(timeIntervalSince1970:))), place: place)
+    }
+}
+
+extension RouteNotice {
+    init(_ notice: Components.Schemas.RouteNotice) {
+        var line = PlaceNotice(id: notice.incidentId, title: notice.title, untilAt: notice.untilAt, place: notice.place)
+        line.isOnWay = true
+        self.init(notice: line, units: Set(notice.units))
     }
 }
 

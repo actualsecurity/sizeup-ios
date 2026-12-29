@@ -1373,6 +1373,48 @@ final class ScreenTests: XCTestCase {
         return (event, until)
     }
 
+    func testStreetNoticesAreOnACallAndThoseOnTheWayAreForItsRig() throws {
+        try openAnsweringSetUp(asksRig: true)
+        var call = try StubHub.example("IncidentDetail")
+        (call["created_at"], call["server_time"]) = (Date.now.timeIntervalSince1970 - 200, Date.now.timeIntervalSince1970)
+        call["place_notices"] = [["incident_id": "2001", "title": "Road closed, Example Ave at Sample St", "until_at": NSNull(), "open_ended": true,
+                                  "why": "street", "place": "Example Ave at Sample St"]]
+        call["route_notices"] = [["incident_id": "2002", "title": "Water main work, Test Rd at Sample Ct", "until_at": NSNull(), "open_ended": true,
+                                  "place": "Test Rd at Sample Ct", "units": ["L99"]]]
+        hub.answer("/incidents/1042", call)
+        try board([call])
+        // The hub's answers from here on: what the person has said so far.
+        func has(_ getting: StubHub.JSON) throws {
+            var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+            var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+            (mine["place"], mine["rig"]) = (nil, nil)
+            mine.merge(getting) { $1 }
+            (result["current"], items[0], list["mine"], list["server_time"]) = (mine, mine, mine, Date.now.timeIntervalSince1970)
+            list["items"] = items
+            hub.answer("/me/incidents/1042/response", result)
+            hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        }
+        try has([:])
+        open("1042")
+        let street = row("Road closed"), onTheWay = row("Water main work")
+        XCTAssert(street.waitForExistence(timeout: 10))
+        XCTAssert(street.label.contains("Example Ave at Sample St"), street.label)
+        XCTAssertFalse(onTheWay.exists)
+        answer("To station")
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        XCTAssertFalse(onTheWay.exists)
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        try has(["place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"], "rig": ["id": "5", "name": "L99"]])
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
+        XCTAssert(onTheWay.waitForExistence(timeout: 10))
+        XCTAssert(onTheWay.label.contains("On the way · Test Rd at Sample Ct"), onTheWay.label)
+        XCTAssertFalse(street.label.contains("On the way"), street.label)
+        XCTAssertLessThanOrEqual(street.frame.maxY, onTheWay.frame.minY)
+        keep("call-with-street-notices")
+    }
+
     private func row(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch }
 
     /// #111: name, unit, rank and qualifications wherever people are listed; a chief officer by name and number.

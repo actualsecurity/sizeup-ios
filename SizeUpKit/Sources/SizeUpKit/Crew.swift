@@ -136,7 +136,9 @@ public final class Crew {
     /// Told when an automation's answer, or Undo, is said here and before it goes anywhere.
     @ObservationIgnored public var saidNotByHand: @MainActor () -> Void = {}
     /// Told of the rig that came back with an answer: this phone is to share its location for it, from now.
-    @ObservationIgnored public var heardRig: @MainActor (MyRig, Date) -> Void = { _, _ in }
+    @ObservationIgnored public var heardRig: @MainActor (MyRig, Date, RigShare.Moment?) -> Void = { _, _, _ in }
+    /// What the phone's share of a rig knows as an answer is sent: an older answer that comes late is told apart by it.
+    @ObservationIgnored public var rigMoment: @MainActor () -> RigShare.Moment? = { nil }
     /// Why the last automation's answer for a call was dropped, and the call in words as last read.
     @ObservationIgnored private var refused: [String: AutoAnswer.Refusal] = [:]
     @ObservationIgnored private var lines: [String: String] = [:]
@@ -229,11 +231,29 @@ public final class Crew {
     public func gettingName(_ call: String) -> String? {
         guard let getting = getting(call) else { return nil }
         let choice = coming[call]?.rigChoice, mine = answers[call]
-        // (one that has left since is no longer in the choice)
-        let rig = getting.rig.flatMap { id in (choice.map { $0.rigs + ($0.sceneRigs ?? []) })?.first { $0.id == id }?.name ?? (mine?.rig?.id == id ? mine?.rig?.name : nil) }
+        let rig = getting.rig.flatMap { pickedName($0, call) }
         let place = getting.place.flatMap { id in choice?.firehouses.first { $0.id == id }?.name ?? (mine?.firehouse?.id == id ? mine?.firehouse?.name : nil) }
         let words = [rig, place].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    private func pickedName(_ rig: String, _ call: String) -> String? {
+        let choice = coming[call]?.rigChoice, mine = answers[call]
+        // (one that has left since is no longer in the choice)
+        return (choice.map { $0.rigs + ($0.sceneRigs ?? []) })?.first { $0.id == rig }?.name ?? (mine?.rig?.id == rig ? mine?.rig?.name : nil)
+    }
+
+    /// The rig this person is on for a call, by its board code, for the notices on its way: the one they picked for this
+    /// call, said or still on its way; with none picked, the rig or car they are tied to (`tied`, the hub's `my_rig`).
+    /// Nil with neither. `units`: the board, for a pick made before who is coming was read.
+    public func rig(for call: String, tied: MyRig?, units: [Rig]) -> String? {
+        if !isWithdrawing(call), let picked = getting(call)?.rig {
+            return pickedName(picked, call) ?? units.first { $0.id == picked }?.name
+        }
+        guard let tied else { return nil }
+        // (a pick the hub told of is no tie: it counts for its own call, until this phone knows what was said of it)
+        if tied.isChoice, tied.call != call || unsent(.call(call)) != nil || answers[call] != nil { return nil }
+        return tied.unit
     }
 
     /// Why the last `send` didn't get it there.
@@ -562,9 +582,10 @@ public final class Crew {
                 return
             }
         }
+        let moment = rigMoment()
         let reply = try await hub.send(change)
         guard !Task.isCancelled else { return }
-        if let (rig, asOf) = reply.rig { heardRig(rig, asOf) }
+        if let (rig, asOf) = reply.rig { heardRig(rig, asOf, moment) }
         let subject = change.statement.subject
         takenAt[subject] = .now
         let end = outbox.heard(reply.outcome, of: change, last: reply.last)
