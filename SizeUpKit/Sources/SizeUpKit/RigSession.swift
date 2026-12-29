@@ -11,13 +11,15 @@ public final class RigSession {
         var read: @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
         var remove: @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
         var consent: @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date)
+        var signs: @Sendable () async throws(HubFailure) -> Bool
 
         public init(tell: @escaping @Sendable (Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date),
                     send: @escaping @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> RigReply,
                     read: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date),
                     remove: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date) = { () throws(HubFailure) in throw .notServed },
-                    consent: @escaping @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) = { _ throws(HubFailure) in throw .notServed }) {
-            (self.tell, self.send, self.read, self.remove, self.consent) = (tell, send, read, remove, consent)
+                    consent: @escaping @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) = { _ throws(HubFailure) in throw .notServed },
+                    signs: @escaping @Sendable () async throws(HubFailure) -> Bool = { () throws(HubFailure) in throw .notServed }) {
+            (self.tell, self.send, self.read, self.remove, self.consent, self.signs) = (tell, send, read, remove, consent, signs)
         }
 
         public init(_ client: HubClient) {
@@ -29,7 +31,8 @@ public final class RigSession {
                           return (board.myRig, board.asOf)
                       },
                       remove: { () throws(HubFailure) in try await client.removeRigPhone() },
-                      consent: { on throws(HubFailure) in try await client.rigSharing(on) })
+                      consent: { on throws(HubFailure) in try await client.rigSharing(on) },
+                      signs: { () throws(HubFailure) in try await client.tellsRigBySigns() })
         }
     }
 
@@ -56,6 +59,10 @@ public final class RigSession {
     @ObservationIgnored private var toldAsk: InRigAsk??
     /// How long after "Responding with the rig" the hub is asked what became of it.
     @ObservationIgnored var looks: [Duration] = [.seconds(2), .seconds(5), .seconds(10), .seconds(30)]
+    /// Keeps the app running until the closure it returns is called: once reading has stopped, iOS soon suspends it.
+    @ObservationIgnored public var awake: () -> @MainActor () -> Void = { {} }
+    /// How long after a read that failed with nothing left to tick, it is tried again.
+    @ObservationIgnored var again: [Duration] = [.seconds(3), .seconds(7), .seconds(15)]
     /// Which sign-in: nothing asked before a `forget` is taken after it.
     @ObservationIgnored private var run = 0
 
@@ -145,8 +152,8 @@ public final class RigSession {
     }
 
     /// What came back with the person's own answer to a call.
-    public func heard(withAnswer rig: MyRig, asOf: Date) {
-        share.heard(withAnswer: rig, asOf: asOf, at: now())
+    public func heard(withAnswer rig: MyRig, asOf: Date, sent: RigShare.Moment? = nil) {
+        share.heard(withAnswer: rig, asOf: asOf, sent: sent, at: now())
         hasHeard = hasHeard || share.rig != nil
         tellShown()
         changed()
@@ -256,8 +263,7 @@ public final class RigSession {
     /// What a read of the board said of the rig; `sent`: the share's moment as it was asked.
     public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date, sent: RigShare.Moment? = nil) {
         share.heard(consent: consent, asOf: asOf, sent: sent)
-        share.heard(rig, asOf: asOf, sent: sent, at: now())
-        share.readBoard()
+        if share.heard(rig, asOf: asOf, sent: sent, at: now()) { share.readBoard() }
         hasHeard = true
         tellShown()
         // (said while the hub couldn't be reached: said again)
@@ -295,6 +301,8 @@ public final class RigSession {
                     tellShown()
                     // (now: after a stop nothing ticks)
                     if share.wantsBoard { askIfDue() }
+                    // (before the next place goes: with the flag off, one that is taken would say "You're in" again)
+                    if share.doubtsSigns, let on = try? await hub.signs(), asked == run { signs = on }
                 } catch {
                     if asked == run { share.unsent(due.fix, at: now()) }
                     // (busy or out of reach: the next one is sent. A hub that won't take them at all: stop.)
@@ -313,13 +321,25 @@ public final class RigSession {
     private func askIfDue() {
         guard let hub, !isAsking, share.shouldAsk(at: now()) else { return }
         isAsking = true
-        let (tap, asked, sent) = (share.taps, run, share.moment)
+        let (tap, asked) = (share.taps, run)
+        var sent = share.moment
+        // (not reading: iOS may suspend the app before the hub has answered)
+        let done = share.isReading ? nil : awake()
         Task {
-            let said = try? await hub.read()
-            isAsking = false
+            defer { done?() }
+            var said = try? await hub.read()
+            // (a stop was left out and nothing ticks: only trying again here clears it up)
+            for wait in again where said == nil {
+                guard asked == run, tap == share.taps, share.wantsBoard, !share.isReading else { break }
+                try? await Task.sleep(for: wait)
+                guard asked == run, tap == share.taps, share.wantsBoard, !share.isReading else { break }
+                sent = share.moment
+                said = try? await hub.read()
+            }
+            // (after a sign-out it is the next one's to hold and free)
+            if asked == run { isAsking = false }
             guard let said, asked == run, tap == share.taps, !share.isLost else { return }
-            share.heard(said.rig, asOf: said.asOf, sent: sent, at: now())
-            share.readBoard()
+            if share.heard(said.rig, asOf: said.asOf, sent: sent, at: now()) { share.readBoard() }
             tellShown()
             changed()
             // (a stop came while this was on its way)
@@ -350,6 +370,7 @@ public final class RigSession {
     /// Signed out: everything stops and nothing is kept.
     public func forget() {
         run += 1
+        isAsking = false
         let location = share.location
         share = RigShare()
         share.location = location

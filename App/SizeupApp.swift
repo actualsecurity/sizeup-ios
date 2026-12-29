@@ -75,7 +75,8 @@ struct SizeupApp: App {
         let sharer = RigSharer(client: hub.client)
         alerts.onNotInRig = { await sharer.say(inRig: false) }
         alerts.onRigAnswer = { await sharer.say(inRig: $0) }
-        crew.heardRig = { sharer.heard(withAnswer: $0, asOf: $1) }
+        crew.heardRig = { sharer.heard(withAnswer: $0, asOf: $1, sent: $2) }
+        crew.rigMoment = { sharer.share.moment }
         live.rigMoment = { sharer.share.moment }
         _sharer = State(initialValue: sharer)
         // (an alert wakes the app: also a chance to send what didn't go)
