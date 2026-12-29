@@ -31,9 +31,13 @@ public protocol AreaHub: Sendable {
     func area() async throws(HubFailure) -> AreaState
     func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer
     func reportArea(_ report: Presence.Report, seq: Int) async throws(HubFailure) -> AreaAnswer
+    /// The person's own company's firehouse; nil where there is none to say.
+    func homeFirehouse() async throws(HubFailure) -> String?
 }
 
 extension HubClient: AreaHub {
+    public func homeFirehouse() async throws(HubFailure) -> String? { try await profile()?.homeFirehouse }
+
     public func area() async throws(HubFailure) -> AreaState {
         switch try await reaching({ try await api.getArea() }) {
         case .ok(let ok):
