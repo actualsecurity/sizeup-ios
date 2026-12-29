@@ -27,8 +27,8 @@ struct AutoDutyScreen: View {
                         "Which firehouse you're at and since when, and whether you're in the area.",
                         "Never your exact location.",
                         "Everyone signed in can see who is on duty and where, and who is in the area.",
-                        "Your duty and firehouse are kept for a year.",
-                        "No history is kept of who was in the area. You drop off it \(hoursUnheard) hours after the last report.",
+                        "Duty you set yourself is kept for a year. Automatic duty and the area keep no history.",
+                        "You drop off the list \(hoursUnheard) hours after the last report.",
                     ])
                     part("Turning it off", [
                         auto.session.isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
