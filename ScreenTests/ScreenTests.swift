@@ -445,7 +445,8 @@ final class ScreenTests: XCTestCase {
         var detail = try heardDetail(), plane = try XCTUnwrap((detail["aircraft_words"] as? [StubHub.JSON])?.first)
         plane["match"] = "Probable: no callsign heard"
         detail["aircraft_words"] = [plane]
-        // (a hub that doesn't say how sure it is: the alert did, and stays)
+        // (a hub that doesn't say how sure it is: the alert did, and stays. The spec's example says it)
+        (detail["confidence"], detail["confidence_percent"]) = (nil, nil)
         hub.answer("/prealerts/*", detail)
         XCTAssert(text("Probable N100EX").waitForExistence(timeout: 40))
         XCTAssert(text("Alert from").exists)
