@@ -7,6 +7,8 @@ struct DutyScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(AutoDuty.self) private var auto
     @Environment(\.scenePhase) private var phase
+    /// Here, not on the row: that moves as automatic duty turns on, and would take its sheet with it.
+    @State private var isAutoShown = false
 
     var body: some View {
         NavigationStack {
@@ -15,9 +17,9 @@ struct DutyScreen: View {
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
                     // (what does it by itself comes first; the buttons are the second way)
-                    if auto.session.isOn { AutoDutyRow() }
+                    if auto.session.isOn { AutoDutyRow(isShown: $isAutoShown) }
                     if crew.roster != nil { MyDutyRow(now: now).listRowSeparator(.hidden) }
-                    if !auto.session.isOn { AutoDutyRow() }
+                    if !auto.session.isOn { AutoDutyRow(isShown: $isAutoShown) }
                     // (no list where the hub keeps no duty: only the way to turn automatic duty off)
                     if crew.roster != nil {
                         SwiftUI.Section {
@@ -55,6 +57,7 @@ struct DutyScreen: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .navigationTitle("Duty")
+            .sheet(isPresented: $isAutoShown) { AutoDutyScreen() }
             .task(id: phase == .active) { if phase == .active { await live.inArea.follow() } }
         }
     }
@@ -63,7 +66,8 @@ struct DutyScreen: View {
 /// The way to duty by itself. Nothing where the hub doesn't do it.
 struct AutoDutyRow: View {
     @Environment(AutoDuty.self) private var auto
-    @State private var isShown = false
+    /// The screen that has the row shows the sheet.
+    @Binding var isShown: Bool
 
     private var isWorking: Bool { auto.session.isOn && !auto.session.isPaused && auto.need == nil }
 
@@ -84,7 +88,6 @@ struct AutoDutyRow: View {
                 .frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .sheet(isPresented: $isShown) { AutoDutyScreen() }
         }
     }
 }

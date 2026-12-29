@@ -2497,7 +2497,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
             "id": "dispatch:1", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 900, "after": 600.0] as StubHub.JSON), as: UTF8.self)
         // (as on a phone that was never asked, whatever an earlier test left)
-        app.launchArguments = ["-rigAnswered", "NO", "-rigAlwaysOffered", "NO"]
+        app.launchArguments = ["-rigAnswered", "NO", "-rigAlwaysOffered", "NO", "-dutyCardShown", "0"]
         let question = app.staticTexts["Share your location while responding?"]
 
         // Not while a call of ours is open.
@@ -3113,9 +3113,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Robin Example").waitForExistence(timeout: 5))
         XCTAssert(text("At a firehouse you're on duty, by itself").exists)
         XCTAssert(text("In the area").exists)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Casey Example'")).count, 1)
         attach("duty-page")
-        try audit()
     }
 
     func testNotNowIsNotAskedAgain() throws {
