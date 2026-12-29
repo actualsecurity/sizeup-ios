@@ -1409,7 +1409,8 @@ final class ScreenTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
         XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
         XCTAssert(onTheWay.waitForExistence(timeout: 10))
-        XCTAssert(onTheWay.label.contains("Test Rd at Sample Ct"), onTheWay.label)
+        XCTAssert(onTheWay.label.contains("On the way · Test Rd at Sample Ct"), onTheWay.label)
+        XCTAssertFalse(street.label.contains("On the way"), street.label)
         XCTAssertLessThanOrEqual(street.frame.maxY, onTheWay.frame.minY)
         keep("call-with-street-notices")
     }

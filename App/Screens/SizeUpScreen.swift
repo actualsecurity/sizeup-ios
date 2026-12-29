@@ -406,7 +406,7 @@ struct PlaceNoticeCard: View {
         Button { isAll.toggle() } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(notice.standing.title).font(.headline).lineLimit(isAll ? nil : 1).minimumScaleFactor(0.8)
-                if let place = notice.place { Text(place).lineLimit(isAll ? nil : 1).minimumScaleFactor(0.8) }
+                if let place = notice.placeLine { Text(place).lineLimit(isAll ? nil : 1).minimumScaleFactor(0.8) }
                 TimelineView(.periodic(from: .now, by: 5)) { tick in
                     Text([notice.standing.left(now: live.now(tick.date)), remarks].filter { !$0.isEmpty }.joined(separator: " · "))
                         .lineLimit(isAll ? nil : 1)

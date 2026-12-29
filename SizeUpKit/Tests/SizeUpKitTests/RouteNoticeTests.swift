@@ -38,6 +38,16 @@ struct RouteNoticeTests {
         #expect(try call(here: [building]).placeNotices.first?.place == nil)
     }
 
+    @Test func oneOnTheWaySaysSoAndOneOnTheStreetDoesnt() throws {
+        var placed = way("8", units: ["E99"])
+        placed["place"] = "Test Rd at Sample Ct"
+        // (one in both lists stays the street's)
+        let call = try call(here: [here], way: [way("7", units: ["E99"]), placed, way("9", units: ["E99"])])
+        #expect(call.notices(onRig: "E99").map(\.placeLine) == ["Example St at Sample Rd", "On the way · Test Rd at Sample Ct", "On the way"])
+        let building = ["incident_id": "6", "title": "Alarm offline", "until_at": NSNull(), "open_ended": true] as [String: Any]
+        #expect(try self.call(here: [building]).notices(onRig: "E99").map(\.placeLine) == [nil])
+    }
+
     @Test func noNoticeIsShownTwiceAndAWordNotKnownStillShows() throws {
         var odd = here
         odd["why"] = "something new"

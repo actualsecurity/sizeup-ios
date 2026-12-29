@@ -129,6 +129,14 @@ public struct PlaceNotice: Hashable, Sendable, Identifiable {
     public let standing: Standing
     /// Where on the street; nil at the same building, and when it isn't known. Not repeated in the title.
     public var place: String? = nil
+    /// It is on a rig's way to the call, not at it.
+    public var isOnWay = false
+
+    /// The line under the title: where it is, and that it is on the way, so it isn't taken for one at the scene.
+    public var placeLine: String? {
+        guard isOnWay else { return place }
+        return place.map { String(localized: "On the way · \($0)") } ?? String(localized: "On the way")
+    }
 }
 
 /// A street notice on the likely way of some rigs to a call: only for a person on one of them.
@@ -318,8 +326,9 @@ extension PlaceNotice {
 
 extension RouteNotice {
     init(_ notice: Components.Schemas.RouteNotice) {
-        self.init(notice: PlaceNotice(id: notice.incidentId, title: notice.title, untilAt: notice.untilAt, place: notice.place),
-                  units: Set(notice.units))
+        var line = PlaceNotice(id: notice.incidentId, title: notice.title, untilAt: notice.untilAt, place: notice.place)
+        line.isOnWay = true
+        self.init(notice: line, units: Set(notice.units))
     }
 }
 
