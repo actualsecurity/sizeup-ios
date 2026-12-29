@@ -222,7 +222,7 @@ struct SizeUpScreen: View {
 
     private func shifted(from old: CGFloat, to new: CGFloat) { if abs(new - old) > 8 { settle() } }
 
-    private static var settling: Duration {
+    static var settling: Duration {
         #if DEBUG
         // `SIZEUP_SETTLE`: for the tests, long enough to tap within.
         if let seconds = ProcessInfo.processInfo.environment["SIZEUP_SETTLE"].flatMap(Double.init) { return .seconds(seconds) }

@@ -38,6 +38,7 @@ struct SettingsScreen: View {
                     .buttonStyle(.plain)
                 }
                 CompanySection()
+                RigsFirstSection()
                 if account.canSignOut {
                     SwiftUI.Section { Button("Sign out") { isSigningOut = true } }
                 }

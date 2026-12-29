@@ -136,6 +136,8 @@ final class ScreenTests: XCTestCase {
             if issue.auditType == .contrast, let top, element.frame.minY < top, element.frame.maxY > top { return true }
             // (a running time is spoken in words, "3 minutes", which the audit takes for cut-off text: "3:20" is all on screen)
             if issue.auditType == .textClipped, element.label.firstMatch(of: /^[\d,]+ (hour|minute|second)/) != nil { return true }
+            // (the system's own buttons on a bar don't grow with the text)
+            if issue.auditType == .dynamicType, self.app.navigationBars.buttons[element.label].exists { return true }
             // (behind the glass of the tabs on a list: scrolling brings it clear of them. The tabs' own words are looked at.)
             let tabBar = self.app.tabBars.firstMatch
             if issue.auditType == .contrast, tabBar.exists, element.frame.maxY > tabBar.frame.minY, !["Calls", "Units"].contains(element.label) { return true }
@@ -1402,13 +1404,11 @@ final class ScreenTests: XCTestCase {
         XCTAssert(street.label.contains("Example Ave at Sample St"), street.label)
         XCTAssertFalse(onTheWay.exists)
         answer("To station")
-        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
         XCTAssertFalse(onTheWay.exists)
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
-        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
         try has(["place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"], "rig": ["id": "5", "name": "L99"]])
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
-        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
+        pickRig("L99")
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
         XCTAssert(onTheWay.waitForExistence(timeout: 10))
         XCTAssert(onTheWay.label.contains("On the way · Test Rd at Sample Ct"), onTheWay.label)
         XCTAssertFalse(street.label.contains("On the way"), street.label)
@@ -1478,8 +1478,7 @@ final class ScreenTests: XCTestCase {
         attach("unit-members")
         try audit()
         answer("To station")
-        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
         XCTAssert(text("Alexandria Sample E99").waitForExistence(timeout: 5))
         attach("unit-rig-others")
     }
@@ -2519,48 +2518,210 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["To station"].isSelected)
     }
 
+    private var rigPage: XCUIElement { app.navigationBars["Which rig?"] }
+
+    /// A rig's tile, by the start of what is read of it (the call's own screen, behind, names rigs too).
+    private func rigTile(_ rig: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", rig, "\(rig), ")).firstMatch }
+
+    /// The page's buttons take no tap for a moment after they appear or move.
+    private func pickRig(_ rig: String, line: UInt = #line) {
+        let tile = rigTile(rig)
+        XCTAssert(tile.wait(for: \.isEnabled, toEqual: true, timeout: 10), line: line)
+        tile.tap()
+    }
+
+    /// The hub's answers from here on: what the person has said so far.
+    private func said(_ getting: StubHub.JSON, choice: StubHub.JSON? = nil) throws {
+        var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        (mine["place"], mine["rig"]) = (nil, nil)
+        mine.merge(getting) { $1 }
+        (result["current"], items[0], list["mine"], list["server_time"]) = (mine, mine, mine, Date.now.timeIntervalSince1970)
+        list["items"] = items
+        if let choice { list["rig_choice"] = choice }
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+    }
+
+    private var lastSaid: StubHub.JSON? { hub.sent("/me/incidents/1042/response").last }
+
+    private func waitForSaid(_ count: Int) {
+        let start = Date.now
+        while hub.sent("/me/incidents/1042/response").count < count, Date.now.timeIntervalSince(start) < 10 { usleep(100_000) }
+    }
+
     func testADriverSaysWhichRig() throws {
         try openAnswering(asksRig: true)
-        // The hub's answers from here on: what the person has said so far.
-        func has(_ getting: StubHub.JSON) throws {
-            var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
-            var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
-            (mine["place"], mine["rig"]) = (nil, nil)
-            mine.merge(getting) { $1 }
-            (result["current"], items[0], list["mine"], list["server_time"]) = (mine, mine, mine, Date.now.timeIntervalSince1970)
-            list["items"] = items
-            hub.answer("/me/incidents/1042/response", result)
-            hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
-        }
-        try has([:])
+        try said([:])
         XCTAssertFalse(app.buttons["Choose a rig"].exists)
         answer("To station")
-        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
-        let start = Date.now
-        while hub.sent("/me/incidents/1042/response").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
-        XCTAssertNil(hub.sent("/me/incidents/1042/response").first?["rig"])          // (said before anything is picked)
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
+        waitForSaid(1)
+        XCTAssertNil(lastSaid?["rig"])                                      // (said before anything is picked)
+        // One page: every rig, its firehouse over it, and no button for going without.
+        XCTAssert(rigTile("E99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssert(rigTile("L99").exists && rigTile("U99").exists)
+        XCTAssert(text("Example Engine Co. 1").exists && text("No station set").exists)
+        XCTAssertFalse(app.buttons["No rig"].exists)
+        XCTAssertFalse(app.buttons["Not taking a rig"].exists)
         try audit()
-        attach("rig-stations")
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
-        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
-        // (the rows only: the call's own screen, behind this one, names E99 too)
-        func offers(_ rig: String) -> Bool { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", rig)).firstMatch.exists }
-        XCTAssert(offers("L99") && offers("U99"))
-        XCTAssertFalse(offers("E99"))
-        try audit()
-        attach("rig-rigs")
-        try has(["place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"], "rig": ["id": "5", "name": "L99"]])
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
-        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForNonExistence(timeout: 5))
-        while hub.sent("/me/incidents/1042/response").last?["rig"] == nil, Date.now.timeIntervalSince(start) < 15 { usleep(100_000) }
-        let last = hub.sent("/me/incidents/1042/response").last
-        XCTAssertEqual(last?["to"] as? String, "station")
-        XCTAssertEqual(last?["place"] as? String, "example-ladder-2")
-        XCTAssertEqual(last?["rig"] as? String, "5")
+        attach("rig-page-no-primary")
+        // Closed: "To station" stands, and nothing more is sent.
+        app.buttons["Close"].tap()
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").count, 1)
+        try said(["place": ["id": "example-ladder-2", "name": "Example Ladder Co. 2"], "rig": ["id": "5", "name": "L99"]])
+        app.buttons["Choose a rig"].tap()
+        pickRig("L99")
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
+        waitForSaid(2)
+        XCTAssertEqual(lastSaid?["to"] as? String, "station")
+        XCTAssertEqual(lastSaid?["place"] as? String, "example-ladder-2")
+        XCTAssertEqual(lastSaid?["rig"] as? String, "5")
         XCTAssert(app.buttons["Your rig: L99 · Example Ladder Co. 2"].waitForExistence(timeout: 5))
         XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
         XCTAssert(text("Your answer: To station").exists)
-        attach("rig-picked")
+        // Opened again: the pick is marked, and there is a way back.
+        app.buttons["Your rig: L99 · Example Ladder Co. 2"].tap()
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
+        XCTAssert(rigTile("L99").isSelected)
+        attach("rig-page-picked")
+        try said([:])
+        pickRig("Not taking a rig")
+        waitForSaid(3)
+        XCTAssertNil(lastSaid?["rig"])
+        XCTAssertNil(lastSaid?["place"])
+        XCTAssertEqual(lastSaid?["to"] as? String, "station")
+        XCTAssert(app.buttons["Choose a rig"].waitForExistence(timeout: 5))
+    }
+
+    func testWithNoRigOnOfferThePageStaysShut() throws {
+        try openAnswering(asksRig: true)
+        try said([:], choice: ["places": [], "rigs": [], "from_list": true])
+        var list = try StubHub.example("ResponseList")
+        list["rig_choice"] = ["places": [], "rigs": [], "from_list": true] as StubHub.JSON
+        hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
+        app.terminate()
+        app.launch()
+        answer("To station")
+        XCTAssert(text("Your answer: To station").waitForExistence(timeout: 5))
+        XCTAssertFalse(rigPage.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Choose a rig"].exists)
+    }
+
+    /// Three firehouses, seven rigs, the person's primary unit E99.
+    private var manyRigs: StubHub.JSON {
+        func house(_ n: Int) -> StubHub.JSON { ["id": "s\(n)", "name": "Example Station \(n)"] }
+        func rig(_ id: String, _ name: String, _ place: Int, due: Bool = false) -> StubHub.JSON {
+            ["id": id, "name": name, "title": "", "kind": "engine", "spare": false, "due": due, "place_id": "s\(place)"]
+        }
+        return ["places": [house(1), house(2), house(3)],
+                "rigs": [rig("1", "E99", 1, due: true), rig("2", "L99", 1, due: true), rig("3", "U99", 1), rig("4", "R99", 2), rig("5", "B99", 2),
+                         rig("6", "E98", 3), rig("7", "TL99", 3)]]
+    }
+
+    /// Somebody else is getting E98.
+    private func openManyRigs(primary: Bool = true, textSize: String? = nil) throws {
+        try openAnsweringSetUp(asksRig: true)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+        var profile = try StubHub.example("MyProfile")
+        if !primary {
+            var person = try XCTUnwrap(profile["person"] as? StubHub.JSON)
+            person["primary_unit"] = nil
+            profile["person"] = person
+        }
+        hub.answer("/me/profile", profile)
+        var list = try StubHub.example("ResponseList"), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        items[0]["person"] = ["id": "77", "name": "Casey Example", "callsign": ""] as StubHub.JSON
+        items[0]["rig"] = ["id": "6", "name": "E98"]
+        (list["rig_choice"], list["items"], list["mine"]) = (manyRigs, items, NSNull())
+        hub.answer("/incidents/1042/responders", list)
+        var result = try StubHub.example("ResponseResult")
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (mine["place"], mine["rig"], mine["status"], mine["to"]) = (nil, nil, "responding", "station")
+        result["current"] = mine
+        hub.answer("/me/incidents/1042/response", result)
+        var after = list
+        (after["mine"], after["items"]) = (mine, [items[0], mine])
+        hub.answer("/incidents/1042/responders", after, after: "/me/incidents/1042/response")
+        open("1042", textSize: textSize)
+        answer("To station")
+        XCTAssert(rigPage.waitForExistence(timeout: 10))
+        XCTAssert(rigTile("E99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    }
+
+    func testRigsStarredInSettingsAreTheOnesShownFirst() throws {
+        try openManyRigs()
+        // Nothing chosen: their primary unit, large, and its firehouse first.
+        XCTAssert(rigTile("E99").label.contains("Your rig, highlighted"), rigTile("E99").label)
+        XCTAssertFalse(rigTile("R99").label.contains("highlighted"))
+        XCTAssertGreaterThanOrEqual(rigTile("E99").frame.height, 156)
+        XCTAssert(rigTile("E98").label.contains("Casey Example has it"), rigTile("E98").label)
+        try audit()
+        attach("rig-page-default")
+        app.buttons["Close"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        openSettings()
+        func star(_ rig: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", rig, "\(rig), your rig")).firstMatch }
+        XCTAssert(reach("Rigs shown first"))
+        XCTAssert(reach("TL99"))
+        XCTAssert(star("E99").isSelected)
+        XCTAssertFalse(star("R99").isSelected)
+        XCTAssertFalse(app.buttons["Reset"].exists)
+        star("R99").tap()
+        star("B99").tap()
+        XCTAssert(star("R99").isSelected && star("B99").isSelected)
+        XCTAssert(reach("Reset"))
+        attach("rig-page-settings")
+        try audit()
+        app.buttons["Done"].tap()
+        text("100 Example Ave").tap()
+        XCTAssert(app.buttons["Choose a rig"].waitForExistence(timeout: 10))
+        app.buttons["Choose a rig"].tap()
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
+        XCTAssert(rigTile("R99").label.contains("highlighted") && rigTile("B99").label.contains("highlighted"))
+        XCTAssertFalse(rigTile("TL99").label.contains("highlighted"))
+        XCTAssertFalse(rigTile("R99").label.contains("Your rig"))
+        XCTAssertLessThan(rigTile("E99").frame.minY, rigTile("R99").frame.minY)
+        XCTAssertLessThan(rigTile("R99").frame.minY, rigTile("B99").frame.minY)
+        XCTAssertLessThan(rigTile("R99").frame.height, rigTile("E99").frame.height)
+        try audit()
+        attach("rig-page-three-starred")
+        // A pick, and the page opened again: marked, with the way back at the end.
+        var result = try StubHub.example("ResponseResult")
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (mine["status"], mine["to"], mine["place"], mine["rig"]) = ("responding", "station", ["id": "s2", "name": "Example Station 2"], ["id": "4", "name": "R99"])
+        (result["current"], result["server_time"]) = (mine, Date.now.timeIntervalSince1970)
+        var list = try StubHub.example("ResponseList")
+        (list["rig_choice"], list["mine"], list["items"], list["server_time"]) = (manyRigs, mine, [mine], Date.now.timeIntervalSince1970 + 1)
+        hub.answer("/me/incidents/1042/response", result)
+        hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
+        pickRig("R99")
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
+        let again = app.buttons["Your rig: R99 · Example Station 2"]
+        XCTAssert(again.waitForExistence(timeout: 10))
+        again.tap()
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
+        XCTAssert(rigTile("R99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssert(rigTile("R99").isSelected)
+        XCTAssert(app.buttons["Not taking a rig"].exists)
+        try audit()
+        attach("rig-page-reopened")
+    }
+
+    func testTheRigPageInVeryLargeText() throws {
+        try openManyRigs(textSize: "UICTContentSizeCategoryAccessibilityXL")
+        XCTAssert(rigTile("E99").exists)
+        attach("rig-page-large-text")
+        try audit(textSizes: true)
+    }
+
+    func testWithNoPrimaryUnitNoRigIsLarge() throws {
+        try openManyRigs(primary: false)
+        XCTAssertFalse(rigTile("E99").label.contains("highlighted"), rigTile("E99").label)
+        XCTAssertLessThan(rigTile("E99").frame.height, 120)
+        attach("rig-page-seven-no-primary")
     }
 
     func testLocationIsAskedOnceThenIsInSettingsAndARigIsPickedWithNoQuestion() throws {
@@ -2641,15 +2802,13 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/incidents/1042/response", result)
         hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
         answer("To station")
-        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Example Ladder Co. 2'")).firstMatch.tap()
-        XCTAssert(app.navigationBars["Example Ladder Co. 2"].waitForExistence(timeout: 5))
+        XCTAssert(rigPage.waitForExistence(timeout: 5))
         (said["place"], said["rig"]) = (["id": "example-ladder-2", "name": "Example Ladder Co. 2"] as StubHub.JSON, ["id": "5", "name": "L99"] as StubHub.JSON)
         (result["current"], items[0], list["mine"], list["server_time"]) = (said, said, said, Date.now.timeIntervalSince1970 + 1)
         list["items"] = items
         hub.answer("/me/incidents/1042/response", result)
         hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'L99'")).firstMatch.tap()
+        pickRig("L99")
         serve("on", calls: boardCalls, rig: mine)
         let line = app.buttons["You're shown on your way"]
         XCTAssert(line.waitForExistence(timeout: 30))
@@ -2799,7 +2958,7 @@ final class ScreenTests: XCTestCase {
         let ages = hub.sent(position).compactMap { ($0["fixes"] as? [StubHub.JSON])?.first?["age_s"] as? Double }
         XCTAssert((120..<150).contains(try XCTUnwrap(ages.first)), "\(ages)")
         XCTAssertEqual(ages.filter { $0 >= 100 }.count, 1, "\(ages)")
-        if app.navigationBars["Which station?"].exists { app.navigationBars["Which station?"].buttons.firstMatch.tap() }
+        if rigPage.exists { app.buttons["Close"].tap() }
         serveSigns(mine("at_firehouse"))
         XCTAssert(text("100 Example Ave").wait(for: \.isHittable, toEqual: true, timeout: 5))
         attach("signs-firehouse")

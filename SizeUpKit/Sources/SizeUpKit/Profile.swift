@@ -24,7 +24,7 @@ public struct Profile: Hashable, Sendable {
     }
 
     /// Their own company's firehouse; nil with no company, or none set for it.
-    var homeFirehouse: String? { companies.first { $0.id == company }?.homeID }
+    public var homeFirehouse: String? { companies.first { $0.id == company }?.homeID }
 }
 
 /// Why a change of company wasn't saved.

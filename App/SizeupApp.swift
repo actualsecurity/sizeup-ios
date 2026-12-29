@@ -21,6 +21,7 @@ struct SizeupApp: App {
     @State private var site = SiteSession()
     @State private var layers: HubLayers
     @State private var own: OwnProfile
+    @State private var stars: RigStars
     private let widget: HomeWidget
     private let actions: QuickActions
     private let timing: AlertTiming
@@ -116,6 +117,7 @@ struct SizeupApp: App {
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
         _own = State(initialValue: OwnProfile(hub: hub.client))
+        _stars = State(initialValue: RigStars(file: hub.outbox == nil ? nil : KeptFile(URL.applicationSupportDirectory.appending(path: "rig-stars.json"))))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
         _listener = State(initialValue: listener)
         let actions = QuickActions(hub: hub.client, crew: crew) {
@@ -139,6 +141,7 @@ struct SizeupApp: App {
                 #endif
                 .environment(account)
                 .environment(own)
+                .environment(stars)
                 .environment(live)
                 .environment(crew)
                 .environment(line)
@@ -198,6 +201,7 @@ private struct Root: View {
     @Environment(SiteSession.self) private var site
     @Environment(HubLayers.self) private var layers
     @Environment(OwnProfile.self) private var own
+    @Environment(RigStars.self) private var stars
     @Environment(\.homeWidget) private var widget
     @Environment(\.alertTiming) private var timing
     @Environment(\.scenePhase) private var phase
@@ -220,6 +224,15 @@ private struct Root: View {
             await additions.look()
         }
         .task { await account.followEnds() }
+        // (the rigs' page needs their primary unit and company before it opens: read at sign-in and at each return)
+        .task(id: phase == .active && account.state == .signedIn ? account.person : -1) {
+            guard phase == .active, account.state == .signedIn else { return }
+            // (sixty phones are opened by one alert: one that has it already asks again a little later)
+            if own.profile != nil { guard (try? await Task.sleep(for: .seconds(Double.random(in: 3...8)))) != nil else { return } }
+            await own.read()
+        }
+        .onChange(of: own.profile?.member.id, initial: true) { _, id in if let id { stars.signedIn(as: id) } }
+        .onChange(of: crew.coming) { _, coming in for list in coming.values { stars.saw(list, board: live.units) } }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
         .onChange(of: live.boardAsOf) { _, asOf in if let asOf, !live.isMyRigUnread { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf, sent: live.boardRigMoment) } }
         .onChange(of: crew.followsRigs) { _, follows in if follows { sharer.hubFollows() } }
@@ -272,6 +285,7 @@ private struct Root: View {
                 // (their additions stay: it may be the same person, on a sign-in the hub named anew)
                 additions.signedOut()
                 own.forget()
+                stars.forget()
                 site.reset()
                 forget(keepingTapped: false)
             }
@@ -286,6 +300,7 @@ private struct Root: View {
             crew.forget()
             incoming.forget()
             own.forget()
+            stars.forget()
             timing?.times.forget()
             sharer.forgetAnswers()
             IconMenu.clear()
