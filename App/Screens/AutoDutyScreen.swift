@@ -1,7 +1,7 @@
 import SizeUpKit
 import SwiftUI
 
-/// What "duty by itself" does, what is sent of the person, and how to turn it off: read before iOS asks.
+/// What automatic duty does, what is sent of the person, and how to turn it off: read before iOS asks.
 struct AutoDutyScreen: View {
     @Environment(AutoDuty.self) private var auto
     @Environment(\.openURL) private var openURL
@@ -16,29 +16,29 @@ struct AutoDutyScreen: View {
                     if let need = auto.need { missing(need) }
                     if let trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
                     part("What it does", [
-                        "5 minutes at a firehouse puts you on duty there.",
-                        "30 minutes after you leave, you're off duty. A call of ours keeps you on, up to 4 hours.",
-                        "In the department's area, you show as in the area.",
-                        "Duty it starts goes on while your iPhone says you're still there. It ends \(hoursUnheard) hours after the last time it did.",
-                        "Duty you set that runs out while you're still at the firehouse goes on by itself.",
-                        "What you set yourself on Duty comes first.",
+                        "After 5 minutes at a firehouse, you show as on duty there.",
+                        "You go off duty 30 minutes after you leave. During one of our calls you stay on, for up to 4 hours.",
+                        "In our area, you show as in the area.",
+                        "You stay on duty while your iPhone reports you're there, and go off \(hoursUnheard) hours after its last report.",
+                        "If duty you set ends while you're still at the firehouse, you stay on automatically.",
+                        "Duty you set yourself comes first.",
                     ])
                     part("What is sent", [
                         "Which firehouse you're at and since when, and whether you're in the area.",
-                        "Never where you are.",
-                        "Everyone signed in sees who is on duty and where, and who is in the area.",
-                        "Your duty, with its firehouse, is kept for a year.",
-                        "In the area keeps no history, and drops you after \(hoursUnheard) hours without word.",
+                        "Never your exact location.",
+                        "Everyone signed in can see who is on duty and where, and who is in the area.",
+                        "Your duty and firehouse are kept for a year.",
+                        "No history is kept of who was in the area. You drop off it \(hoursUnheard) hours after the last report.",
                     ])
                     part("Turning it off", [
                         auto.session.isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
-                        "That ends duty it started, at once.",
-                        "Go off duty on Duty holds until you leave the firehouse and come back.",
+                        "That ends automatic duty right away.",
+                        "If you tap Go off duty, you stay off until you leave the firehouse and come back.",
                     ])
                     part("Your iPhone", [
-                        "Set location to Always, with Precise Location on.",
-                        "Don't swipe the app away: it may stop until you open it again.",
-                        "Leave Background App Refresh on, so it can say you're still there.",
+                        "Set Location to Always and turn on Precise Location.",
+                        "Don't swipe the app closed. It may stop working until you open it again.",
+                        "Leave Background App Refresh on, so it can report you're still there.",
                     ])
                 }
                 .padding()
@@ -62,10 +62,10 @@ struct AutoDutyScreen: View {
 
     private var trouble: LocalizedStringKey? {
         let session = auto.session
-        if session.isOffUnsent { return "Off on this iPhone. Not sent yet: others may still see you until it is." }
-        if session.isUnsent { return "Not sent yet. It goes when you have signal and the app gets to run." }
-        if session.turnOnFailed { return "Not turned on. Check the connection and try again." }
-        if session.wasStopped { return "Turned off: another of your phones does this now, or it was turned off." }
+        if session.isOffUnsent { return "Off on this iPhone, but not sent yet. Others may still see you until it is." }
+        if session.isUnsent { return "Not sent yet. It sends when you have signal and the app can run." }
+        if session.turnOnFailed { return "Couldn't turn it on. Check your connection and try again." }
+        if session.wasStopped { return "Automatic duty is off. It was turned off, or another of your phones does it now." }
         return nil
     }
 
@@ -103,11 +103,11 @@ struct DutyQuestion: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Show you on duty by itself?").font(.headline)
+            Text("Go on duty automatically?").font(.headline)
             // (all of it is read before saying yes)
             Group {
-                Text("At a firehouse you're on duty. In our area you show as in the area.")
-                Text("Everyone signed in sees that. Your position is never sent.")
+                Text("At a firehouse, you show as on duty. In our area, you show as in the area.")
+                Text("Everyone signed in can see that. Your exact location is never sent.")
             }
             .font(.subheadline)
             .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +119,7 @@ struct DutyQuestion: View {
             }
             .font(.headline)
             if auto.session.turnOnFailed {
-                Label("Not turned on. Check the connection and try again.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical)
+                Label("Couldn't turn it on. Check your connection and try again.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical)
             }
         }
         .padding(12)

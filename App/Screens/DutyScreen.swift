@@ -16,7 +16,7 @@ struct DutyScreen: View {
             TimelineView(.periodic(from: .now, by: 15)) { time in
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
-                    // (what does it by itself comes first; the buttons are the second way)
+                    // (what does it automatically comes first; the buttons are the second way)
                     if auto.session.isOn { AutoDutyRow(isShown: $isAutoShown) }
                     if crew.roster != nil { MyDutyRow(now: now).listRowSeparator(.hidden) }
                     if !auto.session.isOn { AutoDutyRow(isShown: $isAutoShown) }
@@ -63,7 +63,7 @@ struct DutyScreen: View {
     }
 }
 
-/// The way to duty by itself. Nothing where the hub doesn't do it.
+/// The way to automatic duty. Nothing where the hub doesn't do it.
 struct AutoDutyRow: View {
     @Environment(AutoDuty.self) private var auto
     /// The screen that has the row shows the sheet.
@@ -77,7 +77,7 @@ struct AutoDutyRow: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Automatic duty").font(.headline)
-                        if isWorking { Text("At a firehouse you're on duty, by itself.").font(.subheadline) }
+                        if isWorking { Text("You go on duty when you're at a firehouse.").font(.subheadline) }
                         if auto.need != nil { Text("Not working: check location").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                         if auto.session.isUnsent { Text("Not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                     }
@@ -161,8 +161,8 @@ private struct MyDutyRow: View {
             if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
             }
-            if !firehouses.isEmpty { placePicker }
             if !isOn, auto.session.isOn, !auto.session.isPaused, auto.need == nil { Text("Or set it yourself:").font(.subheadline).foregroundStyle(.quiet) }
+            if !firehouses.isEmpty { placePicker }
             HStack(spacing: 8) {
                 Menu {
                     ForEach([4, 8, 12, 24], id: \.self) { hours in

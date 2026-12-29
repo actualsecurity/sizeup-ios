@@ -3099,7 +3099,7 @@ final class ScreenTests: XCTestCase {
 
     func testAutomaticDutyIsTurnedOnFromTheCardAndDutyShowsWhoIsInTheArea() throws {
         try openForTheDutyCard()
-        let question = app.staticTexts["Show you on duty by itself?"]
+        let question = app.staticTexts["Go on duty automatically?"]
         XCTAssert(question.waitForExistence(timeout: 10))
         XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
         attach("duty-card")
@@ -3111,14 +3111,17 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/area/sharing").first?["sharing"] as? String, "on")
         app.tabBars.buttons["Duty"].tap()
         XCTAssert(text("Robin Example").waitForExistence(timeout: 5))
-        XCTAssert(text("At a firehouse you're on duty, by itself").exists)
+        XCTAssert(text("You go on duty when you're at a firehouse").exists)
         XCTAssert(text("In the area").exists)
         attach("duty-page")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch.tap()
+        XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
+        attach("duty-screen")
     }
 
     func testNotNowIsNotAskedAgain() throws {
         try openForTheDutyCard()
-        let question = app.staticTexts["Show you on duty by itself?"]
+        let question = app.staticTexts["Go on duty automatically?"]
         XCTAssert(question.waitForExistence(timeout: 10))
         app.buttons["Not now"].tap()
         XCTAssert(question.waitForNonExistence(timeout: 5))
@@ -3154,7 +3157,7 @@ final class ScreenTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 5))
         row.tap()
-        XCTAssert(text("Never where you are").waitForExistence(timeout: 5))
+        XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
         XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
         try audit()
         let on = app.buttons["Turn on"]
