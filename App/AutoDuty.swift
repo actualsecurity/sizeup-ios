@@ -1,6 +1,9 @@
+import ActivityKit
+import BackgroundTasks
 import CoreLocation
 import Observation
 import SizeUpKit
+import SizeUpLock
 import UIKit
 import UserNotifications
 
@@ -24,12 +27,15 @@ final class AutoDuty {
         var watch: (any RegionWatching)?
         #if DEBUG
         watch = MadeWatch()
+        // `SIZEUP_AUTODUTY_NEW`: as on a phone where nothing was ever said of it, whatever an earlier test left.
+        if ProcessInfo.processInfo.environment["SIZEUP_AUTODUTY_NEW"] != nil { try? FileManager.default.removeItem(at: folder.appending(path: "autoduty.json")) }
         #endif
         let real = watch == nil ? RegionWatch(file: folder.appending(path: "presence.json")) : nil
         self.watch = watch ?? real!
         session = AreaSession(hub: client, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         waited = session.isUnsent
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
+        real?.isOnScreen = { UIApplication.shared.applicationState == .active }
         // (from the "Turn on" tap only)
         real?.ask = { await AlwaysLocation.ask() }
         // (turned off or narrowed in Settings, also while the app is closed)
@@ -60,6 +66,31 @@ final class AutoDuty {
         await session.turnOn()
         noteWaiting()
         await look()
+        await askToBeWoken()
+    }
+
+    /// Woken for something else: says again that the person is still here (`AreaSession.confirm`).
+    func confirm() async {
+        await inTime {
+            // (first, and also when nothing is due: the refresh that woke the app is used up)
+            await askToBeWoken()
+            await session.confirm()
+        }
+    }
+
+    /// A background refresh in an hour or so, which iOS grants or doesn't. Never over one asked for already, or while the
+    /// call's card is up: that asks for its own, sooner, and iOS keeps only the last.
+    private func askToBeWoken() async {
+        guard session.isOn, !session.isPaused else { return }
+        let name = LockScreen.refresh
+        let isAsked = await withCheckedContinuation { done in
+            // (iOS answers on a thread of its own: nothing of the main actor's in here)
+            BGTaskScheduler.shared.getPendingTaskRequests { @Sendable asked in done.resume(returning: asked.contains { $0.identifier == name }) }
+        }
+        guard !isAsked, !Activity<CallAttributes>.activities.contains(where: { $0.activityState == .active || $0.activityState == .stale }) else { return }
+        let request = BGAppRefreshTaskRequest(identifier: name)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 3600)
+        try? BGTaskScheduler.shared.submit(request)
     }
 
     func turnOff() async {
@@ -145,6 +176,7 @@ final class AutoDuty {
     func answered() async {}
     func resume() async {}
     func check() async { presence.saw(here) }
+    func recheck() async { presence.saw(here, by: .woken) }
     func stop() async { presence.forget() }
     func report() -> Presence.Report? { presence.report() }
 }

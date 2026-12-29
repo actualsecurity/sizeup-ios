@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @Environment(Alerts.self) private var alerts
     @Environment(\.dismiss) private var dismiss
     @State private var isSigningOut = false
+    @State private var isAutoShown = false
 
     private var unsent: Int { additions.unsent }
 
@@ -19,7 +20,7 @@ struct SettingsScreen: View {
             List {
                 RigSettingsSection()
                 SwiftUI.Section {
-                    AutoDutyRow()
+                    AutoDutyRow(isShown: $isAutoShown)
                     Button { route.sheet = .alertSettings } label: {
                         HStack {
                             Text("Alerts").font(.headline)
@@ -50,6 +51,7 @@ struct SettingsScreen: View {
                 Text((unsent == 0 ? "" : "\(unsent == 1 ? "1 thing you added isn't" : "\(unsent) things you added aren't") sent yet. Signing out deletes \(unsent == 1 ? "it" : "them"). ")
                      + "This phone gets no calls or alerts until you sign in again.")
             }
+            .sheet(isPresented: $isAutoShown) { AutoDutyScreen() }
             .safeAreaInset(edge: .top, spacing: 0) { Banners() }
             .task { await own.read() }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)

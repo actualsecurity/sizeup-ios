@@ -76,8 +76,18 @@ public final class RegionWatch: RegionWatching {
 
     /// A look while the app runs anyway, so that what was said doesn't run out.
     public func check() async {
+        // (reached from a launch in the background too: only an app on screen was opened)
+        await look(isOnScreen() ? .opened : .woken)
+    }
+
+    /// Whether the app is on screen: set by the app, and taken for not until it is.
+    public var isOnScreen: @MainActor () -> Bool = { false }
+
+    public func recheck() async { await look(.woken) }
+
+    private func look(_ kind: Presence.Look) async {
         guard load(), !presence.regions.isEmpty, let fix = await Self.fix() else { return }
-        presence.saw(fix)
+        presence.saw(fix, by: kind)
         // (the one who asked for the look sends it)
         save()
     }
@@ -143,7 +153,8 @@ public final class RegionWatch: RegionWatching {
                 for try await update in CLLocationUpdate.liveUpdates() {
                     if Task.isCancelled || update.authorizationDenied || update.authorizationDeniedGlobally { break }
                     if let place = update.location, place.horizontalAccuracy >= 0, place.horizontalAccuracy <= 50, place.timestamp.timeIntervalSinceNow > -60 {
-                        return Presence.Fix(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude, accuracy: place.horizontalAccuracy)
+                        return Presence.Fix(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude, accuracy: place.horizontalAccuracy,
+                                            speed: place.speed >= 0 ? place.speed : nil, age: max(0, -place.timestamp.timeIntervalSinceNow))
                     }
                 }
             } catch {}

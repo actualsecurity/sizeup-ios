@@ -2578,7 +2578,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
             "id": "dispatch:1", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 900, "after": 600.0] as StubHub.JSON), as: UTF8.self)
         // (as on a phone that was never asked, whatever an earlier test left)
-        app.launchArguments = ["-rigAnswered", "NO", "-rigAlwaysOffered", "NO"]
+        app.launchArguments = ["-rigAnswered", "NO", "-rigAlwaysOffered", "NO", "-dutyCardShown", "0"]
         let question = app.staticTexts["Share your location while responding?"]
 
         // Not while a call of ours is open.
@@ -3146,6 +3146,74 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(sent["until"] as? Double), now + 12 * 3600, accuracy: 60)
     }
 
+    /// A hub that does automatic duty, for a person who never switched it: and iOS asked about alerts, as the card
+    /// waits for that.
+    private func openForTheDutyCard() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""], "since": now - 60, "until": now + 7200]]
+        roster["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": NSNull()]
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        var mine = area["mine"] as! StubHub.JSON
+        area["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""]], ["person": ["id": "13", "name": "Robin Example", "callsign": ""]]]
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
+        (mine["sharing"], mine["updated_at"]) = ("off", NSNull())
+        area["mine"] = mine
+        hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        app.launchEnvironment["SIZEUP_AUTODUTY_NEW"] = "1"
+        app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "id": "dispatch:1", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 900, "after": 600.0] as StubHub.JSON), as: UTF8.self)
+        app.launchArguments = ["-dutyCardShown", "0", "-rigCardShown", "0"]
+        open()
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
+    }
+
+    func testAutomaticDutyIsTurnedOnFromTheCardAndDutyShowsWhoIsInTheArea() throws {
+        try openForTheDutyCard()
+        let question = app.staticTexts["Go on duty automatically?"]
+        XCTAssert(question.waitForExistence(timeout: 10))
+        XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
+        attach("duty-card")
+        try audit()
+        app.buttons["Turn on"].tap()
+        XCTAssert(question.waitForNonExistence(timeout: 5))
+        let start = Date.now
+        while hub.sent("/me/area").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/area/sharing").first?["sharing"] as? String, "on")
+        app.tabBars.buttons["Duty"].tap()
+        XCTAssert(text("Robin Example").waitForExistence(timeout: 5))
+        XCTAssert(text("You go on duty when you're at a firehouse").exists)
+        XCTAssert(text("In the area").exists)
+        attach("duty-page")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch.tap()
+        XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
+        attach("duty-screen")
+    }
+
+    func testNotNowIsNotAskedAgain() throws {
+        try openForTheDutyCard()
+        let question = app.staticTexts["Go on duty automatically?"]
+        XCTAssert(question.waitForExistence(timeout: 10))
+        app.buttons["Not now"].tap()
+        XCTAssert(question.waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launchEnvironment["SIZEUP_AUTODUTY_NEW"] = nil
+        app.launch()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        XCTAssertFalse(question.waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
+    }
+
     func testAutomaticDutyIsTurnedOnAfterReadingAndSendsNoPlace() throws {
         let now = Date.now.timeIntervalSince1970
         var roster = try StubHub.example("DutyRoster")
@@ -3170,7 +3238,7 @@ final class ScreenTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 5))
         row.tap()
-        XCTAssert(text("Never where you are").waitForExistence(timeout: 5))
+        XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
         XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
         try audit()
         let on = app.buttons["Turn on"]

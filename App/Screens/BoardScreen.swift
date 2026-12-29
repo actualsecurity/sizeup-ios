@@ -13,6 +13,10 @@ struct BoardScreen: View {
     @Environment(SiteAdditions.self) private var additions
     @Environment(SiteSession.self) private var site
     @Environment(RigSharer.self) private var sharer
+    @Environment(AutoDuty.self) private var auto
+    /// When a location card, and the card that asks for automatic duty, were last up (`DutyAsk`).
+    @AppStorage("rigCardShown") private var rigShown = 0.0
+    @AppStorage("dutyCardShown") private var dutyShown = 0.0
 
     @State private var possible: [PossibleCall] = []
     /// What was heard or seen and may become a call, and those that are over.
@@ -31,23 +35,33 @@ struct BoardScreen: View {
     var body: some View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
-            let ask = rigAsk
+            let held = DutyAsk.holdsRig(dutyShown: Date(timeIntervalSince1970: dutyShown), now: .now)
+            let ask = held ? nil : rigAsk
+            let asksDuty = isDutyAsked(rig: ask)
             ScrollViewReader { list in
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 HeardRows(rows: heard)
                 RigRow()
                 // (asked in a quiet moment only; answered, it is gone for good)
-                switch ask {
-                case .share: RigQuestion().listRowSeparator(.hidden)
-                case .allow: RigAllowQuestion().listRowSeparator(.hidden)
-                case .always: RigAlwaysQuestion().listRowSeparator(.hidden)
-                case .off: RigRefusedCard().listRowSeparator(.hidden)
-                case nil: EmptyView()
+                Group {
+                    switch ask {
+                    case .share: RigQuestion()
+                    case .allow: RigAllowQuestion()
+                    case .always: RigAlwaysQuestion()
+                    case .off: RigRefusedCard()
+                    case nil: EmptyView()
+                    }
+                }
+                .listRowSeparator(.hidden)
+                .onAppear { if ask != nil { rigShown = Date.now.timeIntervalSince1970 } }
+                if asksDuty {
+                    DutyQuestion().listRowSeparator(.hidden)
+                        .onAppear { dutyShown = Date.now.timeIntervalSince1970 }
                 }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if live.calls.calls.isEmpty, hasMore || ask != nil { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                if live.calls.calls.isEmpty, hasMore || ask != nil || asksDuty { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 let quiet = quietAlarms
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -70,7 +84,7 @@ struct BoardScreen: View {
             // (a notice's alert was tapped: its row, opened and in view)
             .task(id: route.notice) { await show(route.notice, in: list) }
             }
-            .overlay { if isEmpty, ask == nil, !hasMore { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, ask == nil, !asksDuty, !hasMore { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -154,6 +168,13 @@ struct BoardScreen: View {
         return RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAllowOffered: sharer.isAllowOffered,
                       isAlwaysOffered: sharer.isAlwaysOffered, isOffClosed: sharer.isOffClosed,
                       isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet)
+    }
+
+    /// The same moment, and with no call open at all.
+    private func isDutyAsked(rig: RigAsk?) -> Bool {
+        place.isPlaced && DutyAsk.isDue(isAskable: auto.session.isAskable, isQuiet: isQuiet && live.calls.calls.isEmpty,
+                                        isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false,
+                                        rig: rig, rigShown: Date(timeIntervalSince1970: rigShown), now: .now)
     }
 
     /// Nothing of ours open, no mayday, and no warning of a call of any kind.

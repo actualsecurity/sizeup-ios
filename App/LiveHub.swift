@@ -75,9 +75,13 @@ final class LiveHub {
     private(set) var canLookUp = false
     private var hubIsAhead: TimeInterval = 0
 
+    /// Who is in the area.
+    let inArea: InArea
+
     init(client: HubClient?, crew: Crew, incoming: IncomingButton) {
         (self.client, self.crew, self.incoming) = (client, crew, incoming)
         documents = DocumentStore(client: client)
+        inArea = InArea(hub: client)
     }
 
     /// The emergencies that stand and are not yet acknowledged.
@@ -121,6 +125,7 @@ final class LiveHub {
         (boardAsOf, boardReadAt, boardAskedAt, boardFailure) = (nil, nil, nil, nil)
         pressingNews = PressingNews()
         canLookUp = false
+        inArea.forget()
         Task { [documents] in await documents.wipe() }
     }
 
@@ -251,7 +256,9 @@ final class LiveHub {
             ringAll()
             crew.lookAgain()
             incoming.lookAgain()
+            inArea.hear()
         case .manning: manningBell.ring()
+        case .area: inArea.hear()
         case .changed("incoming_page", _): incoming.hearNews()
         case .changed("incident", let id):
             boardBell.ring(isUrgent: true)
