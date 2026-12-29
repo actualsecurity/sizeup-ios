@@ -180,6 +180,8 @@ public struct RigShare: Sendable {
     private var wasIn = false, wasOut = false
     /// The hub has given a phase in this share: from then on one left out isn't made up for by the places it took.
     private var saysPhase = false
+    /// The last answer to a place took the word of a tied rig away for want of a phase: `rig_signs` may be off now.
+    public private(set) var doubtsSigns = false
     /// The hub's time of the last word taken: a board and an answer to a place may cross.
     private var saidAsOf: Date?
     /// How many words of the hub have been taken, and how many when it had the last tap.
@@ -300,10 +302,12 @@ public struct RigShare: Sendable {
     public var isReading: Bool { isSending && location == .granted }
 
     /// What the board says of the rig, nil for none. `asOf` is the hub's time of saying it, `sent` when it was asked.
-    public mutating func heard(_ said: MyRig?, asOf: Date? = nil, sent: Moment? = nil, at now: Date) {
+    /// False: older than what is known, and not taken.
+    @discardableResult
+    public mutating func heard(_ said: MyRig?, asOf: Date? = nil, sent: Moment? = nil, at now: Date) -> Bool {
         if isOver(asOf, sent: sent) {
             if isSending, said?.isShared != true || said?.isThisPhone != true { wantBoard() }
-            return
+            return false
         }
         if let wanted, sent.map({ $0.words >= wanted }) ?? true { self.wanted = nil }
         var said = said
@@ -311,6 +315,7 @@ public struct RigShare: Sendable {
         if signs, saysPhase, isSending, let rig, !rig.isChoice, !rig.asks, said?.unit == rig.unit, said?.isChoice == false,
            said?.isShared == true, said?.isThisPhone == true, said?.asks == false, said?.phase == nil { said?.phase = rig.phase }
         take(said, asOf: asOf, at: now)
+        return true
     }
 
     private mutating func take(_ said: MyRig?, asOf: Date?, at now: Date) {
@@ -340,9 +345,9 @@ public struct RigShare: Sendable {
 
     /// The person's own answer to a call came back with the rig they are getting: sharing starts at once, not at the
     /// next read of the board (#1482). A board read before that answer is not taken after it.
-    public mutating func heard(withAnswer said: MyRig, asOf: Date, at now: Date) {
+    public mutating func heard(withAnswer said: MyRig, asOf: Date, sent: Moment? = nil, at now: Date) {
         guard signs, said.isShared, said.isThisPhone == true, !said.isChoice || consent == .on, !isTelling, removing == nil else { return }
-        if isOver(asOf, sent: nil) { return }
+        if isOver(asOf, sent: sent) { return }
         takeAfterTap(said, asOf: asOf, at: now)
     }
 
@@ -402,6 +407,7 @@ public struct RigShare: Sendable {
     @discardableResult
     public mutating func answered(share: Bool, reason: String, kept: Bool = true, phase: RigPhase? = nil, asks: Bool = false,
                                   isYesKept: Bool = false, unitID: String? = nil, asOf: Date? = nil, sent: Moment? = nil, at now: Date) -> Bool {
+        doubtsSigns = false
         guard var rig else { return false }
         if signs, isOver(asOf, sent: sent) {
             if !share { wantBoard() }
@@ -418,6 +424,7 @@ public struct RigShare: Sendable {
             return false
         }
         if isLost && share { return true }     // (only a fresh read of the rig starts it again)
+        let wasRig = isRig
         rig.isShared = share
         rig.reason = reason
         // (no more shared and no word of a phase: it is in none)
@@ -433,6 +440,7 @@ public struct RigShare: Sendable {
         if reason == "other_phone" { rig.isThisPhone = false }
         if reason == "no_phone" { rig.isThisPhone = nil }
         take(rig, asOf: asOf, at: now)
+        doubtsSigns = signs && !rig.isChoice && share && !kept && phase == nil && wasRig && !isRig
         return true
     }
 

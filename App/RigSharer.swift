@@ -38,6 +38,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         super.init()
         manager.delegate = self
         session.changed = { [weak self] in self?.apply() }
+        session.awake = { Self.awake() }
         session.shown = { [weak self] in ShownNotice.tell($0, isSilent: self?.session.signs == true) }
         session.asks = { AskNotice.tell($0) }
         session.went = { AlongNotice.tell($0) }
@@ -54,8 +55,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     }
 
     /// Came back with the person's own answer. Only with the app open: iOS lets nothing start otherwise.
-    func heard(withAnswer rig: MyRig, asOf: Date) {
-        if UIApplication.shared.applicationState == .active { session.heard(withAnswer: rig, asOf: asOf) }
+    func heard(withAnswer rig: MyRig, asOf: Date, sent: RigShare.Moment?) {
+        if UIApplication.shared.applicationState == .active { session.heard(withAnswer: rig, asOf: asOf, sent: sent) }
     }
 
     /// Whether the hub tells whose phone is the rig by the signs (#1482): asked until it has said.
@@ -103,16 +104,22 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
 
     private func deliver(mustArrive: Bool, _ tap: () async -> Void) async {
         // (a "not in the rig" or a removal with no signal goes on being said for as long as iOS gives, the app off screen or not)
-        var background = UIBackgroundTaskIdentifier.invalid
-        let end = {
-            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
-            background = .invalid
-        }
         var isOut = false
-        if mustArrive { background = UIApplication.shared.beginBackgroundTask { isOut = true; end() } }
+        let end = mustArrive ? Self.awake { isOut = true } : {}
         await tap()
         if mustArrive { await session.insist { if !isOut { try? await Task.sleep(for: .seconds(3)) } } }
         end()
+    }
+
+    /// Time in the background until the closure returned is called, or iOS says it is up.
+    private static func awake(onExpiry: @escaping @MainActor () -> Void = {}) -> @MainActor () -> Void {
+        var background = UIBackgroundTaskIdentifier.invalid
+        let end: @MainActor () -> Void = {
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            background = .invalid
+        }
+        background = UIApplication.shared.beginBackgroundTask { onExpiry(); end() }
+        return end
     }
 
     /// iOS's question, if it hasn't been answered (after "Allow Once" it is asked again).
@@ -189,6 +196,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.set(share.removing?.rawValue, forKey: Self.removing)
         UserDefaults.standard.set(share.proved, forKey: Self.provedShare)
         UserDefaults.standard.set(share.wordAt, forKey: Self.lastWord)
+        UserDefaults.standard.set(share.signs, forKey: Self.bySigns)
         if share.consent == .on || share.consent == .off, !isAnswered {
             isAnswered = true
             UserDefaults.standard.set(true, forKey: Self.answered)
