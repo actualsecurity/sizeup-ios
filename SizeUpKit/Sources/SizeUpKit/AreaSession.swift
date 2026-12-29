@@ -40,6 +40,8 @@ public final class AreaSession {
         public internal(set) var hadLocation = false
         /// The hub said this phone no longer reports.
         var wasStopped = false
+        /// The firehouse of the person's company, as last read: it picks between two circles that both hold the phone.
+        var home: String?
 
         public init() {}
     }
@@ -153,11 +155,12 @@ public final class AreaSession {
             }
             guard area.isThisPhone, area.sharing == "on" || (kept.isPaused && area.sharing == "paused") else { return await stopHere() }
             guard !kept.isPaused else { return }
-            await watch?.start(area.regions, home: nil)
+            await watch?.start(area.regions, home: kept.home)
             // (turned off or paused meanwhile)
             guard kept.isOn, !kept.isPaused else { await watch?.stop(); return }
             await watch?.check()
             await send()
+            await watchFromHome()
         } catch {
             await ended(by: error)
         }
@@ -167,29 +170,62 @@ public final class AreaSession {
     public func turnOn() async {
         guard load(), let hub, isOffered, !isBusy else { return }
         isBusy = true
-        defer { isBusy = false }
+        let isWatched = await begin(through: hub)
+        isBusy = false
+        if isWatched { await watchFromHome() }
+    }
+
+    /// The yes told to the hub, the watching begun and what there is to say sent. True when all of that was done.
+    private func begin(through hub: any AreaHub) async -> Bool {
         failure = nil
         let chosen = choice
         keep { ($0.trying, $0.isReportUnsent, $0.wasStopped) = (nil, false, false) }
         do throws(HubFailure) {
             let answer = try await share(.on, age: { 0 }, through: hub) { choice == chosen }
             // ("Turn off" or a sign-out meanwhile: it stays off, and the hub is told)
-            guard choice == chosen else { return await sendStopAfterTurnOn() }
-            guard case .taken("on", true, _) = answer else { failure = .unexpected; return }
+            guard choice == chosen else { await sendStopAfterTurnOn(); return false }
+            guard case .taken("on", true, _) = answer else { failure = .unexpected; return false }
         } catch {
-            guard choice == chosen else { return await sendStopAfterTurnOn() }
+            guard choice == chosen else { await sendStopAfterTurnOn(); return false }
             // (an "off" still waiting goes on waiting)
             failure = error
             await ended(by: error)
-            return
+            return false
         }
         keep { ($0.isOn, $0.isPaused, $0.stop) = (true, false, nil) }
-        await watch?.start(regions, home: nil)
+        await watch?.start(regions, home: kept.home)
         // (what iOS allows isn't judged until the person has answered it: this is still busy)
         await watch?.answered()
-        guard choice == chosen else { return await sendStopAfterTurnOn() }
+        guard choice == chosen else { await sendStopAfterTurnOn(); return false }
         await watch?.check()
         await send()
+        guard choice == chosen else { await sendStopAfterTurnOn(); return false }
+        return true
+    }
+
+    /// The profile is one more thing to wait for, so it is read after what there was to say: with news of the home
+    /// firehouse the watching starts again, if it is still wanted by then.
+    private func watchFromHome() async {
+        guard await learnHome(), kept.isOn, !kept.isPaused else { return }
+        await watch?.start(regions, home: kept.home)
+        guard kept.isOn, !kept.isPaused else { await watch?.stop(); return }
+        await watch?.check()
+        await send()
+    }
+
+    /// Reads which firehouse is the person's company's; true when that is news. One that can't be read stays as known, and
+    /// ends nothing.
+    private func learnHome() async -> Bool {
+        guard let hub, kept.isOn else { return false }
+        let chosen = choice
+        do throws(HubFailure) {
+            let home = try await hub.homeFirehouse()
+            guard choice == chosen, kept.home != home else { return false }
+            keep { $0.home = home }
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// An "off" tapped while "on" was on its way waited for it.
@@ -240,7 +276,7 @@ public final class AreaSession {
                 keep { ($0.isPaused, $0.stop) = (false, nil) }
                 regions = area.regions
                 // (from nothing: only what is found from now on is said)
-                await watch?.start(area.regions, home: nil)
+                await watch?.start(area.regions, home: kept.home)
                 await watch?.check()
                 await send()
             } catch {
