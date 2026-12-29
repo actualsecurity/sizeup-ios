@@ -6113,8 +6113,7 @@ components:
             a way to the notice.
 
             '
-          items:
-            $ref: '#/components/schemas/PlaceNotice'
+          items: {}
         route_notices:
           type: array
           minItems: 1
@@ -6123,8 +6122,7 @@ components:
             are none. Not for everyone: an app shows one only when the person''s rig is in its `units`.
 
             '
-          items:
-            $ref: '#/components/schemas/RouteNotice'
+          items: {}
         received_via:
           type: string
         received_via_name:

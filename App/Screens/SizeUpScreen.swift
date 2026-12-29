@@ -235,8 +235,8 @@ struct SizeUpScreen: View {
         if let call {
             switch tab {
             case .sizeUp:
-                // (first under the hazards)
-                ForEach(call.placeNotices) { PlaceNoticeCard(notice: $0) }
+                // (first under the hazards; those on the way are for a person on a rig that goes by them)
+                ForEach(call.notices(onRig: crew.rig(for: call.id, tied: live.myRig, units: live.units))) { PlaceNoticeCard(notice: $0) }
                 CallAlerts(call: call.id)
                 if isLoading { loading }
                 if call.isNotice, crew.person != nil { AcknowledgedSection(call: call) }
@@ -393,7 +393,7 @@ struct FactSections: View {
     }
 }
 
-/// A notice up at this building: two lines, and the rest on a tap.
+/// A notice up at this building, on this street or on the way: a line each, and the rest on a tap.
 struct PlaceNoticeCard: View {
     let notice: PlaceNotice
     @Environment(LiveHub.self) private var live
@@ -406,6 +406,7 @@ struct PlaceNoticeCard: View {
         Button { isAll.toggle() } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(notice.standing.title).font(.headline).lineLimit(isAll ? nil : 1).minimumScaleFactor(0.8)
+                if let place = notice.placeLine { Text(place).lineLimit(isAll ? nil : 1).minimumScaleFactor(0.8) }
                 TimelineView(.periodic(from: .now, by: 5)) { tick in
                     Text([notice.standing.left(now: live.now(tick.date)), remarks].filter { !$0.isEmpty }.joined(separator: " · "))
                         .lineLimit(isAll ? nil : 1)
