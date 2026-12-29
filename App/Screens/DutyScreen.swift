@@ -5,6 +5,10 @@ import SwiftUI
 struct DutyScreen: View {
     @Environment(Crew.self) private var crew
     @Environment(LiveHub.self) private var live
+    @Environment(AutoDuty.self) private var auto
+    @Environment(\.scenePhase) private var phase
+    /// Here, not on the row: that moves as automatic duty turns on, and would take its sheet with it.
+    @State private var isAutoShown = false
 
     var body: some View {
         NavigationStack {
@@ -12,8 +16,10 @@ struct DutyScreen: View {
             TimelineView(.periodic(from: .now, by: 15)) { time in
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
+                    // (what does it automatically comes first; the buttons are the second way)
+                    if auto.session.isOn { AutoDutyRow(isShown: $isAutoShown) }
                     if crew.roster != nil { MyDutyRow(now: now).listRowSeparator(.hidden) }
-                    AutoDutyRow()
+                    if !auto.session.isOn { AutoDutyRow(isShown: $isAutoShown) }
                     // (no list where the hub keeps no duty: only the way to turn automatic duty off)
                     if crew.roster != nil {
                         SwiftUI.Section {
@@ -31,20 +37,38 @@ struct DutyScreen: View {
                                 .accessibilityElement(children: .combine)
                             }
                         } header: { ListHeading(title: "On duty") }
+                        if let near = live.inArea.members(except: Set(onDuty.map(\.id)), at: now) {
+                            SwiftUI.Section {
+                                if let since = live.inArea.oldSince { Text("As of \(since.clock)").font(.subheadline.bold()) }
+                                if near.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
+                                ForEach(near) { member in
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        MemberName(member: member)
+                                        if !member.callsign.isEmpty { Text(member.callsign).font(.subheadline).foregroundStyle(.quiet) }
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            } header: { ListHeading(title: "In the area") }
+                        }
                     }
                 }
                 .listStyle(.plain)
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .navigationTitle("Duty")
+            .sheet(isPresented: $isAutoShown) { AutoDutyScreen() }
+            .task(id: phase == .active) { if phase == .active { await live.inArea.follow() } }
         }
     }
 }
 
-/// The way to duty by itself. Nothing where the hub doesn't do it.
+/// The way to automatic duty. Nothing where the hub doesn't do it.
 struct AutoDutyRow: View {
     @Environment(AutoDuty.self) private var auto
-    @State private var isShown = false
+    /// The screen that has the row shows the sheet.
+    @Binding var isShown: Bool
+
+    private var isWorking: Bool { auto.session.isOn && !auto.session.isPaused && auto.need == nil }
 
     var body: some View {
         if auto.session.isOffered || auto.session.isOn || auto.session.isUnsent || auto.session.wasStopped {
@@ -52,6 +76,7 @@ struct AutoDutyRow: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Automatic duty").font(.headline)
+                        if isWorking { Text("You go on duty when you're at a firehouse.").font(.subheadline) }
                         if auto.need != nil { Text("Not working: check location").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                         if auto.session.isUnsent { Text("Not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                     }
@@ -62,7 +87,6 @@ struct AutoDutyRow: View {
                 .frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .sheet(isPresented: $isShown) { AutoDutyScreen() }
         }
     }
 }
@@ -136,6 +160,7 @@ private struct MyDutyRow: View {
             if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
             }
+            if !isOn, auto.session.isOn, !auto.session.isPaused, auto.need == nil { Text("Or set it yourself:").font(.subheadline).foregroundStyle(.quiet) }
             if !firehouses.isEmpty { placePicker }
             HStack(spacing: 8) {
                 Menu {

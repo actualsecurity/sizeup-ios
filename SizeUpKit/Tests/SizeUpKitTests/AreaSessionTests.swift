@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import SizeUpAPI
 import Testing
 @testable import SizeUpKit
 
@@ -34,7 +35,16 @@ private actor Hub: AreaHub {
 
     func set(_ change: @Sendable (isolated Hub) -> Void) { change(self) }
 
-    func area() throws(HubFailure) -> AreaState {
+    var who: String? = "1"
+    func person() -> String? { who }
+    /// The list of who is in doesn't answer until `releaseArea`.
+    var isAreaHeld = false
+    private var heldArea: CheckedContinuation<Void, Never>?
+    var isAreaWaiting: Bool { heldArea != nil }
+    func releaseArea() { isAreaHeld = false; heldArea?.resume(); heldArea = nil }
+
+    func area() async throws(HubFailure) -> AreaState {
+        if isAreaHeld { await withCheckedContinuation { heldArea = $0 } }
         if let failure { throw failure }
         guard isServed else { throw .notServed }
         guard isReachable else { throw .unreachable }
@@ -76,6 +86,9 @@ private actor Hub: AreaHub {
     func start(_ regions: [Presence.Region], home: String?) { (isWatching, starts) = (true, starts + 1) }
     func resume() { isWatching = true }
     func check() { if sees { isFound = true } }
+    /// Looks of a wake.
+    var rechecks = 0
+    func recheck() { rechecks += 1; if sees { isFound = true } }
     func stop() { (isWatching, isFound) = (false, false) }
     func report() -> Presence.Report? { isWatching && isFound ? found : nil }
 }
@@ -381,4 +394,156 @@ private final class Waits: Sendable {
 
 @Test func signingOutLeavesTheWordThatItTurnedThisOff() {
     #expect(Crew.Phone.goingAtSignOut(["alert", AreaSession.notice, Crew.Phone.notice]) == ["alert"])
+}
+
+// MARK: asking once, saying it again on a wake, and who is listed
+
+private final class Hours: Sendable {
+    let passed = Mutex(0.0)
+    var now: Tap { let s = passed.withLock { $0 }; return Tap(boot: "a", clock: 1000 + s, wall: Date(timeIntervalSince1970: 1_700_000_000 + s)) }
+    func pass(_ seconds: Double) { passed.withLock { $0 += seconds } }
+}
+
+@Test @MainActor func itIsAskedOnlyOfAPersonWhoNeverSwitchedItAndNeverAgainAfterNotNow() async {
+    let (hub, watch, shelf) = (Hub(), Watch(), Shelf())
+    let session = AreaSession(hub: hub, watch: watch, store: shelf)
+    #expect(!session.isAskable)                                       // (nothing read yet)
+    await session.refresh()
+    #expect(session.isAskable)
+    // (switched before, on any phone)
+    await hub.set { $0.state.wasSwitched = true }
+    await session.refresh()
+    #expect(!session.isAskable)
+    // (on, on another phone: asking would take it over)
+    await hub.set { ($0.state.wasSwitched, $0.state.sharing) = (false, "on") }
+    await session.refresh()
+    #expect(!session.isAskable)
+    await hub.set { $0.state.sharing = "off" }
+    await session.refresh()
+    session.decline()
+    #expect(!session.isAskable && !session.isOn)
+    // (not after a sign-out and a restart either)
+    await session.forget()
+    let restarted = AreaSession(hub: hub, watch: Watch(), store: shelf)
+    await restarted.refresh()
+    #expect(!restarted.isAskable)
+    #expect(await hub.shared.isEmpty)
+    #expect(await hub.reports.isEmpty)
+}
+
+@Test @MainActor func itIsNotAskedWhereThereIsNoAutomaticDutyNorAfterItWasTurnedOff() async {
+    let area = Presence.Region(id: "area", kind: .area, latitude: 10, longitude: 20, radius: 3000)
+    let (hub, watch, shelf) = (Hub(), Watch(), Shelf())
+    await hub.set { $0.state.regions = [area] }
+    let session = AreaSession(hub: hub, watch: watch, store: shelf)
+    await session.refresh()
+    #expect(session.isOffered && !session.isAskable)
+    await hub.set { $0.state.regions = [house] }
+    await session.refresh()
+    await session.turnOn()
+    #expect(session.isOn && !session.isAskable)
+    await session.turnOff()
+    await session.refresh()
+    #expect(!session.isAskable)
+}
+
+@Test @MainActor func aWakeSaysItAgainAtMostOnceAnHourAndOnlyFromAFreshLook() async {
+    let (hub, watch, shelf, hours) = (Hub(), Watch(), Shelf(), Hours())
+    let session = AreaSession(hub: hub, watch: watch, store: shelf)
+    session.clock = { hours.now }
+    // (never without the yes)
+    await session.refresh()
+    await session.confirm()
+    #expect(await hub.reports.isEmpty)
+    await session.turnOn()
+    #expect(await hub.reports.count == 1)
+    hours.pass(3599)
+    await session.confirm()
+    #expect(await hub.reports.count == 1)
+    hours.pass(1)
+    await session.confirm()
+    #expect(await hub.reports.count == 2)
+    // (what was found long ago is not said as new)
+    hours.pass(7200)
+    watch.found = Presence.Report(inside: true, at: "example-1", forSeconds: 9000, ageSeconds: 7200)
+    await session.confirm()
+    #expect(await hub.reports.count == 2)
+    // (and the phone doesn't look again at once)
+    watch.found = Presence.Report(inside: true, at: "example-1", forSeconds: 9000, ageSeconds: 0)
+    await session.confirm()
+    #expect(await hub.reports.count == 2)
+    hours.pass(600)
+    await session.confirm()
+    #expect(await hub.reports.count == 3)
+    await session.turnOff()
+    hours.pass(7200)
+    await session.confirm()
+    #expect(await hub.reports.count == 3)
+}
+
+@Test @MainActor func whoIsInTheAreaLeavesOutThoseOnDutyAndARowThatRanOut() async {
+    let hub = Hub(), now = Date(timeIntervalSince1970: 1_700_000_000)
+    let people = [AreaState.Person(member: member("1", "Casey Example"), expires: nil),
+                  AreaState.Person(member: member("2", "Robin Example"), expires: now.addingTimeInterval(60)),
+                  AreaState.Person(member: member("3", "Alex Example"), expires: nil)]
+    await hub.set { $0.state.people = people }
+    let near = InArea(hub: hub)
+    #expect(near.members(except: [], at: now) == nil)
+    await near.read()
+    #expect(near.members(except: ["3"], at: now)?.map(\.id) == ["1", "2"])
+    #expect(near.members(except: ["3"], at: now.addingTimeInterval(61))?.map(\.id) == ["1"])
+    #expect(near.members(except: ["1", "2", "3"], at: now) == [])
+    // (no signal: what was read stays, and says since when)
+    await hub.set { $0.isReachable = false }
+    await near.read()
+    #expect(near.oldSince != nil && near.members(except: [], at: now)?.count == 3)
+    // (not offered, or signed out: nothing at all)
+    await hub.set { ($0.isReachable, $0.isServed) = (true, false) }
+    await near.read()
+    #expect(near.members(except: [], at: now) == nil && near.oldSince == nil)
+    await hub.set { $0.isServed = true }
+    await near.read()
+    near.forget()
+    #expect(near.members(except: [], at: now) == nil)
+}
+
+private func member(_ id: String, _ name: String) -> Member {
+    Member(try! JSONDecoder().decode(Components.Schemas.Person.self, from: Data(#"{"id":"\#(id)","name":"\#(name)","callsign":""}"#.utf8)))
+}
+
+@Test @MainActor func aWakeLooksAsAWakeDoes() async {
+    let (hub, watch, hours) = (Hub(), Watch(), Hours())
+    let session = await session(hub, watch)
+    session.clock = { hours.now }
+    await session.turnOn()
+    #expect(watch.rechecks == 0)
+    hours.pass(3600)
+    await session.confirm()
+    #expect(watch.rechecks == 1)
+}
+
+@Test @MainActor func aNoIsThePersonsOwnNotThePhones() async {
+    let (hub, shelf) = (Hub(), Shelf())
+    let session = AreaSession(hub: hub, watch: Watch(), store: shelf)
+    await session.refresh()
+    session.decline()
+    await session.forget()
+    await session.refresh()
+    #expect(!session.isAskable)
+    await session.forget()
+    await hub.set { $0.who = "2" }
+    await session.refresh()
+    #expect(session.isAskable)
+}
+
+@Test @MainActor func anAnswerThatArrivesAfterASignOutAsksNobody() async {
+    let hub = Hub()
+    let session = AreaSession(hub: hub, watch: Watch(), store: Shelf())
+    await hub.set { $0.isAreaHeld = true }
+    let reading = Task { await session.refresh() }
+    while await !hub.isAreaWaiting { await Task.yield() }
+    await session.forget()
+    await hub.releaseArea()
+    await reading.value
+    #expect(!session.isAskable && !session.isOffered)
 }

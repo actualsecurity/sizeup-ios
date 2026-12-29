@@ -199,7 +199,7 @@ final class StubHub: @unchecked Sendable {
             // (Xcode 26.6 does not see that only this queue ever has it)
             nonisolated(unsafe) let answer: Answer = (json == nil ? "404 Not Found" : "200 OK", json ?? error, nil)
             let isTimed = timed.contains(path) && json != nil
-            let go = { [self] in send(isTimed ? (answer.status, answer.json.merging(["server_time": Date.now.timeIntervalSince1970]) { $1 }, nil) : answer, on: connection) }
+            let go: @Sendable () -> Void = { [self] in send(isTimed ? (answer.status, answer.json.merging(["server_time": Date.now.timeIntervalSince1970]) { $1 }, nil) : answer, on: connection) }
             guard let delay = delays[path] else { return go() }
             queue.asyncAfter(deadline: .now() + delay, execute: go)
         }
