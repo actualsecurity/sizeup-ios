@@ -14,6 +14,14 @@ public struct PossibleCall: Equatable, Identifiable, Sendable {
     /// How long since the hub was last heard, in tens of seconds, once that is worth saying.
     public let unread: Int?
 
+    /// In the words of the alert on a locked phone: a page that stands says a call is coming, the station phone alone
+    /// only that one may be.
+    public var title: String {
+        if isCanceled { return String(localized: "Possible call canceled") }
+        guard sender != nil else { return String(localized: "Possible call") }
+        return typeName.map { String(localized: "Incoming call: \($0)") } ?? String(localized: "Incoming call")
+    }
+
     /// A canceled one says so this long.
     static let canceledFor: TimeInterval = 60
     /// Unheard this long, it says how old it is; this long, it is not left standing.

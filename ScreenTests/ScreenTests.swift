@@ -268,13 +268,14 @@ final class ScreenTests: XCTestCase {
         let other = try StubHub.example("Incident").merging(["id": "1041", "address": "7 Sample Rd", "created_at": now - 600]) { $1 }
         try board([other])
         open()
-        XCTAssert(text("possible call").waitForExistence(timeout: 10))
+        let title = text("Incoming call: Structure fire")
+        XCTAssert(title.waitForExistence(timeout: 10))
         XCTAssert(text("Station phone and page from Casey Example").exists)
-        XCTAssert(text("Structure fire · possible call").exists && text("Smoke seen from the road").exists)
+        XCTAssert(text("Smoke seen from the road").exists)
         XCTAssert(text("7 Sample Rd").exists)
         // (all of it on screen, the title not under the navigation bar)
-        XCTAssert(text("possible call").isHittable)
-        XCTAssertGreaterThanOrEqual(text("possible call").frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        XCTAssert(title.isHittable)
+        XCTAssertGreaterThanOrEqual(title.frame.minY, app.navigationBars.firstMatch.frame.maxY)
         // Nothing to press, and nothing of the messages to phones.
         XCTAssertFalse(app.buttons["Cancel"].exists || text("Sent to").exists)
         attach("possible-call")
@@ -285,7 +286,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/incoming-page", list)
         try board([try StubHub.example("Incident").merging(["id": "1042", "address": "100 Example Ave"]) { $1 }, other])
         XCTAssert(text("100 Example Ave").waitForExistence(timeout: 15))
-        XCTAssertFalse(text("possible call").exists)
+        XCTAssertFalse(title.exists)
     }
 
     /// The list of calls with what was heard, and one call that has nothing to do with it.

@@ -36,6 +36,21 @@ private func rows(_ list: IncomingList, after: Int = 0, calls: Set<SizeUp.ID> = 
     #expect(canceled.typeName == nil && canceled.note.isEmpty)
 }
 
+@Test func theTitleSaysACallIsComingWhileAPressStands() async throws {
+    let typed: [String: Any] = ["type": "structure", "type_name": "Structure fire", "note": ""]
+    for phone in [true, false] {
+        #expect(rows(try await list(phone: phone, details: typed)).first?.title == "Incoming call: Structure fire")
+        #expect(rows(try await list(phone: phone)).first?.title == "Incoming call")
+    }
+    // (a sender with no name is a press all the same)
+    #expect(rows(try await list(button: "")).first?.title == "Incoming call")
+    // The station phone alone, and a press withdrawn while it rings.
+    #expect(rows(try await list(button: nil)).first?.title == "Possible call")
+    #expect(rows(try await list(canceledAt: 998, details: typed)).first?.title == "Possible call")
+    // A page with no ring, canceled.
+    #expect(rows(try await list("cancelled", phone: false, canceledAt: 998, details: typed)).first?.title == "Possible call canceled")
+}
+
 @Test func itGoesWhenTheHubSaysItIsOver() async throws {
     for status in ["matched", "dismissed", "expired", "something-new"] {
         #expect(rows(try await list(status, call: status == "matched" ? "1042" : nil)).isEmpty)
