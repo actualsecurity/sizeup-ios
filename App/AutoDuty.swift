@@ -1,6 +1,9 @@
+import ActivityKit
+import BackgroundTasks
 import CoreLocation
 import Observation
 import SizeUpKit
+import SizeUpLock
 import UIKit
 import UserNotifications
 
@@ -24,6 +27,8 @@ final class AutoDuty {
         var watch: (any RegionWatching)?
         #if DEBUG
         watch = MadeWatch()
+        // `SIZEUP_AUTODUTY_NEW`: as on a phone where nothing was ever said of it, whatever an earlier test left.
+        if ProcessInfo.processInfo.environment["SIZEUP_AUTODUTY_NEW"] != nil { try? FileManager.default.removeItem(at: folder.appending(path: "autoduty.json")) }
         #endif
         let real = watch == nil ? RegionWatch(file: folder.appending(path: "presence.json")) : nil
         self.watch = watch ?? real!
@@ -60,6 +65,27 @@ final class AutoDuty {
         await session.turnOn()
         noteWaiting()
         await look()
+        await askToBeWoken()
+    }
+
+    /// Woken for something else: says again that the person is still here (`AreaSession.confirm`).
+    func confirm() async {
+        guard session.isConfirmDue else { return }
+        await inTime { await session.confirm() }
+        await askToBeWoken()
+    }
+
+    /// A background refresh in an hour or so, which iOS grants or doesn't. Never over one asked for already, or while the
+    /// call's card is up: that asks for its own, sooner, and iOS keeps only the last.
+    private func askToBeWoken() async {
+        guard session.isOn, !session.isPaused else { return }
+        let isAsked = await withCheckedContinuation { done in
+            BGTaskScheduler.shared.getPendingTaskRequests { done.resume(returning: $0.contains { $0.identifier == LockScreen.refresh }) }
+        }
+        guard !isAsked, !Activity<CallAttributes>.activities.contains(where: { $0.activityState == .active || $0.activityState == .stale }) else { return }
+        let request = BGAppRefreshTaskRequest(identifier: LockScreen.refresh)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 3600)
+        try? BGTaskScheduler.shared.submit(request)
     }
 
     func turnOff() async {

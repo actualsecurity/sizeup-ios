@@ -28,6 +28,10 @@ extension KeptFile: AreaStore where Value == AreaSession.Kept {}
 public final class AreaSession {
     public struct Kept: Codable, Equatable, Sendable {
         public var isOn = false
+        /// "Not now", or turned off by hand: not asked again. Optional, as what an older app kept doesn't say.
+        var isDeclined: Bool?
+        /// When the hub last took a finding.
+        var said: Tap?
         var seq = 0
         /// Off or paused, and the hub doesn't have it yet.
         var stop: Stop?
@@ -68,6 +72,8 @@ public final class AreaSession {
     /// The hub does this: it lists circles to watch.
     public private(set) var isOffered = false
     public private(set) var isBusy = false
+    /// The hub does automatic duty and has never been switched for this person.
+    private var isNew = false
     private var failure: HubFailure?
 
     public var isOn: Bool { kept.isOn }
@@ -76,6 +82,12 @@ public final class AreaSession {
     public var isOffUnsent: Bool { kept.stop?.sharing == .off }
     public var wasStopped: Bool { kept.wasStopped }
     public var turnOnFailed: Bool { failure != nil }
+    /// Whether to ask for it, once: it isn't on, and the person has never said either way.
+    public var isAskable: Bool { isNew && !kept.isOn && kept.isDeclined != true && kept.stop == nil && !kept.wasStopped }
+    /// A phone that stays put says so again when it runs anyway, this often at most.
+    static let confirmEvery: TimeInterval = 3600
+    /// And looks no more often than this where a look found nothing.
+    static let lookEvery: TimeInterval = 600
     /// Something waits to be sent, or that can't be told yet: what a wake with a signal is for.
     public var mayBeWaiting: Bool {
         let isRead = load()
@@ -93,6 +105,8 @@ public final class AreaSession {
     @ObservationIgnored private let store: any AreaStore
     @ObservationIgnored private let tell: (Notice) -> Void
     @ObservationIgnored private var isSending = false
+    @ObservationIgnored private var looked: Tap?
+    @ObservationIgnored var clock: () -> Tap = { .now }
     @ObservationIgnored private var hasNews = false
     /// Moves with "Turn off" and a sign-out: what was under way before is dropped.
     @ObservationIgnored private var choice = 0
@@ -145,6 +159,7 @@ public final class AreaSession {
             isOffered = !area.regions.isEmpty
             keep { $0.seq = max($0.seq, area.lastSeq ?? 0) }
             guard !isStale else { return }
+            isNew = area.sharing == "off" && !area.wasSwitched && area.regions.contains { $0.kind == .firehouse }
             if !kept.isOn {
                 // The hub has this phone on and the app has it off (a "turn on" whose answer was lost): off.
                 guard kept.stop == nil, area.sharing == "on", area.isThisPhone else { return }
@@ -170,7 +185,8 @@ public final class AreaSession {
         defer { isBusy = false }
         failure = nil
         let chosen = choice
-        keep { ($0.trying, $0.isReportUnsent, $0.wasStopped) = (nil, false, false) }
+        keep { ($0.trying, $0.isReportUnsent, $0.wasStopped, $0.said) = (nil, false, false, nil) }
+        looked = nil
         do throws(HubFailure) {
             let answer = try await share(.on, age: { 0 }, through: hub) { choice == chosen }
             // ("Turn off" or a sign-out meanwhile: it stays off, and the hub is told)
@@ -205,11 +221,33 @@ public final class AreaSession {
         failure = nil
         choice += 1
         keep {
+            $0.isDeclined = true
             ($0.isOn, $0.isPaused, $0.trying, $0.isReportUnsent, $0.wasStopped) = (false, false, nil, false, false)
             ($0.seq, $0.stop) = ($0.seq + 1, Stop(sharing: .off, tap: .now))
         }
         await watch?.stop()
         await sendStop()
+    }
+
+    /// "Not now".
+    public func decline() {
+        guard load() else { return }
+        keep { $0.isDeclined = true }
+    }
+
+    public var isConfirmDue: Bool {
+        guard load(), kept.isOn, !kept.isPaused, !isBusy else { return false }
+        let now = clock()
+        return (kept.said.map { $0.age(at: now) >= Self.confirmEvery } ?? true) && (looked.map { $0.age(at: now) >= Self.lookEvery } ?? true)
+    }
+
+    /// Woken for something else: a look, and what it is sure of is said again. Nothing found before is said as new.
+    public func confirm() async {
+        guard isConfirmDue else { return }
+        looked = clock()
+        await watch?.check()
+        guard kept.isOn, !kept.isPaused, let report = watch?.report(), report.ageSeconds < 60 else { return }
+        await send()
     }
 
     /// What iOS allows now. `isLacking`: too little to be told of circles while the app is closed.
@@ -255,11 +293,11 @@ public final class AreaSession {
         guard load() else { return }
         let wasOn = kept.isOn
         choice += 1
-        (isOffered, failure, regions) = (false, nil, [])
+        (isOffered, isNew, looked, failure, regions) = (false, false, nil, nil, [])
         keep {
-            let (seq, had) = ($0.seq, $0.hadLocation)
+            let (seq, had, declined) = ($0.seq, $0.hadLocation, $0.isDeclined)
             $0 = Kept()
-            ($0.seq, $0.hadLocation) = (seq, had)
+            ($0.seq, $0.hadLocation, $0.isDeclined) = (seq, had, declined)
         }
         if isForced, wasOn { tell(.signedOut) }
         await watch?.stop()
@@ -339,7 +377,7 @@ public final class AreaSession {
                                                  isWanted: { !hasNews && kept.isOn && !kept.isPaused && kept.seq == seq })
                 switch answer {
                 case .taken(let sharing, let isThisPhone, let last):
-                    keep { ($0.trying, $0.isReportUnsent, $0.seq) = (nil, false, max($0.seq, last ?? 0)) }
+                    keep { ($0.trying, $0.isReportUnsent, $0.seq, $0.said) = (nil, false, max($0.seq, last ?? 0), clock()) }
                     if sharing != "on" || !isThisPhone { await stopHere() }
                 case .stopped: await stopHere()
                 case .countUsed:
@@ -378,7 +416,7 @@ public final class AreaSession {
 
     /// The hub no longer does this: nothing is watched, and nothing waits to be sent.
     private func gone() async {
-        isOffered = false
+        (isOffered, isNew) = (false, false)
         if kept.isOn { tell(.unserved) }
         keep { ($0.isOn, $0.isPaused, $0.trying, $0.isReportUnsent, $0.stop) = (false, false, nil, false, nil) }
         await watch?.stop()

@@ -10,6 +10,8 @@ import UIKit
 @Observable @MainActor
 final class RigSharer: NSObject, CLLocationManagerDelegate {
     let session: RigSession
+    /// Told of every place iOS gives during a share: the app runs then anyway.
+    @ObservationIgnored var placed: () -> Void = {}
     /// iOS allows "Always".
     private(set) var isAlways = false
     /// The person has said yes or no to sharing: not asked again on this phone.
@@ -244,7 +246,10 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         guard let place = places.last else { return }
         let fix = Self.fix(place)
         // (the manager was made on the main thread: iOS calls back there)
-        MainActor.assumeIsolated { session.saw(fix) }
+        MainActor.assumeIsolated {
+            session.saw(fix)
+            placed()
+        }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_: CLLocationManager) {

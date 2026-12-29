@@ -6,6 +6,8 @@ struct AutoDutyScreen: View {
     @Environment(AutoDuty.self) private var auto
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    /// The hub keeps what a phone said this long after its last word.
+    private let hoursUnheard = 12
 
     var body: some View {
         NavigationStack {
@@ -17,7 +19,8 @@ struct AutoDutyScreen: View {
                         "5 minutes at a firehouse puts you on duty there.",
                         "30 minutes after you leave, you're off duty. A call of ours keeps you on, up to 4 hours.",
                         "In the department's area, you show as in the area.",
-                        "Duty it starts ends after 24 hours at the latest.",
+                        "Duty it starts goes on while your iPhone says you're still there. It ends \(hoursUnheard) hours after the last time it did.",
+                        "Duty you set that runs out while you're still at the firehouse goes on by itself.",
                         "What you set yourself on Duty comes first.",
                     ])
                     part("What is sent", [
@@ -25,7 +28,7 @@ struct AutoDutyScreen: View {
                         "Never where you are.",
                         "Everyone signed in sees who is on duty and where, and who is in the area.",
                         "Your duty, with its firehouse, is kept for a year.",
-                        "In the area keeps no history, and drops you after 12 hours without word.",
+                        "In the area keeps no history, and drops you after \(hoursUnheard) hours without word.",
                     ])
                     part("Turning it off", [
                         auto.session.isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
@@ -35,6 +38,7 @@ struct AutoDutyScreen: View {
                     part("Your iPhone", [
                         "Set location to Always, with Precise Location on.",
                         "Don't swipe the app away: it may stop until you open it again.",
+                        "Leave Background App Refresh on, so it can say you're still there.",
                     ])
                 }
                 .padding()
@@ -90,5 +94,36 @@ struct AutoDutyScreen: View {
             ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Asked once, on the list of calls, in a quiet moment.
+struct DutyQuestion: View {
+    @Environment(AutoDuty.self) private var auto
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Show you on duty by itself?").font(.headline)
+            // (all of it is read before saying yes)
+            Group {
+                Text("At a firehouse you're on duty. In our area you show as in the area.")
+                Text("Everyone signed in sees that. Your position is never sent.")
+            }
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button { Task { await auto.turnOn() } } label: { Text("Turn on").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent)
+                Button { auto.session.decline() } label: { Text("Not now").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.bordered).tint(.primary)
+            }
+            .font(.headline)
+            if auto.session.turnOnFailed {
+                Label("Not turned on. Check the connection and try again.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical)
+            }
+        }
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: 12))
+        .disabled(auto.session.isBusy)
     }
 }

@@ -7,6 +7,8 @@ public enum News: Equatable, Sendable {
     case changed(kind: String, id: String)
     /// Who there is for the rigs that haven't left.
     case manning
+    /// Who is in the area changed.
+    case area
     /// Nothing new, but the line is good.
     case quiet
     /// The hub is about to hang up.
@@ -31,6 +33,7 @@ struct NewsReader {
         case "hello": .listening
         case "change": (try? JSONDecoder().decode(Change.self, from: data)).map { .changed(kind: $0.kind, id: $0.id) }
         case "manning": .manning
+        case "area": .area
         case "heartbeat": .quiet
         case "close": .closing(reason: (try? JSONDecoder().decode(Close.self, from: data))?.reason ?? "")
         default: nil

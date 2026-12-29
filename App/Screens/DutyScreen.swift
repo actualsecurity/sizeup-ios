@@ -5,6 +5,8 @@ import SwiftUI
 struct DutyScreen: View {
     @Environment(Crew.self) private var crew
     @Environment(LiveHub.self) private var live
+    @Environment(AutoDuty.self) private var auto
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
@@ -12,8 +14,10 @@ struct DutyScreen: View {
             TimelineView(.periodic(from: .now, by: 15)) { time in
                 let now = live.now(time.date), onDuty = crew.roster?.onDuty(at: now) ?? []
                 List {
+                    // (what does it by itself comes first; the buttons are the second way)
+                    if auto.session.isOn { AutoDutyRow() }
                     if crew.roster != nil { MyDutyRow(now: now).listRowSeparator(.hidden) }
-                    AutoDutyRow()
+                    if !auto.session.isOn { AutoDutyRow() }
                     // (no list where the hub keeps no duty: only the way to turn automatic duty off)
                     if crew.roster != nil {
                         SwiftUI.Section {
@@ -32,12 +36,26 @@ struct DutyScreen: View {
                                 .accessibilityElement(children: .combine)
                             }
                         } header: { ListHeading(title: "On duty") }
+                        if let near = live.inArea.members(except: Set(onDuty.map(\.id)), at: now) {
+                            SwiftUI.Section {
+                                if let since = live.inArea.oldSince { Text("As of \(since.clock)").font(.subheadline.bold()) }
+                                if near.isEmpty { Text("Nobody").foregroundStyle(.quiet) }
+                                ForEach(near) { member in
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        MemberName(member: member)
+                                        if !member.callsign.isEmpty { Text(member.callsign).font(.subheadline).foregroundStyle(.quiet) }
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            } header: { ListHeading(title: "In the area") }
+                        }
                     }
                 }
                 .listStyle(.plain)
             }
             .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .navigationTitle("Duty")
+            .task(id: phase == .active) { if phase == .active { await live.inArea.follow() } }
         }
     }
 }
@@ -47,12 +65,15 @@ struct AutoDutyRow: View {
     @Environment(AutoDuty.self) private var auto
     @State private var isShown = false
 
+    private var isWorking: Bool { auto.session.isOn && !auto.session.isPaused && auto.need == nil }
+
     var body: some View {
         if auto.session.isOffered || auto.session.isOn || auto.session.isUnsent || auto.session.wasStopped {
             Button { isShown = true } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Automatic duty").font(.headline)
+                        if isWorking { Text("At a firehouse you're on duty, by itself.").font(.subheadline) }
                         if auto.need != nil { Text("Not working: check location").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                         if auto.session.isUnsent { Text("Not sent yet").font(.subheadline.bold()).foregroundStyle(Color.critical) }
                     }
@@ -138,6 +159,7 @@ private struct MyDutyRow: View {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)
             }
             if !firehouses.isEmpty { placePicker }
+            if !isOn, auto.session.isOn, !auto.session.isPaused, auto.need == nil { Text("Or set it yourself:").font(.subheadline).foregroundStyle(.quiet) }
             HStack(spacing: 8) {
                 Menu {
                     ForEach([4, 8, 12, 24], id: \.self) { hours in

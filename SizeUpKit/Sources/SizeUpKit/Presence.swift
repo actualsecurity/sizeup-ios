@@ -107,13 +107,14 @@ public struct Presence: Codable, Equatable, Sendable {
     /// A look at where the phone is, while it runs anyway. It says only what it is sure of.
     public mutating func saw(_ fix: Fix, at now: Tap = .now) {
         guard fix.isGood else { return }
-        var sure = false
+        var isSurelyIn = false, isSurelyOut = true
         for region in regions {
             let distance = fix.distance(to: region)
-            if distance + fix.accuracy <= region.radius { (isInside[region.key], sure) = (true, true) }
-            else if distance - fix.accuracy > region.radius { (isInside[region.key], sure) = (false, true) }
+            if distance + fix.accuracy <= region.radius { (isInside[region.key], isSurelyIn) = (true, true) }
+            if distance - fix.accuracy > region.radius { isInside[region.key] = false } else { isSurelyOut = false }
         }
-        guard sure else { return }
+        // In the area or not has to follow from this look alone: else what was known before would be sent as new.
+        guard isSurelyIn || isSurelyOut else { return }
         // Only a look that settles the stay counted makes it newly found: else an old one would be sent as new.
         if let stay {
             guard let house = regions.first(where: { $0.kind == .firehouse && $0.id == stay.firehouse }) else { return }

@@ -35,7 +35,10 @@ struct SizeupApp: App {
         signal.alsoWaiting = { auto.session.mayBeWaiting }
         AlertAddress.signal = signal
         // (at once: iOS may have started the app for a circle, and what it saw waits for the watching)
-        Task { await auto.resume() }
+        Task {
+            await auto.resume()
+            await auto.confirm()
+        }
         _crew = State(initialValue: crew)
         let account = Account(hub: hub)
         _account = State(initialValue: account)
@@ -45,7 +48,7 @@ struct SizeupApp: App {
         let live = LiveHub(client: hub.client, crew: crew, incoming: incoming)
         _live = State(initialValue: live)
         let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
-        lock.isRefreshWanted = { crew.mayBeWaiting || auto.session.mayBeWaiting }
+        lock.isRefreshWanted = { crew.mayBeWaiting || auto.session.mayBeWaiting || auto.session.isOn }
         crew.saidNotByHand = { lock.reflect() }
         signal.send = {
             let had = crew.mayBeWaiting
@@ -53,6 +56,7 @@ struct SizeupApp: App {
             await auto.resume()
             // (what goes late reaches the card too)
             if had { await lock.readAgain() }
+            await auto.confirm()
             return pause ?? (auto.session.mayBeWaiting ? .seconds(300) : nil)
         }
         _lock = State(initialValue: lock)
@@ -64,6 +68,8 @@ struct SizeupApp: App {
             lock.answered(answer, to: call, isNotice: false)
             await crew.answerFromAlert(answer, call: call)
             await lock.readAgain()
+            // (not waited for: the answer is done)
+            Task { await auto.confirm() }
         }
         alerts.onUndo = {
             await crew.undo($0)
@@ -79,6 +85,7 @@ struct SizeupApp: App {
         crew.rigMoment = { sharer.share.moment }
         live.rigMoment = { sharer.share.moment }
         _sharer = State(initialValue: sharer)
+        sharer.placed = { if auto.session.isConfirmDue { Task { await auto.confirm() } } }
         // (an alert wakes the app: also a chance to send what didn't go)
         let widget = HomeWidget(client: hub.client, crew: crew)
         self.widget = widget
@@ -101,6 +108,7 @@ struct SizeupApp: App {
             async let home: Void = widget.readAgain()
             _ = await (card, home)
             await auto.resume()
+            await auto.confirm()
             // (last: it gets only the time iOS has left)
             await tellTimes()
         }
@@ -155,6 +163,7 @@ struct SizeupApp: App {
             await AlertAddress.signal?.refresh()
             await lock.readAgain()
             await auto.resume()
+            await auto.confirm()
             await timing.tell()
         }
     }
@@ -240,7 +249,10 @@ private struct Root: View {
                 listener.makeWay()
                 incoming.hearNews()
                 widget?.markOld(isDrawn: true)
-                Task { await auto.resume() }
+                Task {
+                    await auto.resume()
+                    await auto.confirm()
+                }
             }
             listener.onEmergency = { radio.stop() }
         }
