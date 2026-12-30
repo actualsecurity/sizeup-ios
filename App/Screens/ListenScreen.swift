@@ -112,7 +112,8 @@ struct LiveRadioView: View {
                 if isTalking {
                     let isLive = listener.speaking?.recordedAt == nil
                     // (while a page goes out, who it is for stands where the talker's name does)
-                    let who = isLive && page != nil ? nil : listener.speaking?.talker
+                    // (but an emergency's talker stays)
+                    let who = isLive && page != nil && listener.speaking?.isEmergency != true ? nil : listener.speaking?.talker
                     Label { Text(who ?? (isLive ? "Talking" : "Playing")) } icon: { VoiceSymbol(name: isLive ? VoiceSymbol.live : VoiceSymbol.recording, isMoving: isLive) }
                         .font(.subheadline.bold())
                         .accessibilityLabel("\(who ?? (isLive ? "Talking" : "Playing")), \(isLive ? "live" : "recorded")")
@@ -140,7 +141,7 @@ struct ListenBar: View {
                     Group {
                         if let stopped = listener.stopped, !listener.isOn {
                             OneLine(said: .init("Live radio stopped. \(stopped.words)", "Live radio stopped", "speaker.slash.fill"))
-                        } else if let page = ListenState.page(listener) {
+                        } else if let page = listener.barPage {
                             PagedLine(page: page, behind: listener.behind, isHeardNow: listener.speaking != nil)
                         } else {
                             OneLine(said: ListenState.words(listener))
@@ -250,8 +251,8 @@ private struct PagedLine: View {
                 ForEach(Array(stride(from: all.count, to: 0, by: -1)), id: \.self) { count in
                     PagedText(departments: Array(all.prefix(count)), more: all.count - count, tail: tail).lineLimit(1).fixedSize()
                 }
-                // (not even one name: it is cut, the count stays)
-                PagedText(departments: Array(all.prefix(1)), more: all.count - 1).lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
+                // (not even one name: it is cut, the count and how far behind stay)
+                PagedText(departments: Array(all.prefix(1)), more: all.count - 1, tail: tail).lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
             }
         } icon: { VoiceSymbol(name: VoiceSymbol.live, isMoving: isHeardNow) }
             .accessibilityElement(children: .ignore)
@@ -300,16 +301,6 @@ private struct ListenState: View {
     }
 
     /// `short`: for where there is one line. It never leaves out that something isn't heard.
-    /// The page the bar says, in place of the talker: only where the bar would say who is talking or that all is
-    /// heard. An emergency, a recording and everything that isn't heard keep their words.
-    static func page(_ listener: Listener) -> ListenLine.Page? {
-        guard listener.state == .on, !listener.isHeld, !listener.hasSkipped else { return nil }
-        if let speaking = listener.speaking {
-            return speaking.recordedAt == nil && !speaking.isEmergency ? listener.page(on: speaking.channel) : nil
-        }
-        return listener.unheard.isEmpty ? listener.page() : nil
-    }
-
     static func words(_ listener: Listener) -> BarSaid {
         let alert = "exclamationmark.triangle.fill"
         switch listener.state {

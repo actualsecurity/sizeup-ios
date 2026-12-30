@@ -49,8 +49,12 @@ struct SizeupApp: App {
         let live = LiveHub(client: hub.client, crew: crew, incoming: incoming)
         _live = State(initialValue: live)
         let lock = LockScreen(client: hub.client, crew: crew), listener = Listener(hub: hub.client)
-        // (once for each change of the list: a page's own voice is not talked over again and again)
-        listener.onPage = { AccessibilityNotification.Announcement($0).post() }
+        // (once a page, when the radio is quiet, and it waits its turn behind whatever VoiceOver is saying)
+        listener.onPage = { words in
+            var said = AttributedString(words)
+            said.accessibilitySpeechAnnouncementPriority = .low
+            AccessibilityNotification.Announcement(said).post()
+        }
         lock.isRefreshWanted = { crew.mayBeWaiting || auto.session.mayBeWaiting || auto.session.isOn }
         crew.saidNotByHand = { lock.reflect() }
         signal.send = {

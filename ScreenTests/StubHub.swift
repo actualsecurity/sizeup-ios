@@ -69,6 +69,10 @@ final class StubHub: @unchecked Sendable {
 
     /// What a listen is sent. The line stays open, as the hub's does.
     func onAir(_ lines: [String]) { queue.sync { radioLines = lines } }
+    /// One more line on the listens that are open.
+    func alsoOnAir(_ line: String) {
+        queue.sync { for one in listeners { one.send(content: Data((line + "\n").utf8), completion: .idempotent) } }
+    }
     /// How many listens the app has opened.
     var listens: Int { queue.sync { opened } }
 
