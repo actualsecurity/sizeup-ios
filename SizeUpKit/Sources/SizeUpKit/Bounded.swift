@@ -33,6 +33,9 @@
         (self.limit, self.open) = (limit, open)
     }
 
+    /// The next call opens a new monitor. Only one of a name may be open: the old one is let go of first.
+    func close() { opening = nil }
+
     /// Whether it was ever asked for.
     var isOpened: Bool { opening != nil }
 
@@ -45,11 +48,11 @@
         return await opening!.value
     }
 
-    func keys() async -> [String] { await within(limit) { await self.opened().keys() } ?? [] }
+    func keys() async -> [String]? { await within(limit, late: late) { await self.opened().keys() } ?? nil }
 
     func holds(_ region: Presence.Region) async -> Bool { await within(limit) { await self.opened().holds(region) } ?? false }
 
-    func add(_ region: Presence.Region) async { await within(limit, late: late) { await self.opened().add(region) } }
+    func add(_ region: Presence.Region, inside: Bool) async { await within(limit, late: late) { await self.opened().add(region, inside: inside) } }
 
     func remove(_ key: String) async { await within(limit, late: late) { await self.opened().remove(key) } }
 

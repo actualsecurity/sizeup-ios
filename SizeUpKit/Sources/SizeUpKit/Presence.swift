@@ -109,16 +109,29 @@ public struct Presence: Codable, Equatable, Sendable {
     /// The last time any of this was found out.
     private var found: Tap?
     private var seen: Seen?
+    // (all optional: a file kept by an earlier version has none of them)
+    /// By region key, the firehouses whose circle the last look was surely in, and when it was.
+    private var lookedIn: [String: Tap]?
+    /// The circles iOS itself last said the phone is in.
+    private var saidInside: Set<String>?
+    /// The circles iOS was told it is in (`assumed`).
+    private var toldInside: Set<String>?
+    /// Since when these circles have been watched.
+    private var began: Tap?
 
     /// (not `seen`: no position is kept)
-    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found }
+    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found, lookedIn, saidInside, toldInside, began }
 
     public init() {}
 
     /// The hub's list. A circle that moved is one the phone knows nothing about.
     public mutating func watch(_ list: [Region], at now: Tap = .now) {
         let kept = Set(list).intersection(regions).map(\.key)
+        if regions.isEmpty { began = now }
         regions = list
+        lookedIn = lookedIn?.filter { kept.contains($0.key) }
+        saidInside = saidInside?.filter { kept.contains($0) }
+        toldInside = toldInside?.filter { kept.contains($0) }
         isInside = isInside.filter { kept.contains($0.key) }
         // (a firehouse taken off the list is one nobody is at)
         if let stay, !list.contains(where: { $0.kind == .firehouse && $0.id == stay.firehouse }) { leave(at: now) }
@@ -128,6 +141,10 @@ public struct Presence: Codable, Equatable, Sendable {
     /// iOS said of one region that the phone is in it or out of it; nil when it can't say.
     public mutating func heard(_ key: String, inside: Bool?, fix: Fix? = nil, at now: Tap = .now) {
         guard regions.contains(where: { $0.key == key }) else { return }
+        // An "outside" from before a look that found the phone inside is old news, however late it comes.
+        if inside == false, let looked = lookedIn?[key], now.age(at: looked) > 0 { return }
+        if inside == true { saidInside = (saidInside ?? []).union([key]) } else { saidInside?.remove(key) }
+        if inside == false { toldInside?.remove(key) }
         isInside[key] = inside
         guard inside != nil else { return }
         found = now
@@ -138,6 +155,8 @@ public struct Presence: Codable, Equatable, Sendable {
     /// since stands. True when it was taken.
     public mutating func recorded(_ key: String, inside: Bool, at then: Tap) -> Bool {
         guard isInside[key] == nil, regions.contains(where: { $0.key == key }) else { return false }
+        // (nor one from before these were watched: of a circle that couldn't be taken off at "off")
+        if let began, then.age(at: began) > 0 { return false }
         let had = found
         heard(key, inside: inside, at: then)
         if let had, then.age(at: had) > 0 { found = had }
@@ -157,6 +176,11 @@ public struct Presence: Codable, Equatable, Sendable {
         guard fix.isGood, !regions.isEmpty else { return }
         let then = Tap(boot: now.boot, clock: now.clock - fix.age, wall: now.wall.addingTimeInterval(-fix.age))
         let before = look == .opened ? stillSince(fix, at: then) : nil
+        for region in regions where region.kind == .firehouse {
+            let distance = fix.distance(to: region)
+            if distance + fix.accuracy <= region.radius { lookedIn = (lookedIn ?? [:]).merging([region.key: then]) { $1 } }
+            if distance - fix.accuracy > region.radius { lookedIn?[region.key] = nil }
+        }
         var next = self, isSurelyIn = false, isSurelyOut = true, isArriving = false
         var unsettled: [String] = []
         for region in regions {
@@ -218,6 +242,20 @@ public struct Presence: Codable, Equatable, Sendable {
         seen = Seen(fix: fix, at: then)
         return nil
     }
+
+    /// Whether the last look that could tell was inside a firehouse's circle.
+    public var isInFirehouseCircle: Bool { !(lookedIn ?? [:]).isEmpty }
+
+    /// The circle of the firehouse the phone is taken to be at, when only a look says so: iOS never saw it come, so it
+    /// would not tell of its leaving. It is to be told it is inside (`assumed`), which gives it something to change from.
+    public var toBeAssumed: Region? {
+        guard let stay, let house = regions.first(where: { $0.kind == .firehouse && $0.id == stay.firehouse }),
+              saidInside?.contains(house.key) != true, toldInside?.contains(house.key) != true else { return nil }
+        return house
+    }
+
+    /// iOS is being told: once, until it says the phone is outside.
+    public mutating func assumed(_ key: String) { toldInside = (toldInside ?? []).union([key]) }
 
     /// Whether two firehouses' circles both hold the phone, so that a look at where it is would help.
     public var isBetweenFirehouses: Bool { candidates.count > 1 }

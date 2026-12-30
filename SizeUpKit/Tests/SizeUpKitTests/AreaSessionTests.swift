@@ -105,6 +105,9 @@ private actor Hub: AreaHub {
     var rechecks = 0
     func recheck() { rechecks += 1; if sees { isFound = true } }
     func stop() { (isWatching, isFound) = (false, false) }
+    var isByFirehouse = false
+    var tidies = 0
+    func tidy() { tidies += 1 }
     func report() -> Presence.Report? { isWatching && isFound ? found : nil }
     /// A search: waits until `end`, or until something is found.
     var seeks = 0

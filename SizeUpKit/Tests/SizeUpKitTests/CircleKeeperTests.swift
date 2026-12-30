@@ -12,9 +12,9 @@ private let two = Presence.Region(id: "example-2", kind: .firehouse, latitude: 1
     private var adding: CheckedContinuation<Void, Never>?
     var isWaiting: Bool { adding != nil }
     func release() { adding?.resume(); adding = nil }
-    func keys() -> [String] { held.keys.sorted() }
+    func keys() -> [String]? { held.keys.sorted() }
     func holds(_ region: Presence.Region) -> Bool { held[region.key] == region }
-    func add(_ region: Presence.Region) async {
+    func add(_ region: Presence.Region, inside: Bool) async {
         if isHeld {
             isHeld = false
             await withCheckedContinuation { adding = $0 }

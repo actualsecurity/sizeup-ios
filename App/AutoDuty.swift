@@ -197,5 +197,7 @@ final class AutoDuty {
     }
     func stop() async { presence.forget() }
     func report() -> Presence.Report? { presence.report() }
+    var isByFirehouse: Bool { presence.isInFirehouseCircle }
+    func tidy() async {}
 }
 #endif

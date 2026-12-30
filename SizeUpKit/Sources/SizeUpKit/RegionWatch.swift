@@ -18,6 +18,10 @@ public final class RegionWatch: RegionWatching {
     /// One reader of iOS's events for as long as the app runs, also through off and on: `CLMonitor`'s events end for
     /// good once a reader of them is cancelled, and no later one hears anything.
     private var events: Task<Void, Never>?
+    /// The reader ended, which `CLMonitor`'s does not by itself: nothing more is heard from that monitor.
+    private var isDeaf = false
+    /// A file that says circles are still to be taken off, also after a restart.
+    private let owed: URL
     private let circles: BoundedCircles
     /// The longest anything waits for one call into iOS.
     private let limit: Duration
@@ -33,6 +37,7 @@ public final class RegionWatch: RegionWatching {
          hold: @escaping () -> AnyObject? = { nil },
          sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }, limit: Duration = .seconds(5)) {
         self.file = KeptFile(file)
+        owed = file.appendingPathExtension("off")
         (self.fixes, self.hold, self.sleep, self.limit) = (fixes, hold, sleep, limit)
         circles = BoundedCircles(limit: limit, open: open)
         presence = Presence()
@@ -72,18 +77,46 @@ public final class RegionWatch: RegionWatching {
 
     /// Watches what was kept, and asks iOS what it already knows of it. Does nothing when the person never said yes.
     public func resume() async {
-        guard load(), !presence.regions.isEmpty else { return }
+        guard load() else { return }
+        guard !presence.regions.isEmpty else { return await takeOff() }
         if session == nil { session = hold() }
+        if isDeaf {
+            isDeaf = false
+            await within(limit * 2) { await self.keeper.reopen { self.circles.close() } }
+        }
         await matchCircles()
         // (turned off meanwhile: nothing is listened for)
         if events == nil, !presence.regions.isEmpty {
             events = Task { [weak self, circles] in
                 for await word in await circles.words() { await self?.heard(word) }
                 self?.events = nil
+                self?.isDeaf = true
             }
         }
         await askCircles()
     }
+
+    /// With nothing to watch: takes off what an "off" couldn't.
+    public func tidy() async {
+        if load(), presence.regions.isEmpty { await takeOff() }
+    }
+
+    private func takeOff() async {
+        guard FileManager.default.fileExists(atPath: owed.path) else { return }
+        keeper.clear()
+        await matchCircles()
+        if !keeper.isOwed { try? FileManager.default.removeItem(at: owed) }
+    }
+
+    /// iOS is told of an arrival that only a look saw, so that it tells of the leaving.
+    private func assume() async {
+        guard let region = presence.toBeAssumed else { return }
+        presence.assumed(region.key)
+        save()
+        await within(limit * 2) { await self.keeper.assume(region) }
+    }
+
+    public var isByFirehouse: Bool { presence.isInFirehouseCircle }
 
     /// The pass goes on by itself where iOS is slow: who asked for it doesn't wait for ever.
     private func matchCircles() async {
@@ -94,10 +127,19 @@ public final class RegionWatch: RegionWatching {
     /// it came before anyone listened, or the circle was taken off and added again.
     private func askCircles() async {
         await within(limit * 2) {
+            var taken: CircleWord?
             for region in self.presence.regions {
                 guard let word = await self.circles.said(region.key), let inside = word.inside else { continue }
                 // (saved one by one: nothing is saved of a watch stopped meanwhile)
-                if self.presence.recorded(region.key, inside: inside, at: Self.tap(of: word.date)) { self.save() }
+                if self.presence.recorded(region.key, inside: inside, at: Self.tap(of: word.date)) {
+                    taken = word
+                    self.save()
+                }
+            }
+            // Two firehouses' circles at once: a look tells them apart, as when iOS says it as it happens.
+            if let taken, self.presence.isBetweenFirehouses, let fix = await self.fix() {
+                self.presence.heard(taken.key, inside: taken.inside, fix: fix, at: Self.tap(of: taken.date))
+                self.save()
             }
         }
     }
@@ -118,6 +160,7 @@ public final class RegionWatch: RegionWatching {
         presence.saw(fix, by: kind)
         // (the one who asked for the look sends it)
         save()
+        await assume()
     }
 
     /// Looks and asks iOS for up to a minute, with the app on screen, until a firehouse can be told of. `found` is called
@@ -142,7 +185,8 @@ public final class RegionWatch: RegionWatching {
                 told = report
                 await found()
             }
-            if told?.at != nil { return false }
+            // ("at none" may be iOS's older word, or one circle of two: not while a look says inside one)
+            if let at = told?.at, !at.isEmpty || !presence.isInFirehouseCircle { return false }
             if second < Self.searchSeconds { await sleep(.seconds(1)) }
         }
         return !Task.isCancelled
@@ -156,6 +200,7 @@ public final class RegionWatch: RegionWatching {
                 guard !Task.isCancelled, let self, self.isOnScreen(), !self.presence.regions.isEmpty else { return }
                 self.presence.saw(fix)
                 self.save()
+                await self.assume()
             }
         }
     }
@@ -167,9 +212,10 @@ public final class RegionWatch: RegionWatching {
         // (forgotten before anything is waited for: what runs meanwhile finds nothing wanted)
         presence.forget()
         file.remove()
-        guard mayBeWatched else { return }
-        keeper.clear()
-        await matchCircles()
+        guard mayBeWatched || FileManager.default.fileExists(atPath: owed.path) else { return }
+        // (written first: also a restart in the middle finds it)
+        try? Data().write(to: owed)
+        await takeOff()
     }
 
     private lazy var keeper = CircleKeeper(open: { [unowned self] in circles },
@@ -254,16 +300,16 @@ extension RegionWatch {
 private struct Monitored: Circles {
     let monitor: CLMonitor
 
-    func keys() async -> [String] { await monitor.identifiers }
+    func keys() async -> [String]? { await monitor.identifiers }
 
     func holds(_ region: Presence.Region) async -> Bool {
         guard let circle = await monitor.record(for: region.key)?.condition as? CLMonitor.CircularGeographicCondition else { return false }
         return circle.center.latitude == region.latitude && circle.center.longitude == region.longitude && circle.radius == region.radius
     }
 
-    func add(_ region: Presence.Region) async {
+    func add(_ region: Presence.Region, inside: Bool) async {
         let circle = CLMonitor.CircularGeographicCondition(center: CLLocationCoordinate2D(latitude: region.latitude, longitude: region.longitude), radius: region.radius)
-        await monitor.add(circle, identifier: region.key, assuming: .unknown)
+        await monitor.add(circle, identifier: region.key, assuming: inside ? .satisfied : .unknown)
     }
 
     func remove(_ key: String) async { await monitor.remove(key) }

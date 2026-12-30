@@ -17,6 +17,10 @@ import Observation
     /// Goes on looking while the app is on screen, for a minute at most; `found` whenever there is something more to
     /// say. True when the whole minute went by.
     func seek(found: @MainActor () async -> Void) async -> Bool
+    /// The last look was inside a firehouse's circle.
+    var isByFirehouse: Bool { get }
+    /// With nothing to watch: takes off what an "off" couldn't.
+    func tidy() async
 }
 
 /// Where the yes is kept. `read` throws while it can't be read.
@@ -158,7 +162,7 @@ public final class AreaSession {
     /// At every launch and every wake, also one iOS made for a circle: what is still unsent goes.
     public func resume() async {
         guard load() else { return }
-        if kept.isOn, !kept.isPaused { await watch?.resume() }
+        if kept.isOn, !kept.isPaused { await watch?.resume() } else { await watch?.tidy() }
         await sendStop()
         if kept.isReportUnsent { await send() }
     }
@@ -166,6 +170,7 @@ public final class AreaSession {
     /// With the app in front: what the hub lists, and whether it still counts on this phone.
     public func refresh() async {
         guard load(), !isBusy else { return }
+        if !kept.isOn || kept.isPaused { await watch?.tidy() }
         await sendStop()
         guard let hub else { return }
         let before = kept.seq, signedIn = signOuts
@@ -214,7 +219,7 @@ public final class AreaSession {
     public func startSearch() {
         guard load(), kept.isOn, !kept.isPaused, !isBusy, searching == nil, let watch else { return }
         let report = watch.report()
-        guard report?.at == nil else { return search = nil }
+        guard report?.at == nil || report?.at == "" && watch.isByFirehouse else { return search = nil }
         search = report == nil ? .looking : nil
         searching = Task { [weak self] in
             // (the send is not cut short with the search)

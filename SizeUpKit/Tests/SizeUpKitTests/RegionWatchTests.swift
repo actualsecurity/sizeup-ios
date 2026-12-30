@@ -16,9 +16,9 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
     var records: [String: Bool] = [:]
     var readers = 0
     private var pipe = AsyncStream<CircleWord>.makeStream()
-    func keys() -> [String] { held.keys.sorted() }
+    func keys() -> [String]? { held.keys.sorted() }
     func holds(_ region: Presence.Region) -> Bool { held[region.key] == region }
-    func add(_ region: Presence.Region) { held[region.key] = region }
+    func add(_ region: Presence.Region, inside: Bool) { held[region.key] = region }
     func remove(_ key: String) { (held[key], records[key]) = (nil, nil) }
     func said(_ key: String) -> CircleWord? { records[key].map { CircleWord(key: key, inside: $0, date: .now) } }
     func words() -> AsyncStream<CircleWord> { readers += 1; return pipe.stream }
@@ -171,9 +171,9 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
     var held: [String: Presence.Region] = [:]
     init(_ call: Call) { self.call = call }
     func hang(_ here: Call) async { if here == call { try? await Task.sleep(for: .seconds(600)) } }
-    func keys() async -> [String] { await hang(.keys); return held.keys.sorted() }
+    func keys() async -> [String]? { await hang(.keys); return held.keys.sorted() }
     func holds(_ region: Presence.Region) async -> Bool { await hang(.holds); return held[region.key] == region }
-    func add(_ region: Presence.Region) async { await hang(.add); held[region.key] = region }
+    func add(_ region: Presence.Region, inside: Bool) async { await hang(.add); held[region.key] = region }
     func remove(_ key: String) async { await hang(.remove); held[key] = nil }
     func said(_ key: String) async -> CircleWord? { await hang(.said); return nil }
     func words() async -> AsyncStream<CircleWord> { await hang(.words); return AsyncStream { _ in } }
@@ -203,9 +203,9 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
     @MainActor final class Slow: Circles {
         var held: Set<String> = []
         var wait: (() async -> Void)?
-        func keys() -> [String] { held.sorted() }
+        func keys() -> [String]? { held.sorted() }
         func holds(_ region: Presence.Region) -> Bool { held.contains(region.key) }
-        func add(_ region: Presence.Region) async {
+        func add(_ region: Presence.Region, inside: Bool) async {
             if let wait { self.wait = nil; await wait() }
             held.insert(region.key)
         }
