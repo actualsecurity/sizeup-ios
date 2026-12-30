@@ -142,6 +142,12 @@ private struct MyDutyRow: View {
         firehouses.first { $0.id == place }?.name ?? (crew.knownDuty?.place?.id == place ? crew.knownDuty?.place?.name : nil) ?? "Not at a firehouse"
     }
 
+    private var standing: LocalizedStringKey {
+        guard isOn, let duty = crew.knownDuty else { return "You're off duty" }
+        if duty.endsOnLeaving(at: now) { return "You're on duty until you leave the firehouse" }
+        return duty.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty"
+    }
+
     private var placePicker: some View {
         Menu {
             Picker("Where", selection: .init { place ?? "" } set: { new in
@@ -170,7 +176,7 @@ private struct MyDutyRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(isOn ? crew.knownDuty?.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty" : "You're off duty").font(.title3.bold())
+            Text(standing).font(.title3.bold())
             if isOn, crew.knownDuty?.isAutomatic == true { Text("Set by automatic duty").font(.subheadline).foregroundStyle(.quiet) }
             if case .duty(let isOnNext, let until, _) = crew.unsent(.duty) {
                 Text((crew.isStuck ? "Not sent yet: " : "Sending: ") + (isOnNext ? "on duty" + (until.map { " until \($0.day(from: now))" } ?? "") : "off duty")).font(.headline)

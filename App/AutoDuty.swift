@@ -15,6 +15,8 @@ final class AutoDuty {
     /// What woke the app for automatic duty, and what came of it.
     let checks: CheckLog
     private(set) var need: LocationNeed?
+    /// iOS still has its own question for that: it shows each once, and after that only its Settings can change it.
+    private(set) var mayAsk = false
     @ObservationIgnored private let watch: any RegionWatching
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private let changes = Changes()
@@ -124,7 +126,27 @@ final class AutoDuty {
         checks.clear()
     }
 
+    /// From the person's tap: iOS's own question where it still has one, else its Settings.
+    func allow() async {
+        if mayAsk {
+            // (iOS doesn't say so when the answer is no: its Settings are the way from here on)
+            mayAsk = false
+            await AlwaysLocation.ask()
+            await look()
+        } else if let settings = URL(string: UIApplication.openSettingsURLString) {
+            await UIApplication.shared.open(settings)
+        }
+    }
+
     func look() async {
+        #if DEBUG
+        // `SIZEUP_LOCATION_NEED`: as where iOS allows location only while the app is open.
+        // "ask": and it hasn't been asked for more yet.
+        if let made = ProcessInfo.processInfo.environment["SIZEUP_LOCATION_NEED"] {
+            mayAsk = made == "ask"
+            return need = session.isOn && !session.isBusy ? .always : nil
+        }
+        #endif
         guard watch is RegionWatch else { return need = nil }
         let status = manager.authorizationStatus
         let isAllowed = status == .authorizedAlways || status == .authorizedWhenInUse
@@ -133,6 +155,7 @@ final class AutoDuty {
                                  isAlways: status == .authorizedAlways, isPrecise: manager.accuracyAuthorization == .fullAccuracy)
         // (not while "Turn on" waits for the person's answer to iOS)
         need = session.isOn && !session.isBusy ? lacks : nil
+        mayAsk = status == .notDetermined || need == .always && !AlwaysLocation.isAsked
         await inTime { await session.location(isLacking: lacks != nil, isAllowed: isAllowed) }
     }
 
@@ -141,7 +164,7 @@ final class AutoDuty {
         switch notice {
         case .location:
             content.title = "Automatic duty is paused"
-            content.body = "Location is no longer set to Always with Precise Location. Open Sizeup."
+            content.body = "You won't show as on duty at the firehouse. Open Sizeup to fix it."
         case .signedOut:
             content.title = "Automatic duty is off"
             content.body = "This iPhone was signed out. Open Sizeup to sign in."

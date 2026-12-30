@@ -202,6 +202,13 @@ public struct MyDuty: Hashable, Sendable {
     }
 
     public func isOn(at time: Date) -> Bool { isOn && until.map { $0 > time } ?? true }
+
+    /// Set by being at a firehouse, and still there: leaving ends it, not a time. Once they have left, the hub says when it
+    /// ends, never more than 4 hours on. An older hub gives a time while they are there too, 12 hours after the phone's
+    /// last word.
+    public func endsOnLeaving(at time: Date) -> Bool {
+        isAutomatic && isOn(at: time) && until.map { $0.timeIntervalSince(time) > 4 * 3600 + 60 } ?? true
+    }
 }
 
 /// A phone silent for long still has its person listed: the hub ends nothing by time, so the row says how long.

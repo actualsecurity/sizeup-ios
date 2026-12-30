@@ -9,6 +9,12 @@ public enum DutyAsk {
         isAskable && isQuiet && isAlertsAsked && rig == nil && !(rigShown.map { calendar.isDate($0, inSameDayAs: now) } ?? false)
     }
 
+    /// Automatic duty is on and iOS doesn't let it work: said at every opening, until it is put right or, where the
+    /// person closed it, until the next day.
+    public static func isNeedDue(_ need: LocationNeed?, isQuiet: Bool, closed: Date?, now: Date, calendar: Calendar = .current) -> Bool {
+        need != nil && isQuiet && !(closed.map { calendar.isDate($0, inSameDayAs: now) } ?? false)
+    }
+
     /// The other way round: a location card waits for another day.
     public static func holdsRig(dutyShown: Date?, now: Date, calendar: Calendar = .current) -> Bool {
         dutyShown.map { calendar.isDate($0, inSameDayAs: now) } ?? false
