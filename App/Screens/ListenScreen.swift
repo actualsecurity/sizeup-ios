@@ -91,6 +91,7 @@ struct LiveRadioView: View {
     private func row(_ channel: LiveChannel) -> some View {
         let isPicked = listener.picked.contains(channel.id)
         let isTalking = listener.speaking?.channel == channel.id
+        let page = listener.page(on: channel.id)
         let isWaiting = listener.isOn && isPicked && listener.waiting.contains(channel.id)
         let isRefused = listener.isOn && isPicked && listener.refused.contains(channel.id)
         return Button { listener.pick(channel.id, !isPicked) } label: {
@@ -104,11 +105,15 @@ struct LiveRadioView: View {
                     else if isWaiting {
                         Text(listener.playsRecordings ? "Plays after each transmission" : "Not live right now").font(.subheadline.bold())
                     }
+                    // (all of them, on as many lines as it takes)
+                    if let page { PagedText(departments: page.departments).font(.subheadline.bold()) }
                 }
                 Spacer()
                 if isTalking {
                     let isLive = listener.speaking?.recordedAt == nil
-                    let who = listener.speaking?.talker
+                    // (while a page goes out, who it is for stands where the talker's name does)
+                    // (but an emergency's talker stays)
+                    let who = isLive && page != nil && listener.speaking?.isEmergency != true ? nil : listener.speaking?.talker
                     Label { Text(who ?? (isLive ? "Talking" : "Playing")) } icon: { VoiceSymbol(name: isLive ? VoiceSymbol.live : VoiceSymbol.recording, isMoving: isLive) }
                         .font(.subheadline.bold())
                         .accessibilityLabel("\(who ?? (isLive ? "Talking" : "Playing")), \(isLive ? "live" : "recorded")")
@@ -136,6 +141,8 @@ struct ListenBar: View {
                     Group {
                         if let stopped = listener.stopped, !listener.isOn {
                             OneLine(said: .init("Live radio stopped. \(stopped.words)", "Live radio stopped", "speaker.slash.fill"))
+                        } else if let page = listener.barPage {
+                            PagedLine(page: page, behind: listener.behind, isHeardNow: listener.speaking != nil)
                         } else {
                             OneLine(said: ListenState.words(listener))
                         }
@@ -208,6 +215,49 @@ private struct BarLabel: View {
         Label { Text(words) } icon: { VoiceSymbol(name: said.image, isMoving: said.isMoving) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(said.voice.map { "\(words), \($0)" } ?? words)
+    }
+}
+
+/// "Paging: Example Town, Example Village": ours first, in our color. `more`: those there is no room for.
+private struct PagedText: View {
+    let departments: [ListenLine.Page.Department]
+    var more = 0
+    var tail = ""
+
+    var body: some View {
+        var said = AttributedString("Paging: ")
+        for (at, one) in departments.enumerated() {
+            var name = AttributedString(one.name)
+            if one.ours { name.foregroundColor = .emergency }
+            if at > 0 { said += AttributedString(", ") }
+            said += name
+        }
+        if more > 0 { said += AttributedString(" +\(more)") }
+        return Text(said + AttributedString(tail))
+    }
+}
+
+/// The bar's line while a page goes out: as many names as fit, the rest counted. VoiceOver has them all.
+private struct PagedLine: View {
+    let page: ListenLine.Page
+    let behind: Int?
+    let isHeardNow: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let all = page.departments, tail = behind.map { " · \($0) s behind" } ?? ""
+        Label {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(stride(from: all.count, to: 0, by: -1)), id: \.self) { count in
+                    PagedText(departments: Array(all.prefix(count)), more: all.count - count, tail: tail).lineLimit(1).fixedSize()
+                }
+                // (not even one name: it is cut, the count and how far behind stay)
+                PagedText(departments: Array(all.prefix(1)), more: all.count - 1, tail: tail).lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
+            }
+        } icon: { VoiceSymbol(name: VoiceSymbol.live, isMoving: isHeardNow) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(page.words + tail + (isHeardNow ? ", live" : ""))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
 

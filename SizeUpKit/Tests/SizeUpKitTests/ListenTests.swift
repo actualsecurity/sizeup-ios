@@ -174,6 +174,148 @@ private func sound(_ sid: String, _ seq: Int, _ count: Int, at: Date? = nil) -> 
     #expect(ListenLine(#"{"type":"end","sid":"s","outcome":"lost","clips":[]}"#) == .end(sid: "s"))
 }
 
+@Test func aPageLineIsReadOursFirstAndItsEndIsAnEnd() {
+    let line = #"{"type":"page","id":"p1","channel":"a","departments":[{"name":"Example Town","ours":false},{"name":"Example Village","ours":true}],"ours":true,"ended":false}"#
+    guard case .page(let page) = ListenLine(line) else { Issue.record("no page"); return }
+    #expect(page.words == "Paging: Example Village, Example Town" && page.isOurs && page.channel == "a")
+    #expect(ListenLine(line.replacingOccurrences(of: #""ended":false"#, with: #""ended":true"#)) == .pageEnded(id: "p1"))
+    #expect(ListenLine(#"{"type":"page","id":"p1","channel":"a","departments":[],"ours":false,"ended":true}"#) == .pageEnded(id: "p1"))
+}
+
+private let town = ListenLine.Page.Department(name: "Example Town")
+private let village = ListenLine.Page.Department(name: "Example Village", ours: true)
+private func page(_ names: [ListenLine.Page.Department] = [town], id: String = "p1", channel: String = "a") -> ListenLine {
+    .page(.init(id: id, channel: channel, departments: names))
+}
+private extension Listener.Timing {
+    static var paging: Listener.Timing {
+        var timing = Listener.Timing.quick
+        timing.pageSettle = .milliseconds(150)
+        return timing
+    }
+}
+@MainActor private func pause() async { try? await Task.sleep(for: .milliseconds(400)) }
+
+@MainActor @Test func aPageIsShownWhileItGoesOutAndSoundsNothing() async {
+    let (listener, line, speaker) = await listening()
+    let did = speaker.did
+    line.say(page())
+    await until { listener.page(on: "a") != nil }
+    line.say(page([town, village]))
+    await until { listener.page()?.isOurs == true }
+    #expect(speaker.did == did)                                           // no sound of its own
+    line.say(page(id: "p2", channel: "b"))
+    await until { listener.page(on: "b") != nil }
+    #expect(listener.page()?.id == "p1")                                  // ours before another's
+    line.say(.pageEnded(id: "p1"))
+    await until { listener.page(on: "a") == nil }
+    #expect(listener.page()?.id == "p2")
+    // (a channel no longer listened to takes its page with it)
+    let asked = line.asked.count
+    listener.pick("b", false)
+    #expect(listener.pages.isEmpty)
+    await until { line.asked.count > asked }
+    line.open("two")
+    line.say(page(id: "p3"))
+    await until { listener.page() != nil }
+    listener.stop()
+    #expect(listener.pages.isEmpty)
+}
+
+@MainActor @Test func aPageIsSaidOnceAndOnlyWhenNothingIsBeingHeard() async {
+    let (listener, line, speaker) = await listening(timing: .paging)
+    var said: [String] = []
+    listener.onPage = { said.append($0) }
+    speaker.isPrompt = false
+    line.say(talk("t", "a"), sound("t", 0, 800), page([.init(name: "unknown 741.3")]))
+    await until { listener.page() != nil }
+    line.say(page([town]), page([town, village]))
+    await pause()
+    #expect(said.isEmpty)                                                 // not over the tones or the voice
+    line.say(.end(sid: "t"))
+    speaker.finishOne()
+    await until { !said.isEmpty }
+    line.say(page([town, village, .init(name: "Example Heights")]))
+    await pause()
+    #expect(said == ["Paging: Example Village, Example Town"])
+    listener.stop()
+}
+
+@MainActor @Test func aPageThatEndsWhileItsSoundPlaysStaysUntilItIsOverAndIsSaidThen() async {
+    let (listener, line, speaker) = await listening(timing: .paging)
+    var said: [String] = []
+    listener.onPage = { said.append($0) }
+    speaker.isPrompt = false
+    line.say(talk("t", "a"), sound("t", 0, 800), page(), .end(sid: "t"), .pageEnded(id: "p1"))
+    await until { listener.barPage != nil }
+    await pause()
+    #expect(listener.barPage != nil && said.isEmpty)
+    speaker.finishOne()
+    await until { listener.page() == nil }
+    #expect(said == ["Paging: Example Town"])
+    listener.stop()
+}
+
+@MainActor @Test func aPageShowsItsNamesOnlyOnceItsSoundPlays() async {
+    let (listener, line, speaker) = await listening(timing: .paging)
+    speaker.isPrompt = false
+    line.say(talk("f", "a"), sound("f", 0, 800), talk("t", "b"), sound("t", 0, 400), page(channel: "b"))
+    await until { !listener.pages.isEmpty }
+    #expect(listener.page(on: "b") == nil && listener.barPage == nil)      // (another is heard: its own waits)
+    line.say(.end(sid: "f"))
+    speaker.finishOne()
+    await until { listener.page(on: "b") != nil }
+    listener.stop()
+}
+
+@MainActor @Test func aPageNeverHidesThatLiveRadioIsDownAndIsNotSaidThen() async {
+    let (listener, line, _) = await listening(timing: .paging)
+    var said = 0
+    listener.onPage = { _ in said += 1 }
+    line.say(.status(isLive: false, waiting: []), page())
+    await until { !listener.pages.isEmpty }
+    await pause()
+    #expect(listener.barPage == nil && said == 0)
+    listener.stop()
+}
+
+@MainActor @Test func aPageIsNeitherShownNorSaidOverAnEmergencyOrARecordingPlaying() async {
+    let (listener, line, speaker) = await listening(timing: .paging)
+    var said = 0
+    listener.onPage = { _ in said += 1 }
+    speaker.isPrompt = false
+    line.say(talk("e", "a", emergency: true), sound("e", 0, 800), page())
+    await until { !listener.pages.isEmpty && listener.speaking != nil }
+    await pause()
+    #expect(listener.barPage == nil && said == 0)
+    line.say(.end(sid: "e"))
+    speaker.finishOne()
+    listener.hold(true)                                                   // (a recording the person plays)
+    await pause()
+    #expect(listener.barPage == nil && said == 0)
+    listener.hold(false)
+    await until { said == 1 }
+    listener.stop()
+}
+
+@MainActor @Test func aNewListenIsToldOfThePageAgainAndItIsNotSaidTwice() async {
+    let (listener, line, _) = await listening(timing: .paging)
+    var said = 0
+    listener.onPage = { _ in said += 1 }
+    line.say(page())
+    await until { said == 1 }
+    let asked = line.asked.count
+    listener.pick("b", false)                                             // a new listen
+    #expect(listener.pages.isEmpty)
+    await until { line.asked.count > asked }
+    line.open("two")
+    line.say(page())
+    await until { listener.page() != nil }
+    await pause()
+    #expect(said == 1)
+    listener.stop()
+}
+
 @Test func muLawAndPCMAreRead() {
     // (G.711's zero, its loudest each way)
     // (typed, and worked out before: inside the macro the compiler gave up on it on a slower Mac)
