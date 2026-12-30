@@ -1785,8 +1785,10 @@ final class ScreenTests: XCTestCase {
 
     func testAPhoneIsSetForARigAndSaysWhenItIsNotInIt() throws {
         let now = Date.now.timeIntervalSince1970
+        // (the board has the rig on a call: the list asks about being in it only then)
+        let onCall = try unit("7", "E60", "Engine 60", "RS", ["incident_ids": ["1042"]])
         func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {
-            ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig]
+            ["incidents": [], "units": [onCall], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig]
         }
         let none: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": true, "this_phone": NSNull(), "reason": "on_call"]
         let mine: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": true, "this_phone": true, "reason": "on_call"]

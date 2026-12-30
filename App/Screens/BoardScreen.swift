@@ -25,6 +25,8 @@ struct BoardScreen: View {
     @State private var heard: [HeardAlerts.Row] = []
     @State private var earlier: [HeardAlerts.Row] = []
     @State private var place = QuietPlace()
+    /// The list of calls was read just now.
+    @State private var isBoardFresh = false
     @Environment(\.scenePhase) private var phase
 
     /// 60 Control dispatches, and that was heard just now: with no signal nobody knows.
@@ -46,7 +48,7 @@ struct BoardScreen: View {
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 HeardRows(rows: heard)
-                RigRow()
+                RigRow(isBoardFresh: isBoardFresh)
                 if let need {
                     DutyNotWorking(lack: need) { needClosed = Date.now.timeIntervalSince1970 }.listRowSeparator(.hidden)
                 }
@@ -213,7 +215,8 @@ struct BoardScreen: View {
         if rows.above != heard { heard = rows.above }
         if rows.earlier != earlier { earlier = rows.earlier }
         isSixtyControl = live.dispatching?.who == .sixtyControl && live.boardFailure == nil && !live.isBoardOld(at: .now)
-        place.look(isQuiet: isQuiet, isRead: live.boardAsOf != nil && !live.isBoardOld(at: .now),
+        isBoardFresh = live.boardAsOf != nil && !live.isBoardOld(at: .now)
+        place.look(isQuiet: isQuiet, isRead: isBoardFresh,
                    rows: live.calls.map(\.id) + possible.map { "\($0.id)" } + heard.map(\.id) + live.alarms.map { "\($0.id)" }, at: .now)
     }
 

@@ -337,10 +337,11 @@ private struct LocationAllowed: View {
 
 /// On the list of calls, for a person tied to a rig: what is needed while it is out.
 struct RigRow: View {
+    let isBoardFresh: Bool
     @Environment(RigSharer.self) private var sharer
 
     var body: some View {
-        if let rig = sharer.share.rig, !sharer.share.stopsRig, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
+        if let rig = sharer.share.rig, sharer.share.mayAskOfTheRig(isBoardFresh: isBoardFresh), !sharer.share.stopsRig, !sharer.share.isSending, !sharer.share.isLost, !(sharer.share.isUnsure && rig.isShared && rig.isThisPhone == true) {
             if rig.isThisPhone == true, rig.reason == "not_in_rig" || sharer.share.isHeld {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("You're not in \(rig.unit)").font(.headline)
