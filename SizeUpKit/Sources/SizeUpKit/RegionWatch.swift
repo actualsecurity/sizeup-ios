@@ -46,9 +46,9 @@ public final class RegionWatch: RegionWatching {
     private static let renewEvery = 10
     /// By circle, when iOS was last told again that the phone is inside (`watchOn`).
     private var toldAgain: [String: Tap] = [:]
-    private static let tellAgain: TimeInterval = 120
+    var tellAgain: TimeInterval = 120
     /// The wake's one look: the one under way, and what the last came to, for whoever asks within iOS's few seconds.
-    private var reading: Task<Presence.Fix?, Never>?
+    private var reading: Task<(fix: Presence.Fix, got: Tap)?, Never>?
     private var lastLook: (fix: Presence.Fix?, at: Tap)?
     private static let lookLasts: TimeInterval = 10
     /// By circle, the "outside" a look found the phone inside after: that crossing is dealt with.
@@ -175,6 +175,7 @@ public final class RegionWatch: RegionWatching {
         }
         await matchCircles()
         let isTaken = await askCircles()
+        await tellOwed()
         // What the hub doesn't have yet, from the records or from before the app was ended. A move says its own.
         guard !isMoving, let finding, finding != presence.told else { return }
         if isTaken { checks?.add(.record, found: finding) }
@@ -205,13 +206,29 @@ public final class RegionWatch: RegionWatching {
     }
 
     /// iOS has the phone outside a circle it is in: told it is inside again, so that it tells of the next leaving. Not
-    /// again at once: where it goes on saying "outside", that would go round and round.
+    /// again at once: where it goes on saying "outside", that would go round and round. It is owed until then, and done
+    /// at the first wake after, or by itself where the app still runs.
     private func watchOn(_ key: String) async {
         let now = Tap.now
-        if let last = toldAgain[key], last.age(at: now) < Self.tellAgain { return }
         guard let region = presence.regions.first(where: { $0.key == key }) else { return }
+        if let last = toldAgain[key], last.age(at: now) < tellAgain {
+            presence.owe(key, true)
+            save()
+            let wait = tellAgain - last.age(at: now)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                await self?.tellOwed()
+            }
+            return
+        }
         toldAgain[key] = now
+        presence.owe(key, false)
+        save()
         await within(limit * 2) { await self.keeper.assume(region) }
+    }
+
+    private func tellOwed() async {
+        for key in presence.owedInside ?? [] where presence.isInside[key] == true { await watchOn(key) }
     }
 
     public var isByFirehouse: Bool { presence.isInFirehouseCircle }
@@ -267,6 +284,7 @@ public final class RegionWatch: RegionWatching {
         // (the one who asked for the look sends it)
         save()
         await assume()
+        await tellOwed()
     }
 
     /// Looks and asks iOS for up to a minute, with the app on screen, until a firehouse can be told of. `found` is called
@@ -304,6 +322,8 @@ public final class RegionWatch: RegionWatching {
         return Task { [weak self] in
             for await fix in stream {
                 guard !Task.isCancelled, let self, self.isOnScreen(), !self.presence.regions.isEmpty else { return }
+                // (an old position of a phone that isn't moving answers only an "outside")
+                if fix.isStationary, fix.age >= 60 { continue }
                 self.presence.saw(fix)
                 self.save()
                 await self.assume()
@@ -350,6 +370,13 @@ public final class RegionWatch: RegionWatching {
             checks?.wasEvent()
             return
         }
+        // (what an earlier look found is no answer to what is heard now)
+        lastLook = nil
+        // (the look and the send in one piece of background time)
+        await awake { await self.take(word) }
+    }
+
+    private func take(_ word: CircleWord) async {
         let then = Self.tap(of: word.date)
         if await isStillThere(word) {
             save()
@@ -396,31 +423,44 @@ public final class RegionWatch: RegionWatching {
 
     /// The wake's look, when it is one asked for: one fix good enough to tell firehouses apart (or as asked), or none.
     /// `since`: one from before then is no answer, and is looked for again.
-    private func fix(since then: Tap? = nil, where isWanted: @MainActor (Presence.Fix) -> Bool = { $0.accuracy <= 50 }) async -> Presence.Fix? {
+    private func fix(since then: Tap? = nil,
+                     where isWanted: @MainActor (Presence.Fix) -> Bool = { $0.accuracy <= 50 && (!$0.isStationary || $0.age < 60) }) async -> Presence.Fix? {
         await oneLook(since: then).flatMap { isWanted($0) ? $0 : nil }
     }
 
+    /// Whether this fix says something of where the phone was since then: taken since, or the phone hasn't moved.
+    private static func answers(_ fix: Presence.Fix, since then: Tap?) -> Bool {
+        then.map { fix.isStationary || $0.age(at: .now) >= fix.age } ?? (!fix.isStationary || fix.age < 60)
+    }
+
     /// One look for all who ask in a wake, within iOS's few seconds: the first fix within 50 m, else after 5 s the best
-    /// of those that are any use.
-    private func oneLook(since then: Tap?) async -> Presence.Fix? {
-        if let reading { return await reading.value }
+    /// of those that are any use. `again`: a look already under way may end with one from before `then`; then one more.
+    private func oneLook(since then: Tap?, again: Bool = true) async -> Presence.Fix? {
+        if let under = reading {
+            let found = await under.value
+            let fix = found.map { $0.fix.aged(by: $0.got.age(at: .now)) }
+            guard again, let fix, !Self.answers(fix, since: then) else { return fix }
+            if reading == under { (reading, lastLook) = (nil, nil) }
+            return await oneLook(since: then, again: false)
+        }
         if let last = lastLook {
-            let past = last.at.age(at: .now), age = (last.fix?.age ?? 0) + past
-            if past < Self.lookLasts, then.map({ $0.age(at: .now) >= age }) ?? true {
-                return last.fix.map { Presence.Fix(latitude: $0.latitude, longitude: $0.longitude, accuracy: $0.accuracy, speed: $0.speed, age: age) }
+            let past = last.at.age(at: .now), fix = last.fix?.aged(by: past)
+            if past < Self.lookLasts, fix.map({ Self.answers($0, since: then) }) ?? (then.map { $0.age(at: .now) >= past } ?? true) {
+                return fix
             }
         }
         let stream = fixes()
-        let task = Task { () -> Presence.Fix? in
-            var best: (fix: Presence.Fix, rank: (Int, Double))?
+        let task = Task { () -> (fix: Presence.Fix, got: Tap)? in
+            var best: (fix: Presence.Fix, got: Tap, rank: (Int, Double))?
             for await fix in stream where fix.isGood {
                 // (iOS may give what it had before first)
-                let isSince = then.map { $0.age(at: .now) >= fix.age } ?? true
-                if isSince, fix.accuracy <= 50 { return fix }
+                let isSince = Self.answers(fix, since: then)
+                // (an old position ends nothing at once: a new one may follow)
+                if isSince, fix.accuracy <= 50, then.map({ $0.age(at: .now) >= fix.age }) ?? true { return (fix, .now) }
                 let rank = (isSince ? 0 : 1, fix.accuracy)
-                if best.map({ rank < $0.rank }) ?? true { best = (fix, rank) }
+                if best.map({ rank < $0.rank }) ?? true { best = (fix, .now, rank) }
             }
-            return best?.fix
+            return best.map { ($0.fix, $0.got) }
         }
         reading = task
         let limit = Task {
@@ -428,8 +468,10 @@ public final class RegionWatch: RegionWatching {
             task.cancel()
         }
         defer { limit.cancel() }
-        let fix = await task.value
-        (reading, lastLook) = (nil, (fix, .now))
+        // (the time it waited for a better one is part of its age)
+        let fix = await task.value.map { $0.fix.aged(by: $0.got.age(at: .now)) }
+        // (not over a later look's)
+        if reading == task { (reading, lastLook) = (nil, (fix, .now)) }
         return fix
     }
 }
@@ -445,16 +487,18 @@ extension RegionWatch {
     /// still may.
     public static func askAlways() -> CLServiceSession { CLServiceSession(authorization: .always) }
 
-    /// The phone's fixes of the last minute that are any use (`Presence.Fix.isGood`), until no one reads.
+    /// The phone's fixes that are any use (`Presence.Fix.isGood`), until no one reads: of the last minute, and older ones
+    /// where iOS says the phone isn't moving.
     private static func updates() -> AsyncStream<Presence.Fix> {
         AsyncStream { out in
             let reading = Task {
                 do {
                     for try await update in CLLocationUpdate.liveUpdates() {
                         if Task.isCancelled || update.authorizationDenied || update.authorizationDeniedGlobally { break }
-                        if let place = update.location, place.horizontalAccuracy >= 0, place.horizontalAccuracy <= 150, place.timestamp.timeIntervalSinceNow > -60 {
+                        if let place = update.location, place.horizontalAccuracy >= 0, place.horizontalAccuracy <= 150, update.stationary || place.timestamp.timeIntervalSinceNow > -60 {
                             out.yield(Presence.Fix(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude, accuracy: place.horizontalAccuracy,
-                                                   speed: place.speed >= 0 ? place.speed : nil, age: max(0, -place.timestamp.timeIntervalSinceNow)))
+                                                   speed: place.speed >= 0 ? place.speed : nil, age: max(0, -place.timestamp.timeIntervalSinceNow),
+                                                   stationary: update.stationary))
                         }
                     }
                 } catch {}

@@ -384,3 +384,160 @@ private let gone = Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 20, sp
         await watch.stop()
     }
 }
+
+// From the review of the two minutes.
+
+private let centre = (latitude: 10.0, longitude: 20.0)
+
+/// Fixes given by hand: each stream asked for, and what it gets as it is made.
+@MainActor private final class Hand {
+    var streams: [AsyncStream<Presence.Fix>.Continuation] = []
+    var onStream: (Int, AsyncStream<Presence.Fix>.Continuation) -> Void = { _, _ in }
+}
+
+@MainActor private func watch(_ phone: Phone, _ hand: Hand, file: URL = FileManager.default.temporaryDirectory.appending(path: "watch-\(UUID()).json")) -> RegionWatch {
+    RegionWatch(file: file, open: { phone }, fixes: {
+        let (stream, out) = AsyncStream<Presence.Fix>.makeStream()
+        hand.streams.append(out)
+        hand.onStream(hand.streams.count, out)
+        return stream
+    })
+}
+
+@MainActor private func arrived(_ phone: Phone, _ watch: RegionWatch) async {
+    await watch.start([house, area], home: nil)
+    await settle()
+    phone.says(house, inside: true)
+    phone.says(area, inside: true)
+    await settle()
+    #expect(watch.report()?.at == "example-1")
+}
+
+private func fix(_ latitude: Double = 10, accuracy: Double = 30, age: TimeInterval = 0, stationary: Bool = false) -> Presence.Fix {
+    Presence.Fix(latitude: latitude, longitude: 20, accuracy: accuracy, speed: nil, age: age, stationary: stationary)
+}
+
+@Test @MainActor func aPhoneIOSSaysIsNotMovingAndSurelyInsideIsStillThereByAnOlderPosition() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    hand.onStream = { _, out in out.yield(fix(age: 600, stationary: true)); out.finish() }
+    phone.says(house, inside: false)
+    await until { !phone.assumed.isEmpty || watch.report()?.at == "" }
+    #expect(watch.report()?.at == "example-1" && phone.assumed == [house.key])
+}
+
+@Test @MainActor func aPhoneNotMovingOutsideIsLeftAndAnOldPositionDoesNothingElse() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    hand.onStream = { _, out in out.yield(fix(11, age: 600, stationary: true)); out.finish() }
+    // (a look of a wake takes nothing from a position that old)
+    await watch.recheck()
+    #expect(watch.report()?.at == "example-1")
+    phone.says(house, inside: false)
+    await until { watch.report()?.at == "" }
+    #expect(watch.report()?.at == "" && phone.assumed.isEmpty)
+}
+
+@Test @MainActor func anInsideNotYetToldAgainIsToldAtTheNextWake() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    hand.onStream = { _, out in out.yield(fix()); out.finish() }
+    phone.says(house, inside: false)
+    await until { phone.assumed.count == 1 }
+    // (another crossing: not the same second)
+    phone.says(house, inside: false, at: .now.addingTimeInterval(2))
+    // (the second look, and what follows it)
+    await until { hand.streams.count == 2 }
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(phone.assumed.count == 1)
+    watch.tellAgain = 0
+    await watch.resume()
+    #expect(phone.assumed.count == 2)
+    await watch.resume()
+    #expect(phone.assumed.count == 2)
+}
+
+@Test @MainActor func anInsideStillOwedIsToldAfterTheAppWasEnded() async {
+    let (phone, hand) = (Phone(), Hand())
+    let file = FileManager.default.temporaryDirectory.appending(path: "watch-\(UUID()).json")
+    let first = watch(phone, hand, file: file)
+    await arrived(phone, first)
+    hand.onStream = { _, out in out.yield(fix()); out.finish() }
+    phone.says(house, inside: false)
+    await until { phone.assumed.count == 1 }
+    // (another crossing: not the same second)
+    phone.says(house, inside: false, at: .now.addingTimeInterval(2))
+    // (the second look, and what follows it)
+    await until { hand.streams.count == 2 }
+    try? await Task.sleep(for: .milliseconds(300))
+    let second = watch(phone, hand, file: file)
+    await second.resume()
+    #expect(phone.assumed.count == 2 && second.report()?.at == "example-1")
+}
+
+@Test @MainActor func aLookUnderWayBeforeTheOutsideIsNotItsAnswer() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    hand.onStream = { count, out in if count > 1 { out.yield(fix()); out.finish() } }
+    let check = Task { await watch.recheck() }
+    await until { hand.streams.count == 1 }
+    try? await Task.sleep(for: .milliseconds(50))
+    phone.says(house, inside: false)
+    await settle()
+    hand.streams[0].yield(fix(age: 30))
+    hand.streams[0].finish()
+    await check.value
+    await until { !phone.assumed.isEmpty || watch.report()?.at == "" }
+    #expect(watch.report()?.at == "example-1" && hand.streams.count == 2)
+}
+
+@Test @MainActor func theTimeALookWaitedIsPartOfTheFixesAge() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    // (good enough to settle, not so good that the look ends at once)
+    hand.onStream = { _, out in
+        out.yield(fix(accuracy: 60))
+        Task {
+            try? await Task.sleep(for: .milliseconds(1200))
+            out.finish()
+        }
+    }
+    phone.says(house, inside: false)
+    await until { !phone.assumed.isEmpty }
+    #expect((watch.report()?.ageSeconds ?? 0) >= 1)
+}
+
+@Test @MainActor func anEventHeardIsNotAnsweredByAnEarlierLook() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    let before = Date.now
+    hand.onStream = { _, out in out.finish() }
+    await watch.recheck()
+    hand.onStream = { _, out in out.yield(fix()); out.finish() }
+    phone.says(house, inside: false, at: before)
+    await until { !phone.assumed.isEmpty || watch.report()?.at == "" }
+    #expect(watch.report()?.at == "example-1")
+}
+
+@Test @MainActor func theLookAndTheSendOfAnEventAreOnePieceOfBackgroundTime() async {
+    let (phone, hand) = (Phone(), Hand())
+    let watch = watch(phone, hand)
+    await arrived(phone, watch)
+    var isAwake = false, looked: [Bool] = [], sent: [Bool] = []
+    watch.awake = { work in
+        isAwake = true
+        await work()
+        isAwake = false
+    }
+    watch.news = { sent.append(isAwake) }
+    hand.onStream = { _, out in looked.append(isAwake); out.finish() }
+    phone.says(house, inside: false)
+    await until { !sent.isEmpty }
+    #expect(looked == [true] && sent == [true])
+}
