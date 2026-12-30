@@ -148,7 +148,8 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(try await getting(mine: false) == ["Alex Sample"])
     #expect(try await getting(mine: false, "arrived") == ["Alex Sample"])
     #expect(try await getting(mine: true).isEmpty)
-    #expect(try await getting(mine: false, to: "scene").isEmpty)
+    // "Responding with the rig": to the scene, and the answer has the rig.
+    #expect(try await getting(mine: false, to: "scene") == ["Alex Sample"])
 }
 
 @Test func theRigIsSentWithToStationAndAloneToTheScene() async throws {
@@ -204,4 +205,51 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(try await !ends(4 * 3600))
     #expect(try await !ends(12 * 3600, auto: false))
     #expect(try await !ends(nil, on: false))
+}
+
+/// Answers as the hub lists them: (id, name, status, to, rig, when).
+private func list(_ answers: [(String, String, String, String?, Bool, Double)]) async throws -> Coming {
+    try await FakeHub(200, body("ResponseList") {
+        let one = ($0["items"] as! [[String: Any]])[0]
+        $0["items"] = answers.map { id, name, status, to, hasRig, at -> [String: Any] in
+            var item = one
+            item["person"] = ["id": id, "name": name, "callsign": ""]
+            item["status"] = status
+            item["to"] = to as Any? ?? NSNull()
+            item["rig"] = hasRig ? ["id": "3", "name": "E99"] : nil
+            item["updated_at"] = at
+            return item
+        }
+        $0["mine"] = NSNull()
+    }).client().coming(to: "1")
+}
+
+@Test func whoPickedARigFirstComesFirstAndTheOthersAreCrew() async throws {
+    let coming = try await list([("1", "Alex Sample", "responding", "station", true, 300),
+                                 ("2", "Casey Example", "responding", "scene", true, 100),
+                                 ("3", "Drew Sample", "responding", "scene", false, 50),
+                                 ("4", "Emery Example", "not_coming", nil, true, 40),
+                                 ("5", "Finley Sample", "responding", "station", false, 30)])
+    #expect(coming.getting("3").map(\.name) == ["Casey Example", "Alex Sample"])
+    #expect(coming.answers.filter(coming.isCrew).map(\.member.name) == ["Alex Sample"])
+}
+
+@Test func whoHasArrivedIsNotMadeCrewByTheTimeOfArriving() async throws {
+    // (the time of an answer is its last tap: arriving moves it past a later pick)
+    let coming = try await list([("1", "Alex Sample", "arrived", "station", true, 900),
+                                 ("2", "Casey Example", "responding", "station", true, 200)])
+    #expect(coming.getting("3").map(\.name) == ["Alex Sample", "Casey Example"])
+    #expect(coming.answers.filter(coming.isCrew).map(\.member.name) == ["Casey Example"])
+}
+
+@Test func thePickedRigIsSaidWithWhoElseHasIt() async throws {
+    let two = try await list([("1", "Casey Example", "responding", "station", true, 100),
+                              ("2", "Alex Sample", "responding", "station", true, 200)]).getting("3")
+    #expect(RigPage.with("E99", []) == "E99")
+    #expect(RigPage.with("E99", [two[0]]) == "E99 with Casey")
+    #expect(RigPage.with("E99", two) == "E99 with Casey +1")
+    #expect(RigPage.with("E99", two, inFull: true) == "E99 with Casey Example and Alex Sample")
+    #expect(RigPage.offered("E99", []) == "E99")
+    #expect(RigPage.offered("E99", [two[0]]) == "E99 · Casey Example has it")
+    #expect(RigPage.offered("E99", two) == "E99 · Casey Example and Alex Sample have it")
 }

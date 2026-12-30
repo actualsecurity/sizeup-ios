@@ -3253,16 +3253,41 @@ final class ScreenTests: XCTestCase {
         choice["scene_rigs"] = [("5", "L99"), ("6", "E98"), ("7", "E97")].map { id, name in
             option.merging(["id": id, "name": name]) { $1 }
         }
-        (list["rig_choice"], list["mine"], list["items"]) = (choice, NSNull(), [StubHub.JSON]())
+        // Two others have L99 already: one by "Responding with the rig", a later one by "To station".
+        let now = Date.now.timeIntervalSince1970
+        var result = try StubHub.example("ResponseResult")
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (mine["status"], mine["to"], mine["rig"], mine["place"], mine["updated_at"]) = ("responding", "scene", ["id": "5", "name": "L99"], nil, now)
+        func other(_ id: String, _ name: String, _ to: String, _ at: Double) -> StubHub.JSON {
+            ["person": ["id": id, "name": name, "callsign": ""], "status": "responding", "to": to, "eta_at": NSNull(),
+             "rig": ["id": "5", "name": "L99"], "updated_at": at]
+        }
+        let others = [other("9", "Alexandria Examplesworth-Longfellow", "station", now - 50), other("12", "Casey Example", "scene", now - 100)]
+        (list["rig_choice"], list["mine"], list["items"]) = (choice, NSNull(), others)
         hub.answer("/incidents/1042/responders", list)
+        (result["current"], result["server_time"]) = (mine, now)
+        hub.answer("/me/incidents/1042/response", result)
+        var after = list
+        (after["mine"], after["items"], after["server_time"]) = (mine, others + [mine], now + 1)
+        hub.answer("/incidents/1042/responders", after, after: "/me/incidents/1042/response")
         open("1042")
         XCTAssert(app.buttons["Responding with the rig"].waitForExistence(timeout: 10))
         answer("Responding with the rig")
-        XCTAssert(app.buttons["E98"].waitForExistence(timeout: 5))
-        XCTAssert(app.buttons["L99"].exists)
+        // The rigs, each with who has it, who picked first first.
+        let taken = app.buttons["L99 · Casey Example and Alexandria Examplesworth-Longfellow have it"]
+        XCTAssert(taken.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["E98"].exists)
         XCTAssert(app.buttons["E97"].exists)
         XCTAssertTrue(hub.sent("/me/incidents/1042/response").isEmpty)
         attach("rig-list")
+        // Still to be picked: the answer says who with, and the list of who is coming marks who is crew.
+        taken.tap()
+        XCTAssert(text("Your answer: Responding with L99 with Casey Example and Alexandria Examplesworth-Longfellow").waitForExistence(timeout: 15))
+        XCTAssert(text("Sending").waitForNonExistence(timeout: 5))
+        attach("rig-shared")
+        show("Crew")
+        XCTAssert(reach("L99 · crew"))
+        attach("rig-crew")
     }
 
     func testAChiefsToSceneSaysTheirCarIsOnTheCall() throws {

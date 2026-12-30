@@ -171,9 +171,24 @@ public struct Coming: Hashable, Sendable {
         answers.count { $0.said == said && (place == nil || $0.place == place!) }
     }
 
-    /// Who else has said they are getting a rig. Not whoever went to the scene or stood down since.
+    /// Who else has said they are getting a rig, by "To station" or "Responding with the rig", who picked it first
+    /// first. Not whoever went to the scene without one, or stood down since.
     public func getting(_ rig: String) -> [Member] {
-        answers.filter { $0.rig?.id == rig && ($0.said == .toStation || $0.said == .arrived) && $0.id != mine?.id }.map(\.member)
+        holders(of: rig).filter { $0.id != mine?.id }.map(\.member)
+    }
+
+    /// Whether this answer picked a rig somebody else already had. The hub is to say so itself (`crew`): until the spec
+    /// has it, the order goes by the answers' times. Its field, once there, is to be preferred here.
+    public func isCrew(_ answer: Answer) -> Bool {
+        guard let rig = answer.rig?.id else { return false }
+        return holders(of: rig).dropFirst().contains { $0.id == answer.id }
+    }
+
+    /// Whoever has arrived first: an answer's time is that of its last tap, so arriving moves it past later picks.
+    private func holders(of rig: String) -> [Answer] {
+        let having: [Statement.Answer?] = [.toStation, .toScene, .arrived]
+        return answers.filter { $0.rig?.id == rig && having.contains($0.said) }
+            .sorted { ($0.said == .arrived ? 0 : 1, $0.at) < ($1.said == .arrived ? 0 : 1, $1.at) }
     }
 }
 
