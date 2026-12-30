@@ -22,6 +22,9 @@ public final class InArea {
         people.map { $0.filter { !onDuty.contains($0.id) && ($0.expires.map { $0 > now } ?? true) }.map(\.member) }
     }
 
+    /// When that person's phone was last heard.
+    public func heard(_ id: Member.ID) -> Date? { people?.first { $0.id == id }?.heard }
+
     public func hear() { bell.ring() }
 
     public func forget() {

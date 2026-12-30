@@ -28,10 +28,12 @@ public struct Presence: Codable, Equatable, Sendable {
         let speed: Double?
         /// How old the fix was when it was taken.
         let age: TimeInterval
+        /// iOS says with it that the phone isn't moving: the position holds now, however old.
+        let isStationary: Bool
 
-        public init(latitude: Double, longitude: Double, accuracy: Double, speed: Double? = 0, age: TimeInterval = 0) {
+        public init(latitude: Double, longitude: Double, accuracy: Double, speed: Double? = 0, age: TimeInterval = 0, stationary: Bool = false) {
             (self.latitude, self.longitude, self.accuracy) = (latitude, longitude, accuracy)
-            (self.speed, self.age) = (speed, age)
+            (self.speed, self.age, isStationary) = (speed, age, stationary)
         }
 
         /// Only a phone known to be about still is arriving somewhere: with no speed, nothing says it isn't driving past.
@@ -39,6 +41,11 @@ public struct Presence: Codable, Equatable, Sendable {
 
         /// iOS may give only the neighbourhood: no use among firehouses.
         var isGood: Bool { accuracy >= 0 && accuracy <= 150 }
+
+        /// The same fix, this much later.
+        func aged(by seconds: TimeInterval) -> Fix {
+            Fix(latitude: latitude, longitude: longitude, accuracy: accuracy, speed: speed, age: age + seconds, stationary: isStationary)
+        }
 
         /// In metres. Over a town the earth is flat enough.
         func distance(to region: Region) -> Double { distance(latitude: region.latitude, longitude: region.longitude) }
@@ -101,7 +108,7 @@ public struct Presence: Codable, Equatable, Sendable {
     /// The person's own company's firehouse, where their profile says one.
     public var home: String?
     /// By region key. Not there: not known.
-    private var isInside: [String: Bool] = [:]
+    private(set) var isInside: [String: Bool] = [:]
     private var stay: Stay?
     private var left: Left?
     /// Since when the phone has been at no firehouse.
@@ -116,6 +123,8 @@ public struct Presence: Codable, Equatable, Sendable {
     private var saidInside: Set<String>?
     /// The circles iOS was told it is in (`assumed`).
     private var toldInside: Set<String>?
+    /// The circles iOS is still to be told again that the phone is inside (`RegionWatch.watchOn`).
+    private(set) var owedInside: Set<String>?
     /// Since when these circles have been watched.
     private var began: Tap?
     /// By region key, when the phone was last found in a circle, and when out of it: an older word of the other counts
@@ -126,7 +135,7 @@ public struct Presence: Codable, Equatable, Sendable {
     var told: Check.Found?
 
     /// (not `seen`: no position is kept)
-    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found, lookedIn, saidInside, toldInside, began, lastIn, lastOut, told }
+    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found, lookedIn, saidInside, toldInside, owedInside, began, lastIn, lastOut, told }
 
     public init() {}
 
@@ -140,6 +149,7 @@ public struct Presence: Codable, Equatable, Sendable {
         lastOut = lastOut?.filter { kept.contains($0.key) }
         saidInside = saidInside?.filter { kept.contains($0) }
         toldInside = toldInside?.filter { kept.contains($0) }
+        owedInside = owedInside?.filter { kept.contains($0) }
         isInside = isInside.filter { kept.contains($0.key) }
         // (a firehouse taken off the list is one nobody is at)
         if let stay, !list.contains(where: { $0.kind == .firehouse && $0.id == stay.firehouse }) { leave(at: now) }
@@ -154,10 +164,44 @@ public struct Presence: Codable, Equatable, Sendable {
         if let inside { note(key, inside: inside, at: now) }
         if inside == true { saidInside = (saidInside ?? []).union([key]) } else { saidInside?.remove(key) }
         if inside == false { toldInside?.remove(key) }
+        // (heard anew: what was owed is settled by it)
+        if inside != nil { owedInside?.remove(key) }
         isInside[key] = inside
         guard inside != nil else { return }
         found = now
         settle(fix: fix, at: now)
+    }
+
+    public mutating func owe(_ key: String, _ isOwed: Bool) {
+        if isOwed { owedInside = (owedInside ?? []).union([key]) } else { owedInside?.remove(key) }
+    }
+
+    /// Whether an "outside" for this circle would say the phone left a firehouse: one more look is worth its seconds.
+    /// Not for an "outside" older than the last the phone was found inside: that one is old news.
+    public func isLeaving(_ key: String, saidAt said: Tap = .now) -> Bool {
+        !isOld(key, inside: false, at: said) && regions.contains { $0.key == key && $0.kind == .firehouse && (isInside[$0.key] == true || stay?.firehouse == $0.id) }
+    }
+
+    /// Whether this fix settles that "outside": taken since iOS said it, surely inside its circle or surely outside; or
+    /// from before, where iOS says the phone isn't moving and it is surely inside. Any other from before shows nothing of
+    /// where the phone is now.
+    public func settles(_ fix: Fix, _ key: String, saidAt said: Tap, at now: Tap = .now) -> Bool {
+        guard fix.isGood, let house = regions.first(where: { $0.key == key }), said.boot == now.boot else { return false }
+        let distance = fix.distance(to: house)
+        let isInside = distance + fix.accuracy <= house.radius
+        if now.clock - fix.age < said.clock { return fix.isStationary && isInside }
+        return isInside || distance - fix.accuracy > house.radius
+    }
+
+    /// iOS says the phone left this firehouse, where a look taken since finds it surely inside: not said as left. It
+    /// sometimes says so of a phone lying still in the building. False, and nothing changed: no such look, so it is to be
+    /// heard as said (`heard`).
+    public mutating func stayed(_ key: String, fix: Fix, saidAt said: Tap, at now: Tap = .now) -> Bool {
+        guard isLeaving(key, saidAt: said), settles(fix, key, saidAt: said, at: now), let house = regions.first(where: { $0.key == key }),
+              fix.distance(to: house) + fix.accuracy <= house.radius else { return false }
+        // (a phone that isn't moving is there now, however old the position)
+        saw(fix.isStationary ? fix.aged(by: -fix.age) : fix, by: .woken, at: now)
+        return true
     }
 
     private func isOld(_ key: String, inside: Bool, at then: Tap) -> Bool {

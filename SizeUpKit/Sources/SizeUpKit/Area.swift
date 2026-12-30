@@ -17,9 +17,11 @@ public struct AreaState: Equatable, Sendable {
         public let member: Member
         /// When the hub forgets it, by its clock; told of the person's own row only.
         public let expires: Date?
+        /// When their phone was last heard. An older hub doesn't say.
+        public let heard: Date?
         public var id: String { member.id }
 
-        public init(member: Member, expires: Date?) { (self.member, self.expires) = (member, expires) }
+        public init(member: Member, expires: Date?, heard: Date? = nil) { (self.member, self.expires, self.heard) = (member, expires, heard) }
     }
 
     public init(sharing: String, isThisPhone: Bool, regions: [Presence.Region], lastSeq: Int?, people: [Person] = [], wasSwitched: Bool = false) {
@@ -62,7 +64,7 @@ extension HubClient: AreaHub {
             let regions = (area.regions ?? []).compactMap { region in
                 Presence.Region.Kind(rawValue: region.kind).map { Presence.Region(id: region.id, kind: $0, latitude: region.lat, longitude: region.lon, radius: region.radiusM) }
             }
-            let people = area.items.map { AreaState.Person(member: Member($0.person), expires: $0.expiresAt.map(Date.init(timeIntervalSince1970:))) }
+            let people = area.items.map { AreaState.Person(member: Member($0.person), expires: $0.expiresAt.map(Date.init(timeIntervalSince1970:)), heard: $0.heardAt.map(Date.init(timeIntervalSince1970:))) }
             return AreaState(sharing: area.mine.sharing, isThisPhone: area.mine.thisDevice, regions: regions, lastSeq: area.lastSeq,
                              people: people, wasSwitched: area.mine.updatedAt != nil)
         case .unauthorized: throw .signInNeeded

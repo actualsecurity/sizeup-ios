@@ -3437,12 +3437,16 @@ final class ScreenTests: XCTestCase {
 
     /// A hub that does automatic duty, for a person who never switched it: and iOS asked about alerts, as the card
     /// waits for that.
-    private func openForTheDutyCard() throws {
+    private func openForTheDutyCard(silentFor: TimeInterval? = nil) throws {
         let now = Date.now.timeIntervalSince1970
         var roster = try StubHub.example("DutyRoster")
         roster["server_time"] = now
         roster["items"] = [["person": ["id": "12", "name": "Casey Example", "callsign": ""], "since": now - 60, "until": now + 7200]]
         roster["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": NSNull()]
+        if let silentFor {
+            roster["items"] = (roster["items"] as! [StubHub.JSON]) + [["person": ["id": "14", "name": "Jordan Example", "callsign": ""],
+                "since": now - silentFor - 60, "until": NSNull(), "heard_at": now - silentFor - 60]]
+        }
         hub.answer("/duty", roster)
         var area = try StubHub.example("Area")
         var mine = area["mine"] as! StubHub.JSON
@@ -3468,7 +3472,8 @@ final class ScreenTests: XCTestCase {
     }
 
     func testAutomaticDutyIsTurnedOnFromTheCardAndDutyShowsWhoIsInTheArea() throws {
-        try openForTheDutyCard()
+        // (and somebody whose phone has been silent for 7 hours: still on duty, and said so)
+        try openForTheDutyCard(silentFor: 7 * 3600)
         let question = app.staticTexts["Go on duty automatically?"]
         XCTAssert(question.waitForExistence(timeout: 10))
         XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
@@ -3483,9 +3488,11 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Robin Example").waitForExistence(timeout: 5))
         XCTAssert(text("You go on duty when you're at a firehouse").exists)
         XCTAssert(text("In the area").exists)
+        XCTAssert(text("Last heard 7 hours ago").exists)
         attach("duty-page")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch.tap()
         XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
+        XCTAssert(text("After you leave: off after 2 minutes").exists)
         attach("duty-screen")
     }
 

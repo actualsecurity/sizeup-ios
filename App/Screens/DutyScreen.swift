@@ -30,6 +30,7 @@ struct DutyScreen: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         MemberName(member: entry.member)
                                         if let place = entry.place { Label(place.name, systemImage: "house.fill").font(.subheadline.bold()) }
+                                        LastHeard(heard: entry.heard, now: now)
                                     }
                                     Spacer()
                                     if let until = entry.until { Text("Until \(until.day(from: now))").monospacedDigit().layoutPriority(1) }
@@ -45,6 +46,7 @@ struct DutyScreen: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         MemberName(member: member)
                                         if !member.callsign.isEmpty { Text(member.callsign).font(.subheadline).foregroundStyle(.quiet) }
+                                        LastHeard(heard: live.inArea.heard(member.id), now: now)
                                     }
                                     .accessibilityElement(children: .combine)
                                 }
@@ -58,6 +60,19 @@ struct DutyScreen: View {
             .navigationTitle("Duty")
             .sheet(isPresented: $isAutoShown) { AutoDutyScreen() }
             .task(id: phase == .active) { if phase == .active { await live.inArea.follow() } }
+        }
+    }
+}
+
+/// "Last heard 7 h ago", and nothing while their phone was heard of late.
+private struct LastHeard: View {
+    let heard: Date?
+    let now: Date
+
+    var body: some View {
+        if let hours = hoursUnheard(since: heard, at: now) {
+            Text("Last heard \(hours) h ago").font(.subheadline).foregroundStyle(.quiet)
+                .accessibilityLabel("Last heard \(hours) hours ago")
         }
     }
 }
