@@ -6,9 +6,6 @@ struct AutoDutyScreen: View {
     @Environment(AutoDuty.self) private var auto
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    /// The hub keeps what a phone said this long after its last word.
-    private let hoursUnheard = 12
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -17,18 +14,18 @@ struct AutoDutyScreen: View {
                     if let trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
                     part("What it does", [
                         "After 2 minutes at a firehouse, you show as on duty there.",
-                        "You go off duty 30 minutes after you leave. During one of our calls you stay on, for up to 4 hours.",
+                        "After you leave: off after 2 minutes.",
+                        "After one of our calls you stay on for up to 30 minutes after it closes, so you can get back. 4 hours at most.",
                         "In our area, you show as in the area.",
-                        "You stay on duty while your iPhone reports you're there, and go off \(hoursUnheard) hours after its last report.",
+                        "Nothing else ends it: if your iPhone can't report that you left, you stay on until you tap Go off duty.",
                         "If duty you set ends while you're still at the firehouse, you stay on automatically.",
                         "Duty you set yourself comes first.",
                     ])
                     part("What is sent", [
                         "Which firehouse you're at and since when, and whether you're in the area.",
                         "Never your exact location.",
-                        "Everyone signed in can see who is on duty and where, and who is in the area.",
+                        "Everyone signed in can see who is on duty and where, who is in the area, and when a silent iPhone was last heard.",
                         "Duty you set yourself is kept for a year. Automatic duty and the area keep no history.",
-                        "You drop off the list \(hoursUnheard) hours after the last report.",
                     ])
                     part("Turning it off", [
                         auto.session.isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
@@ -38,7 +35,7 @@ struct AutoDutyScreen: View {
                     part("Your iPhone", [
                         "Set Location to Always and turn on Precise Location.",
                         "Don't swipe the app closed. It may stop working until you open it again.",
-                        "Leave Background App Refresh on, so it can report you're still there.",
+                        "Leave Background App Refresh on, so it can notice that you left.",
                     ])
                 }
                 .padding()

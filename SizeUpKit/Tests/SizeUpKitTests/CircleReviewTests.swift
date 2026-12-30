@@ -102,6 +102,8 @@ private let standing = Presence.Fix(latitude: 10, longitude: 20, accuracy: 10, s
     await watch.resume()
     #expect(phone.assumed == [house.key] && phone.held[house.key] == house)
     try? await Task.sleep(for: .milliseconds(20))
+    // (gone: no fix from the firehouse any more)
+    sky.fixes = []
     phone.says(house, inside: false)
     await until { watch.report()?.at == "" }
     #expect(watch.report()?.at == "" && (watch.report()?.forSeconds ?? 99) < 1)

@@ -32,6 +32,9 @@ public final class RegionWatch: RegionWatching {
     static let searchSeconds = 60
     private static let askEvery = 5
     private static let renewEvery = 10
+    /// By circle, when iOS was last told again that the phone is inside (`watchOn`).
+    private var toldAgain: [String: Tap] = [:]
+    private static let tellAgain: TimeInterval = 120
 
     init(file: URL, open: @escaping () async -> any Circles, fixes: @escaping () -> AsyncStream<Presence.Fix>,
          hold: @escaping () -> AnyObject? = { nil },
@@ -113,6 +116,16 @@ public final class RegionWatch: RegionWatching {
         guard let region = presence.toBeAssumed else { return }
         presence.assumed(region.key)
         save()
+        await within(limit * 2) { await self.keeper.assume(region) }
+    }
+
+    /// iOS has the phone outside a circle it is in: told it is inside again, so that it tells of the next leaving. Not
+    /// again at once: where it goes on saying "outside", that would go round and round.
+    private func watchOn(_ key: String) async {
+        let now = Tap.now
+        if let last = toldAgain[key], last.age(at: now) < Self.tellAgain { return }
+        guard let region = presence.regions.first(where: { $0.key == key }) else { return }
+        toldAgain[key] = now
         await within(limit * 2) { await self.keeper.assume(region) }
     }
 
@@ -231,10 +244,22 @@ public final class RegionWatch: RegionWatching {
         // (a word that comes after "off" is nothing to keep or say)
         guard load(), !presence.regions.isEmpty else { return }
         let then = Self.tap(of: word.date)
+        if await isStillThere(word, then) { return await tell() }
         presence.heard(word.key, inside: word.inside, at: then)
         // Two firehouses' circles at once: a look tells them apart, where iOS can give one.
         if presence.isBetweenFirehouses, let fix = await fix() { presence.heard(word.key, inside: word.inside, fix: fix, at: then) }
         await tell()
+    }
+
+    /// "Outside" a firehouse: the hub ends the duty 2 minutes later, so a look first, while the wake lasts. True when
+    /// it finds the phone surely inside still: then it is not said as left, and iOS goes on watching.
+    private func isStillThere(_ word: CircleWord, _ then: Tap) async -> Bool {
+        guard word.inside == false, presence.isLeaving(word.key),
+              let fix = await fix(where: { self.presence.settles($0, word.key, saidAt: then) }), !presence.regions.isEmpty,
+              presence.stayed(word.key, fix: fix, saidAt: then) else { return false }
+        save()
+        await watchOn(word.key)
+        return true
     }
 
     private func tell() async {
@@ -250,11 +275,11 @@ public final class RegionWatch: RegionWatching {
         try? file.write(presence)
     }
 
-    /// One fix good enough to tell firehouses apart, or none within a few seconds.
-    private func fix() async -> Presence.Fix? {
+    /// One fix good enough to tell firehouses apart (or the one asked for), or none within a few seconds.
+    private func fix(where isWanted: @escaping @MainActor (Presence.Fix) -> Bool = { $0.accuracy <= 50 }) async -> Presence.Fix? {
         let stream = fixes()
         let reading = Task { () -> Presence.Fix? in
-            for await fix in stream where fix.accuracy <= 50 { return fix }
+            for await fix in stream where isWanted(fix) { return fix }
             return nil
         }
         let limit = Task {

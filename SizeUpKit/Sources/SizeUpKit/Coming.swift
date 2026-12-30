@@ -204,6 +204,13 @@ public struct MyDuty: Hashable, Sendable {
     public func isOn(at time: Date) -> Bool { isOn && until.map { $0 > time } ?? true }
 }
 
+/// A phone silent for long still has its person listed: the hub ends nothing by time, so the row says how long.
+public func hoursUnheard(since heard: Date?, at now: Date) -> Int? {
+    guard let heard else { return nil }
+    let silent = now.timeIntervalSince(heard)
+    return silent > 6 * 3600 ? Int(silent / 3600) : nil
+}
+
 /// Who is on duty.
 public struct Roster: Hashable, Sendable {
     public struct Entry: Hashable, Sendable, Identifiable {
@@ -211,6 +218,8 @@ public struct Roster: Hashable, Sendable {
         public let since: Date
         public let until: Date?
         public let place: Place?
+        /// Duty by location only: when their phone was last heard. An older hub doesn't say.
+        public let heard: Date?
         public var id: String { member.id }
     }
 
@@ -222,7 +231,7 @@ public struct Roster: Hashable, Sendable {
     public let last: Int?
 
     init(_ roster: Components.Schemas.DutyRoster) {
-        entries = roster.items.map { Entry(member: Member($0.person), since: Date(timeIntervalSince1970: $0.since), until: $0.until.map(Date.init(timeIntervalSince1970:)), place: $0.place.map(Place.init)) }
+        entries = roster.items.map { Entry(member: Member($0.person), since: Date(timeIntervalSince1970: $0.since), until: $0.until.map(Date.init(timeIntervalSince1970:)), place: $0.place.map(Place.init), heard: $0.heardAt.map(Date.init(timeIntervalSince1970:))) }
         firehouses = (roster.places ?? []).map(Firehouse.init)
         mine = MyDuty(roster.mine)
         asOf = Date(timeIntervalSince1970: roster.serverTime)

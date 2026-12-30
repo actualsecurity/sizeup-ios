@@ -18,11 +18,15 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
     private var pipe = AsyncStream<CircleWord>.makeStream()
     func keys() -> [String]? { held.keys.sorted() }
     func holds(_ region: Presence.Region) -> Bool { held[region.key] == region }
-    func add(_ region: Presence.Region, inside: Bool) { held[region.key] = region }
+    var assumed: [String] = []
+    func add(_ region: Presence.Region, inside: Bool) {
+        held[region.key] = region
+        if inside { assumed.append(region.key) }
+    }
     func remove(_ key: String) { (held[key], records[key]) = (nil, nil) }
     func said(_ key: String) -> CircleWord? { records[key].map { CircleWord(key: key, inside: $0, date: .now) } }
     func words() -> AsyncStream<CircleWord> { readers += 1; return pipe.stream }
-    func says(_ region: Presence.Region, inside: Bool) { pipe.continuation.yield(CircleWord(key: region.key, inside: inside, date: .now)) }
+    func says(_ region: Presence.Region, inside: Bool, at date: Date = .now) { pipe.continuation.yield(CircleWord(key: region.key, inside: inside, date: date)) }
 }
 
 /// The phone's fixes, and the seconds of a search, none of them really.
@@ -54,6 +58,8 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
 }
 
 @MainActor private func settle() async { for _ in 0..<200 { await Task.yield() } }
+/// Until it is so, or a few seconds: a word of iOS's gets there by tasks of its own.
+@MainActor private func until(_ so: () -> Bool) async { for _ in 0..<800 where !so() { try? await Task.sleep(for: .milliseconds(10)) } }
 
 @Test @MainActor func offAndOnSeveralTimesNoWordOfACircleIsLost() async {
     let (phone, sky) = (Phone(), Sky())
@@ -162,6 +168,57 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
         await settle()
         #expect(!gaveUp && told == 0 && sky.seconds == 3 && sky.ended == 1)
     }
+}
+
+/// At the firehouse by iOS's word, with no fix left over from getting there.
+@MainActor private func atHouse(_ phone: Phone, _ sky: Sky) async -> RegionWatch {
+    let watch = watch(phone, sky)
+    await watch.start([house, area], home: nil)
+    await settle()
+    phone.says(house, inside: true)
+    phone.says(area, inside: true)
+    await settle()
+    #expect(watch.report()?.at == "example-1")
+    return watch
+}
+
+@Test @MainActor func iOSSayingOutsideOfAPhoneThatALookFindsSurelyInsideIsNotSaidAsLeft() async {
+    let (phone, sky) = (Phone(), Sky())
+    let watch = await atHouse(phone, sky)
+    sky.fixes = [Presence.Fix(latitude: 10, longitude: 20, accuracy: 30, speed: nil)]
+    phone.says(house, inside: false)
+    await until { !phone.assumed.isEmpty }
+    #expect(watch.report()?.at == "example-1")
+    #expect(phone.assumed == [house.key])
+    // (and again: still not left, and iOS is not told round and round)
+    phone.says(house, inside: false)
+    await settle()
+    #expect(watch.report()?.at == "example-1" && phone.assumed == [house.key])
+}
+
+/// A look that finds nothing, one too poor to be sure, and one that finds the phone outside: each is said as left.
+@Test(arguments: [nil, Presence.Fix(latitude: 10.00045, longitude: 20, accuracy: 148, speed: 0),
+                  Presence.Fix(latitude: 10.0011, longitude: 20, accuracy: 40, speed: 0),
+                  Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 10, speed: 12),
+                  // (inside, but found before iOS said outside)
+                  Presence.Fix(latitude: 10, longitude: 20, accuracy: 10, speed: 0, age: 30)] as [Presence.Fix?])
+@MainActor private func outsideWithNoSureLookIsSaidAsLeft(_ fix: Presence.Fix?) async {
+    let (phone, sky) = (Phone(), Sky())
+    let watch = await atHouse(phone, sky)
+    sky.fixes = fix.map { [$0] } ?? []
+    phone.says(house, inside: false)
+    await until { watch.report()?.at == "" }
+    #expect(watch.report()?.at == "")
+    #expect(phone.assumed.isEmpty)
+}
+
+@Test @MainActor func aLeavingIOSNeverToldOfIsFoundByTheLookOfAWake() async {
+    let (phone, sky) = (Phone(), Sky())
+    let watch = await atHouse(phone, sky)
+    sky.fixes = [Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 20, speed: 0)]
+    await watch.recheck()
+    #expect(watch.report()?.at == "")
+    #expect((watch.report()?.ageSeconds ?? 99) < 5)
 }
 
 /// iOS's circles, one of whose calls never comes back.

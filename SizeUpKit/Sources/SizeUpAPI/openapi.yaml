@@ -1,4 +1,4 @@
-# sizeup f2ef3855ff525b493459c1eaff99006f463d40a2 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 4ec925a9093eefe05238cc677de6fcba7aca0628 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3251,10 +3251,11 @@ paths:
       operationId: putMyArea
       summary: Report in or out, and at which firehouse
       description: 'Sent by the phone when it crosses the edge of a region, and again whenever it gets to run and
-        can check, so the value does not expire while the phone is working. It expires 12 h after `age_s` says it
-        was found. A report already that old changes nothing (superseded). No history of it is kept. With `at`,
-        the hub also sets automatic duty (on after 5 minutes there, off 30 minutes after leaving); duty set by hand
-        is not touched.
+        can check, so that others see it was heard from lately. The value does not expire: it stands until the phone
+        says otherwise, or sharing is off or paused. A report of being inside that was found 12 h ago or more changes
+        nothing (superseded); one of being outside counts however late. No history of it is kept. With `at`, the
+        hub also sets automatic duty (on after 2 minutes there, off 2 minutes after leaving, 30 minutes after the
+        close of a department call); duty set by hand is not touched.
 
         '
       requestBody:
@@ -4784,8 +4785,8 @@ components:
                   '
     Area:
       type: object
-      description: 'Who is in the area now. Only members inside, with a report that has not expired, are listed:
-        outside, paused, off and gone quiet all look the same to others (not listed). No paging.
+      description: 'Who is in the area now. Only members whose phone last said they are inside are listed: outside,
+        paused and off all look the same to others (not listed). Silence takes nobody off (see heard_at). No paging.
 
         '
       required:
@@ -4804,12 +4805,16 @@ components:
             properties:
               person:
                 $ref: '#/components/schemas/Person'
+              heard_at:
+                type: number
+                description: When their phone last said this, hub clock. Not required.
               reported_at:
                 type: number
                 description: Only on the asking person's own row.
               expires_at:
                 type: number
-                description: Only on the asking person's own row; others go by the next fetch.
+                description: 'Not sent: a value does not expire. A hub from before this sends it, on the asking
+                  person''s own row.'
         mine:
           $ref: '#/components/schemas/AreaMine'
         boundary:
@@ -4856,7 +4861,7 @@ components:
           type:
           - boolean
           - 'null'
-          description: 'Null: not known (not on, nothing reported yet, or expired).'
+          description: 'Null: not known (not on, or nothing reported yet).'
         reported_at:
           type:
           - number
@@ -4866,7 +4871,7 @@ components:
           type:
           - number
           - 'null'
-          description: When the hub forgets it unless reported again.
+          description: 'Null: the hub does not forget a value by time. A hub from before this says when it would.'
         updated_at:
           type:
           - number
@@ -5760,6 +5765,10 @@ components:
           - number
           - 'null'
           description: 'Hub clock. Null: no end set, or an automatic duty, whose end is the person''s own.'
+        heard_at:
+          type: number
+          description: 'An automatic duty only, hub clock: when their phone last said anything. Silence ends nothing,
+            so a screen can say when this was long ago. Not required.'
         place:
           $ref: '#/components/schemas/DutyPlace'
     DutyPlace:

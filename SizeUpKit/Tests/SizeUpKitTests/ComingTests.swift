@@ -84,7 +84,8 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
 @Test func dutyThatRanOutIsNotShown() async throws {
     let roster = try await FakeHub(200, body("DutyRoster")).client().roster()
     let end = try #require(roster.onDuty(at: roster.asOf).first?.until)
-    #expect(roster.onDuty(at: end).isEmpty && !roster.mine.isOn(at: roster.asOf))
+    // (duty by location has no end, however long after)
+    #expect(roster.onDuty(at: end).allSatisfy { $0.until == nil } && !roster.mine.isOn(at: roster.asOf))
 }
 
 @Test func dutySaysWhere() async throws {
@@ -171,4 +172,19 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
 @Test func anAnswerKeptWithoutARigIsStillRead() throws {
     let kept = Data(#"{"answer":{"_0":"toStation","call":"1042"}}"#.utf8)
     #expect(try JSONDecoder().decode(Statement.self, from: kept) == .answer(.toStation, call: "1042"))
+}
+
+@Test func lastHeardIsSaidOnlyPastSixHours() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    #expect(hoursUnheard(since: nil, at: now) == nil)
+    #expect(hoursUnheard(since: now.addingTimeInterval(-6 * 3600), at: now) == nil)
+    #expect(hoursUnheard(since: now.addingTimeInterval(-7.5 * 3600), at: now) == 7)
+    #expect(hoursUnheard(since: now.addingTimeInterval(60), at: now) == nil)
+}
+
+@Test @MainActor func theRostersPeopleSayWhenTheirPhonesWereHeard() async throws {
+    let roster = try await FakeHub(200, body("DutyRoster")).client().roster()
+    let entries = roster.onDuty(at: roster.asOf)
+    #expect(entries.contains { $0.until == nil && $0.heard != nil })
+    #expect(entries.contains { $0.heard == nil })
 }

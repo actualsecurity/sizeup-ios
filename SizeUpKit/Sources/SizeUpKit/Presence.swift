@@ -151,6 +151,30 @@ public struct Presence: Codable, Equatable, Sendable {
         settle(fix: fix, at: now)
     }
 
+    /// Whether an "outside" for this circle would say the phone left a firehouse: one more look is worth its seconds.
+    public func isLeaving(_ key: String) -> Bool {
+        regions.contains { $0.key == key && $0.kind == .firehouse && (isInside[$0.key] == true || stay?.firehouse == $0.id) }
+    }
+
+    /// Whether this fix, taken since iOS said the phone left that firehouse, settles it: surely inside its circle or
+    /// surely outside. One from before shows nothing of where the phone is now.
+    public func settles(_ fix: Fix, _ key: String, saidAt said: Tap, at now: Tap = .now) -> Bool {
+        guard fix.isGood, let house = regions.first(where: { $0.key == key }),
+              said.boot == now.boot, now.clock - fix.age >= said.clock else { return false }
+        let distance = fix.distance(to: house)
+        return distance + fix.accuracy <= house.radius || distance - fix.accuracy > house.radius
+    }
+
+    /// iOS says the phone left this firehouse, where a look taken since finds it surely inside: not said as left. It
+    /// sometimes says so of a phone lying still in the building. False, and nothing changed: no such look, so it is to be
+    /// heard as said (`heard`).
+    public mutating func stayed(_ key: String, fix: Fix, saidAt said: Tap, at now: Tap = .now) -> Bool {
+        guard isLeaving(key), settles(fix, key, saidAt: said, at: now), let house = regions.first(where: { $0.key == key }),
+              fix.distance(to: house) + fix.accuracy <= house.radius else { return false }
+        saw(fix, by: .woken, at: now)
+        return true
+    }
+
     /// What iOS has on record of a circle, taken only for one the phone knows nothing about: what it has found out
     /// since stands. True when it was taken.
     public mutating func recorded(_ key: String, inside: Bool, at then: Tap) -> Bool {
