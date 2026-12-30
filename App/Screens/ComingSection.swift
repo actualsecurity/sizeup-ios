@@ -218,7 +218,7 @@ private struct AnswerLabel: LabelStyle {
 }
 
 /// Says when a finger is on the button.
-private struct Touched: ButtonStyle {
+struct Touched: ButtonStyle {
     let touch: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {

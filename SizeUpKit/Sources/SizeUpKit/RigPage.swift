@@ -24,9 +24,6 @@ public struct RigPage: Hashable, Sendable {
 
     /// Only firehouses with a rig on offer; those with no firehouse last.
     public let groups: [Group]
-    /// Sent with a rig that has no firehouse of its own: where they are on duty, else their company's, else none.
-    public let fallback: String?
-
     public var isEmpty: Bool { groups.isEmpty }
 
     /// `primary` and `stars` are board codes; `stars` nil: they have chosen nothing. `duty` and `home` are firehouses' ids.
@@ -65,12 +62,11 @@ public struct RigPage: Hashable, Sendable {
         let tiles = all.enumerated().flatMap { g, group in group.tiles.enumerated().map { (g, $0, $1) } }
         if let (g, t, _) = tiles.first(where: { $0.2.isPrimary }) ?? tiles.first(where: { $0.2.isHighlighted }) { all[g].tiles[t].isHuge = true }
         groups = all
-        fallback = duty ?? home
     }
 
-    /// What one tap on a rig says.
+    /// What one tap on a rig says. No firehouse for a rig that has none: nobody chose one.
     public func getting(_ tile: Tile, in group: Group) -> Statement.Getting {
-        .init(place: group.firehouse?.id ?? fallback, rig: tile.rig.id)
+        .init(place: group.firehouse?.id, rig: tile.rig.id)
     }
 
     /// Who has a rig, in the few words of its tile: "Casey has it", "Casey +1 has it". Nil: nobody has said.

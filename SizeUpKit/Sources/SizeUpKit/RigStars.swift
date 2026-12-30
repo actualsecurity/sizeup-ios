@@ -39,11 +39,11 @@ public final class RigStars {
     private func load() {
         guard !isLoaded else { return }
         guard let file else { return isLoaded = true }
-        guard let read = try? file.read() else {
-            isLoaded = (try? file.read()) == .some(nil)
-            return
-        }
-        (kept, isLoaded) = (read, true)
+        do {
+            let read = try file.read()
+            if let read { kept = read }
+            isLoaded = true
+        } catch {}
     }
 
     private func change(_ one: (inout Kept) -> Void) {

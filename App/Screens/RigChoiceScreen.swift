@@ -21,6 +21,10 @@ struct RigChoiceScreen: View {
     /// The buttons have just moved: a tap already on its way doesn't count (as with the answers).
     @State private var isSettling = true
     @State private var moves = 0
+    /// A finger is on a button: it stays deaf until that is lifted.
+    @State private var isTouching = false
+    /// What the buttons' places are measured in: scrolling moves nothing there.
+    private static let content = "rigs"
 
     private var choice: RigChoice? { crew.coming[call]?.rigChoice }
 
@@ -32,23 +36,27 @@ struct RigChoiceScreen: View {
     var body: some View {
         let page = page, picked = crew.getting(call)?.rig
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let page {
-                        if page.isEmpty { Text("None of your rigs is free").font(.headline) }
-                        ForEach(page.groups) { group(of: $0, on: page, picked: picked) }
+            VStack(spacing: 0) {
+                Banners(call: call)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let page {
+                            if page.isEmpty { Text("None of your rigs is free").font(.headline) }
+                            ForEach(page.groups) { group(of: $0, on: page, picked: picked) }
+                        }
+                        if picked != nil {
+                            Button { say(nil) } label: { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
+                                .buttonStyle(Touched(touch: touch))
+                                .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
+                        }
                     }
-                    if picked != nil {
-                        Button { say(nil) } label: { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
-                            .buttonStyle(.plain)
-                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .coordinateSpace(.named(Self.content))
+                    .disabled(isSettling)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                .disabled(isSettling)
+                // (a banner over them, or the phone turned: they all move together)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in if differ(old, new) { settle() } }
             }
-            // (a banner over the page pushes all of it down; scrolling is the person's own doing)
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { old, new in if abs(new - old) > 8 { settle() } }
-            .safeAreaInset(edge: .top, spacing: 0) { Banners(call: call) }
             .navigationTitle("Which rig?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
@@ -59,10 +67,11 @@ struct RigChoiceScreen: View {
             opened = Opened(primary: profile?.member.unit, duty: crew.knownDuty?.place?.id, home: profile?.homeFirehouse, stars: stars.stars)
             settle()
         }
-        // (one was taken, went out of service, or came back)
+        // (one went out of service or came back; where the others stay put, too)
         .onChange(of: page?.groups.map { $0.tiles.map(\.id) }) { old, _ in if old != nil { settle() } }
         .task(id: moves) {
             try? await Task.sleep(for: SizeUpScreen.settling)
+            while isTouching, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             if !Task.isCancelled { isSettling = false }
         }
         // (the call closed, the person said something else on another phone, or there is nothing left to pick or undo)
@@ -75,6 +84,8 @@ struct RigChoiceScreen: View {
     }
 
     private func settle() { (isSettling, moves) = (true, moves + 1) }
+
+    private func touch(_ isDown: Bool) { isTouching = isDown }
 
     /// Nil: "To station", with no rig and no firehouse.
     private func say(_ getting: Statement.Getting?) {
@@ -98,7 +109,8 @@ struct RigChoiceScreen: View {
         let rig = tile.rig, isPicked = picked == rig.id, isLarge = tile.isHighlighted
         // (still to be had: a driver and an officer ride together)
         let others = crew.coming[call]?.getting(rig.id) ?? []
-        let words = [rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil, RigPage.taken(by: others)].compactMap(\.self)
+        // (who has it first: the end is what a narrow tile cuts)
+        let words = [RigPage.taken(by: others), rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil].compactMap(\.self)
         let spoken = [rig.name, rig.title, tile.isPrimary ? String(localized: "Your rig") : "", isLarge ? String(localized: "highlighted") : ""]
             + [rig.isDue ? String(localized: "Dispatched") : "", rig.isSpare ? String(localized: "Spare") : ""]
             + others.map { String(localized: "\([$0.name, $0.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ")) has it") }
@@ -108,38 +120,63 @@ struct RigChoiceScreen: View {
             VStack(spacing: tile.isHuge ? 0 : 2) {
                 if tile.isHuge {
                     HStack(spacing: 6) {
-                        if isPicked { check }
                         star
                         if tile.isPrimary { Text("Your rig") }
                     }
                     .font(.title3.bold())
-                    Text(rig.name).font(.system(size: hugeCode, weight: .heavy))
+                    Text(rig.name).font(.system(size: hugeCode, weight: .heavy)).lineLimit(1)
                 } else {
                     HStack(spacing: 6) {
-                        if isPicked { check.font(.title3) }
                         if isLarge { star.font(.title3) }
-                        Text(rig.name).font(isLarge ? .largeTitle.weight(.heavy) : .title.bold())
+                        Text(rig.name).font(isLarge ? .largeTitle.weight(.heavy) : .title.bold()).lineLimit(1)
                     }
                 }
-                // (each on its own line, so that a tile is only as wide as its longest)
-                ForEach(words, id: \.self) { Text($0).font(tile.isHuge ? .title3.bold() : .footnote.bold()) }
+                // The line for its state and who has it always has its room, as wide as "Dispatched" at the least:
+                // what is learned while the page is open changes no tile's size.
+                Text("Dispatched").lineLimit(1).hidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).truncationMode(.tail) }
+                    .font(tile.isHuge ? .title3.bold() : .footnote.bold())
             }
-            .multilineTextAlignment(.center)
             .padding(.horizontal, 6).padding(.vertical, 6)
             // (a tile in a row is as tall as its tallest neighbour)
             .frame(maxWidth: .infinity, minHeight: tile.isHuge ? 156 : isLarge ? 96 : 84, maxHeight: isLarge ? nil : .infinity)
-            .foregroundStyle(isLarge ? .white : .primary)
             .background(isLarge ? Color.mine : Color(uiColor: .secondarySystemBackground), in: shape)
+            // (in the corner: it takes no room from the code)
+            .overlay(alignment: .topLeading) { if isPicked { check.font(.body).padding(7) } }
             .overlay { if isPicked { shape.strokeBorder(Color.primary, lineWidth: 4) } }
+            .foregroundStyle(isLarge ? .white : .primary)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Touched(touch: touch))
+        .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
         .accessibilityLabel(spoken.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 }
 
-/// Three across, two or one where a tile's words need the room: nothing is shrunk or cut.
+/// Says when a button is no longer where it was, as `SizeUpScreen` does for the answers.
+private struct Watched: ViewModifier {
+    let space: String
+    let moved: () -> Void
+    /// Made anew under a finger, a button never says it was lifted.
+    let gone: () -> Void
+
+    init(in space: String, moved: @escaping () -> Void, gone: @escaping () -> Void) { (self.space, self.moved, self.gone) = (space, moved, gone) }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { old, new in if differ(old, new) { moved() } }
+            .onDisappear(perform: gone)
+    }
+}
+
+/// More than rounding.
+private func differ(_ a: CGRect, _ b: CGRect) -> Bool {
+    max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.width - b.width), abs(a.height - b.height)) > 1
+}
+
+/// Three across, two or one where the codes need the room at this text size. No tile's width goes by words that change.
 private struct Columns: Layout {
     let spacing: CGFloat
 

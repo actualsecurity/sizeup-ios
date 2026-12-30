@@ -88,12 +88,11 @@ private func page(_ rigs: [String] = usual, primary: String? = "E60", stars: Set
     #expect(all.groups[0].tiles[0].rig.name == "E7")
 }
 
-@Test func aTapSendsTheRigWithItsFirehouse() throws {
+@Test func aTapSendsTheRigWithItsFirehouseAndNoneForARigWithout() throws {
     let all = try page(["R90@b", "U99@-"], duty: "c", home: "a")
     #expect(all.getting(all.groups[0].tiles[0], in: all.groups[0]) == .init(place: "b", rig: "id-R90"))
-    #expect(all.getting(all.groups[1].tiles[0], in: all.groups[1]) == .init(place: "c", rig: "id-U99"))
-    let nowhere = try page(["U99@-"])
-    #expect(nowhere.getting(nowhere.groups[0].tiles[0], in: nowhere.groups[0]) == .init(place: nil, rig: "id-U99"))
+    // (nobody chose a firehouse for it: not where they are on duty, not their company's)
+    #expect(all.getting(all.groups[1].tiles[0], in: all.groups[1]) == .init(place: nil, rig: "id-U99"))
 }
 
 @Test func whoHasARigIsSaidInAFewWords() async throws {
@@ -141,6 +140,18 @@ private func file() -> KeptFile<RigStars.Kept> {
     next.star("L31", true, primary: nil)
     next.forget()
     #expect(try RigStars(file: kept).stars == nil && kept.read() == nil)
+}
+
+@MainActor @Test func aFileThatCannotBeReadIsNotTakenForAnEmptyOne() throws {
+    let kept = file()
+    RigStars(file: kept).star("L31", true, primary: "E60")
+    // (as before the phone's first unlock: there, and not to be read)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: kept.url.path)
+    let early = RigStars(file: kept)
+    early.star("R90", true, primary: "E60")
+    early.signedIn(as: "12")
+    if FileManager.default.fileExists(atPath: kept.url.path) { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kept.url.path) }
+    #expect(RigStars(file: kept).stars == ["E60", "L31"])
 }
 
 @MainActor @Test func settingsListsWhatTheyDriveAlsoWhileItCannotBeHad() async throws {

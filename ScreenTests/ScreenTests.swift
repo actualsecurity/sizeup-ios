@@ -2718,6 +2718,47 @@ final class ScreenTests: XCTestCase {
         try audit(textSizes: true)
     }
 
+    /// What changes on the page while it is open must not put another rig under a finger.
+    func testNothingMovesUnderAFingerWhenARigIsTakenAndTheTapsLockWhenSomethingDoes() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "6"
+        try openManyRigs(primary: false)
+        let rigs = ["E99", "L99", "U99", "R99", "B99", "E98", "TL99"]
+        func frames() -> [CGRect] { rigs.map { rigTile($0).frame } }
+        let before = frames()
+        XCTAssertEqual(before[0].minY, before[2].minY, "three across")
+
+        var list = try StubHub.example("ResponseList"), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        items[0]["person"] = ["id": "78", "name": "Christopherson Example", "callsign": ""] as StubHub.JSON
+        items[0]["rig"] = ["id": "1", "name": "E99"]
+        var mine = items[0]
+        (mine["person"], mine["rig"], mine["place"]) = (["id": "12", "name": "Casey Example", "callsign": ""] as StubHub.JSON, nil, nil)
+        (list["rig_choice"], list["items"], list["mine"], list["server_time"]) = (manyRigs, [items[0], mine], mine, Date.now.timeIntervalSince1970 + 10)
+        hub.answer("/incidents/1042/responders", list)
+        let taken = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Christopherson Example has it'"), object: rigTile("E99"))
+        XCTAssertEqual(XCTWaiter.wait(for: [taken], timeout: 30), .completed)
+        XCTAssertEqual(frames(), before)
+        XCTAssert(rigTile("L99").isEnabled)
+        attach("rig-page-taken")
+
+        // A rig goes: the rest take no tap for the moment.
+        var choice = manyRigs
+        choice["rigs"] = (choice["rigs"] as? [StubHub.JSON])?.filter { $0["name"] as? String != "L99" }
+        (list["rig_choice"], list["server_time"]) = (choice, Date.now.timeIntervalSince1970 + 20)
+        hub.answer("/incidents/1042/responders", list)
+        XCTAssert(rigTile("L99").waitForNonExistence(timeout: 30))
+        XCTAssertFalse(rigTile("U99").isEnabled)
+        XCTAssert(rigTile("U99").wait(for: \.isEnabled, toEqual: true, timeout: 20))
+
+        // A mayday's banner pushes them all down: the same.
+        let top = rigTile("E99").frame.minY
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        try board([call], alarms: [alarm("1", ["incident_id": "1042"])])
+        XCTAssert(text("Mayday").waitForExistence(timeout: 30))
+        XCTAssertGreaterThan(rigTile("E99").frame.minY, top + 8)
+        XCTAssertFalse(rigTile("U99").isEnabled)
+    }
+
     func testWithNoPrimaryUnitNoRigIsLarge() throws {
         try openManyRigs(primary: false)
         XCTAssertFalse(rigTile("E99").label.contains("highlighted"), rigTile("E99").label)
