@@ -14,6 +14,13 @@ import Observation
     func stop() async
     /// What there is to say now, its ages counted to this moment.
     func report() -> Presence.Report?
+    /// Goes on looking while the app is on screen, for a minute at most; `found` whenever there is something more to
+    /// say. True when the whole minute went by.
+    func seek(found: @MainActor () async -> Void) async -> Bool
+    /// The last look was inside a firehouse's circle.
+    var isByFirehouse: Bool { get }
+    /// With nothing to watch: takes off what an "off" couldn't.
+    func tidy() async
 }
 
 /// Where the yes is kept. `read` throws while it can't be read.
@@ -74,7 +81,12 @@ public final class AreaSession {
         case unserved
     }
 
+    /// The phone has nothing to say yet: it is looking, or a minute of looking gave nothing.
+    public enum Search: Sendable { case looking, failed }
+
     public private(set) var kept = Kept()
+    public private(set) var search: Search?
+    @ObservationIgnored private var searching: Task<Void, Never>?
     /// The hub does this: it lists circles to watch.
     public private(set) var isOffered = false
     public private(set) var isBusy = false
@@ -150,7 +162,7 @@ public final class AreaSession {
     /// At every launch and every wake, also one iOS made for a circle: what is still unsent goes.
     public func resume() async {
         guard load() else { return }
-        if kept.isOn, !kept.isPaused { await watch?.resume() }
+        if kept.isOn, !kept.isPaused { await watch?.resume() } else { await watch?.tidy() }
         await sendStop()
         if kept.isReportUnsent { await send() }
     }
@@ -158,6 +170,7 @@ public final class AreaSession {
     /// With the app in front: what the hub lists, and whether it still counts on this phone.
     public func refresh() async {
         guard load(), !isBusy else { return }
+        if !kept.isOn || kept.isPaused { await watch?.tidy() }
         await sendStop()
         guard let hub else { return }
         let before = kept.seq, signedIn = signOuts
@@ -202,13 +215,39 @@ public final class AreaSession {
         keep { $0.person = person }
     }
 
+    /// With the app in front and it on: looks further while the phone has nothing to say of a firehouse. One at a time.
+    public func startSearch() {
+        guard load(), kept.isOn, !kept.isPaused, !isBusy, searching == nil, let watch else { return }
+        let report = watch.report()
+        guard report?.at == nil || report?.at == "" && watch.isByFirehouse else { return search = nil }
+        search = report == nil ? .looking : nil
+        searching = Task { [weak self] in
+            // (the send is not cut short with the search)
+            let isOver = await watch.seek { [weak self] in await Task { await self?.send() }.value }
+            guard let self, !Task.isCancelled else { return }
+            self.searching = nil
+            self.search = watch.report() != nil ? nil : isOver ? .failed : .looking
+        }
+    }
+
+    /// The app left the screen, or there is no more looking to do.
+    public func stopSearch() {
+        searching?.cancel()
+        (searching, search) = (nil, nil)
+    }
+
+    /// Returns when the search under way is over.
+    func searched() async { await searching?.value }
+
     /// Only from the person's tap. The hub is told first: a report alone never turns sharing on.
     public func turnOn() async {
         guard load(), let hub, isOffered, !isBusy else { return }
         isBusy = true
         let isWatched = await begin(through: hub)
         isBusy = false
-        if isWatched { await watchFromHome() }
+        guard isWatched else { return }
+        startSearch()
+        await watchFromHome()
     }
 
     /// The yes told to the hub, the watching begun and what there is to say sent. True when all of that was done.
@@ -230,6 +269,8 @@ public final class AreaSession {
             return false
         }
         keep { ($0.isOn, $0.isPaused, $0.stop) = (true, false, nil) }
+        stopSearch()
+        search = .looking
         await watch?.start(regions, home: kept.home)
         // (what iOS allows isn't judged until the person has answered it: this is still busy)
         await watch?.answered()
@@ -277,6 +318,7 @@ public final class AreaSession {
         guard load() else { return }
         failure = nil
         choice += 1
+        stopSearch()
         keep {
             $0.declinedBy = $0.person ?? ""
             ($0.isOn, $0.isPaused, $0.trying, $0.isReportUnsent, $0.wasStopped) = (false, false, nil, false, false)
@@ -318,6 +360,7 @@ public final class AreaSession {
                 ($0.seq, $0.stop) = ($0.seq + 1, Stop(sharing: .paused, tap: .now))
             }
             tell(.location)
+            stopSearch()
             // (nothing is watched while paused, and where the phone was before it is forgotten)
             await watch?.stop()
             await sendStop()
@@ -338,6 +381,7 @@ public final class AreaSession {
                 await watch?.start(area.regions, home: kept.home)
                 await watch?.check()
                 await send()
+                startSearch()
             } catch {
                 await ended(by: error)
             }
@@ -349,6 +393,7 @@ public final class AreaSession {
     public func forget(isForced: Bool = false) async {
         guard load() else { return }
         let wasOn = kept.isOn
+        stopSearch()
         choice += 1
         signOuts += 1
         (isOffered, isNew, looked, failure, regions) = (false, false, nil, nil, [])
@@ -420,6 +465,7 @@ public final class AreaSession {
     /// There is something to say. One send at a time; what comes meanwhile goes after it.
     public func send() async {
         guard load() else { return }
+        if watch?.report() != nil { search = nil }
         hasNews = true
         guard !isSending, let hub else { return }
         isSending = true
@@ -457,6 +503,7 @@ public final class AreaSession {
 
     private func stopHere() async {
         guard kept.isOn else { return }
+        stopSearch()
         keep { ($0.isOn, $0.isPaused, $0.trying, $0.isReportUnsent, $0.stop, $0.wasStopped) = (false, false, nil, false, nil, true) }
         tell(.stopped)
         await watch?.stop()
@@ -475,6 +522,7 @@ public final class AreaSession {
     /// The hub no longer does this: nothing is watched, and nothing waits to be sent.
     private func gone() async {
         (isOffered, isNew) = (false, false)
+        stopSearch()
         if kept.isOn { tell(.unserved) }
         keep { ($0.isOn, $0.isPaused, $0.trying, $0.isReportUnsent, $0.stop) = (false, false, nil, false, nil) }
         await watch?.stop()

@@ -233,6 +233,7 @@ private struct Root: View {
     var body: some View {
         screens
         .task(id: phase == .active && account.state == .signedIn) { if phase == .active, account.state == .signedIn { await auto.refresh() } }
+        .onChange(of: phase) { if phase == .background { auto.leftScreen() } }
         // (no recording carries on out of sight; the live radio does: it was asked to)
         .onChange(of: phase) { if phase == .background { radio.stop() } }
         // (the system doesn't always say that a phone call is over)

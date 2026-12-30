@@ -21,7 +21,7 @@ public struct Presence: Codable, Equatable, Sendable {
         public var key: String { "\(kind.rawValue):\(id)" }
     }
 
-    /// One look at where the phone is. Never kept, never sent.
+    /// One look at where the phone is. Never written down, never sent.
     public struct Fix: Hashable, Sendable {
         let latitude, longitude, accuracy: Double
         /// In metres a second; nil when iOS doesn't say.
@@ -41,13 +41,31 @@ public struct Presence: Codable, Equatable, Sendable {
         var isGood: Bool { accuracy >= 0 && accuracy <= 150 }
 
         /// In metres. Over a town the earth is flat enough.
-        func distance(to region: Region) -> Double {
+        func distance(to region: Region) -> Double { distance(latitude: region.latitude, longitude: region.longitude) }
+
+        func distance(latitude toLatitude: Double, longitude toLongitude: Double) -> Double {
             let metres = 111_320.0
-            let north = (region.latitude - latitude) * metres
-            let east = (region.longitude - longitude) * metres * cos(latitude * .pi / 180)
+            let north = (toLatitude - latitude) * metres
+            let east = (toLongitude - longitude) * metres * cos(latitude * .pi / 180)
             return (north * north + east * east).squareRoot()
         }
     }
+
+    /// A look with no speed, held in memory only while the next may show the phone stayed where it was.
+    private struct Seen: Equatable, Sendable {
+        let fix: Fix
+        let at: Tap
+
+        /// No further than their accuracy allows, and no faster than on foot.
+        func isAboutWhere(_ other: Fix, after seconds: TimeInterval) -> Bool {
+            let metres = other.distance(latitude: fix.latitude, longitude: fix.longitude)
+            return metres <= min(fix.accuracy + other.accuracy, max(2 * seconds, other.accuracy))
+        }
+    }
+
+    /// Looks closer together than this say nothing of standing still, and ones further apart than that may have
+    /// been anywhere between.
+    static let pair = 15.0...120.0
 
     /// The body of `PUT /api/v1/me/area`, all but `seq`.
     public struct Report: Encodable, Equatable, Sendable {
@@ -75,7 +93,7 @@ public struct Presence: Codable, Equatable, Sendable {
     /// Back this soon, it is the same stay: a fix that wanders at the edge is not leaving and coming back.
     static let sameStay: TimeInterval = 10 * 60
     /// From then on the hub has counted a stay.
-    static let counted: TimeInterval = 5 * 60
+    static let counted: TimeInterval = 2 * 60
     /// The most the hub takes for `for_s`.
     static let longest: TimeInterval = 7 * 86400
 
@@ -90,13 +108,30 @@ public struct Presence: Codable, Equatable, Sendable {
     private var away: Tap?
     /// The last time any of this was found out.
     private var found: Tap?
+    private var seen: Seen?
+    // (all optional: a file kept by an earlier version has none of them)
+    /// By region key, the firehouses whose circle the last look was surely in, and when it was.
+    private var lookedIn: [String: Tap]?
+    /// The circles iOS itself last said the phone is in.
+    private var saidInside: Set<String>?
+    /// The circles iOS was told it is in (`assumed`).
+    private var toldInside: Set<String>?
+    /// Since when these circles have been watched.
+    private var began: Tap?
+
+    /// (not `seen`: no position is kept)
+    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found, lookedIn, saidInside, toldInside, began }
 
     public init() {}
 
     /// The hub's list. A circle that moved is one the phone knows nothing about.
     public mutating func watch(_ list: [Region], at now: Tap = .now) {
         let kept = Set(list).intersection(regions).map(\.key)
+        if regions.isEmpty { began = now }
         regions = list
+        lookedIn = lookedIn?.filter { kept.contains($0.key) }
+        saidInside = saidInside?.filter { kept.contains($0) }
+        toldInside = toldInside?.filter { kept.contains($0) }
         isInside = isInside.filter { kept.contains($0.key) }
         // (a firehouse taken off the list is one nobody is at)
         if let stay, !list.contains(where: { $0.kind == .firehouse && $0.id == stay.firehouse }) { leave(at: now) }
@@ -106,10 +141,26 @@ public struct Presence: Codable, Equatable, Sendable {
     /// iOS said of one region that the phone is in it or out of it; nil when it can't say.
     public mutating func heard(_ key: String, inside: Bool?, fix: Fix? = nil, at now: Tap = .now) {
         guard regions.contains(where: { $0.key == key }) else { return }
+        // An "outside" from before a look that found the phone inside is old news, however late it comes.
+        if inside == false, let looked = lookedIn?[key], now.age(at: looked) > 0 { return }
+        if inside == true { saidInside = (saidInside ?? []).union([key]) } else { saidInside?.remove(key) }
+        if inside == false { toldInside?.remove(key) }
         isInside[key] = inside
         guard inside != nil else { return }
         found = now
         settle(fix: fix, at: now)
+    }
+
+    /// What iOS has on record of a circle, taken only for one the phone knows nothing about: what it has found out
+    /// since stands. True when it was taken.
+    public mutating func recorded(_ key: String, inside: Bool, at then: Tap) -> Bool {
+        guard isInside[key] == nil, regions.contains(where: { $0.key == key }) else { return false }
+        // (nor one from before these were watched: of a circle that couldn't be taken off at "off")
+        if let began, then.age(at: began) > 0 { return false }
+        let had = found
+        heard(key, inside: inside, at: then)
+        if let had, then.age(at: had) > 0 { found = had }
+        return true
     }
 
     /// Why the phone looks: the person has the app open, or iOS woke it for something else.
@@ -118,20 +169,33 @@ public struct Presence: Codable, Equatable, Sendable {
     /// A look at where the phone is, while it runs anyway. It says only what it is sure of.
     ///
     /// Arriving at a firehouse is told by iOS's circles, and by a look only with the app opened and the phone about
-    /// still. A wake's look puts the phone in no circle it wasn't in: it says again what was said, or that it is over.
+    /// still: by the speed iOS gives, or, where it gives none, by two looks some seconds apart at one spot in the
+    /// circle, the stay counted from the first. A wake's look puts the phone in no circle it wasn't in: it says again
+    /// what was said, or that it is over.
     public mutating func saw(_ fix: Fix, by look: Look = .opened, at now: Tap = .now) {
         guard fix.isGood, !regions.isEmpty else { return }
-        let mayArrive = look == .opened && fix.isStill
-        var next = self, isSurelyIn = false, isSurelyOut = true, isAtAnother = false
+        let then = Tap(boot: now.boot, clock: now.clock - fix.age, wall: now.wall.addingTimeInterval(-fix.age))
+        let before = look == .opened ? stillSince(fix, at: then) : nil
+        for region in regions where region.kind == .firehouse {
+            let distance = fix.distance(to: region)
+            if distance + fix.accuracy <= region.radius { lookedIn = (lookedIn ?? [:]).merging([region.key: then]) { $1 } }
+            if distance - fix.accuracy > region.radius { lookedIn?[region.key] = nil }
+        }
+        var next = self, isSurelyIn = false, isSurelyOut = true, isArriving = false
+        var unsettled: [String] = []
         for region in regions {
             let distance = fix.distance(to: region)
             if distance + fix.accuracy <= region.radius {
                 isSurelyIn = true
-                if mayArrive || isInside[region.key] == true || (look == .opened && region.kind == .area) { next.isInside[region.key] = true }
-                else if region.kind == .firehouse { isAtAnother = true }
+                let heldBoth = before.map { $0.fix.distance(to: region) + $0.fix.accuracy <= region.radius } ?? false
+                let arrives = look == .opened && (fix.isStill || heldBoth)
+                if arrives && region.kind == .firehouse { isArriving = true }
+                if arrives || isInside[region.key] == true || (look == .opened && region.kind == .area) { next.isInside[region.key] = true }
+                else if region.kind == .firehouse { unsettled.append(region.key) }
             }
             if distance - fix.accuracy > region.radius { next.isInside[region.key] = false } else { isSurelyOut = false }
         }
+        let mayArrive = look == .opened && (fix.isStill || isArriving)
         if mayArrive { isInside = next.isInside }
         // Only a look that settles the stay counted makes it newly found: else an old one would be sent as new.
         var isLeaving = false
@@ -144,15 +208,54 @@ public struct Presence: Codable, Equatable, Sendable {
         // In the area or not has to follow from this look alone, or what was known before would be sent as new. But
         // leaving a firehouse is said also where the look can't tell of the area.
         guard isSurelyIn || isSurelyOut || isLeaving else { return }
-        // (nor "at no firehouse" of one who may just have come to one)
-        if !mayArrive, !isLeaving, stay == nil, isAtAnother || (isSurelyIn && next.inArea != true) { return }
+        if !mayArrive, !isLeaving, stay == nil {
+            if isSurelyIn && next.inArea != true { return }
+            // At a firehouse, and not known to have come to it: in the area, and nothing of firehouses, not "at none".
+            if !unsettled.isEmpty {
+                // (one known to be moving changes nothing that was said)
+                guard look == .opened, fix.speed == nil || away == nil else { return }
+                for key in unsettled { next.isInside[key] = nil }
+                next.away = nil
+            }
+        }
         self = next
-        let then = Tap(boot: now.boot, clock: now.clock - fix.age, wall: now.wall.addingTimeInterval(-fix.age))
         if found.map({ $0.age(at: now) > fix.age }) ?? true { found = then }
-        if mayArrive { return settle(fix: fix, at: now) }
+        if mayArrive { return settle(fix: fix, at: now, since: fix.isStill ? now : before?.at ?? now) }
         drop(at: now)
-        if isLeaving || (stay == nil && away == nil && allOutOfFirehouses) { leave(at: now) }
+        if isLeaving || (stay == nil && away == nil && unsettled.isEmpty && allOutOfFirehouses) { leave(at: now) }
     }
+
+    /// The earlier look that, with this one, shows the phone about still; else this one is kept for the next.
+    private mutating func stillSince(_ fix: Fix, at then: Tap) -> Seen? {
+        // (with a speed, iOS has said it itself)
+        guard fix.speed == nil else {
+            seen = nil
+            return nil
+        }
+        if let seen, seen.at.boot == then.boot {
+            let seconds = then.clock - seen.at.clock
+            // (the same fix told again keeps its place: nothing new is known by it)
+            if seconds >= 0, seconds <= Self.pair.upperBound, seen.isAboutWhere(fix, after: seconds) {
+                return seconds >= Self.pair.lowerBound ? seen : nil
+            }
+        }
+        seen = Seen(fix: fix, at: then)
+        return nil
+    }
+
+    /// Whether the last look that could tell was inside a firehouse's circle.
+    public var isInFirehouseCircle: Bool { !(lookedIn ?? [:]).isEmpty }
+
+    /// The circle of the firehouse the phone is taken to be at, when only a look says so: iOS never saw it come, so it
+    /// would not tell of its leaving. It is to be told it is inside (`assumed`), which gives it something to change from.
+    public var toBeAssumed: Region? {
+        guard let stay, let house = regions.first(where: { $0.kind == .firehouse && $0.id == stay.firehouse }),
+              saidInside?.contains(house.key) != true, toldInside?.contains(house.key) != true else { return nil }
+        return house
+    }
+
+    /// iOS is being told: once, until it says the phone is outside.
+    public mutating func assumed(_ key: String) { toldInside = (toldInside ?? []).union([key]) }
 
     /// Whether two firehouses' circles both hold the phone, so that a look at where it is would help.
     public var isBetweenFirehouses: Bool { candidates.count > 1 }
@@ -164,11 +267,11 @@ public struct Presence: Codable, Equatable, Sendable {
         if let left, left.at.age(at: now) >= Self.sameStay { self.left = nil }
     }
 
-    private mutating func settle(fix: Fix?, at now: Tap) {
+    private mutating func settle(fix: Fix?, at now: Tap, since: Tap? = nil) {
         drop(at: now)
         let near = candidates
         if let here = choose(among: near, fix: fix, at: now) {
-            arrive(here, at: now)
+            arrive(here, at: since ?? now)
         } else if !near.isEmpty {
             // At one of several and no telling which: at none.
             leave(at: now)

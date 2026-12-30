@@ -3293,6 +3293,52 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/area/sharing").last?["sharing"] as? String, "off")
     }
 
+    func testAutomaticDutySaysItIsLookingAndWhenItCantFindThePhone() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        hub.answer("/duty", roster)
+        var area = try StubHub.example("Area")
+        area["regions"] = [["id": "example-engine-1", "kind": "firehouse", "lat": 10.01, "lon": 20.01, "radius_m": 150]]
+        var mine = area["mine"] as! StubHub.JSON
+        mine["sharing"] = "off"
+        area["mine"] = mine
+        hub.answer("/area", area)
+        mine["sharing"] = "on"
+        area["mine"] = mine
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        hub.answer("/area", area, after: "/me/area/sharing")
+        try board([])
+        app.launchEnvironment["SIZEUP_HERE"] = "none"
+        app.launchEnvironment["SIZEUP_FIND_S"] = "8"
+        app.launchEnvironment["SIZEUP_AUTODUTY_NEW"] = "1"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Duty"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.tap()
+        let on = app.buttons["Turn on"]
+        XCTAssert(on.waitForExistence(timeout: 5))
+        on.tap()
+        XCTAssert(text("Finding your location").waitForExistence(timeout: 5))
+        attach("duty-finding")
+        let again = app.buttons["Try again"]
+        XCTAssert(again.waitForExistence(timeout: 15))
+        XCTAssert(text("Go outside or try again").exists)
+        attach("duty-not-found")
+        again.tap()
+        XCTAssert(text("Finding your location").waitForExistence(timeout: 5))
+        // (the "off" is taken: none is left waiting on this phone for a later test)
+        mine["sharing"] = "off"
+        hub.answer("/me/area/sharing", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
+        app.buttons["Turn off"].tap()
+        XCTAssert(text("Finding your location").waitForNonExistence(timeout: 5))
+        let start = Date.now
+        while hub.sent("/me/area/sharing").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
+        XCTAssert(hub.sent("/me/area").isEmpty)
+    }
+
     func testOffIsSaidWhileOffAndOnMakesAutomaticDutyTheirs() throws {
         let now = Date.now.timeIntervalSince1970
         var roster = try StubHub.example("DutyRoster")
