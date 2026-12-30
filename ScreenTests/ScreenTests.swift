@@ -3274,7 +3274,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Responding with the rig"].waitForExistence(timeout: 10))
         answer("Responding with the rig")
         // The rigs, each with who has it, who picked first first.
-        let taken = app.buttons["L99 · Casey Example and Alexandria Examplesworth-Longfellow have it"]
+        let taken = app.buttons["L99 · Casey and Alexandria have it"]
         XCTAssert(taken.waitForExistence(timeout: 5))
         XCTAssert(app.buttons["E98"].exists)
         XCTAssert(app.buttons["E97"].exists)

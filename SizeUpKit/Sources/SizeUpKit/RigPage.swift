@@ -82,16 +82,17 @@ public struct RigPage: Hashable, Sendable {
         return members.count == 1 ? "\(rig) with \(first(one))" : "\(rig) with \(first(one)) +\(members.count - 1)"
     }
 
-    /// A rig as it is offered in a list of plain buttons: its code first, so a long name cuts nothing of it.
+    /// A rig as it is offered in a list of plain buttons: its code first, and first names, as iOS shrinks and cuts the
+    /// middle of a long one.
     public static func offered(_ rig: String, _ members: [Member]) -> String {
-        members.isEmpty ? rig : "\(rig) · \(all(members)) \(members.count == 1 ? "has" : "have") it"
+        members.isEmpty ? rig : "\(rig) · \(list(members.map(first))) \(members.count == 1 ? "has" : "have") it"
     }
 
     private static func first(_ member: Member) -> String {
         member.name == Member.unnamed ? "Someone" : member.name.split(separator: " ").first.map(String.init) ?? member.name
     }
 
-    private static func all(_ members: [Member]) -> String {
-        members.map { $0.name == Member.unnamed ? "Someone" : $0.name }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-    }
+    private static func all(_ members: [Member]) -> String { list(members.map { $0.name == Member.unnamed ? "Someone" : $0.name }) }
+
+    private static func list(_ names: [String]) -> String { names.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) }
 }

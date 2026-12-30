@@ -250,6 +250,6 @@ private func list(_ answers: [(String, String, String, String?, Bool, Double)]) 
     #expect(RigPage.with("E99", two) == "E99 with Casey +1")
     #expect(RigPage.with("E99", two, inFull: true) == "E99 with Casey Example and Alex Sample")
     #expect(RigPage.offered("E99", []) == "E99")
-    #expect(RigPage.offered("E99", [two[0]]) == "E99 · Casey Example has it")
-    #expect(RigPage.offered("E99", two) == "E99 · Casey Example and Alex Sample have it")
+    #expect(RigPage.offered("E99", [two[0]]) == "E99 · Casey has it")
+    #expect(RigPage.offered("E99", two) == "E99 · Casey and Alex have it")
 }
