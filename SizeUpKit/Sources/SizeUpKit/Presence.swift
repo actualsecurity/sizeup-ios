@@ -118,9 +118,15 @@ public struct Presence: Codable, Equatable, Sendable {
     private var toldInside: Set<String>?
     /// Since when these circles have been watched.
     private var began: Tap?
+    /// By region key, when the phone was last found in a circle, and when out of it: an older word of the other counts
+    /// for nothing.
+    private var lastIn: [String: Tap]?
+    private var lastOut: [String: Tap]?
+    /// What the hub last took from this phone.
+    var told: Check.Found?
 
     /// (not `seen`: no position is kept)
-    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found, lookedIn, saidInside, toldInside, began }
+    private enum CodingKeys: String, CodingKey { case regions, home, isInside, stay, left, away, found, lookedIn, saidInside, toldInside, began, lastIn, lastOut, told }
 
     public init() {}
 
@@ -130,6 +136,8 @@ public struct Presence: Codable, Equatable, Sendable {
         if regions.isEmpty { began = now }
         regions = list
         lookedIn = lookedIn?.filter { kept.contains($0.key) }
+        lastIn = lastIn?.filter { kept.contains($0.key) }
+        lastOut = lastOut?.filter { kept.contains($0.key) }
         saidInside = saidInside?.filter { kept.contains($0) }
         toldInside = toldInside?.filter { kept.contains($0) }
         isInside = isInside.filter { kept.contains($0.key) }
@@ -141,8 +149,9 @@ public struct Presence: Codable, Equatable, Sendable {
     /// iOS said of one region that the phone is in it or out of it; nil when it can't say.
     public mutating func heard(_ key: String, inside: Bool?, fix: Fix? = nil, at now: Tap = .now) {
         guard regions.contains(where: { $0.key == key }) else { return }
-        // An "outside" from before a look that found the phone inside is old news, however late it comes.
-        if inside == false, let looked = lookedIn?[key], now.age(at: looked) > 0 { return }
+        // An "outside" from before the phone was found inside, or the other way round, is old news however late it comes.
+        if let inside, isOld(key, inside: inside, at: now) { return }
+        if let inside { note(key, inside: inside, at: now) }
         if inside == true { saidInside = (saidInside ?? []).union([key]) } else { saidInside?.remove(key) }
         if inside == false { toldInside?.remove(key) }
         isInside[key] = inside
@@ -151,12 +160,26 @@ public struct Presence: Codable, Equatable, Sendable {
         settle(fix: fix, at: now)
     }
 
+    private func isOld(_ key: String, inside: Bool, at then: Tap) -> Bool {
+        let other = inside ? [lastOut?[key]] : [lastIn?[key], lookedIn?[key]]
+        return other.contains { $0.map { then.age(at: $0) > 0 } ?? false }
+    }
+
+    private mutating func note(_ key: String, inside: Bool, at then: Tap) {
+        if inside { lastIn = (lastIn ?? [:]).merging([key: then]) { old, new in new.age(at: old) > 0 ? old : new } }
+        else { lastOut = (lastOut ?? [:]).merging([key: then]) { old, new in new.age(at: old) > 0 ? old : new } }
+    }
+
     /// What iOS has on record of a circle, taken for one the phone knows nothing about, or where iOS found otherwise
     /// after the last the phone found out (its event never came). True when it was taken.
     public mutating func recorded(_ key: String, inside: Bool, at then: Tap) -> Bool {
-        guard isInside[key] != inside, regions.contains(where: { $0.key == key }) else { return false }
-        // (a second's grace: the same moment, told twice, is not newer)
-        if isInside[key] != nil { guard let found, found.age(at: then) > 1 else { return false } }
+        // (what a file of an earlier version knows was found by then at the latest: said before any of it changes)
+        if let found { for (key, inside) in isInside where lastIn?[key] == nil && lastOut?[key] == nil { note(key, inside: inside, at: found) } }
+        guard isInside[key] != inside, regions.contains(where: { $0.key == key }), !isOld(key, inside: inside, at: then) else { return false }
+        // Newer than what is known of this circle (a second's grace: the same moment, told twice, is not newer).
+        if isInside[key] != nil {
+            guard let known = inside ? lastOut?[key] : lastIn?[key], known.age(at: then) > 1 else { return false }
+        }
         // (nor one from before these were watched: of a circle that couldn't be taken off at "off")
         if let began, then.age(at: began) > 0 { return false }
         let had = found
@@ -183,6 +206,11 @@ public struct Presence: Codable, Equatable, Sendable {
             let distance = fix.distance(to: region)
             if distance + fix.accuracy <= region.radius { lookedIn = (lookedIn ?? [:]).merging([region.key: then]) { $1 } }
             if distance - fix.accuracy > region.radius { lookedIn?[region.key] = nil }
+        }
+        for region in regions {
+            let distance = fix.distance(to: region)
+            if distance - fix.accuracy > region.radius { note(region.key, inside: false, at: then) }
+            if distance + fix.accuracy <= region.radius, region.kind == .area { note(region.key, inside: true, at: then) }
         }
         var next = self, isSurelyIn = false, isSurelyOut = true, isArriving = false
         var unsettled: [String] = []
@@ -226,6 +254,28 @@ public struct Presence: Codable, Equatable, Sendable {
         if mayArrive { return settle(fix: fix, at: now, since: fix.isStill ? now : before?.at ?? now) }
         drop(at: now)
         if isLeaving || (stay == nil && away == nil && unsettled.isEmpty && allOutOfFirehouses) { leave(at: now) }
+    }
+
+    /// A position too coarse or too old for `saw`, such as a significant change gives: it settles only the circles of
+    /// the area it is surely in or out of, never a firehouse's. True when that says whether the phone is in the area.
+    mutating func sawArea(_ fix: Fix, at now: Tap = .now) -> Bool {
+        guard fix.accuracy >= 0 else { return false }
+        // (it may have gone on since: at a road's speed, or faster where iOS says so)
+        let unsure = fix.accuracy + max(fix.speed ?? 0, 30) * fix.age
+        let then = Tap(boot: now.boot, clock: now.clock - fix.age, wall: now.wall.addingTimeInterval(-fix.age))
+        var isSurelyIn = false, areAllOut = true
+        for region in regions where region.kind == .area {
+            let distance = fix.distance(to: region)
+            let inside: Bool? = distance + unsure <= region.radius ? true : distance - unsure > region.radius ? false : nil
+            if inside != false { areAllOut = false }
+            guard let inside, !isOld(region.key, inside: inside, at: then) else { continue }
+            note(region.key, inside: inside, at: then)
+            isInside[region.key] = inside
+            if inside { isSurelyIn = true }
+        }
+        guard isSurelyIn || areAllOut && inArea == false else { return false }
+        if found.map({ $0.age(at: now) > fix.age }) ?? true { found = then }
+        return true
     }
 
     /// The earlier look that, with this one, shows the phone about still; else this one is kept for the next.

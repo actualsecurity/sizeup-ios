@@ -61,9 +61,9 @@ final class AutoDuty {
 
     /// Notes one wake, and what the phone holds after it where that was found just now.
     func checked(_ cause: Check.Cause, _ work: @MainActor () async -> Void) async {
-        let id = session.isOn && !session.isPaused ? checks.add(cause) : nil
+        let id = session.isOn && !session.isPaused ? checks.begin(cause) : nil
         await work()
-        checks.found(watch.report(), in: id)
+        checks.end(id, watch.report(), isOn: session.isOn && !session.isPaused)
     }
 
     /// When the app comes to the front: the person may have been in Settings.
@@ -81,9 +81,9 @@ final class AutoDuty {
     /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then
     /// (`AlwaysLocation`).
     func turnOn() async {
-        let id = checks.add(.opened)
+        let id = checks.begin(.opened)
         await session.turnOn()
-        checks.found(watch.report(), in: id)
+        checks.end(id, watch.report(), isOn: session.isOn && !session.isPaused)
         noteWaiting()
         await look()
         await askToBeWoken()

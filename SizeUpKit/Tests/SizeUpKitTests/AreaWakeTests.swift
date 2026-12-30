@@ -20,7 +20,7 @@ private let farOff = Presence.Fix(latitude: 11, longitude: 20, accuracy: 65, spe
     func remove(_ key: String) { held[key] = nil }
     func said(_ key: String) -> CircleWord? { records[key].map { CircleWord(key: key, inside: $0.inside, date: $0.date) } }
     func words() -> AsyncStream<CircleWord> { calls.append("words"); return pipe.stream }
-    func says(_ region: Presence.Region, inside: Bool) { pipe.continuation.yield(CircleWord(key: region.key, inside: inside, date: .now)) }
+    func says(_ region: Presence.Region, inside: Bool, at date: Date = .now) { pipe.continuation.yield(CircleWord(key: region.key, inside: inside, date: date)) }
 }
 
 @MainActor private final class Mover: Moves {
@@ -42,7 +42,12 @@ private func temporary() -> URL { FileManager.default.temporaryDirectory.appendi
 @MainActor private func watch(_ phone: Phone, _ mover: Mover, _ sent: Sent, _ log: CheckLog) -> RegionWatch {
     let watch = RegionWatch(file: temporary(), open: { phone }, fixes: { AsyncStream { $0.finish() } }, moves: mover)
     watch.checks = log
-    watch.news = { [weak watch] in if let report = watch?.report() { sent.reports.append(report) } }
+    // (the hub takes what is sent)
+    watch.news = { [weak watch] in
+        guard let report = watch?.report() else { return }
+        sent.reports.append(report)
+        log.sent(report)
+    }
     return watch
 }
 
@@ -152,4 +157,209 @@ private func temporary() -> URL { FileManager.default.temporaryDirectory.appendi
     log.sent(report)
     log.found(Check.Found.outOfArea, in: id)
     #expect(log.items.first?.isSent == true && log.items.first?.found == .at("example-1"))
+}
+
+// From the review.
+
+private let area2 = Presence.Region(id: "area-2", kind: .area, latitude: 10.005, longitude: 20, radius: 3000)
+private let nearHouse = Presence.Fix(latitude: 10, longitude: 20, accuracy: 30, speed: nil)
+
+private func tap(ago: TimeInterval) -> Tap {
+    let now = Tap.now
+    return Tap(boot: now.boot, clock: now.clock - ago, wall: now.wall.addingTimeInterval(-ago))
+}
+
+@MainActor private final class Sky { var fixes: [Presence.Fix] = [] }
+
+/// A phone on screen or not, whose sends the hub takes unless `isDown`.
+@MainActor private final class Rig {
+    let phone = Phone(), mover = Mover(), sent = Sent(), sky = Sky()
+    let log = CheckLog(file: temporary())
+    let file = temporary()
+    var isDown = false, isOnScreen = false
+
+    func watch() -> RegionWatch {
+        let watch = RegionWatch(file: file, open: { [phone] in phone }, fixes: { [sky] in
+            let fixes = sky.fixes
+            return AsyncStream { out in
+                for fix in fixes { out.yield(fix) }
+                out.finish()
+            }
+        }, sleep: { _ in for _ in 0..<50 { await Task.yield() } }, moves: mover)
+        watch.checks = log
+        watch.isOnScreen = { [weak self] in self?.isOnScreen ?? false }
+        watch.news = { [weak self, weak watch] in if let report = watch?.report() { self?.take(report) } }
+        return watch
+    }
+
+    func take(_ report: Presence.Report) {
+        sent.reports.append(report)
+        if !isDown { log.sent(report) }
+    }
+}
+
+/// At the firehouse by iOS's word, which stays on its record: the leaving never comes.
+@MainActor private func atHouse(_ rig: Rig) async -> RegionWatch {
+    let watch = rig.watch()
+    await watch.start([house, area], home: nil)
+    await settle()
+    rig.phone.records = [house.key: (true, .now), area.key: (true, .now)]
+    rig.phone.says(house, inside: true)
+    rig.phone.says(area, inside: true)
+    await settle()
+    #expect(watch.report()?.at == "example-1")
+    return watch
+}
+
+@Test @MainActor func anInsideFromBeforeThePhoneWasFoundOutsideNeverCountsAfterAMove() async {
+    let rig = Rig()
+    let watch = await atHouse(rig)
+    await watch.moved(farOff)
+    #expect(watch.report()?.at == "")
+    await watch.moved(nearHouse)
+    #expect(watch.report()?.at != "example-1")
+}
+
+@Test @MainActor func norAfterAnOpenedLookAndASearch() async {
+    let rig = Rig()
+    let watch = await atHouse(rig)
+    rig.isOnScreen = true
+    rig.sky.fixes = [Presence.Fix(latitude: 11, longitude: 20, accuracy: 20)]
+    await watch.check()
+    #expect(watch.report()?.at == "")
+    rig.sky.fixes = [nearHouse]
+    _ = await watch.seek {}
+    #expect(watch.report()?.at != "example-1")
+}
+
+@Test func aLateOutsideOfAnAreaCircleDoesNotOverrideANewerInside() {
+    var presence = Presence()
+    presence.watch([house, area], at: tap(ago: 1000))
+    presence.heard(house.key, inside: false, at: tap(ago: 500))
+    presence.heard(area.key, inside: true, at: tap(ago: 10))
+    presence.heard(area.key, inside: false, at: tap(ago: 100))
+    #expect(presence.report()?.inside == true)
+}
+
+@Test func eachRecordOfAPassIsJudgedByWhatWasKnownOfItsOwnCircle() {
+    var presence = Presence()
+    presence.watch([area, area2], at: tap(ago: 1000))
+    presence.heard(area.key, inside: true, at: tap(ago: 100))
+    presence.heard(area2.key, inside: true, at: tap(ago: 100))
+    _ = presence.recorded(area.key, inside: false, at: tap(ago: 10))
+    _ = presence.recorded(area2.key, inside: false, at: tap(ago: 20))
+    #expect(presence.report()?.inside == false)
+}
+
+@Test @MainActor func aCoarsePositionSettlesTheAreaAndNeverAFirehouse() async {
+    let rig = Rig()
+    let watch = rig.watch()
+    await away(rig.phone, watch)
+    // (too old to tell: it may have gone anywhere since)
+    await watch.moved(Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 900, speed: nil, age: 100))
+    #expect(watch.report()?.inside == false)
+    try? await Task.sleep(for: .milliseconds(1500))
+    await watch.moved(Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 900, speed: nil, age: 1))
+    #expect(watch.report()?.inside == true && watch.report()?.at != "example-1")
+    await watch.moved(Presence.Fix(latitude: 11, longitude: 20, accuracy: 3000, speed: nil))
+    #expect(watch.report()?.inside == false)
+    // (too coarse to tell)
+    await watch.moved(Presence.Fix(latitude: 10, longitude: 20, accuracy: 5000, speed: nil))
+    #expect(watch.report()?.inside == false)
+}
+
+@Test @MainActor func aRecordIsNotCalledACircleAndItsEventMakesItOneOnce() async {
+    let rig = Rig()
+    let watch = rig.watch()
+    await away(rig.phone, watch)
+    try? await Task.sleep(for: .milliseconds(1500))
+    let (rows, sends, date) = (rig.log.items.count, rig.sent.reports.count, Date.now)
+    rig.phone.records = [area.key: (true, date)]
+    await watch.resume()
+    #expect(rig.log.items.first.map { "\($0.cause)" } == "record")
+    rig.phone.says(area, inside: true, at: date)
+    await settle()
+    #expect(rig.log.items.count == rows + 1 && rig.sent.reports.count == sends + 1)
+    #expect(rig.log.items.first.map { "\($0.cause)" } == "circle")
+}
+
+@Test @MainActor func oneWakeHasOneRow() async {
+    let rig = Rig()
+    let watch = rig.watch()
+    await away(rig.phone, watch)
+    try? await Task.sleep(for: .milliseconds(1500))
+    let rows = rig.log.items.count
+    let id = rig.log.begin(.alert)
+    rig.phone.records = [area.key: (true, .now)]
+    await watch.resume()
+    rig.log.end(id, watch.report(), isOn: true)
+    #expect(rig.log.items.count == rows + 1 && rig.log.items.first?.cause == .alert && rig.log.items.first?.isSent == true)
+}
+
+@Test @MainActor func nothingNewToSayIsNoChangeAndAStoppedWakeLeavesNoRow() {
+    let log = CheckLog(file: temporary())
+    log.add(.circle, found: .inArea)
+    log.sent(Presence.Report(inside: true, at: nil, forSeconds: nil, ageSeconds: 0))
+    log.add(.refresh, found: .inArea)
+    #expect(log.isNoChange(log.items[0]))
+    let id = log.begin(.alert)
+    log.end(id, nil, isOn: false)
+    #expect(log.items.count == 2)
+}
+
+@Test @MainActor func whatTheSearchSentIsNotSentAgainByTheNextResume() async {
+    let rig = Rig()
+    let watch = rig.watch()
+    await watch.start([house, area], home: nil)
+    rig.isOnScreen = true
+    rig.sky.fixes = [inTown]
+    _ = await watch.seek { rig.take(watch.report()!) }
+    #expect(rig.sent.reports.count == 1)
+    await watch.resume()
+    #expect(rig.sent.reports.count == 1)
+}
+
+@Test @MainActor func oneMoveThatFindsOutThenInSaysNothingOfOut() async {
+    let rig = Rig()
+    let watch = rig.watch()
+    await away(rig.phone, watch)
+    rig.phone.says(area, inside: true)
+    await settle()
+    try? await Task.sleep(for: .milliseconds(1500))
+    rig.sent.reports = []
+    rig.phone.records = [area.key: (false, .now)]
+    await watch.moved(inTown)
+    #expect(rig.sent.reports.isEmpty)
+}
+
+@Test @MainActor func whatTheHubNeverTookIsStillToBeSentAfterTheAppWasEnded() async {
+    let rig = Rig()
+    rig.isDown = true
+    let first = rig.watch()
+    await first.start([house, area], home: nil)
+    await settle()
+    rig.phone.says(area, inside: true)
+    await settle()
+    #expect(rig.sent.reports.count == 1)
+    rig.isDown = false
+    let second = rig.watch()
+    await second.resume()
+    #expect(rig.sent.reports.count == 2)
+    await second.resume()
+    #expect(rig.sent.reports.count == 2)
+}
+
+private struct Refusing: AreaHub {
+    func person() async throws(HubFailure) -> String? { throw .signInNeeded }
+    func area() async throws(HubFailure) -> AreaState { throw .signInNeeded }
+    func shareArea(_ sharing: AreaSharing, seq: Int, age: TimeInterval) async throws(HubFailure) -> AreaAnswer { throw .signInNeeded }
+    func reportArea(_ report: Presence.Report, seq: Int) async throws(HubFailure) -> AreaAnswer { throw .signInNeeded }
+    func homeFirehouse() async throws(HubFailure) -> String? { throw .signInNeeded }
+}
+
+@Test @MainActor func aSignInTheHubEndedTakesTheListWithIt() async {
+    let log = CheckLog(file: temporary())
+    log.add(.circle, found: .inArea)
+    _ = try? await CheckedHub(Refusing(), log: log).area()
+    #expect(log.items.isEmpty)
 }

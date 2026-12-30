@@ -27,7 +27,7 @@ struct AutoDutyScreen: View {
                         "Which firehouse you're at and since when, and whether you're in the area.",
                         "Never your exact location.",
                         "Everyone signed in can see who is on duty and where, and who is in the area.",
-                        "Duty you set yourself is kept for a year. Automatic duty and the area keep no history.",
+                        "Duty you set yourself is kept for a year. Sizeup keeps no history of automatic duty or the area. Your iPhone keeps the last 30 checks until you sign out.",
                         "You drop off the list \(hoursUnheard) hours after the last report.",
                     ])
                     part("Turning it off", [
@@ -131,7 +131,7 @@ private struct RecentChecks: View {
         List(auto.checks.items) { check in
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(time(check.date)) · \(cause(check.cause))").font(.subheadline)
-                Text("\(found(check.found)) · \(check.isSent ? "Sent" : "Not sent")").font(.headline)
+                Text([found(check.found), outcome(check)].compactMap { $0 }.joined(separator: " · ")).font(.headline)
             }
             .accessibilityElement(children: .combine)
         }
@@ -147,11 +147,18 @@ private struct RecentChecks: View {
     private func cause(_ cause: Check.Cause) -> String {
         switch cause {
         case .circle: "Circle"
+        case .record: "iOS record"
         case .moved: "Moved"
         case .alert: "Alert"
         case .refresh: "Refresh"
         case .opened: "Opened"
         }
+    }
+
+    private func outcome(_ check: Check) -> String? {
+        if check.isSent { return "Sent" }
+        if auto.checks.isNoChange(check) { return "No change" }
+        return check.found == nil ? nil : "Not sent"
     }
 
     private func found(_ found: Check.Found?) -> String {
