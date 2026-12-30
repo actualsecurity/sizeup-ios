@@ -107,10 +107,12 @@ struct SizeupApp: App {
             async let card: Void = lock.readAgain()
             async let home: Void = widget.readAgain()
             _ = await (card, home)
-            await auto.resume()
-            // (it gets only the time iOS has left, and goes before the look, which takes some)
-            await tellTimes()
-            await auto.confirm()
+            await auto.checked(.alert) {
+                await auto.resume()
+                // (it gets only the time iOS has left, and goes before the look, which takes some)
+                await tellTimes()
+                await auto.confirm()
+            }
         }
         alerts.onTimed = { send, date in if account.state != .signedOut { times.tapped(send, delivered: date) } }
         timing = AlertTiming(times: times, look: lookAtAlerts, tell: tellTimes)
@@ -164,8 +166,10 @@ struct SizeupApp: App {
         .backgroundTask(.appRefresh(LockScreen.refresh)) { [lock, auto, timing] in
             await AlertAddress.signal?.refresh()
             await lock.readAgain()
-            await auto.resume()
-            await auto.confirm()
+            await auto.checked(.refresh) {
+                await auto.resume()
+                await auto.confirm()
+            }
             await timing.tell()
         }
     }

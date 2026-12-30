@@ -24,7 +24,8 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
         if inside { assumed.append(region.key) }
     }
     func remove(_ key: String) { (held[key], records[key]) = (nil, nil) }
-    func said(_ key: String) -> CircleWord? { records[key].map { CircleWord(key: key, inside: $0, date: .now) } }
+    var dates: [String: Date] = [:]
+    func said(_ key: String) -> CircleWord? { records[key].map { CircleWord(key: key, inside: $0, date: dates[key] ?? .now) } }
     func words() -> AsyncStream<CircleWord> { readers += 1; return pipe.stream }
     func says(_ region: Presence.Region, inside: Bool, at date: Date = .now) { pipe.continuation.yield(CircleWord(key: region.key, inside: inside, date: date)) }
 }
@@ -219,6 +220,92 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
     await watch.recheck()
     #expect(watch.report()?.at == "")
     #expect((watch.report()?.ageSeconds ?? 99) < 5)
+}
+
+// The crossing of the look before "left" with the list of recent checks.
+
+/// At the firehouse, the hub having taken it, with what wakes the app noted and what is sent counted.
+@MainActor private func sentAtHouse(_ phone: Phone, _ sky: Sky) async -> (RegionWatch, CheckLog) {
+    let watch = watch(phone, sky)
+    let log = CheckLog(file: FileManager.default.temporaryDirectory.appending(path: "checks-\(UUID()).json"))
+    watch.checks = log
+    watch.news = { [weak watch] in
+        guard let report = watch?.report() else { return }
+        sky.news += 1
+        log.sent(report)
+    }
+    await watch.start([house, area], home: nil)
+    await settle()
+    phone.says(house, inside: true)
+    phone.says(area, inside: true)
+    await settle()
+    #expect(watch.report()?.at == "example-1" && log.items.first?.isSent == true)
+    // (iOS's words are dated: newer is by more than a second)
+    try? await Task.sleep(for: .milliseconds(1500))
+    return (watch, log)
+}
+
+private let lying = Presence.Fix(latitude: 10, longitude: 20, accuracy: 30, speed: nil)
+private let gone = Presence.Fix(latitude: 10.01, longitude: 20, accuracy: 20, speed: 0)
+
+@Test @MainActor func aFalseOutsideOfAPhoneLyingIndoorsKeepsItOnWithOneRowAndNothingSent() async {
+    let (phone, sky) = (Phone(), Sky())
+    let (watch, log) = await sentAtHouse(phone, sky)
+    let (rows, sent) = (log.items.count, sky.news)
+    sky.fixes = [lying]
+    let date = Date.now
+    (phone.records[house.key], phone.dates[house.key]) = (false, date)
+    phone.says(house, inside: false, at: date)
+    await until { !phone.assumed.isEmpty }
+    await settle()
+    // (the next wake reads the same record again: it does not come back)
+    phone.records[house.key] = false
+    await watch.resume()
+    #expect(watch.report()?.at == "example-1" && sky.news == sent)
+    #expect(log.items.count == rows + 1)
+    #expect(log.items.first.map { log.isNoChange($0) && $0.cause == .circle } == true)
+    #expect(sky.streams == 1)
+}
+
+@Test @MainActor func anOutsideOnlyOnRecordTakesTheLookTooAndDoesNotComeBack() async {
+    let (phone, sky) = (Phone(), Sky())
+    let (watch, log) = await sentAtHouse(phone, sky)
+    // (the arrival's row is moments old: a record so soon after would be counted as part of it)
+    log.clear()
+    let (rows, sent) = (log.items.count, sky.news)
+    sky.fixes = [lying]
+    (phone.records[house.key], phone.dates[house.key]) = (false, .now)
+    await watch.resume()
+    await watch.resume()
+    #expect(watch.report()?.at == "example-1" && sky.news == sent && sky.streams == 1)
+    #expect(log.items.count == rows + 1 && log.items.first?.cause == .record)
+    // (and its event, come late, is that same row)
+    phone.says(house, inside: false, at: phone.dates[house.key]!)
+    await settle()
+    #expect(log.items.count == rows + 1 && log.items.first?.cause == .circle && sky.streams == 1)
+}
+
+@Test @MainActor func aTrueLeavingWithNoFixIsSentWithOneRow() async {
+    let (phone, sky) = (Phone(), Sky())
+    let (watch, log) = await sentAtHouse(phone, sky)
+    let (rows, sent) = (log.items.count, sky.news)
+    phone.says(house, inside: false)
+    await until { sky.news > sent }
+    await settle()
+    #expect(watch.report()?.at == "" && sky.news == sent + 1 && sky.streams == 1)
+    #expect(log.items.count == rows + 1 && log.items.first?.isSent == true)
+}
+
+@Test(arguments: [false, true])
+@MainActor private func aMissedLeavingIsFoundByAMovedWake(onRecord: Bool) async {
+    let (phone, sky) = (Phone(), Sky())
+    let (watch, log) = await sentAtHouse(phone, sky)
+    let sent = sky.news
+    if onRecord { (phone.records[house.key], phone.dates[house.key]) = (false, .now) }
+    // (the position that came with the wake is its one look)
+    await watch.moved(gone)
+    #expect(watch.report()?.at == "" && sky.news == sent + 1 && sky.streams == 0)
+    #expect(log.items.first?.cause == .moved && log.items.first?.isSent == true)
 }
 
 /// iOS's circles, one of whose calls never comes back.

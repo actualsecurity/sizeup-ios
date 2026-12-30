@@ -12,6 +12,18 @@ public final class RegionWatch: RegionWatching {
     private var isLoaded = false
     /// There is something new to say (`report`). It has seconds: iOS gives about ten when it wakes the app.
     public var news: @MainActor () async -> Void = {}
+    /// Where each wake and what it found is noted.
+    public var checks: CheckLog? {
+        didSet { checks?.taken = { [weak self] in self?.hubTook($0) } }
+    }
+    /// Asks iOS not to stop the app while a wake is dealt with.
+    public var awake: @MainActor (@MainActor () async -> Void) async -> Void = { await $0() }
+    /// The second wake: the phone moved a long way (`Moves`).
+    private let moves: (any Moves)?
+    private var isMoving = false
+    /// What was last handed to `news`, and the circles' records taken, so that their events aren't said a second time.
+    private var passed: Check.Found?
+    private var taken: [String: CircleWord] = [:]
     private var presence: Presence
     /// What keeps iOS asked for "Always".
     private var session: AnyObject?
@@ -35,10 +47,18 @@ public final class RegionWatch: RegionWatching {
     /// By circle, when iOS was last told again that the phone is inside (`watchOn`).
     private var toldAgain: [String: Tap] = [:]
     private static let tellAgain: TimeInterval = 120
+    /// The wake's one look: the one under way, and what the last came to, for whoever asks within iOS's few seconds.
+    private var reading: Task<Presence.Fix?, Never>?
+    private var lastLook: (fix: Presence.Fix?, at: Tap)?
+    private static let lookLasts: TimeInterval = 10
+    /// By circle, the "outside" a look found the phone inside after: that crossing is dealt with.
+    private var stayedAfter: [String: Date] = [:]
 
     init(file: URL, open: @escaping () async -> any Circles, fixes: @escaping () -> AsyncStream<Presence.Fix>,
          hold: @escaping () -> AnyObject? = { nil },
-         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }, limit: Duration = .seconds(5)) {
+         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }, limit: Duration = .seconds(5),
+         moves: (any Moves)? = nil) {
+        self.moves = moves
         self.file = KeptFile(file)
         owed = file.appendingPathExtension("off")
         (self.fixes, self.hold, self.sleep, self.limit) = (fixes, hold, sleep, limit)
@@ -76,18 +96,75 @@ public final class RegionWatch: RegionWatching {
     public func answered() async {
         guard session != nil else { return }
         await ask()
+        // ("Always" may have been given just now)
+        follow()
     }
+
+    private func follow() {
+        guard !presence.regions.isEmpty else { return }
+        moves?.start { [weak self] fix in Task { await self?.moved(fix) } }
+    }
+
+    /// iOS woke the app, or has it running, because the phone moved a long way: one more chance to hear of the circles,
+    /// for when their own events don't come.
+    func moved(_ delivered: Presence.Fix?) async {
+        guard load(), !presence.regions.isEmpty, !isMoving else { return }
+        isMoving = true
+        defer { isMoving = false }
+        // (one row and one send for this wake: what the records say first, then the look)
+        await awake {
+            // (a usable position that came with the wake is its look)
+            if let delivered, delivered.isGood, delivered.age < 60 { self.lastLook = (delivered, .now) }
+            await self.resume()
+            guard !self.presence.regions.isEmpty else { return }
+            let good = delivered.flatMap { $0.isGood && $0.age < 60 ? $0 : nil }
+            var isSettled = false
+            if good == nil, let delivered {
+                isSettled = self.presence.sawArea(delivered)
+                self.save()
+            }
+            var fix = good
+            if fix == nil { fix = await self.fix() }
+            guard !self.presence.regions.isEmpty else { return }
+            if let fix {
+                self.presence.saw(fix, by: .moved)
+                self.save()
+                await self.assume()
+            }
+            await self.askCircles()
+            guard !self.presence.regions.isEmpty else { return }
+            let finding = self.finding, isNews = finding != nil && finding != self.presence.told
+            self.checks?.add(.moved, found: isNews || fix != nil || isSettled ? finding : nil)
+            if isNews { await self.pass() }
+        }
+    }
+
+    private func pass() async {
+        save()
+        passed = finding
+        await news()
+    }
+
+    /// The hub has this: until then what was found is still to be said, also after the app was ended.
+    private func hubTook(_ report: Presence.Report) {
+        guard load(), !presence.regions.isEmpty else { return }
+        presence.told = Check.Found(report)
+        save()
+    }
+
+    private var finding: Check.Found? { presence.report().map(Check.Found.init) }
 
     /// Watches what was kept, and asks iOS what it already knows of it. Does nothing when the person never said yes.
     public func resume() async {
         guard load() else { return }
         guard !presence.regions.isEmpty else { return await takeOff() }
         if session == nil { session = hold() }
+        follow()
         if isDeaf {
             isDeaf = false
             await within(limit * 2) { await self.keeper.reopen { self.circles.close() } }
         }
-        await matchCircles()
+        // (listened to before the pass: iOS stops watching a circle whose event finds no one to take it)
         // (turned off meanwhile: nothing is listened for)
         if events == nil, !presence.regions.isEmpty {
             events = Task { [weak self, circles] in
@@ -96,12 +173,20 @@ public final class RegionWatch: RegionWatching {
                 self?.isDeaf = true
             }
         }
-        await askCircles()
+        await matchCircles()
+        let isTaken = await askCircles()
+        // What the hub doesn't have yet, from the records or from before the app was ended. A move says its own.
+        guard !isMoving, let finding, finding != presence.told else { return }
+        if isTaken { checks?.add(.record, found: finding) }
+        await pass()
     }
 
     /// With nothing to watch: takes off what an "off" couldn't.
     public func tidy() async {
-        if load(), presence.regions.isEmpty { await takeOff() }
+        if load(), presence.regions.isEmpty {
+            moves?.stop()
+            await takeOff()
+        }
     }
 
     private func takeOff() async {
@@ -138,23 +223,31 @@ public final class RegionWatch: RegionWatching {
 
     /// What iOS has on record of the circles the phone knows nothing about. Its word on one may never come as an event:
     /// it came before anyone listened, or the circle was taken off and added again.
-    private func askCircles() async {
+    @discardableResult private func askCircles() async -> Bool {
         await within(limit * 2) {
-            var taken: CircleWord?
+            var last: CircleWord?
             for region in self.presence.regions {
                 guard let word = await self.circles.said(region.key), let inside = word.inside else { continue }
+                // "Outside" a firehouse that would be said as left: a look first, as for its event.
+                var next = self.presence
+                if !inside, next.recorded(region.key, inside: false, at: Self.tap(of: word.date)), await self.isStillThere(word) {
+                    self.checks?.add(.record, found: self.finding)
+                    continue
+                }
                 // (saved one by one: nothing is saved of a watch stopped meanwhile)
                 if self.presence.recorded(region.key, inside: inside, at: Self.tap(of: word.date)) {
-                    taken = word
+                    last = word
+                    self.taken[word.key] = word
                     self.save()
                 }
             }
             // Two firehouses' circles at once: a look tells them apart, as when iOS says it as it happens.
-            if let taken, self.presence.isBetweenFirehouses, let fix = await self.fix() {
-                self.presence.heard(taken.key, inside: taken.inside, fix: fix, at: Self.tap(of: taken.date))
+            if let last, self.presence.isBetweenFirehouses, let fix = await self.fix() {
+                self.presence.heard(last.key, inside: last.inside, fix: fix, at: Self.tap(of: last.date))
                 self.save()
             }
-        }
+            return last != nil
+        } ?? false
     }
 
     /// A look while the app runs anyway, so that what was said doesn't run out.
@@ -221,6 +314,9 @@ public final class RegionWatch: RegionWatching {
     /// Turned off, paused or signed out.
     public func stop() async {
         session = nil
+        moves?.stop()
+        (passed, taken) = (nil, [:])
+        (lastLook, stayedAfter) = (nil, [:])
         let mayBeWatched = !presence.regions.isEmpty || circles.isOpened
         // (forgotten before anything is waited for: what runs meanwhile finds nothing wanted)
         presence.forget()
@@ -243,8 +339,25 @@ public final class RegionWatch: RegionWatching {
     private func heard(_ word: CircleWord) async {
         // (a word that comes after "off" is nothing to keep or say)
         guard load(), !presence.regions.isEmpty else { return }
+        // The event of a crossing its record already told of: a circle's after all, and not said again.
+        if let record = taken.removeValue(forKey: word.key), record.inside == word.inside, abs(record.date.timeIntervalSince(word.date)) < 1,
+           finding == presence.told || finding == passed {
+            checks?.wasEvent()
+            return
+        }
+        // The event of a crossing a look has already dealt with: its row is there, and nothing is to be said.
+        if word.inside == false, let after = stayedAfter[word.key], abs(after.timeIntervalSince(word.date)) < 1 {
+            checks?.wasEvent()
+            return
+        }
         let then = Self.tap(of: word.date)
-        if await isStillThere(word, then) { return await tell() }
+        if await isStillThere(word) {
+            save()
+            checks?.add(.circle, found: finding)
+            // (sent only where the hub hasn't had just this)
+            if finding != presence.told, finding != passed { await pass() }
+            return
+        }
         presence.heard(word.key, inside: word.inside, at: then)
         // Two firehouses' circles at once: a look tells them apart, where iOS can give one.
         if presence.isBetweenFirehouses, let fix = await fix() { presence.heard(word.key, inside: word.inside, fix: fix, at: then) }
@@ -252,11 +365,16 @@ public final class RegionWatch: RegionWatching {
     }
 
     /// "Outside" a firehouse: the hub ends the duty 2 minutes later, so a look first, while the wake lasts. True when
-    /// it finds the phone surely inside still: then it is not said as left, and iOS goes on watching.
-    private func isStillThere(_ word: CircleWord, _ then: Tap) async -> Bool {
-        guard word.inside == false, presence.isLeaving(word.key),
-              let fix = await fix(where: { self.presence.settles($0, word.key, saidAt: then) }), !presence.regions.isEmpty,
-              presence.stayed(word.key, fix: fix, saidAt: then) else { return false }
+    /// it finds the phone surely inside still: then it is not said as left, iOS goes on watching, and the record of that
+    /// "outside" is older than what is now known.
+    private func isStillThere(_ word: CircleWord) async -> Bool {
+        let then = Self.tap(of: word.date)
+        guard word.inside == false, presence.isLeaving(word.key, saidAt: then) else { return false }
+        let fix = await fix(since: then, where: { self.presence.settles($0, word.key, saidAt: then) })
+        // (its event and its record asked at once: the other has had the answer)
+        if let after = stayedAfter[word.key], abs(after.timeIntervalSince(word.date)) < 1 { return true }
+        guard let fix, !presence.regions.isEmpty, presence.stayed(word.key, fix: fix, saidAt: then) else { return false }
+        stayedAfter[word.key] = word.date
         save()
         await watchOn(word.key)
         return true
@@ -264,7 +382,8 @@ public final class RegionWatch: RegionWatching {
 
     private func tell() async {
         save()
-        await news()
+        checks?.add(.circle, found: finding)
+        await pass()
     }
 
     public func report() -> Presence.Report? { presence.report() }
@@ -275,19 +394,43 @@ public final class RegionWatch: RegionWatching {
         try? file.write(presence)
     }
 
-    /// One fix good enough to tell firehouses apart (or the one asked for), or none within a few seconds.
-    private func fix(where isWanted: @escaping @MainActor (Presence.Fix) -> Bool = { $0.accuracy <= 50 }) async -> Presence.Fix? {
-        let stream = fixes()
-        let reading = Task { () -> Presence.Fix? in
-            for await fix in stream where isWanted(fix) { return fix }
-            return nil
+    /// The wake's look, when it is one asked for: one fix good enough to tell firehouses apart (or as asked), or none.
+    /// `since`: one from before then is no answer, and is looked for again.
+    private func fix(since then: Tap? = nil, where isWanted: @MainActor (Presence.Fix) -> Bool = { $0.accuracy <= 50 }) async -> Presence.Fix? {
+        await oneLook(since: then).flatMap { isWanted($0) ? $0 : nil }
+    }
+
+    /// One look for all who ask in a wake, within iOS's few seconds: the first fix within 50 m, else after 5 s the best
+    /// of those that are any use.
+    private func oneLook(since then: Tap?) async -> Presence.Fix? {
+        if let reading { return await reading.value }
+        if let last = lastLook {
+            let past = last.at.age(at: .now), age = (last.fix?.age ?? 0) + past
+            if past < Self.lookLasts, then.map({ $0.age(at: .now) >= age }) ?? true {
+                return last.fix.map { Presence.Fix(latitude: $0.latitude, longitude: $0.longitude, accuracy: $0.accuracy, speed: $0.speed, age: age) }
+            }
         }
+        let stream = fixes()
+        let task = Task { () -> Presence.Fix? in
+            var best: (fix: Presence.Fix, rank: (Int, Double))?
+            for await fix in stream where fix.isGood {
+                // (iOS may give what it had before first)
+                let isSince = then.map { $0.age(at: .now) >= fix.age } ?? true
+                if isSince, fix.accuracy <= 50 { return fix }
+                let rank = (isSince ? 0 : 1, fix.accuracy)
+                if best.map({ rank < $0.rank }) ?? true { best = (fix, rank) }
+            }
+            return best?.fix
+        }
+        reading = task
         let limit = Task {
             try? await Task.sleep(for: .seconds(5))
-            reading.cancel()
+            task.cancel()
         }
         defer { limit.cancel() }
-        return await reading.value
+        let fix = await task.value
+        (reading, lastLook) = (nil, (fix, .now))
+        return fix
     }
 }
 
@@ -295,7 +438,7 @@ public final class RegionWatch: RegionWatching {
 extension RegionWatch {
     public convenience init(file: URL) {
         self.init(file: file, open: { Monitored(monitor: await CLMonitor("SizeupRegions")) }, fixes: Self.updates,
-                  hold: { Self.askAlways() })
+                  hold: { Self.askAlways() }, moves: SignificantMoves())
     }
 
     /// Holding it asks iOS for "Always" (first "While Using", where it hasn't asked), while the app is in front and iOS
@@ -328,7 +471,9 @@ private struct Monitored: Circles {
     func keys() async -> [String]? { await monitor.identifiers }
 
     func holds(_ region: Presence.Region) async -> Bool {
-        guard let circle = await monitor.record(for: region.key)?.condition as? CLMonitor.CircularGeographicCondition else { return false }
+        // (one iOS says it no longer watches is added again)
+        guard let record = await monitor.record(for: region.key), record.lastEvent.state != .unmonitored,
+              let circle = record.condition as? CLMonitor.CircularGeographicCondition else { return false }
         return circle.center.latitude == region.latitude && circle.center.longitude == region.longitude && circle.radius == region.radius
     }
 
