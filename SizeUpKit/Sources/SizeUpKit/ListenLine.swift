@@ -38,7 +38,34 @@ public enum ListenLine: Equatable, Sendable {
         var quiet: TimeInterval = 0
     }
 
+    /// Who is being paged on a paging channel, as far as the tones have said (the hub's `page` line).
+    public struct Page: Equatable, Sendable {
+        public struct Department: Equatable, Sendable, Decodable {
+            public let name: String
+            public let ours: Bool
+
+            public init(name: String, ours: Bool = false) { (self.name, self.ours) = (name, ours) }
+        }
+
+        public let id: String
+        /// The channel's key.
+        public let channel: String
+        /// Ours first, then as they were heard.
+        public let departments: [Department]
+
+        public var isOurs: Bool { departments.contains(where: \.ours) }
+        /// All of them, as they are shown and said.
+        public var words: String { "Paging: " + departments.map(\.name).joined(separator: ", ") }
+
+        public init(id: String, channel: String, departments: [Department]) {
+            (self.id, self.channel) = (id, channel)
+            self.departments = departments.filter(\.ours) + departments.filter { !$0.ours }
+        }
+    }
+
     case opened(Opened)
+    case page(Page)
+    case pageEnded(id: String)
     case stream(Transmission)
     /// Who is talking on a stream, from `at` on (the clock of its transmission's `at`). Several may follow each other.
     case talker(sid: String, unit: String, at: Date)
@@ -111,6 +138,7 @@ public enum ListenLine: Equatable, Sendable {
         var seq: Int?, codec: String?, data: Data?, t0: Double?
         var clips: [Clip]?
         var reason: String?
+        var departments: [Page.Department]?, ended: Bool?
         var server_time: Double?, id: String?, dur_s: Double?, from_s: Double?, unit: String?, quiet_s: Double?
     }
 
@@ -146,6 +174,11 @@ public enum ListenLine: Equatable, Sendable {
                 if let id = clip.id, let offset = clip.offset_s { clips[id] = offset }
             }
             self = .end(sid: sid, clips: clips)
+        case "page":
+            guard let id = wire.id, let channel = wire.channel else { return nil }
+            let departments = wire.departments ?? []
+            self = wire.ended == true || departments.isEmpty ? .pageEnded(id: id)
+                : .page(Page(id: id, channel: channel, departments: departments))
         case "alert": self = .alert
         case "status": self = .status(isLive: wire.live_available ?? false, waiting: wire.waiting ?? [])
         case "close": self = .close(reason: wire.reason ?? "")

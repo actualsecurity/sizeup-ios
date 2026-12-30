@@ -254,6 +254,27 @@ public final class Listener {
     public private(set) var speaking: Heard?
     /// Silent for a recording the person asked for.
     public private(set) var isHeld = false
+    /// The pages going out now on the channels listened to: shown, never sounded.
+    public private(set) var pages: [ListenLine.Page] = []
+    /// A page's departments, all of them, once each time they change.
+    @ObservationIgnored public var onPage: @MainActor (String) -> Void = { _ in }
+    /// By the page's `id`: what was last said of it. It outlives a new listen, which is told of the page again.
+    @ObservationIgnored private var saidPages: [String: String] = [:]
+
+    /// The page going out on `channel`; nil: the one to show, ours before another's.
+    public func page(on channel: String? = nil) -> ListenLine.Page? {
+        if let channel { return pages.last { $0.channel == channel } }
+        return pages.first(where: \.isOurs) ?? pages.first
+    }
+
+    private func paged(_ page: ListenLine.Page) {
+        guard picked.contains(page.channel) else { return }
+        if let at = pages.firstIndex(where: { $0.id == page.id }) { pages[at] = page }
+        else { pages = pages.filter { $0.channel != page.channel } + [page] }
+        guard saidPages[page.id] != page.words else { return }
+        saidPages[page.id] = page.words
+        onPage(page.words)
+    }
 
     /// An emergency transmission is about to play: whatever else sounds must stop.
     @ObservationIgnored public var onEmergency: @MainActor () -> Void = {}
@@ -438,6 +459,7 @@ public final class Listener {
         (state, waiting, refused, isLive, isHeld, hasSkipped) = (.off, [], [], true, false, false)
         forgetSound()
         (spans, heardClips, playedClips, lastLine, talkers) = ([:], [:], [:], nil, [:])
+        saidPages = [:]
         speaker.setLow(false)
         if let because {
             speaker.tell("Live radio stopped", because.words, after: 0)
@@ -547,6 +569,7 @@ public final class Listener {
         (lines, current, speaking, spoken) = ([:], nil, nil, nil)
         fetching.values.forEach { $0.cancel() }
         (fetching, inLine, recordings, isGivingWay) = ([:], nil, [], false)
+        pages = []
         behind = nil
     }
 
@@ -555,6 +578,7 @@ public final class Listener {
         connection = nil
         keeping?.cancel()
         keeping = nil
+        pages = []                                  // (the next listen is told of those still going out)
         if ending, let id = listenID { Task { [radio] in await radio.end(id) } }
         listenID = nil
     }
@@ -606,6 +630,7 @@ public final class Listener {
             listenID = nil
             state = isBusy ? .full : .lost
             speaking = nil
+            pages = []
             show()
             let backoff = [0.5, 1, 2, 5][min(failures, 3)]
             failures += 1
@@ -667,6 +692,8 @@ public final class Listener {
             spans[sid]?.clips.merge(clips) { $1 }
             prune()
         case .recording(let recording): add(recording)
+        case .page(let page): paged(page)
+        case .pageEnded(let id): pages.removeAll { $0.id == id }
         case .alert: makeWay()
         case .status(let isLive, let waiting): (self.isLive, self.waiting) = (isLive, Set(waiting))
         case .close: break
@@ -1112,6 +1139,7 @@ public final class Listener {
 
     /// Nothing more of these channels: what sounds is hushed, what waits is forgotten.
     private func drop(_ channels: Set<String>) {
+        pages.removeAll { channels.contains($0.channel) }
         for entry in recordings where channels.contains(entry.info.channel) { forgetFetch(entry.info.id) }
         recordings.removeAll { channels.contains($0.info.channel) }
         lines = lines.filter { !channels.contains($0.value.transmission.channel) }
