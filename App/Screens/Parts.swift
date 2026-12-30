@@ -161,6 +161,8 @@ extension Color {
     static let there = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.46, green: 0.82, blue: 0.56, alpha: 1) : UIColor(red: 0.10, green: 0.45, blue: 0.22, alpha: 1) })
     static let stale = Color(red: 0.94, green: 0.69, blue: 0.24)
     static let drill = Color(red: 0.16, green: 0.32, blue: 0.62)
+    /// Behind white text: a rig shown first, the person's own.
+    static let mine = Color(red: 0.00, green: 0.38, blue: 0.42)
     /// PCFD is dispatching: neither an alarm's red, a drill's blue nor the yellow of old news.
     static let ourDispatch = Color(red: 0.36, green: 0.16, blue: 0.56)
 }

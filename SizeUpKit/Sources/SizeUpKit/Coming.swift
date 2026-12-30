@@ -9,10 +9,12 @@ public struct Member: Hashable, Sendable, Identifiable {
     /// Their primary unit, by board code: "E99", or a chief's number. Empty for none.
     public let unit: String
 
+    static let unnamed = "Name not set"
+
     init(_ person: Components.Schemas.Person) {
         titles = (person.rank.map { [Title($0)] } ?? []) + (person.quals ?? []).map(Title.init)
         id = person.id
-        name = person.name.isEmpty ? "Name not set" : person.name
+        name = person.name.isEmpty ? Self.unnamed : person.name
         callsign = person.callsign
         unit = person.primaryUnit ?? ""
     }

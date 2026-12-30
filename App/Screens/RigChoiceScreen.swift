@@ -1,117 +1,211 @@
 import SizeUpKit
 import SwiftUI
 
-/// Which firehouse, then which rig, for a driver or an officer. "To station" is said already: each tap here adds to it.
+/// Which rig, for a driver or an officer: one page, one tap. "To station" is said already: a rig adds to it, and its
+/// firehouse goes with it. Closing leaves "To station" as it is.
 struct RigChoiceScreen: View {
     let call: SizeUp.ID
     @Environment(Crew.self) private var crew
+    @Environment(OwnProfile.self) private var own
+    @Environment(RigStars.self) private var stars
     @Environment(\.dismiss) private var dismiss
-    @State private var path: [Place] = []
+    /// The huge rig's code, growing with the person's text size.
+    @ScaledMetric(relativeTo: .largeTitle) private var hugeCode = 68
 
-    /// Where the person is on duty comes first.
-    private func firehouses(_ choice: RigChoice) -> [Place] {
-        let duty = crew.knownDuty?.place?.id
-        return choice.firehouses.filter { $0.id == duty } + choice.firehouses.filter { $0.id != duty }
+    /// What the order goes by, as it was when the page opened: what is learned later moves nothing under a finger.
+    private struct Opened {
+        let primary, duty, home: String?
+        let stars: Set<String>?
+    }
+    @State private var opened: Opened?
+    /// The buttons have just moved: a tap already on its way doesn't count (as with the answers).
+    @State private var isSettling = true
+    @State private var moves = 0
+    /// A finger is on a button: it stays deaf until that is lifted.
+    @State private var isTouching = false
+    /// What the buttons' places are measured in: scrolling moves nothing there.
+    private static let content = "rigs"
+
+    private var choice: RigChoice? { crew.coming[call]?.rigChoice }
+
+    private var page: RigPage? {
+        guard let choice, let opened else { return nil }
+        return RigPage(choice, primary: opened.primary, stars: opened.stars, duty: opened.duty, home: opened.home)
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if let choice = crew.coming[call]?.rigChoice {
-                    if choice.isOwnList, choice.rigs.isEmpty { Text("None of your rigs is free").font(.headline) }
-                    ForEach(firehouses(choice), id: \.id) { place in
-                        Button {
-                            // (what was picked at another one goes)
-                            if crew.getting(call)?.place != place.id { say(.init(place: place.id)) }
-                            path = [place]
-                        } label: { FirehouseRow(place: place, rigs: choice.rigs(at: place.id), isPicked: crew.getting(call)?.place == place.id) }
+        let page = page, picked = crew.getting(call)?.rig
+        NavigationStack {
+            VStack(spacing: 0) {
+                Banners(call: call)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let page {
+                            if page.isEmpty { Text("None of your rigs is free").font(.headline) }
+                            ForEach(page.groups) { group(of: $0, on: page, picked: picked) }
+                        }
+                        if picked != nil {
+                            Button { say(nil) } label: { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
+                                .buttonStyle(Touched(touch: touch))
+                                .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
+                        }
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .coordinateSpace(.named(Self.content))
+                    .disabled(isSettling)
                 }
+                // (a banner over them, or the phone turned: they all move together)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in if differ(old, new) { settle() } }
             }
-            .listStyle(.plain)
-            .safeAreaInset(edge: .top, spacing: 0) { Banners(call: call) }
-            .navigationTitle("Which station?")
+            .navigationTitle("Which rig?")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Place.self) { place in
-                RigsAtFirehouse(call: call, place: place) { rig in
-                    let new = Statement.Getting(place: place.id, rig: rig)
-                    if crew.getting(call) != new { say(new) }
-                    dismiss()
-                }
-            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        // (the call closed, or the person said something else on another phone)
+        .onAppear {
+            guard opened == nil else { return }
+            let profile = own.profile
+            opened = Opened(primary: profile?.member.unit, duty: crew.knownDuty?.place?.id, home: profile?.homeFirehouse, stars: stars.stars)
+            settle()
+        }
+        // (one went out of service or came back; where the others stay put, too)
+        .onChange(of: page?.groups.map { $0.tiles.map(\.id) }) { old, _ in if old != nil { settle() } }
+        .task(id: moves) {
+            try? await Task.sleep(for: SizeUpScreen.settling)
+            while isTouching, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            if !Task.isCancelled { isSettling = false }
+        }
+        // (the call closed, the person said something else on another phone, or there is nothing left to pick or undo)
         .onChange(of: isOver) { if isOver { dismiss() } }
     }
 
-    private var isOver: Bool { crew.coming[call]?.rigChoice == nil || crew.mine(call) != .toStation }
+    private var isOver: Bool {
+        guard let choice, crew.mine(call) == .toStation else { return true }
+        return choice.rigs.isEmpty && crew.getting(call)?.rig == nil
+    }
 
-    private func say(_ getting: Statement.Getting) { crew.say(.answer(.toStation, call: call, getting: getting)) }
-}
+    private func settle() { (isSettling, moves) = (true, moves + 1) }
 
-private struct FirehouseRow: View {
-    let place: Place
-    let rigs: [RigChoice.Rig]
-    let isPicked: Bool
+    private func touch(_ isDown: Bool) { isTouching = isDown }
 
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(place.name).font(.title3.bold())
-                if !rigs.isEmpty { Text(rigs.map(\.name).joined(separator: ", ")).font(.subheadline).foregroundStyle(.quiet) }
+    /// Nil: "To station", with no rig and no firehouse.
+    private func say(_ getting: Statement.Getting?) {
+        guard !isSettling else { return }
+        if crew.getting(call) != getting { crew.say(.answer(.toStation, call: call, getting: getting)) }
+        dismiss()
+    }
+
+    @ViewBuilder private func group(of group: RigPage.Group, on page: RigPage, picked: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(group.firehouse?.name ?? String(localized: "No station set")).font(.headline).foregroundStyle(.quiet)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(group.tiles.filter(\.isHighlighted)) { tile($0, in: group, on: page, picked: picked) }
+            Columns(spacing: 8) {
+                ForEach(group.tiles.filter { !$0.isHighlighted }) { tile($0, in: group, on: page, picked: picked) }
             }
-            Spacer()
-            if isPicked { Image(systemName: "checkmark").accessibilityHidden(true) }
-            Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
         }
-        .frame(minHeight: 52)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
+    }
+
+    private func tile(_ tile: RigPage.Tile, in group: RigPage.Group, on page: RigPage, picked: String?) -> some View {
+        let rig = tile.rig, isPicked = picked == rig.id, isLarge = tile.isHighlighted
+        // (still to be had: a driver and an officer ride together)
+        let others = crew.coming[call]?.getting(rig.id) ?? []
+        // (who has it first: the end is what a narrow tile cuts)
+        let words = [RigPage.taken(by: others), rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil].compactMap(\.self)
+        let spoken = [rig.name, rig.title, tile.isPrimary ? String(localized: "Your rig") : "", isLarge ? String(localized: "highlighted") : ""]
+            + [rig.isDue ? String(localized: "Dispatched") : "", rig.isSpare ? String(localized: "Spare") : ""]
+            + others.map { String(localized: "\([$0.name, $0.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ")) has it") }
+        let shape = RoundedRectangle(cornerRadius: tile.isHuge ? 18 : 14)
+        let check = Image(systemName: "checkmark.circle.fill"), star = Image(systemName: "star.fill")
+        return Button { say(page.getting(tile, in: group)) } label: {
+            VStack(spacing: tile.isHuge ? 0 : 2) {
+                if tile.isHuge {
+                    HStack(spacing: 6) {
+                        star
+                        if tile.isPrimary { Text("Your rig") }
+                    }
+                    .font(.title3.bold())
+                    Text(rig.name).font(.system(size: hugeCode, weight: .heavy)).lineLimit(1)
+                } else {
+                    HStack(spacing: 6) {
+                        if isLarge { star.font(.title3) }
+                        Text(rig.name).font(isLarge ? .largeTitle.weight(.heavy) : .title.bold()).lineLimit(1)
+                    }
+                }
+                // The line for its state and who has it always has its room, as wide as "Dispatched" at the least:
+                // what is learned while the page is open changes no tile's size.
+                Text("Dispatched").lineLimit(1).hidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).truncationMode(.tail) }
+                    .font(tile.isHuge ? .title3.bold() : .footnote.bold())
+            }
+            .padding(.horizontal, 6).padding(.vertical, 6)
+            // (a tile in a row is as tall as its tallest neighbour)
+            .frame(maxWidth: .infinity, minHeight: tile.isHuge ? 156 : isLarge ? 96 : 84, maxHeight: isLarge ? nil : .infinity)
+            .background(isLarge ? Color.mine : Color(uiColor: .secondarySystemBackground), in: shape)
+            // (in the corner: it takes no room from the code)
+            .overlay(alignment: .topLeading) { if isPicked { check.font(.body).padding(7) } }
+            .overlay { if isPicked { shape.strokeBorder(Color.primary, lineWidth: 4) } }
+            .foregroundStyle(isLarge ? .white : .primary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(Touched(touch: touch))
+        .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
+        .accessibilityLabel(spoken.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 }
 
-private struct RigsAtFirehouse: View {
-    let call: SizeUp.ID
-    let place: Place
-    let pick: (String?) -> Void
-    @Environment(Crew.self) private var crew
+/// Says when a button is no longer where it was, as `SizeUpScreen` does for the answers.
+private struct Watched: ViewModifier {
+    let space: String
+    let moved: () -> Void
+    /// Made anew under a finger, a button never says it was lifted.
+    let gone: () -> Void
 
-    var body: some View {
-        let choice = crew.coming[call]?.rigChoice
-        let here = choice?.rigs(at: place.id) ?? [], unplaced = choice?.rigs(at: nil) ?? []
-        List {
-            if here.isEmpty, unplaced.isEmpty { Text("No rigs available").foregroundStyle(.quiet) }
-            ForEach(here) { row($0) }
-            if !unplaced.isEmpty { SwiftUI.Section { ForEach(unplaced) { row($0) } } header: { ListHeading(title: "No station set") } }
-            Button { pick(nil) } label: { Text("No rig").font(.headline).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(.rect) }
-        }
-        .listStyle(.plain)
-        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: call) }
-        .navigationTitle(place.name)
-        .navigationBarTitleDisplayMode(.inline)
+    init(in space: String, moved: @escaping () -> Void, gone: @escaping () -> Void) { (self.space, self.moved, self.gone) = (space, moved, gone) }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { old, new in if differ(old, new) { moved() } }
+            .onDisappear(perform: gone)
+    }
+}
+
+/// More than rounding.
+private func differ(_ a: CGRect, _ b: CGRect) -> Bool {
+    max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.width - b.width), abs(a.height - b.height)) > 1
+}
+
+/// Three across, two or one where the codes need the room at this text size. No tile's width goes by words that change.
+private struct Columns: Layout {
+    let spacing: CGFloat
+
+    private func count(_ tiles: Subviews, in width: CGFloat) -> Int {
+        let widest = tiles.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return [3, 2].first { widest <= (width - spacing * CGFloat($0 - 1)) / CGFloat($0) } ?? 1
     }
 
-    private func row(_ rig: RigChoice.Rig) -> some View {
-        let others = crew.coming[call]?.getting(rig.id) ?? [], isPicked = crew.getting(call)?.rig == rig.id
-        return Button { pick(rig.id) } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(rig.name).font(.title3.bold())
-                    if !rig.title.isEmpty { Text(rig.title).font(.subheadline).foregroundStyle(.quiet) }
-                    if rig.isDue { Text("Dispatched").font(.subheadline.bold()) }
-                    if rig.isSpare { Text("Spare").font(.subheadline.bold()) }
-                    // (still to be had: a driver and an officer ride together)
-                    if !others.isEmpty { Label(others.map { [$0.name, $0.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ") }.joined(separator: ", "), systemImage: "person.fill").font(.subheadline.bold()) }
-                }
-                Spacer()
-                if isPicked { Image(systemName: "checkmark").accessibilityHidden(true) }
+    private func rows(_ tiles: Subviews, in width: CGFloat) -> (column: CGFloat, count: Int, heights: [CGFloat]) {
+        let count = count(tiles, in: width), column = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
+        let heights = stride(from: 0, to: tiles.count, by: count).map { start in
+            tiles[start..<min(start + count, tiles.count)].map { $0.sizeThatFits(.init(width: column, height: nil)).height }.max() ?? 0
+        }
+        return (column, count, heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width, heights = rows(subviews, in: width).heights
+        return CGSize(width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(heights.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (column, count, heights) = rows(subviews, in: bounds.width)
+        var y = bounds.minY
+        for (row, height) in heights.enumerated() {
+            for (at, tile) in subviews.dropFirst(row * count).prefix(count).enumerated() {
+                tile.place(at: CGPoint(x: bounds.minX + CGFloat(at) * (column + spacing), y: y), proposal: .init(width: column, height: height))
             }
-            .frame(minHeight: 52)
-            .contentShape(.rect)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(isPicked ? .isSelected : [])
+            y += height + spacing
         }
     }
 }

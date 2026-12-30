@@ -14,6 +14,8 @@ struct MyAnswer: View {
     @Environment(RigSharer.self) private var sharer
     /// A driver or an officer going to the station says which rig too.
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
+    /// The page of rigs has something on it: with none to be had it doesn't open.
+    private var hasRigs: Bool { crew.coming[call]?.rigChoice?.rigs.isEmpty == false }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
     /// Short of room: the four in one row.
@@ -58,7 +60,7 @@ struct MyAnswer: View {
                 // (the banner says what to do about it)
                 if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             }
-            if isAskedForRig, crew.mine(call) == .toStation { rigButton }
+            if isAskedForRig, hasRigs || crew.getting(call)?.rig != nil, crew.mine(call) == .toStation { rigButton }
             // (for this call: they picked the rig here, or the board has it on it)
             if sharer.share.isShownOnTheWay, crew.getting(call)?.rig != nil || sharer.share.rig?.calls?.contains(call) == true { onTheWay }
         }
@@ -180,7 +182,7 @@ struct MyAnswer: View {
         let isMine = crew.mine(call) == answer && !(answer == .toScene && myRigName != nil)
         return Button {
             guard !isSettling else { return }
-            let asksRig = answer == .toStation && isAskedForRig
+            let asksRig = answer == .toStation && isAskedForRig && (hasRigs || crew.getting(call)?.rig != nil)
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
             // (the same answer from a shortcut is made the person's own)
             if !(asksRig && isMine && !crew.isAutomatic(call)) {
@@ -216,7 +218,7 @@ private struct AnswerLabel: LabelStyle {
 }
 
 /// Says when a finger is on the button.
-private struct Touched: ButtonStyle {
+struct Touched: ButtonStyle {
     let touch: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {

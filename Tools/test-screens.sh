@@ -9,7 +9,7 @@ name="sizeup iPhone"
 udid() { xcrun simctl list devices available 2>/dev/null | sed -n "s/^ *$name.*(\([0-9A-F-]\{36\}\)).*/\1/p" | head -1; }
 [ -n "$(udid)" ] || xcrun simctl create "$name" "iPhone 17 Pro" >/dev/null
 phone=$(udid)
-big="testVeryLargeTextIsNotCutOff testAMaydayLeavesRoomForTheCallInVeryLargeText testTheUnitsBoardInVeryLargeText"
+big="testVeryLargeTextIsNotCutOff testAMaydayLeavesRoomForTheCallInVeryLargeText testTheUnitsBoardInVeryLargeText testTheRigPageInVeryLargeText"
 case ${1-} in
     --large-text) set -- $big ;;
     "") for test in $big; do set -- "$@" "-skip-testing:ScreenTests/ScreenTests/$test"; done; skip=yes ;;
