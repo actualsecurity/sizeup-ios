@@ -17,6 +17,8 @@ struct BoardScreen: View {
     /// When a location card, and the card that asks for automatic duty, were last up (`DutyAsk`).
     @AppStorage("rigCardShown") private var rigShown = 0.0
     @AppStorage("dutyCardShown") private var dutyShown = 0.0
+    /// When the card that says automatic duty isn't working was last closed.
+    @AppStorage("dutyNeedClosed") private var needClosed = 0.0
 
     @State private var possible: [PossibleCall] = []
     /// What was heard or seen and may become a call, and those that are over.
@@ -36,13 +38,18 @@ struct BoardScreen: View {
         @Bindable var route = route
         NavigationStack(path: $route.calls) {
             let held = DutyAsk.holdsRig(dutyShown: Date(timeIntervalSince1970: dutyShown), now: .now)
-            let ask = held ? nil : rigAsk
-            let asksDuty = isDutyAsked(rig: ask)
+            // (one card at a time: what they turned on and doesn't work comes first)
+            let need = dutyNeed
+            let ask = held || need != nil ? nil : rigAsk
+            let asksDuty = need == nil && isDutyAsked(rig: ask)
             ScrollViewReader { list in
             List {
                 ForEach(possible) { PossibleCallRow(call: $0) }
                 HeardRows(rows: heard)
                 RigRow()
+                if let need {
+                    DutyNotWorking(need: need) { needClosed = Date.now.timeIntervalSince1970 }.listRowSeparator(.hidden)
+                }
                 // (asked in a quiet moment only; answered, it is gone for good)
                 Group {
                     switch ask {
@@ -61,7 +68,7 @@ struct BoardScreen: View {
                 }
                 ForEach(live.calls.calls) { call in NavigationLink(value: call.id) { CallRow(call: call) } }
                 // (with no calls, it still says so, above what else there is)
-                if live.calls.calls.isEmpty, hasMore || ask != nil || asksDuty { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
+                if live.calls.calls.isEmpty, hasMore || need != nil || ask != nil || asksDuty { nothing.frame(maxWidth: .infinity, minHeight: 280).listRowSeparator(.hidden) }
                 let quiet = quietAlarms
                 if !quiet.isEmpty {
                     SwiftUI.Section { ForEach(quiet) { AlarmRow(alarm: $0) } } header: { ListHeading(title: "Radio and aircraft notices") }
@@ -84,7 +91,7 @@ struct BoardScreen: View {
             // (a notice's alert was tapped: its row, opened and in view)
             .task(id: route.notice) { await show(route.notice, in: list) }
             }
-            .overlay { if isEmpty, ask == nil, !asksDuty, !hasMore { nothing.allowsHitTesting(false) } }
+            .overlay { if isEmpty, need == nil, ask == nil, !asksDuty, !hasMore { nothing.allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
             .safeAreaInset(edge: .bottom, spacing: 0) { IncomingBar() }
             .navigationTitle("Calls")
@@ -168,6 +175,10 @@ struct BoardScreen: View {
         return RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAllowOffered: sharer.isAllowOffered,
                       isAlwaysOffered: sharer.isAlwaysOffered, isOffClosed: sharer.isOffClosed,
                       isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet)
+    }
+
+    private var dutyNeed: LocationNeed? {
+        place.isPlaced && DutyAsk.isNeedDue(auto.need, isQuiet: isQuiet, closed: Date(timeIntervalSince1970: needClosed), now: .now) ? auto.need : nil
     }
 
     /// The same moment, and with no call open at all.

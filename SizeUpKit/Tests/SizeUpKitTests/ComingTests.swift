@@ -188,3 +188,20 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(entries.contains { $0.until == nil && $0.heard != nil })
     #expect(entries.contains { $0.heard == nil })
 }
+
+@Test func dutyByLocationLastsUntilTheyLeave() async throws {
+    let now = Date(timeIntervalSince1970: 1_767_200_000)
+    func ends(_ until: TimeInterval?, auto: Bool = true, on: Bool = true) async throws -> Bool {
+        let mine: [String: Any] = ["on": on, "auto": auto, "since": now.timeIntervalSince1970, "updated_at": now.timeIntervalSince1970,
+                                   "until": until.map { now.timeIntervalSince1970 + $0 } ?? NSNull(), "place": NSNull()]
+        return try await FakeHub(200, body("DutyRoster") { $0["mine"] = mine }).client().roster().mine.endsOnLeaving(at: now)
+    }
+    #expect(try await ends(nil))
+    // (an older hub: 12 hours after the phone's last word)
+    #expect(try await ends(11.5 * 3600))
+    // Left: the hub says when, 4 hours on at most.
+    #expect(try await !ends(120))
+    #expect(try await !ends(4 * 3600))
+    #expect(try await !ends(12 * 3600, auto: false))
+    #expect(try await !ends(nil, on: false))
+}

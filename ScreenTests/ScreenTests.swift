@@ -3496,6 +3496,32 @@ final class ScreenTests: XCTestCase {
         attach("duty-screen")
     }
 
+    /// On, and iOS allows location only while the app is open: said on the list of calls, with the way to put it right.
+    func testAutomaticDutyThatCantWorkIsSaidOnTheListOfCalls() throws {
+        app.launchEnvironment["SIZEUP_LOCATION_NEED"] = "always"
+        try openForTheDutyCard()
+        XCTAssert(app.staticTexts["Go on duty automatically?"].waitForExistence(timeout: 10))
+        app.buttons["Turn on"].tap()
+        let card = text("Automatic duty isn't working")
+        XCTAssert(card.waitForExistence(timeout: 5))
+        XCTAssert(text("In Settings, choose Location, then Always").exists)
+        XCTAssert(app.buttons["Open Settings"].exists)
+        attach("duty-not-working")
+        try audit()
+        app.buttons["Not now"].tap()
+        XCTAssert(card.waitForNonExistence(timeout: 5))
+        // iOS not asked for "Always" yet: the button is its question, and says which answer.
+        app.terminate()
+        app.launchEnvironment["SIZEUP_LOCATION_NEED"] = "ask"
+        app.launchEnvironment["SIZEUP_AUTODUTY_NEW"] = nil
+        app.launchArguments = ["-dutyNeedClosed", "0"]
+        open()
+        XCTAssert(card.waitForExistence(timeout: 10))
+        XCTAssert(text("choose “Change to Always Allow”").exists)
+        XCTAssert(app.buttons["Allow location"].exists)
+        attach("duty-allow")
+    }
+
     func testNotNowIsNotAskedAgain() throws {
         try openForTheDutyCard()
         let question = app.staticTexts["Go on duty automatically?"]
@@ -3653,13 +3679,16 @@ final class ScreenTests: XCTestCase {
         var start = Date.now
         while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssertEqual(hub.sent("/me/duty").first?["on"] as? Bool, false)
-        // The hub put them on by itself: it can be made theirs.
+        // The hub put them on by itself: it lasts until they leave, and can be made theirs.
         app.terminate()
+        automatic["until"] = now + 12 * 3600
+        roster["mine"] = automatic
         hub.answer("/duty", roster)
         open()
         XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Duty"].tap()
         XCTAssert(text("Set by automatic duty").waitForExistence(timeout: 5))
+        XCTAssert(text("You're on duty until you leave the firehouse").exists)
         app.buttons["Go on duty"].tap()
         let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
         XCTAssert(hours.waitForExistence(timeout: 5))

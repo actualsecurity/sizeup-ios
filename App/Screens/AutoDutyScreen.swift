@@ -4,7 +4,6 @@ import SwiftUI
 /// What automatic duty does, what is sent of the person, and how to turn it off: read before iOS asks.
 struct AutoDutyScreen: View {
     @Environment(AutoDuty.self) private var auto
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -94,19 +93,8 @@ struct AutoDutyScreen: View {
     private func missing(_ need: LocationNeed) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Not working yet", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical)
-            Text(remedy(need))
-            Button { if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) } } label: {
-                Text("Open Settings").frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-        }
-    }
-
-    private func remedy(_ need: LocationNeed) -> LocalizedStringKey {
-        switch need {
-        case .allowed: "Location is off for this app. In Settings, choose Location, then Always."
-        case .always: "In Settings, choose Location, then Always."
-        case .precise: "In Settings, choose Location, then turn on Precise Location."
+            Text(auto.mayAsk ? LocationNeed.answer : need.remedy)
+            AllowButton()
         }
     }
 
@@ -116,6 +104,56 @@ struct AutoDutyScreen: View {
             ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension LocationNeed {
+    /// Where iOS asks next: which of its answers automatic duty needs.
+    static var answer: LocalizedStringKey { "iOS asks next. Allow location, then choose “Change to Always Allow”." }
+
+    var remedy: LocalizedStringKey {
+        switch self {
+        case .allowed: "Location is off for this app. In Settings, choose Location, then Always."
+        case .always: "In Settings, choose Location, then Always."
+        case .precise: "In Settings, choose Location, then turn on Precise Location."
+        }
+    }
+}
+
+/// iOS's own question where it still has one, else its Settings.
+private struct AllowButton: View {
+    @Environment(AutoDuty.self) private var auto
+
+    var body: some View {
+        Button { Task { await auto.allow() } } label: { Text(auto.mayAsk ? "Allow location" : "Open Settings").frame(maxWidth: .infinity, minHeight: 44) }
+            .buttonStyle(.borderedProminent)
+    }
+}
+
+/// On the list of calls: automatic duty is on, and iOS doesn't let it work.
+struct DutyNotWorking: View {
+    let need: LocationNeed
+    let close: () -> Void
+    @Environment(AutoDuty.self) private var auto
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label { Text("Automatic duty isn't working") } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+                .font(.headline)
+            Group {
+                Text("You won't show as on duty at the firehouse.")
+                Text(auto.mayAsk ? LocationNeed.answer : need.remedy)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                AllowButton()
+                Button(action: close) { Text("Not now").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.bordered).tint(.primary)
+            }
+            .font(.headline)
+        }
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: 12))
     }
 }
 

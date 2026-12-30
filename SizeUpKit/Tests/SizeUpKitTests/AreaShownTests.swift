@@ -105,3 +105,15 @@ private func watching(inside: Bool) -> Presence {
     none.saw(there(), at: moment(1))
     #expect(none == Presence())
 }
+
+@Test func whatKeepsAutomaticDutyFromWorkingIsSaidUntilClosedForTheDay() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let now = Date(timeIntervalSince1970: 1_767_200_400)          // 17:00
+    func isDue(_ need: LocationNeed?, quiet: Bool = true, closed: TimeInterval? = nil) -> Bool {
+        DutyAsk.isNeedDue(need, isQuiet: quiet, closed: closed.map { now.addingTimeInterval(-$0) }, now: now, calendar: calendar)
+    }
+    #expect(isDue(.always) && isDue(.precise) && isDue(.allowed))
+    #expect(!isDue(nil) && !isDue(.always, quiet: false))
+    #expect(!isDue(.always, closed: 3600) && isDue(.always, closed: 24 * 3600))
+}
