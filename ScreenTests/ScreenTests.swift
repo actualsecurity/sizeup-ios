@@ -1217,46 +1217,46 @@ final class ScreenTests: XCTestCase {
             let departments = names.map { #"{"name":"\#($0.0)","ours":\#($0.1)}"# }.joined(separator: ",")
             return #"{"type":"page","id":"p1","channel":"\#(key)","departments":[\#(departments)],"ours":true,"ended":false}"#
         }
-        hub.onAir([
-            #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":["\#(key)"],"refused":[],"waiting":[],"server_time":\#(now)}"#,
-            #"{"type":"stream","sid":"s","channel":"\#(key)","name":"Example Paging","at":\#(now),"emergency":false,"provisional":false}"#,
-            #"{"type":"audio","sid":"s","seq":0,"t0":\#(now),"ms":1,"codec":"mulaw8k","data":"//////////8="}"#,
-            page([("Oak Hill", true)]),
-        ])
         app.launchEnvironment["SIZEUP_SILENT"] = "1"
         app.launchArguments += ["-listen.channels", "(\"\(key)\")"]
-        open()
-        XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 60))
-        app.buttons["Listen"].tap()
-        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Paging'")).firstMatch.waitForExistence(timeout: 20))
-        app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
-        app.buttons["Done"].tap()
+        defer { XCUIDevice.shared.appearance = .light }
+        for (appearance, light) in [(XCUIDevice.Appearance.light, "light"), (.dark, "dark")] {
+            XCUIDevice.shared.appearance = appearance
+            hub.onAir([
+                #"{"type":"listen","listen_id":"\#(id)","lease_s":12,"keep_every_s":2,"live_available":true,"channels":["\#(key)"],"refused":[],"waiting":[],"server_time":\#(now)}"#,
+                #"{"type":"stream","sid":"s","channel":"\#(key)","name":"Example Paging","at":\#(now),"emergency":false,"provisional":false}"#,
+                #"{"type":"audio","sid":"s","seq":0,"t0":\#(now),"ms":1,"codec":"mulaw8k","data":"//////////8="}"#,
+                page([("Oak Hill", true)]),
+            ])
+            open()
+            XCTAssert(app.buttons["Listen"].waitForExistence(timeout: 60))
+            app.buttons["Listen"].tap()
+            XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Paging'")).firstMatch.waitForExistence(timeout: 20))
+            app.buttons.matching(NSPredicate(format: "label == %@", "Listen")).allElementsBoundByIndex.last!.tap()
+            app.buttons["Done"].tap()
 
-        /// The bar once it says `whole`, by day and by night.
-        func look(_ whole: String, _ name: String) throws {
-            let bar = app.buttons.matching(NSPredicate(format: "label == %@", whole + ", live")).firstMatch
-            XCTAssert(bar.waitForExistence(timeout: 20), whole)
-            XCTAssertLessThan(bar.frame.height, 60)
-            for (appearance, light) in [(XCUIDevice.Appearance.light, "light"), (.dark, "dark")] {
-                XCUIDevice.shared.appearance = appearance
-                sleep(2)
+            /// The bar once it says `whole`, by day and by night.
+            func look(_ whole: String, _ name: String) throws {
+                let bar = app.buttons.matching(NSPredicate(format: "label == %@", whole + ", live")).firstMatch
+                XCTAssert(bar.waitForExistence(timeout: 20), whole)
+                XCTAssertLessThan(bar.frame.height, 60)
                 keep("paging-\(name)-\(light)")
             }
+            try look("Paging: Oak Hill", "one")
+            hub.alsoOnAir(page([("Oak Hill", true), ("Elm", false), ("Ash", false)]))
+            try look("Paging: Oak Hill, Elm, Ash", "three")
+            hub.alsoOnAir(page([("Example Town · Fire", false), ("Example Village · Fire", true),
+                                ("Example Heights · EMS", false), ("unknown 741.3/623.7", false)]))
+            let whole = "Paging: Example Village · Fire, Example Town · Fire, Example Heights · EMS, unknown 741.3/623.7"
+            try look(whole, "more")
+            try audit()
+            // (the whole list on the channel's row, ours first)
+            app.buttons.matching(NSPredicate(format: "label == %@", whole + ", live")).firstMatch.tap()
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Paging' AND label CONTAINS %@", whole)).firstMatch
+            XCTAssert(row.waitForExistence(timeout: 20))
+            keep("paging-listen-\(light)")
+            app.terminate()
         }
-        defer { XCUIDevice.shared.appearance = .light }
-        try look("Paging: Oak Hill", "one")
-        hub.alsoOnAir(page([("Oak Hill", true), ("Elm", false), ("Ash", false)]))
-        try look("Paging: Oak Hill, Elm, Ash", "three")
-        hub.alsoOnAir(page([("Example Town · Fire", false), ("Example Village · Fire", true),
-                            ("Example Heights · EMS", false), ("unknown 741.3/623.7", false)]))
-        let whole = "Paging: Example Village · Fire, Example Town · Fire, Example Heights · EMS, unknown 741.3/623.7"
-        try look(whole, "more")
-        try audit()
-        // (the whole list on the channel's row, ours first)
-        app.buttons.matching(NSPredicate(format: "label == %@", whole + ", live")).firstMatch.tap()
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Paging' AND label CONTAINS %@", whole)).firstMatch
-        XCTAssert(row.waitForExistence(timeout: 20))
-        keep("paging-listen")
     }
 
     func testWithManyChannelsTheListeningBarStaysOneLine() throws {
