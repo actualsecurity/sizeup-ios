@@ -130,7 +130,7 @@ private struct RecentChecks: View {
     var body: some View {
         List(auto.checks.items) { check in
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(time(check.date)) · \(cause(check.cause))").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(time(check.date)) · \(cause(check.cause))").font(.subheadline)
                 Text("\(found(check.found)) · \(check.isSent ? "Sent" : "Not sent")").font(.headline)
             }
             .accessibilityElement(children: .combine)
