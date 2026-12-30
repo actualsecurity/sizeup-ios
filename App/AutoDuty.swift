@@ -12,6 +12,8 @@ import UserNotifications
 @Observable @MainActor
 final class AutoDuty {
     let session: AreaSession
+    /// What woke the app for automatic duty, and what came of it.
+    let checks: CheckLog
     private(set) var need: LocationNeed?
     @ObservationIgnored private let watch: any RegionWatching
     @ObservationIgnored private let manager = CLLocationManager()
@@ -32,9 +34,13 @@ final class AutoDuty {
         #endif
         let real = watch == nil ? RegionWatch(file: folder.appending(path: "presence.json")) : nil
         self.watch = watch ?? real!
-        session = AreaSession(hub: client, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
+        let checks = CheckLog(file: folder.appending(path: "checks.json"))
+        self.checks = checks
+        session = AreaSession(hub: client.map { CheckedHub($0, log: checks) }, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         waited = session.isUnsent
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
+        real?.checks = checks
+        real?.awake = { [weak self] work in await self?.inTime(work) }
         real?.isOnScreen = { UIApplication.shared.applicationState == .active }
         // (from the "Turn on" tap only)
         real?.ask = { await AlwaysLocation.ask() }
@@ -53,10 +59,17 @@ final class AutoDuty {
         await look()
     }
 
+    /// Notes one wake, and what the phone holds after it where that was found just now.
+    func checked(_ cause: Check.Cause, _ work: @MainActor () async -> Void) async {
+        let id = session.isOn && !session.isPaused ? checks.add(cause) : nil
+        await work()
+        checks.found(watch.report(), in: id)
+    }
+
     /// When the app comes to the front: the person may have been in Settings.
     func refresh() async {
         await look()
-        await session.refresh()
+        await checked(.opened) { await session.refresh() }
         noteWaiting()
         // (whatever was looked at or not, a phone with nothing to say looks further while the app is in front)
         session.startSearch()
@@ -68,7 +81,9 @@ final class AutoDuty {
     /// Only from the person's tap, with the app in front: iOS takes "Always" no other way. It asks them then
     /// (`AlwaysLocation`).
     func turnOn() async {
+        let id = checks.add(.opened)
         await session.turnOn()
+        checks.found(watch.report(), in: id)
         noteWaiting()
         await look()
         await askToBeWoken()
@@ -106,6 +121,7 @@ final class AutoDuty {
     func forget(isForced: Bool = false) async {
         need = nil
         await session.forget(isForced: isForced)
+        checks.clear()
     }
 
     func look() async {

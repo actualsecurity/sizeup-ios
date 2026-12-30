@@ -12,6 +12,15 @@ public final class RegionWatch: RegionWatching {
     private var isLoaded = false
     /// There is something new to say (`report`). It has seconds: iOS gives about ten when it wakes the app.
     public var news: @MainActor () async -> Void = {}
+    /// Where each wake and what it found is noted.
+    public var checks: CheckLog?
+    /// Asks iOS not to stop the app while a wake is dealt with.
+    public var awake: @MainActor (@MainActor () async -> Void) async -> Void = { await $0() }
+    /// The second wake: the phone moved a long way (`Moves`).
+    private let moves: (any Moves)?
+    private var isMoving = false
+    /// What was last found and passed on: a wake that finds the same says nothing.
+    private var told: Check.Found?
     private var presence: Presence
     /// What keeps iOS asked for "Always".
     private var session: AnyObject?
@@ -35,13 +44,16 @@ public final class RegionWatch: RegionWatching {
 
     init(file: URL, open: @escaping () async -> any Circles, fixes: @escaping () -> AsyncStream<Presence.Fix>,
          hold: @escaping () -> AnyObject? = { nil },
-         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }, limit: Duration = .seconds(5)) {
+         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }, limit: Duration = .seconds(5),
+         moves: (any Moves)? = nil) {
+        self.moves = moves
         self.file = KeptFile(file)
         owed = file.appendingPathExtension("off")
         (self.fixes, self.hold, self.sleep, self.limit) = (fixes, hold, sleep, limit)
         circles = BoundedCircles(limit: limit, open: open)
         presence = Presence()
         load()
+        told = finding
         // (a circle taken off or added long after it was asked for is put right: nothing stays watched after "off")
         circles.late = { [weak self] in Task { await self?.matchCircles() } }
     }
@@ -73,18 +85,50 @@ public final class RegionWatch: RegionWatching {
     public func answered() async {
         guard session != nil else { return }
         await ask()
+        // ("Always" may have been given just now)
+        follow()
     }
+
+    private func follow() {
+        guard !presence.regions.isEmpty else { return }
+        moves?.start { [weak self] fix in Task { await self?.moved(fix) } }
+    }
+
+    /// iOS woke the app, or has it running, because the phone moved a long way: one more chance to hear of the circles,
+    /// for when their own events don't come.
+    func moved(_ delivered: Presence.Fix?) async {
+        guard load(), !presence.regions.isEmpty, !isMoving else { return }
+        isMoving = true
+        defer { isMoving = false }
+        await awake {
+            await self.resume()
+            var fix = delivered.flatMap { $0.isGood && $0.age < 60 ? $0 : nil }
+            if fix == nil { fix = await self.fix() }
+            guard !self.presence.regions.isEmpty else { return }
+            if let fix {
+                self.presence.saw(fix, by: .moved)
+                self.save()
+                await self.assume()
+            }
+            await self.askCircles()
+            if self.finding != self.told, self.finding != nil { return await self.tell(.moved) }
+            self.checks?.add(.moved, found: fix == nil ? nil : Check.Found(fresh: self.presence.report()))
+        }
+    }
+
+    private var finding: Check.Found? { presence.report().map(Check.Found.init) }
 
     /// Watches what was kept, and asks iOS what it already knows of it. Does nothing when the person never said yes.
     public func resume() async {
         guard load() else { return }
         guard !presence.regions.isEmpty else { return await takeOff() }
         if session == nil { session = hold() }
+        follow()
         if isDeaf {
             isDeaf = false
             await within(limit * 2) { await self.keeper.reopen { self.circles.close() } }
         }
-        await matchCircles()
+        // (listened to before the pass: iOS stops watching a circle whose event finds no one to take it)
         // (turned off meanwhile: nothing is listened for)
         if events == nil, !presence.regions.isEmpty {
             events = Task { [weak self, circles] in
@@ -93,12 +137,18 @@ public final class RegionWatch: RegionWatching {
                 self?.isDeaf = true
             }
         }
+        await matchCircles()
         await askCircles()
+        // (what iOS had on record and never said as an event)
+        if finding != told, finding != nil { await tell() }
     }
 
     /// With nothing to watch: takes off what an "off" couldn't.
     public func tidy() async {
-        if load(), presence.regions.isEmpty { await takeOff() }
+        if load(), presence.regions.isEmpty {
+            moves?.stop()
+            await takeOff()
+        }
     }
 
     private func takeOff() async {
@@ -158,6 +208,7 @@ public final class RegionWatch: RegionWatching {
     private func look(_ kind: Presence.Look) async {
         guard load(), !presence.regions.isEmpty, let fix = await fix() else { return }
         presence.saw(fix, by: kind)
+        told = finding
         // (the one who asked for the look sends it)
         save()
         await assume()
@@ -208,6 +259,8 @@ public final class RegionWatch: RegionWatching {
     /// Turned off, paused or signed out.
     public func stop() async {
         session = nil
+        moves?.stop()
+        told = nil
         let mayBeWatched = !presence.regions.isEmpty || circles.isOpened
         // (forgotten before anything is waited for: what runs meanwhile finds nothing wanted)
         presence.forget()
@@ -237,8 +290,10 @@ public final class RegionWatch: RegionWatching {
         await tell()
     }
 
-    private func tell() async {
+    private func tell(_ cause: Check.Cause = .circle) async {
         save()
+        told = finding
+        checks?.add(cause, found: told)
         await news()
     }
 
@@ -270,7 +325,7 @@ public final class RegionWatch: RegionWatching {
 extension RegionWatch {
     public convenience init(file: URL) {
         self.init(file: file, open: { Monitored(monitor: await CLMonitor("SizeupRegions")) }, fixes: Self.updates,
-                  hold: { Self.askAlways() })
+                  hold: { Self.askAlways() }, moves: SignificantMoves())
     }
 
     /// Holding it asks iOS for "Always" (first "While Using", where it hasn't asked), while the app is in front and iOS
@@ -303,7 +358,9 @@ private struct Monitored: Circles {
     func keys() async -> [String]? { await monitor.identifiers }
 
     func holds(_ region: Presence.Region) async -> Bool {
-        guard let circle = await monitor.record(for: region.key)?.condition as? CLMonitor.CircularGeographicCondition else { return false }
+        // (one iOS says it no longer watches is added again)
+        guard let record = await monitor.record(for: region.key), record.lastEvent.state != .unmonitored,
+              let circle = record.condition as? CLMonitor.CircularGeographicCondition else { return false }
         return circle.center.latitude == region.latitude && circle.center.longitude == region.longitude && circle.radius == region.radius
     }
 
