@@ -48,7 +48,7 @@ struct BoardScreen: View {
                 HeardRows(rows: heard)
                 RigRow()
                 if let need {
-                    DutyNotWorking(need: need) { needClosed = Date.now.timeIntervalSince1970 }.listRowSeparator(.hidden)
+                    DutyNotWorking(lack: need) { needClosed = Date.now.timeIntervalSince1970 }.listRowSeparator(.hidden)
                 }
                 // (asked in a quiet moment only; answered, it is gone for good)
                 Group {
@@ -177,8 +177,8 @@ struct BoardScreen: View {
                       isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet)
     }
 
-    private var dutyNeed: LocationNeed? {
-        place.isPlaced && DutyAsk.isNeedDue(auto.need, isQuiet: isQuiet, closed: Date(timeIntervalSince1970: needClosed), now: .now) ? auto.need : nil
+    private var dutyNeed: DutyLack? {
+        place.isPlaced && DutyAsk.isNeedDue(auto.lack, isQuiet: isQuiet, closed: Date(timeIntervalSince1970: needClosed), now: .now) ? auto.lack : nil
     }
 
     /// The same moment, and with no call open at all.
