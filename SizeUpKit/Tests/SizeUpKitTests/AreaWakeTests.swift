@@ -363,3 +363,26 @@ private struct Refusing: AreaHub {
     _ = try? await CheckedHub(Refusing(), log: log).area()
     #expect(log.items.isEmpty)
 }
+
+@Test func aMissedLeavingIsStillTakenFromTheRecordAfterAnArrivalOnlyALookSaw() {
+    var presence = Presence()
+    presence.watch([house, area], at: tap(ago: 1000))
+    presence.heard(house.key, inside: false, at: tap(ago: 500))
+    presence.heard(area.key, inside: true, at: tap(ago: 500))
+    presence.saw(Presence.Fix(latitude: 10, longitude: 20, accuracy: 20, speed: 0), at: tap(ago: 100))
+    #expect(presence.report()?.at == "example-1")
+    let isTaken = presence.recorded(house.key, inside: false, at: tap(ago: 10))
+    #expect(isTaken && presence.report()?.at == "")
+}
+
+@Test func aCoarsePositionThatCannotTellChangesNoCircle() {
+    let other = Presence.Region(id: "area-b", kind: .area, latitude: 10.06, longitude: 20, radius: 3000)
+    var presence = Presence()
+    presence.watch([house, area, other], at: tap(ago: 1000))
+    presence.heard(house.key, inside: false, at: tap(ago: 500))
+    presence.heard(other.key, inside: false, at: tap(ago: 500))
+    presence.heard(area.key, inside: true, at: tap(ago: 500))
+    // (surely out of the first area, and no telling of the other)
+    let isSettled = presence.sawArea(Presence.Fix(latitude: 10.04, longitude: 20, accuracy: 900, speed: nil))
+    #expect(!isSettled && presence.report()?.inside == true)
+}

@@ -210,7 +210,8 @@ public struct Presence: Codable, Equatable, Sendable {
         for region in regions {
             let distance = fix.distance(to: region)
             if distance - fix.accuracy > region.radius { note(region.key, inside: false, at: then) }
-            if distance + fix.accuracy <= region.radius, region.kind == .area { note(region.key, inside: true, at: then) }
+            // (firehouses too: an arrival only a look saw can then be left by iOS's record)
+            if distance + fix.accuracy <= region.radius { note(region.key, inside: true, at: then) }
         }
         var next = self, isSurelyIn = false, isSurelyOut = true, isArriving = false
         var unsettled: [String] = []
@@ -263,17 +264,19 @@ public struct Presence: Codable, Equatable, Sendable {
         // (it may have gone on since: at a road's speed, or faster where iOS says so)
         let unsure = fix.accuracy + max(fix.speed ?? 0, 30) * fix.age
         let then = Tap(boot: now.boot, clock: now.clock - fix.age, wall: now.wall.addingTimeInterval(-fix.age))
-        var isSurelyIn = false, areAllOut = true
+        var next = self, isSurelyIn = false, areAllOut = true
         for region in regions where region.kind == .area {
             let distance = fix.distance(to: region)
             let inside: Bool? = distance + unsure <= region.radius ? true : distance - unsure > region.radius ? false : nil
             if inside != false { areAllOut = false }
             guard let inside, !isOld(region.key, inside: inside, at: then) else { continue }
-            note(region.key, inside: inside, at: then)
-            isInside[region.key] = inside
+            next.note(region.key, inside: inside, at: then)
+            next.isInside[region.key] = inside
             if inside { isSurelyIn = true }
         }
-        guard isSurelyIn || areAllOut && inArea == false else { return false }
+        // (no circle changes where the whole answer is "can't tell": one circle left may be another one entered)
+        guard isSurelyIn || areAllOut && next.inArea == false else { return false }
+        self = next
         if found.map({ $0.age(at: now) > fix.age }) ?? true { found = then }
         return true
     }
