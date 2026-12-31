@@ -24,6 +24,11 @@ final class AutoDuty {
     @ObservationIgnored var wake: () -> Void = {}
     /// What waited when last looked: the wake is asked for when something starts to wait, not at every try.
     @ObservationIgnored private var waited = false
+    /// Something else of this phone's waits to be sent: it goes before the checks.
+    @ObservationIgnored var othersWait: () -> Bool = { false }
+    /// How many wakes' works are under way, and the checks waiting for the last of them.
+    @ObservationIgnored private var working = 0
+    @ObservationIgnored private var checksWaiting: Task<Void, Never>?
     /// What location lacks, on or off: for the checks.
     @ObservationIgnored private var lacking: LocationNeed?
 
@@ -40,6 +45,7 @@ final class AutoDuty {
         self.watch = watch ?? real!
         let checks = CheckLog(file: folder.appending(path: "checks.json"))
         self.checks = checks
+        if let client { checks.send(over: client) }
         session = AreaSession(hub: client.map { CheckedHub($0, log: checks) }, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         waited = session.isUnsent
         checks.missing = { [weak self] in
@@ -73,16 +79,20 @@ final class AutoDuty {
     /// Notes one wake, and what the phone holds after it where that was found just now.
     func checked(_ cause: Check.Cause, _ work: @MainActor () async -> Void) async {
         let id = session.isOn && !session.isPaused ? checks.begin(cause) : nil
+        working += 1
         await work()
+        working -= 1
         checks.end(id, watch.report(), isOn: session.isOn && !session.isPaused)
+        sendChecksLast()
     }
 
     /// When the app comes to the front: the person may have been in Settings.
     func refresh() async {
+        checks.cameToFront()
         await look()
         await checked(.opened) { await session.refresh() }
         noteWaiting()
-        await sendChecks()
+        sendChecksLast()
         // (whatever was looked at or not, a phone with nothing to say looks further while the app is in front)
         session.startSearch()
     }
@@ -191,25 +201,37 @@ final class AutoDuty {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: AreaSession.notice, content: content, trigger: nil))
     }
 
-    /// Asks iOS not to stop the app in the middle: the phone may be in a pocket.
     private func inTime(_ work: @MainActor () async -> Void) async {
+        let end = holdOn()
+        working += 1
+        await work()
+        working -= 1
+        noteWaiting()
+        sendChecksLast()
+        end()
+    }
+
+    /// Asks iOS not to stop the app in the middle: the phone may be in a pocket. Call what comes back when done.
+    private func holdOn() -> @MainActor () -> Void {
         var background = UIBackgroundTaskIdentifier.invalid
-        let end = {
+        let end: @MainActor () -> Void = {
             if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
             background = .invalid
         }
         background = UIApplication.shared.beginBackgroundTask { end() }
-        await work()
-        noteWaiting()
-        await sendChecks()
-        end()
+        return end
     }
 
-    /// After the area report, never before it or instead of it: with that unsent, the checks wait too. A phone that has
-    /// just paused sends at once, as its area reports stop then.
-    private func sendChecks() async {
-        guard session.isOn, !session.isUnsent else { return }
-        await checks.upload()
+    /// The checks go last of all that a wake sends: after a moment in which nothing more came up, and not while
+    /// something else still waits to go. Nothing waits for them.
+    private func sendChecksLast() {
+        checksWaiting?.cancel()
+        let end = holdOn()
+        checksWaiting = Task {
+            defer { end() }
+            guard (try? await Task.sleep(for: .seconds(2))) != nil, working == 0, !othersWait() else { return }
+            await session.upload(checks, inFront: UIApplication.shared.applicationState == .active)
+        }
     }
 
     private func noteWaiting() {

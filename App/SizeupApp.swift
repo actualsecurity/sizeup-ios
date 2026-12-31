@@ -33,6 +33,7 @@ struct SizeupApp: App {
         _auto = State(initialValue: auto)
         // (an unsent "off" or leaving goes by the same wake as an unsent answer)
         auto.wake = { signal.wait(true) }
+        auto.othersWait = { crew.mayBeWaiting }
         signal.alsoWaiting = { auto.session.mayBeWaiting }
         AlertAddress.signal = signal
         // (at once: iOS may have started the app for a circle, and what it saw waits for the watching)
@@ -175,8 +176,9 @@ struct SizeupApp: App {
             await auto.checked(.refresh) {
                 await auto.resume()
                 await auto.confirm()
+                // (inside: the checks go after it)
+                await timing.tell()
             }
-            await timing.tell()
         }
     }
 }

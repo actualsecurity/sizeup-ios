@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SizeUpAPI
 
 /// One time the phone checked where it was for automatic duty, or automatic duty paused or resumed. No coordinates.
 public struct Check: Codable, Equatable, Sendable, Identifiable {
@@ -93,10 +94,16 @@ public final class CheckLog {
     /// What is missing now, and the app's version: noted in each check.
     @ObservationIgnored public var missing: @MainActor () -> [String] = { [] }
     @ObservationIgnored public var version = "0"
-    /// Takes up to 20 checks to the hub, oldest first. Nil until the app can speak that route: they wait.
+    /// Takes up to 20 checks to the hub, oldest first. Nil without a hub: they wait.
     @ObservationIgnored public var toHub: (@MainActor ([CheckWire]) async throws(HubFailure) -> CheckUpload)?
     @ObservationIgnored private var isUploading = false
     @ObservationIgnored private var isNotServed = false
+    /// Between two batches, in seconds: with the app not on screen, one then to a wake; with it in front, less. The hub
+    /// counts every write of a phone together, and the checks never cost an answer, duty or area report its turn.
+    @ObservationIgnored var apart: (behind: TimeInterval, inFront: TimeInterval) = (60, 5)
+    @ObservationIgnored private var triedAt: Date?
+    /// The hub was busy: nothing more until another wake.
+    @ObservationIgnored private var isHeld = false
 
     public init(file: URL, now: @escaping () -> Date = { .now }) {
         (self.file, self.now) = (KeptFile(file), now)
@@ -184,10 +191,11 @@ public final class CheckLog {
         save()
     }
 
-    /// Every check the hub doesn't have as it stands, also those made without signal. One try: what doesn't get there
-    /// stays for the next time this is asked. To be asked after the area report, never before it.
-    public func upload() async {
-        guard load(), !isUploading, !isNotServed, let toHub else { return }
+    /// One batch of those the hub doesn't have as they stand, the oldest, also those made without signal. What doesn't
+    /// get there stays for another time. To be asked last of all a wake sends, and never before the area report.
+    public func upload(inFront: Bool = false) async {
+        guard load(), !isUploading, !isNotServed, let toHub, !(isHeld && inFront) else { return }
+        if let triedAt, now().timeIntervalSince(triedAt) < (inFront ? apart.inFront : apart.behind) { return }
         isUploading = true
         defer { isUploading = false }
         while true {
@@ -206,7 +214,11 @@ public final class CheckLog {
             guard !batch.isEmpty else { return }
             var outcome = CheckUpload.stored
             if !wires.isEmpty {
-                do { outcome = try await toHub(wires) } catch { return }
+                (triedAt, isHeld) = (time, false)
+                do { outcome = try await toHub(wires) } catch {
+                    isHeld = error == .busy
+                    return
+                }
             }
             if outcome == .notServed { isNotServed = true }
             // (only as they went: one changed meanwhile goes again, and an emptied list is another)
@@ -214,9 +226,13 @@ public final class CheckLog {
                 if let index = items.firstIndex(where: { $0 == check }) { items[index].isUploaded = true }
             }
             save()
-            guard outcome == .stored else { return }
+            // (nothing but what was too old: on to the next)
+            guard wires.isEmpty else { return }
         }
     }
+
+    /// The app is in front again: a wake of its own.
+    public func cameToFront() { isHeld = false }
 
     /// The size of the body, written no more tightly than the generated client writes one.
     static func bytes(_ checks: [CheckWire]) -> Int {
@@ -272,6 +288,40 @@ public final class CheckLog {
     }
 
     private func save() { try? file.write(items) }
+}
+
+extension HubClient {
+    /// Takes checks to the hub. Thrown: not there (no signal, the hub busy), and the batch stays.
+    public func send(checks: [CheckWire]) async throws(HubFailure) -> CheckUpload {
+        let body: Components.Schemas.AreaChecksWrite
+        // (a word the spec doesn't have: the hub would refuse it each time)
+        do { body = try JSONDecoder().decode(Components.Schemas.AreaChecksWrite.self, from: JSONEncoder().encode(["checks": checks])) }
+        catch { return .dropped }
+        switch try await reaching({ try await api.putMyAreaChecks(body: .json(body)) }) {
+        case .ok: return .stored
+        case .badRequest, .conflict: return .dropped
+        case .notFound: return .notServed
+        case .unauthorized: throw .signInNeeded
+        case .forbidden: throw .accountInactive
+        case .tooManyRequests, .serviceUnavailable: throw .busy
+        case .default(let status, _): throw HubFailure(status: status)
+        }
+    }
+}
+
+extension CheckLog {
+    public func send(over client: HubClient) {
+        toHub = { (batch: [CheckWire]) async throws(HubFailure) -> CheckUpload in try await client.send(checks: batch) }
+    }
+}
+
+extension AreaSession {
+    /// Whether or not the hub has had the area report: one that keeps failing is what the checks should show. Also while
+    /// paused.
+    public func upload(_ checks: CheckLog, inFront: Bool = false) async {
+        guard isOn else { return }
+        await checks.upload(inFront: inFront)
+    }
 }
 
 /// The hub, with a note of what it took (`CheckLog`).

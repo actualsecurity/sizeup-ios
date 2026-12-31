@@ -1,4 +1,4 @@
-# sizeup 4ec925a9093eefe05238cc677de6fcba7aca0628 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup add6c81860ec64833dd96ca454fb69c80675c910 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3327,6 +3327,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/area/checks:
+    put:
+      operationId: putMyAreaChecks
+      summary: Send what the phone's automatic duty checks found
+      description: 'For finding out why automatic duty did not work: the checks since the last send, also those
+        made without signal. It decides nothing (no duty, area or manning) and `PUT /me/area` never depends on it.
+        Never a position: any field the schema does not name is refused. Sent while sharing is on, or paused by
+        the app itself. Kept 7 days, at most 500 a person, read by app admins only; deleted when sharing is turned
+        off or the person is deactivated. The same `id` from the same phone replaces what was sent before. After
+        no signal, 429 or 503 the phone keeps the batch and sends it at a later wake (never a retry loop); after
+        400, 404 (an older hub) or 409 it drops it.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AreaChecksWrite'
+      responses:
+        '200':
+          description: How many were kept (one found over 7 days ago is not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AreaChecksResult'
+        '400':
+          description: A body that is not the schema's, or breaks a rule in it (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Sharing is off (area_off), or another of the person's phones reports (other_device).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/rig/position:
     put:
       operationId: putMyRigPosition
@@ -4841,6 +4915,114 @@ components:
           type: number
         rev:
           $ref: '#/components/schemas/Rev'
+    AreaChecksResult:
+      type: object
+      required:
+      - stored
+      - server_time
+      properties:
+        stored:
+          type: integer
+          minimum: 0
+        server_time:
+          type: number
+    AreaChecksWrite:
+      type: object
+      description: 'Checks of automatic duty, and nothing else. The hub refuses any other field (400), so a position
+        or an accuracy can never be accepted, stored or logged. This is an exception to "unknown fields are ignored".
+        At most 4096 bytes: more checks go in further requests.
+
+        '
+      required:
+      - checks
+      additionalProperties: false
+      properties:
+        checks:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required:
+            - id
+            - age_s
+            - woke
+            - found
+            - told
+            - app
+            additionalProperties: false
+            properties:
+              id:
+                type: integer
+                minimum: 1
+                description: This phone's own count of its checks; the same id again replaces the earlier one.
+              age_s:
+                type: number
+                minimum: 0
+                description: Seconds from when the check was made to this send. Over 604800 (7 days) is not kept.
+              woke:
+                type: string
+                enum:
+                - circle
+                - record
+                - moved
+                - alert
+                - refresh
+                - opened
+                description: 'What had the app running: an event of a circle, the system''s record of one, a significant
+                  move, an alert, background refresh, or the person opening the app.
+
+                  '
+              found:
+                type: string
+                enum:
+                - firehouse
+                - area
+                - outside
+                - unknown
+              at:
+                type: string
+                maxLength: 64
+                description: The firehouse's id; with `found` firehouse, and only then.
+              told:
+                type: string
+                enum:
+                - taken
+                - unchanged
+                - failed
+                - refused
+                - not_sent
+                description: 'What came of telling the hub; unchanged: not sent, the hub already has just that.'
+              answer:
+                type: string
+                pattern: ^[a-z_]{1,40}$
+                description: The hub's error code, or offline.
+              missing:
+                type: array
+                uniqueItems: true
+                items:
+                  type: string
+                  enum:
+                  - always
+                  - precise
+                  - 'off'
+                  - refresh
+                  - low_power
+                description: 'What the app lacks: location not Always, not precise or off; Background App Refresh
+                  off (refresh); Low Power Mode holding refresh back (low_power). The last two pause nothing.
+
+                  '
+              event:
+                type: string
+                enum:
+                - paused
+                - resumed
+                description: Automatic duty paused or went on again at this check; `missing` says why.
+              app:
+                type: string
+                minLength: 1
+                maxLength: 32
+                description: The app's version.
     AreaMine:
       type: object
       description: The signed-in person's own sharing. Off until they turn it on.
@@ -7069,6 +7251,47 @@ components:
           at:
             type: number
             description: Unix seconds, on the same clock as the stream's `at`.
+      - title: page
+        description: 'A page going out now on a picked paging channel: the departments whose tones have been heard,
+          in the order heard and in the console''s words. Sent when the first is heard (at once on a listen opened
+          meanwhile), when one is added or corrected, and at its end. `ended` true: stop showing `id`; its departments
+          may then be empty.
+
+          '
+        required:
+        - type
+        - id
+        - channel
+        - departments
+        - ours
+        - ended
+        properties:
+          type:
+            const: page
+          id:
+            type: string
+            description: Names this page; the same until it ends.
+          channel:
+            type: string
+            description: The channel's key.
+          departments:
+            type: array
+            items:
+              type: object
+              required:
+              - name
+              - ours
+              properties:
+                name:
+                  type: string
+                  description: 'A tone pair nobody knows: "unknown 741.3/623.7".'
+                ours:
+                  type: boolean
+          ours:
+            type: boolean
+            description: One of them is ours.
+          ended:
+            type: boolean
       - title: alert
         description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
           alert.

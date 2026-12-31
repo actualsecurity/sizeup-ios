@@ -250,6 +250,42 @@ private final class Waits: Sendable {
     }
 }
 
+@Test @MainActor func aPausesCheckGoesAtOnce() async {
+    let (hub, watch, sent) = (Hub(), Watch(), Sent())
+    let session = await session(hub, watch)
+    let log = CheckLog(file: FileManager.default.temporaryDirectory.appending(path: "checks-\(UUID()).json"))
+    log.toHub = { batch throws(HubFailure) -> CheckUpload in
+        sent.batches.append(batch)
+        return .stored
+    }
+    session.paused = { log.note($0 ? .paused : .resumed) }
+    await session.turnOn()
+    await session.location(isLacking: true, isAllowed: true)
+    #expect(session.isPaused)
+    await session.upload(log)
+    #expect(sent.batches.map { $0.map(\.event) } == [["paused"]])
+}
+
+@MainActor private final class Sent { var batches: [[CheckWire]] = [] }
+
+@Test @MainActor func checksGoWhileAnAreaReportKeepsFailing() async {
+    let (hub, watch, sent) = (Hub(), Watch(), Sent())
+    let session = await session(hub, watch)
+    let log = CheckLog(file: FileManager.default.temporaryDirectory.appending(path: "checks-\(UUID()).json"))
+    log.toHub = { batch throws(HubFailure) -> CheckUpload in
+        sent.batches.append(batch)
+        return .stored
+    }
+    await session.turnOn()
+    await hub.set { $0.isReachable = false }
+    watch.found = Presence.Report(inside: false, at: nil, forSeconds: nil, ageSeconds: 0)
+    await session.send()
+    #expect(session.isUnsent)
+    log.add(.circle, found: .outOfArea)
+    await session.upload(log)
+    #expect(sent.batches.count == 1)
+}
+
 @Test @MainActor func withLocationNarrowedTheHubHearsPausedAndThePersonIsToldOnce() async {
     let (hub, watch, told) = (Hub(), Watch(), Told())
     let session = await session(hub, watch, Shelf(), told)

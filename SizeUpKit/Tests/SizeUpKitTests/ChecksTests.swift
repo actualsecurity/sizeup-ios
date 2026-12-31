@@ -4,13 +4,16 @@ import Testing
 
 private func file() -> URL { FileManager.default.temporaryDirectory.appending(path: "checks-\(UUID()).json") }
 private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, ageSeconds: 0)
+private func body(_ name: String) throws -> Data { try JSONSerialization.data(withJSONObject: fixture(name)) }
 
 /// The hub's route: what was taken to it, and what it does with it.
 @MainActor private final class Route {
     var batches: [[CheckWire]] = []
     var outcome = CheckUpload.stored
     var failure: HubFailure?
+    /// Nothing held apart unless a test says so.
     func wire(_ log: CheckLog) {
+        log.apart = (0, 0)
         log.toHub = { [weak self] batch throws(HubFailure) -> CheckUpload in
             self?.batches.append(batch)
             if let failure = self?.failure { throw failure }
@@ -34,14 +37,53 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     #expect(route.batches.map { $0.map(\.woke) } == [["circle", "refresh"], ["opened"]])
 }
 
-@Test @MainActor func manyGoInSeveralRequestsOfAtMostTwentyAndFourKilobytesOldestFirst() async {
+@Test @MainActor func manyGoOneRequestAtATimeOfAtMostTwentyAndFourKilobytesOldestFirst() async {
     let route = Route(), log = CheckLog(file: file())
     route.wire(log)
     for _ in 0..<45 { log.add(.circle, found: .inArea) }
     await log.upload()
+    #expect(route.batches.count == 1)
+    for _ in 0..<5 { await log.upload() }
     #expect(route.batches.allSatisfy { $0.count <= 20 && CheckLog.bytes($0) <= 4096 })
     let ids = route.batches.flatMap { $0.map(\.id) }
     #expect(ids.count == 45 && ids == ids.sorted())
+}
+
+@Test @MainActor func batchesAreAMinuteApartBehindTheScreenAndFiveSecondsInFront() async {
+    var time = Date(timeIntervalSince1970: 1_800_000_000)
+    let route = Route(), log = CheckLog(file: file(), now: { time })
+    route.wire(log)
+    log.apart = (60, 5)
+    for _ in 0..<100 { log.add(.circle, found: .inArea) }
+    await log.upload()
+    time += 59
+    await log.upload()
+    #expect(route.batches.count == 1)
+    time += 1
+    await log.upload()
+    #expect(route.batches.count == 2)
+    time += 4
+    await log.upload(inFront: true)
+    #expect(route.batches.count == 2)
+    time += 1
+    await log.upload(inFront: true)
+    #expect(route.batches.count == 3)
+}
+
+@Test @MainActor func afterABusyHubNothingGoesUntilAnotherWake() async {
+    var time = Date(timeIntervalSince1970: 1_800_000_000)
+    let route = Route(), log = CheckLog(file: file(), now: { time })
+    route.wire(log)
+    log.add(.circle, found: .inArea)
+    route.failure = .busy
+    await log.upload(inFront: true)
+    route.failure = nil
+    time += 3600
+    await log.upload(inFront: true)
+    #expect(route.batches.count == 1)
+    log.cameToFront()
+    await log.upload(inFront: true)
+    #expect(route.batches.count == 2)
 }
 
 @Test @MainActor func longChecksGoFewerToARequest() async {
@@ -50,7 +92,7 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     log.missing = { ["always", "refresh", "low_power"] }
     log.version = String(repeating: "9", count: 32)
     for number in 0..<20 { log.add(.circle, found: .at("example-firehouse-with-a-long-identifier-\(number)")) }
-    await log.upload()
+    for _ in 0..<5 { await log.upload() }
     #expect(route.batches.count > 1 && route.batches.flatMap { $0 }.count == 20)
     #expect(route.batches.allSatisfy { CheckLog.bytes($0) <= 4096 })
 }
@@ -168,4 +210,39 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     let path = file()
     try Data(#"[{"id":1,"date":0,"cause":"circle","isSent":true}]"#.utf8).write(to: path)
     #expect(CheckLog(file: path).items.map(\.cause) == [.circle])
+}
+
+private func refusing(_ status: Int) -> FakeHub {
+    status == 0 ? FakeHub(error: URLError(.notConnectedToInternet))
+        : FakeHub(status, Data(#"{"error":{"code":"x","message":"x"}}"#.utf8), retryAfter: status == 429 || status == 503 ? "30" : nil)
+}
+
+/// 0: no signal.
+@Test(arguments: [0, 429, 503]) @MainActor func aBatchThatDidNotGetThereIsKeptAndGoesAtALaterWake(status: Int) async throws {
+    let (path, away) = (file(), refusing(status))
+    let log = CheckLog(file: path)
+    log.add(.circle, found: .inArea)
+    log.send(over: away.client())
+    await log.upload()
+    #expect(await away.asked?.path == "/api/v1/me/area/checks")
+    let (next, hub) = (CheckLog(file: path), FakeHub(200, try body("AreaChecksResult")))
+    next.send(over: hub.client())
+    await next.upload()
+    let sent = try #require(try JSONSerialization.jsonObject(with: await hub.sent) as? [String: Any])
+    let checks = try #require(sent["checks"] as? [[String: Any]])
+    #expect(checks.count == 1 && checks[0]["woke"] as? String == "circle" && checks[0]["found"] as? String == "area")
+    #expect(await hub.asked?.method == .put)
+}
+
+@Test(arguments: [400, 404, 409]) @MainActor func aBatchTheHubRefusesIsDropped(status: Int) async throws {
+    let (path, refused) = (file(), refusing(status))
+    let log = CheckLog(file: path)
+    log.add(.circle, found: .inArea)
+    log.send(over: refused.client())
+    await log.upload()
+    #expect(await refused.asked != nil)
+    let (next, hub) = (CheckLog(file: path), FakeHub(200, try body("AreaChecksResult")))
+    next.send(over: hub.client())
+    await next.upload()
+    #expect(await hub.asked == nil)
 }
