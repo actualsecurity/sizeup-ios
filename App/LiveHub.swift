@@ -14,7 +14,7 @@ final class LiveHub {
     private(set) var rigSharing: RigConsent?
     private(set) var people: [RigPerson] = []
     private(set) var dispatching: Dispatching?
-    /// Where the units are, while a call's map is on screen.
+    /// Where the units are, while a map that shows them is on screen.
     private(set) var places: [RigPlace] = []
     private var placesMark: String?
     private var placesReadAt: Date?
@@ -350,7 +350,7 @@ final class LiveHub {
         }
     }
 
-    /// Reads where the units are until cancelled: only while a call's map is on screen, since nothing tells of a move.
+    /// Reads where the units are until cancelled: only while a map of them is on screen, since nothing tells of a move.
     func followRigs() async {
         while !Task.isCancelled {
             var wait = 5.0
