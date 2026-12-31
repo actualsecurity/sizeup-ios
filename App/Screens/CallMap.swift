@@ -137,12 +137,13 @@ struct CallMap: UIViewRepresentable {
                 mark.from = MapLookFile.shared.zooms.sitePoints
             case .hydrant(let sign):
                 let id = "hydrant:\(hydrant?.id ?? title)"
-                mark = MapMark(id: id, rank: sign.isLeast ? .nearestHydrant : .hydrant, look: .hydrant(sign), point: point)
-                if !sign.isLeast {
-                    mark.from = MapLookFile.shared.zooms.hydrantClass
-                    far = MapMark(id: id + "#far", rank: .hydrant, look: .hydrantFar(isOut: sign.isOut), point: point)
-                    far?.upTo = MapLookFile.shared.zooms.hydrantClass
-                }
+                let rank: MapRank = sign.isLeast ? .nearestHydrant : .hydrant
+                // (the least hose says its class and length once its line is drawn; the others their class a little before)
+                let close = sign.isLeast ? MapLookFile.shared.zooms.hose : MapLookFile.shared.zooms.hydrantClass
+                mark = MapMark(id: id, rank: rank, look: .hydrant(sign), point: point)
+                mark.from = close
+                far = MapMark(id: id + "#far", rank: rank, look: .hydrantFar(isOut: sign.isOut), point: point)
+                far?.upTo = close
             // (no firehouses on a call's map)
             case .firehouse: return []
             case .layer(let layer):
@@ -194,12 +195,11 @@ private extension RigMark {
         }
         // (several estimated to the same place share a mark: drawn as the first of them)
         let kind = VehicleKind(kind: units.first { id.hasPrefix($0.id) }?.kind ?? "", name: names.first ?? "")
-        var mark = MapMark(id: "rig:\(id)", rank: .rig, look: .closure, point: drawn)
+        var mark = MapMark(id: "rig:\(id)", rank: .rig, look: .closure(isFull: true), point: drawn)
         (mark.title, mark.detail, mark.spoken, mark.glides) = (names.joined(separator: ", "), detail, spoken, true)
         mark.ahead = ahead
         mark.rig = RigSign(kind: kind, code: MarkLook.code(names), state: state, heading: heading, isOnScene: !isComing)
-        // (those responding over the others, the estimated under)
-        mark.order = sureness == .estimated ? 0 : isRun ? 2 : 1
+        mark.order = mark.rig?.layer ?? 0
         return mark
     }
 }

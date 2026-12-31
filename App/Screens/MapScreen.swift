@@ -118,6 +118,22 @@ struct MapScreen: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+        case .rigs(let ids):
+            let rigs = ids.compactMap { id in map.rigs.first { $0.id == id } }
+            if !rigs.isEmpty {
+                MapCard(close: { self.picked = nil }) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(rigs) { rig in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(rig.name).font(.headline)
+                                if !rig.status.isEmpty { Text(rig.status) }
+                                PlaceAge(sureness: rig.sureness)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
         case .firehouse(let id):
             if let house = map.firehouses.first(where: { $0.id == id }) {
                 MapCard(close: { self.picked = nil }) {

@@ -203,6 +203,8 @@ public struct MapFraming: Hashable, Sendable {
 public enum MapPick: Hashable, Sendable {
     case call(SizeUp.ID)
     case rig(String)
+    /// Rigs lying together where they were tapped.
+    case rigs([String])
     case firehouse(String)
     case hydrant(Hydrant.ID)
     case layer(MapLayers.Mark)

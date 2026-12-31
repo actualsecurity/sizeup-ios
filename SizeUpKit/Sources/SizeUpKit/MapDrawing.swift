@@ -22,6 +22,27 @@ public enum MapOutline {
         return near.min { $0.metres < $1.metres }?.ring
     }
 
+    /// A way to the building, ended where it first meets the wall: nothing is drawn over the number on its roof.
+    public static func way(_ way: [Point], upTo ring: [Point]) -> [Point] {
+        guard ring.count >= 3 else { return way }
+        var kept: [Point] = []
+        for (from, to) in zip(way, way.dropFirst()) {
+            kept.append(from)
+            if contains(from, ring) { return kept }
+            let meets = zip(ring, ring.dropFirst() + [ring[0]]).compactMap { a, b -> Double? in
+                let (dx, dy) = (to.longitude - from.longitude, to.latitude - from.latitude)
+                let (ex, ey) = (b.longitude - a.longitude, b.latitude - a.latitude)
+                let across = dx * ey - dy * ex
+                guard across != 0 else { return nil }
+                let part = ((a.longitude - from.longitude) * ey - (a.latitude - from.latitude) * ex) / across
+                let side = ((a.longitude - from.longitude) * dy - (a.latitude - from.latitude) * dx) / across
+                return (0...1).contains(part) && (0...1).contains(side) ? part : nil
+            }
+            if let first = meets.min() { return kept + [from.toward(to, by: first)] }
+        }
+        return way
+    }
+
     static func contains(_ point: Point, _ ring: [Point]) -> Bool {
         var isInside = false
         var last = ring[ring.count - 1]
@@ -63,9 +84,12 @@ public enum MapTap {
         }
     }
 
-    public static func hit(_ boxes: [Box], x: Double, y: Double) -> String? {
+    public static func hit(_ boxes: [Box], x: Double, y: Double) -> String? { under(boxes, x: x, y: y).first }
+
+    /// All under the finger, the one meant first. Rigs are never moved apart: a tap on several means all of them.
+    public static func under(_ boxes: [Box], x: Double, y: Double) -> [String] {
         boxes.filter { abs($0.x - x) <= max($0.width, least) / 2 && abs($0.y - y) <= max($0.height, least) / 2 }
-            .min { ($0.rank, hypot($0.x - x, $0.y - y)) < ($1.rank, hypot($1.x - x, $1.y - y)) }?.id
+            .sorted { ($0.rank, hypot($0.x - x, $0.y - y), $0.id) < ($1.rank, hypot($1.x - x, $1.y - y), $1.id) }.map(\.id)
     }
 }
 
@@ -112,54 +136,20 @@ public enum Glide {
     }
 }
 
-/// Where rigs go when they would lie over the call, another sign that stays, or each other: moved just clear, and drawn
-/// with a line back to where they are. None is ever left out.
-public enum MapSpread {
-    /// On the screen, in points.
+/// Where a label goes. Only labels choose a side: what they name stays where it is, whatever it lies on.
+public enum MapLabel {
+    /// On the screen, in points, from the middle of what is named.
     public struct Move: Hashable, Sendable {
         public var x, y: Double
         public init(x: Double = 0, y: Double = 0) { (self.x, self.y) = (x, y) }
     }
 
-    private static let step = 6.0, farthest = 240.0, directions = 16
-
-    /// Where a label goes beside its rig: the first side that is free, right, left, below, above; else the right.
+    /// Beside its box: the first side that is free, right, left, below, above; else the right.
     public static func beside(_ box: MapTap.Box, width: Double, height: Double, clearOf taken: [MapTap.Box]) -> Move {
         let (across, down) = ((box.width + width) / 2, (box.height + height) / 2)
         let sides = [Move(x: across), Move(x: -across), Move(y: down), Move(y: -down)]
         return sides.first { move in
             !taken.contains { abs(box.x + move.x - $0.x) < (width + $0.width) / 2 && abs(box.y + move.y - $0.y) < (height + $0.height) / 2 }
         } ?? sides[0]
-    }
-
-    /// For the boxes that have to move, by how much. The first given keeps its place before the later ones.
-    public static func moves(of boxes: [MapTap.Box], clearOf fixed: [MapTap.Box]) -> [String: Move] {
-        var taken = fixed, moves: [String: Move] = [:]
-        for box in boxes {
-            func covered(_ move: Move) -> MapTap.Box? {
-                taken.first { abs(box.x + move.x - $0.x) < (box.width + $0.width) / 2 && abs(box.y + move.y - $0.y) < (box.height + $0.height) / 2 }
-            }
-            var chosen = Move()
-            if let under = covered(chosen) {
-                // (away from what it lies on first, then to either side of that)
-                let away = atan2(box.y - under.y, box.x - under.x)
-                search: for far in stride(from: step, through: farthest, by: step) {
-                    for turn in 0..<directions {
-                        let side = Double((turn + 1) / 2) * (turn.isMultiple(of: 2) ? -1 : 1)
-                        let angle = away + side * 2 * .pi / Double(directions)
-                        let move = Move(x: far * cos(angle), y: far * sin(angle))
-                        if covered(move) == nil {
-                            chosen = move
-                            break search
-                        }
-                    }
-                }
-            }
-            if chosen != Move() { moves[box.id] = chosen }
-            var there = box
-            (there.x, there.y) = (box.x + chosen.x, box.y + chosen.y)
-            taken.append(there)
-        }
-        return moves
     }
 }

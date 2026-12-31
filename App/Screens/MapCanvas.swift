@@ -33,6 +33,16 @@ struct RigSign: Equatable {
     let heading: Double?
     var isOnScene = false
 
+    /// Which lies over which: old and estimated at the bottom, then idle, on scene, responding.
+    var layer: Double {
+        switch drawnAs {
+        case .responding: 3
+        case .onScene: 2
+        case .idle, .outOfService: 1
+        case .stale, .estimated: 0
+        }
+    }
+
     var drawnAs: MapVehicle.State {
         switch state {
         case .run: .responding
@@ -51,8 +61,9 @@ struct MapScene {
     var marks: [MapMark] = []
     /// The least hose, hydrant first.
     var lay: [Point] = []
-    /// A rig's least length, nose to tail, in points: longer in a call than on the Map page.
-    var rigLength = 56.0
+    /// A rig's least length, nose to tail, in points: zoomed out, and close in (longer in a call than on the Map page).
+    var rigLength = MapLookFile.shared.widths.rigLength[0]
+    var rigCloseLength = MapLookFile.shared.widths.rigLength[1]
     /// Red rings that pulse under the rigs responding: a layer of their own. Off.
     var hasRings = MapScene.ringsAreOn
     static let ringsAreOn = false
@@ -70,6 +81,8 @@ struct MapScene {
 @MainActor final class MapCanvas: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
     /// A mark's id, or nil for a tap on nothing.
     var onPick: (String?) -> Void = { _ in }
+    /// A tap on rigs lying together: their marks' ids. Without it the map only says which they are.
+    var onPickSeveral: (([String]) -> Void)?
     var onMoved: () -> Void = {}
     /// What is in view, once it has stopped moving: for what is asked for by area.
     var onSettled: (MapArea, Double) -> Void = { _, _ in }
@@ -93,17 +106,15 @@ struct MapScene {
     private var link: CADisplayLink?
     /// The call's building as found in the streets' tiles.
     private var building: (call: Point, ring: [Point]?)?
-    /// The top of the lit building.
-    private var litTop: Double?
-    /// The building's sides have their letters. (The streets that say which is A may come after the building.)
-    private var hasSides = false
-    /// Where rigs are drawn when moved clear of the call or of each other.
-    private var moved: [String: Point] = [:]
+    /// The lit building's outsides, as drawn; nil: not drawn yet.
+    private var lit: [[Point]]?
+    /// Its sides' letters. (The streets that say which is A may come after the building.)
+    private var letters: [MapSides.Letter] = []
     /// Beats the rings under the rigs that are responding.
     private var pulse: CADisplayLink?
     private var images: [MarkLook: String] = [:]
     private var bubble: UILabel?
-    private var bubbleAt: String?
+    private var bubbleAt: [String] = []
     private let credit = UILabel()
     /// Said when no streets have come: the marks are drawn all the same.
     private let missing = UILabel()
@@ -111,7 +122,6 @@ struct MapScene {
 
     private static let buildingSource = "call-building", laySource = "hose", closureSource = "closures",
                        outlineSource = "outlines", numberSource = "numbers", sideSource = "sides",
-                       leadSource = "rig-leads", leadEndSource = "rig-places",
                        tagSource = "rig-tags", ringSource = "rig-rings"
 
     func make(isDark: Bool) -> FramedMap {
@@ -231,6 +241,7 @@ struct MapScene {
             case .layer: [(0, 24), (file.exits, 24), (file.mileposts, 24), (file.tracks, 24)]
             case .sitePoint: [(0, 24), (file.sitePoints, 24)]
             case .hydrant: [(0, file.hydrantClass), (file.hydrantClass, 24)]
+            case .nearestHydrant: [(0, file.hose), (file.hose, 24)]
             default: [(0, 24)]
             }
             return zooms.map { Band(rank: rank, from: $0.0, upTo: $0.1) }
@@ -250,7 +261,7 @@ struct MapScene {
         isStyled = true
         // (told twice about one style: it has its layers already)
         guard style.source(withIdentifier: Self.buildingSource) == nil else { return }
-        images = [:]
+        (images, lit, letters) = ([:], nil, [])
         let look = isDark ? MapLook.night : MapLook.day
         let file = MapLookFile.shared, widths = file.widths
         let red = UIColor(hex: file.colors.call)
@@ -288,8 +299,11 @@ struct MapScene {
         ground(line("call-building-line", building, red, width: Self.changing(widths.callBuildingLine)))
 
         let hose = source(Self.laySource, style)
-        ground(line("hose-rim", hose, isDark ? .black : .white, width: Self.changing(widths.hoseRim)))
-        ground(line("hose-line", hose, UIColor(hex: file.colors.hose), width: Self.changing(widths.hose)))
+        for layer in [line("hose-rim", hose, isDark ? .black : .white, width: Self.changing(widths.hoseRim)),
+                      line("hose-line", hose, UIColor(hex: file.colors.hose), width: Self.changing(widths.hose))] {
+            layer.minimumZoomLevel = Float(file.zooms.hose)
+            ground(layer)
+        }
 
         let closed = source(Self.closureSource, style)
         ground(line("closed-rim", closed, .white, width: Self.constant(widths.closureRim)))
@@ -320,13 +334,6 @@ struct MapScene {
             ring.circleStrokeWidth = Self.constant(number == 0 ? 3 : 2)
             ground(ring)
         }
-        let dark = isDark ? UIColor.white : UIColor(white: 0.1, alpha: 1)
-        ground(line("lead-line", source(Self.leadSource, style), dark, width: Self.constant(2)))
-        let ends = MLNCircleStyleLayer(identifier: "lead-end", source: source(Self.leadEndSource, style))
-        ends.circleRadius = Self.constant(4)
-        ends.circleColor = Self.constant(dark)
-        ground(ends)
-
         // (the letters of the building's sides lie under every mark)
         let sides = MLNSymbolStyleLayer(identifier: Self.sideSource, source: source(Self.sideSource, style))
         sides.iconImageName = NSExpression(forKeyPath: "image")
@@ -343,8 +350,14 @@ struct MapScene {
             layer.iconAllowsOverlap = Self.constant(band.rank.isAlwaysShown)
             layer.minimumZoomLevel = Float(band.from)
             layer.maximumZoomLevel = Float(band.upTo)
-            // (the call's pin stands on its place)
-            if band.rank == .call { layer.iconAnchor = Self.constant("bottom") }
+            // (the call's pin stands on its place, smaller zoomed out)
+            if band.rank == .call {
+                layer.iconAnchor = Self.constant("bottom")
+                let zooms = [file.zooms.rigGrows: widths.pinScale[0], file.zooms.rigGrown: widths.pinScale[1]]
+                layer.iconScale = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
+            }
+            // (a rig's picture is a square, mostly empty when it is turned: nothing gives way to its empty corners)
+            if band.rank == .rig { layer.iconIgnoresPlacement = Self.constant(true) }
             style.addLayer(layer)
         }
         // (the rigs' codes where they aren't on a roof, over every mark)
@@ -385,11 +398,11 @@ struct MapScene {
             }
         }
         set(Self.closureSource, closed, style)
-        set(Self.laySource, scene.lay.count > 1 ? [Self.polyline(scene.lay)] : [], style)
         drawOutlines(style)
+        lit = nil
         drawBuilding()
         for band in Band.all where band.rank != .rig { drawMarks(band, style) }
-        keepClear()
+        label()
     }
 
     private static func polyline(_ points: [Point]) -> MLNPolylineFeature {
@@ -444,19 +457,28 @@ struct MapScene {
         }, style)
     }
 
-    /// Where a mark is drawn. The call's pin stands on the top edge of its building when that is lit, so that the
-    /// building and its number can still be seen.
+    /// Where a mark is drawn: where it is, whatever else is there. Only the call's pin, when its building is lit, has its
+    /// tip on the building's top edge, so that the building and its number can still be seen.
     private func place(of mark: MapMark) -> Point {
-        if mark.rank == .call, mark.point == scene.ofCall, let litTop { return Point(latitude: litTop, longitude: mark.point.longitude) }
-        return moved[mark.id] ?? at[mark.id] ?? mark.point
+        if mark.rank == .call, mark.point == scene.ofCall, let top = lit?.first?.map(\.latitude).max() {
+            return Point(latitude: top, longitude: mark.point.longitude)
+        }
+        return at[mark.id] ?? mark.point
     }
 
     /// A rig's length on the screen: at least what the scene asks for, its real size close in.
     private func length(of rig: RigSign) -> Int {
         guard let map else { return Int(scene.rigLength) }
         let real = VehicleShape.of(rig.kind).length / map.metersPerPoint(atLatitude: map.centerCoordinate.latitude)
-        // (in steps: a drawing for every point of length would be a lot of drawings)
-        return Int((min(150, max(scene.rigLength, real)) / 4).rounded(.up)) * 4
+        // (real size in steps: a drawing for every point of length would be a lot of drawings)
+        return Int(min(150, max(leastLength, (real / 4).rounded(.up) * 4)).rounded())
+    }
+
+    /// Short zoomed out, where the streets have to be seen round it; longer close in.
+    private var leastLength: Double {
+        let zooms = MapLookFile.shared.zooms
+        let part = ((map?.zoomLevel ?? 0) - zooms.rigGrows) / (zooms.rigGrown - zooms.rigGrows)
+        return scene.rigLength + (scene.rigCloseLength - scene.rigLength) * min(1, max(0, part))
     }
 
     private func heading(of mark: MapMark, _ rig: RigSign) -> Int {
@@ -480,9 +502,18 @@ struct MapScene {
         return .vehicle(rig.kind, rig.drawnAs, code: hasCodeOnRoof(rig) ? rig.code : nil, heading: heading(of: mark, rig), length: length(of: rig))
     }
 
+    private var pinScale: CGFloat {
+        let zooms = MapLookFile.shared.zooms, scale = MapLookFile.shared.widths.pinScale
+        let part = ((map?.zoomLevel ?? 0) - zooms.rigGrows) / (zooms.rigGrown - zooms.rigGrows)
+        return scale[0] + (scale[1] - scale[0]) * min(1, max(0, part))
+    }
+
     /// What a mark takes up: a rig less than its square picture.
     private func size(of mark: MapMark) -> CGSize {
-        guard let rig = mark.rig else { return look(of: mark).image(isDark: isDark).size }
+        guard let rig = mark.rig else {
+            let size = look(of: mark).image(isDark: isDark).size, scale = mark.rank == .call ? pinScale : 1
+            return CGSize(width: size.width * scale, height: size.height * scale)
+        }
         let long = Double(length(of: rig)), wide = long * 0.42, turn = Double(heading(of: mark, rig)) * .pi / 180
         return CGSize(width: abs(long * sin(turn)) + abs(wide * cos(turn)), height: abs(long * cos(turn)) + abs(wide * sin(turn)))
     }
@@ -503,7 +534,7 @@ struct MapScene {
     private var marks: [MapMark] {
         scene.marks + scene.closures.compactMap { closure in
             guard let point = closure.signAt else { return nil }
-            var mark = MapMark(id: "closure:\(closure.id)", rank: .closure, look: .closure, point: point)
+            var mark = MapMark(id: "closure:\(closure.id)", rank: .closure, look: .closure(isFull: closure.isFull), point: point)
             (mark.title, mark.detail, mark.spoken) = (closure.street, closure.words, "\(closure.street), \(closure.words)")
             return mark
         }
@@ -514,10 +545,8 @@ struct MapScene {
     private func drawBuilding() {
         guard let map, let style = map.style else { return }
         guard let call = scene.ofCall else {
-            (building, litTop) = (nil, nil)
-            set(Self.buildingSource, [], style)
-            set(Self.sideSource, [], style)
-            hasSides = false
+            building = nil
+            light([], [], style)
             return
         }
         let rings: [[[Point]]]
@@ -529,21 +558,39 @@ struct MapScene {
             if building?.call != call || building?.ring == nil { building = (call, MapOutline.ofCall(at: call, among: tileRings(style))) }
             rings = building?.ring.map { [[$0]] } ?? []
         }
-        set(Self.buildingSource, rings.compactMap { Self.polygon($0) }, style)
-        let top = rings.first?.first?.map(\.latitude).max()
-        if top != litTop {
-            litTop = top
-            for band in Band.all where band.rank == .call { drawMarks(band, style) }
-        }
-        drawSides(rings.count == 1 ? rings[0].first ?? [] : [], style)
+        light(rings, rings.count == 1 ? MapSides.letters(around: rings[0].first ?? [], address: scene.address, streets: tileStreets(style)) : [], style)
     }
 
-    private func drawSides(_ ring: [Point], _ style: MLNStyle) {
-        let letters = ring.isEmpty ? [] : MapSides.letters(around: ring, address: scene.address, streets: tileStreets(style))
-        hasSides = !letters.isEmpty
+    /// Only what changed is handed to the map: it draws again for anything it is handed, and says so, and would be asked for ever.
+    private func light(_ rings: [[[Point]]], _ sides: [MapSides.Letter], _ style: MLNStyle) {
+        let outsides = rings.compactMap(\.first)
+        let isNew = outsides != lit
+        if isNew {
+            lit = outsides
+            set(Self.buildingSource, rings.compactMap { Self.polygon($0) }, style)
+            let way = outsides.first.map { MapOutline.way(scene.lay, upTo: $0) } ?? scene.lay
+            set(Self.laySource, way.count > 1 ? [Self.polyline(way)] : [], style)
+        }
+        guard isNew || sides != letters else { return }
+        letters = sides
+        for band in Band.all where band.rank == .call { drawMarks(band, style) }
+        label()
+    }
+
+    /// Each side's letter at its side; one the pin's head would cover goes beside the head.
+    private func drawLetters(_ style: MLNStyle) {
+        guard let map else { return }
+        let pin = scene.marks.first { $0.rank == .call && $0.point == scene.ofCall }.map { frame(of: $0) }
         set(Self.sideSource, letters.map { letter in
+            var here = letter.point.coordinate
+            let size = MarkLook.side(letter.letter).image(isDark: isDark).size
+            let at = map.convert(here, toPointTo: map)
+            if let pin, pin.intersects(CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height)) {
+                let x = at.x < pin.midX ? pin.minX - size.width / 2 : pin.maxX + size.width / 2
+                here = map.convert(CGPoint(x: x, y: at.y), toCoordinateFrom: map)
+            }
             let point = MLNPointFeature()
-            point.coordinate = letter.point.coordinate
+            point.coordinate = here
             point.attributes = ["image": image(.side(letter.letter), style)]
             return point
         }, style)
@@ -575,7 +622,7 @@ struct MapScene {
     }
 
     /// The tiles can come after the first drawing: the building found in them, and the street for its sides.
-    private var isBuildingUnfinished: Bool { scene.ofCall != nil && (scene.outlines == nil ? building?.ring == nil || !hasSides : !hasSides) }
+    private var isBuildingUnfinished: Bool { scene.ofCall != nil && (scene.outlines == nil && building?.ring == nil || letters.isEmpty) }
 
     func mapViewDidFinishRenderingMap(_: MLNMapView, fullyRendered: Bool) {
         if fullyRendered, isStyled, isBuildingUnfinished { drawBuilding() }
@@ -630,7 +677,7 @@ struct MapScene {
             at[id] = Glide.point(on: glide.way, at: part)
             if part >= 1 { glides[id] = nil }
         }
-        spread()
+        label()
         // (the link holds on to us: it goes once nothing moves, or the map has gone)
         if glides.isEmpty || map?.window == nil {
             link.invalidate()
@@ -648,64 +695,34 @@ struct MapScene {
         }
     }
 
-    func mapViewRegionIsChanging(_: MLNMapView) { keepClear() }
+    func mapViewRegionIsChanging(_: MLNMapView) { label() }
 
     func mapView(_: MLNMapView, regionDidChangeAnimated _: Bool) {
-        keepClear()
+        label()
         settled()
         if isBuildingUnfinished, isStyled { drawBuilding() }
     }
 
-    /// A near hydrant falls under the call's pin: the pin stays on its point, and the hydrant's mark is drawn just clear
-    /// of it, on the same side, so that its length can still be read.
-    private func keepClear() {
-        defer {
-            spread()
-            placeBubble()
-        }
-        guard let style = map?.style else { return }
-        let off = Self.constant(NSValue(cgVector: clearOfCall()))
-        for band in Band.all where band.rank == .nearestHydrant {
-            (style.layer(withIdentifier: band.name) as? MLNSymbolStyleLayer)?.iconOffset = off
-        }
-    }
-
-    /// Rigs step aside for the call, the nearest hydrant, a closure's sign and each other, with a line to where they
-    /// are. A code that isn't on its roof goes in a label on a free side; those responding may have rings.
-    private func spread() {
+    /// What is written beside things: a side's letter, and a rig's code where it isn't on its roof, each on a free side.
+    /// The rigs are drawn where they are, lying over each other if that is how it is; those responding may have rings.
+    private func label() {
+        defer { placeBubble() }
         guard let map, let style = map.style, isStyled, !map.bounds.isEmpty else { return }
-        func box(_ mark: MapMark, _ frame: CGRect) -> MapTap.Box {
-            MapTap.Box(id: mark.id, rank: mark.rank, x: frame.midX, y: frame.midY, width: frame.width, height: frame.height)
-        }
-        func coordinate(_ x: Double, _ y: Double) -> CLLocationCoordinate2D { map.convert(CGPoint(x: x, y: y), toCoordinateFrom: map) }
+        drawLetters(style)
         let shown = marks.filter { isShownAtThisZoom($0) }
-        let fixed = shown.filter { $0.rank == .call || $0.rank == .nearestHydrant || $0.rank == .closure }.map { box($0, frame(of: $0)) }
-        // (those responding keep their places first, the estimated ones last)
-        let rigs = shown.filter { $0.rank == .rig }.sorted { ($0.order, $1.id) > ($1.order, $0.id) }
-        let boxes = rigs.map { box($0, frame(at: $0, isTruePlace: true)) }
-        let moves = MapSpread.moves(of: boxes, clearOf: fixed)
-        let there = boxes.map { one in
-            var there = one
-            (there.x, there.y) = (one.x + (moves[one.id]?.x ?? 0), one.y + (moves[one.id]?.y ?? 0))
-            return there
+        func box(_ mark: MapMark) -> MapTap.Box {
+            let frame = frame(of: mark)
+            return MapTap.Box(id: mark.id, rank: mark.rank, x: frame.midX, y: frame.midY, width: frame.width, height: frame.height)
         }
-        var places: [String: Point] = [:], lines: [MLNShape & MLNFeature] = [], ends: [MLNShape & MLNFeature] = []
-        var tags: [MLNShape & MLNFeature] = [], rings: [MLNShape & MLNFeature] = [], taken = fixed + there
-        for (mark, box) in zip(rigs, there) {
-            var here = at[mark.id] ?? mark.point
-            if moves[mark.id] != nil {
-                let to = coordinate(box.x, box.y), truly = here
-                here = Point(latitude: to.latitude, longitude: to.longitude)
-                places[mark.id] = here
-                lines.append(Self.polyline([truly, here]))
-                let end = MLNPointFeature()
-                end.coordinate = truly.coordinate
-                ends.append(end)
-            }
+        // (those responding choose first)
+        let rigs = shown.filter { $0.rank == .rig }.sorted { ($0.order, $1.id) > ($1.order, $0.id) }
+        var taken = shown.filter { $0.rank <= .closure }.map(box)
+        var tags: [MLNShape & MLNFeature] = [], rings: [MLNShape & MLNFeature] = []
+        for mark in rigs {
             guard let rig = mark.rig else { continue }
             if scene.hasRings, rig.state == .run {
                 let ring = MLNPointFeature()
-                ring.coordinate = here.coordinate
+                ring.coordinate = place(of: mark).coordinate
                 rings.append(ring)
             }
             guard !hasCodeOnRoof(rig) else { continue }
@@ -715,21 +732,27 @@ struct MapScene {
             case .run, .other: rig.code
             }
             let look = MarkLook.rigTag(words, isRun: rig.state == .run), size = look.image(isDark: isDark).size
-            let move = MapSpread.beside(box, width: size.width, height: size.height, clearOf: taken)
+            let at = box(mark)
+            let move = MapLabel.beside(at, width: size.width, height: size.height, clearOf: taken)
             let tag = MLNPointFeature()
-            tag.coordinate = coordinate(box.x + move.x, box.y + move.y)
+            tag.coordinate = map.convert(CGPoint(x: at.x + move.x, y: at.y + move.y), toCoordinateFrom: map)
             tag.attributes = ["image": image(look, style)]
             tags.append(tag)
-            taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: box.x + move.x, y: box.y + move.y, width: size.width, height: size.height))
+            taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: at.x + move.x, y: at.y + move.y, width: size.width, height: size.height))
         }
-        moved = places
         for band in Band.all where band.rank == .rig { drawMarks(band, style) }
-        set(Self.leadSource, lines, style)
-        set(Self.leadEndSource, ends, style)
+        // (close in the least hose's length is written beside it: the picture is off centre, the sign stays on its place)
+        for band in Band.all where band.rank == .nearestHydrant {
+            let shift = scene.marks.first { band.has($0) }.map { shift(of: $0) } ?? 0
+            (style.layer(withIdentifier: band.name) as? MLNSymbolStyleLayer)?.iconOffset = Self.constant(NSValue(cgVector: CGVector(dx: shift, dy: 0)))
+        }
         set(Self.tagSource, tags, style)
         set(Self.ringSource, rings, style)
         beat(isNeeded: !rings.isEmpty)
     }
+
+    /// How far a picture's middle is from the sign that stands on the place.
+    private func shift(of mark: MapMark) -> CGFloat { mark.rank == .nearestHydrant ? look(of: mark).shift(isDark: isDark) : 0 }
 
     /// Softly, and not at all for someone who asked for less motion or is saving the battery: then the ring stands still.
     private func beat(isNeeded: Bool) {
@@ -763,38 +786,18 @@ struct MapScene {
         guard let style = map?.style, isStyled else { return }
         for (number, part) in parts.enumerated() {
             guard let layer = style.layer(withIdentifier: "rig-ring-\(number)") as? MLNCircleStyleLayer else { continue }
-            layer.circleRadius = Self.constant(scene.rigLength * (0.5 + 0.5 * part))
+            layer.circleRadius = Self.constant(leastLength * (0.5 + 0.5 * part))
             layer.circleStrokeOpacity = Self.constant(0.9 * (1 - part * 0.8))
         }
     }
 
-    private func clearOfCall() -> CGVector {
-        guard let map, let call = scene.marks.first(where: { $0.rank == .call }),
-              let hydrant = scene.marks.first(where: { $0.rank == .nearestHydrant }) else { return .zero }
-        let pin = frame(at: call), here = frame(at: hydrant)
-        let origin = map.convert(call.point.coordinate, toPointTo: map)
-        // (out along the hydrant's own direction, or down when it is on the very spot)
-        var (x, y) = (here.midX - origin.x, here.midY - origin.y)
-        let far = hypot(x, y)
-        (x, y) = far < 1 ? (0, 1) : (x / far, y / far)
-        var out: CGFloat = 0
-        while out < 160, here.offsetBy(dx: x * out, dy: y * out).intersects(pin) { out += 4 }
-        return CGVector(dx: x * out, dy: y * out)
-    }
-
-    /// A mark's box on the screen, before anything moves it out of the way.
-    private func frame(at mark: MapMark, isTruePlace: Bool = false) -> CGRect {
-        guard let map else { return .zero }
-        let point = map.convert((isTruePlace ? at[mark.id] ?? mark.point : place(of: mark)).coordinate, toPointTo: map)
-        let size = size(of: mark)
-        return CGRect(x: point.x - size.width / 2, y: point.y - (mark.rank == .call ? size.height : size.height / 2),
-                      width: size.width, height: size.height)
-    }
-
+    /// A mark's box on the screen.
     private func frame(of mark: MapMark) -> CGRect {
-        guard mark.rank == .nearestHydrant else { return frame(at: mark) }
-        let off = clearOfCall()
-        return frame(at: mark).offsetBy(dx: off.dx, dy: off.dy)
+        guard let map else { return .zero }
+        let point = map.convert(place(of: mark).coordinate, toPointTo: map)
+        let size = size(of: mark)
+        return CGRect(x: point.x - size.width / 2 + shift(of: mark), y: point.y - (mark.rank == .call ? size.height : size.height / 2),
+                      width: size.width, height: size.height)
     }
 
     private func isShownAtThisZoom(_ mark: MapMark) -> Bool {
@@ -814,24 +817,37 @@ struct MapScene {
             let frame = frame(of: mark)
             return MapTap.Box(id: mark.id, rank: mark.rank, x: frame.midX, y: frame.midY, width: frame.width, height: frame.height)
         }
-        pick(MapTap.hit(boxes, x: here.x, y: here.y))
+        let under = MapTap.under(boxes, x: here.x, y: here.y)
+        let rigs = under.filter { id in boxes.contains { $0.id == id && $0.rank == .rig } }
+        if let first = under.first, rigs.contains(first), rigs.count > 1 {
+            pick(several: rigs)
+        } else {
+            pick(under.first)
+        }
     }
 
     private func pick(_ id: String?) {
-        bubbleAt = saysWhatIsTapped && id?.hasPrefix("photo:") == false ? id : nil
+        bubbleAt = saysWhatIsTapped && id?.hasPrefix("photo:") == false ? id.map { [$0] } ?? [] : []
         placeBubble()
         onPick(id)
     }
 
+    private func pick(several ids: [String]) {
+        bubbleAt = saysWhatIsTapped ? ids : []
+        placeBubble()
+        if let onPickSeveral { onPickSeveral(ids) } else { onPick(ids.first) }
+    }
+
     private func placeBubble() {
-        guard let map, let mark = bubbleAt.flatMap({ id in marks.first { $0.id == id } }), !mark.title.isEmpty else {
+        let said = bubbleAt.compactMap { id in marks.first { $0.id == id && !$0.title.isEmpty } }
+        guard let map, let mark = said.first else {
             bubble?.removeFromSuperview()
             bubble = nil
             return
         }
         let label = bubble ?? UILabel()
         if bubble == nil {
-            label.numberOfLines = 4
+            label.numberOfLines = 0
             label.textAlignment = .center
             label.font = .preferredFont(forTextStyle: .subheadline)
             label.backgroundColor = .secondarySystemBackground
@@ -841,8 +857,8 @@ struct MapScene {
             map.addSubview(label)
             bubble = label
         }
-        label.text = [mark.title, mark.detail].filter { !$0.isEmpty }.joined(separator: "\n")
-        let size = label.sizeThatFits(CGSize(width: min(260, map.bounds.width - 24), height: 120))
+        label.text = said.map { [$0.title, $0.detail].filter { !$0.isEmpty }.joined(separator: said.count > 1 ? " · " : "\n") }.joined(separator: "\n")
+        let size = label.sizeThatFits(CGSize(width: min(260, map.bounds.width - 24), height: 240))
         let under = frame(of: mark)
         label.frame = CGRect(x: min(max(8, under.midX - size.width / 2 - 8), max(8, map.bounds.width - size.width - 24)),
                              y: max(8, under.minY - size.height - 16), width: size.width + 16, height: size.height + 8)

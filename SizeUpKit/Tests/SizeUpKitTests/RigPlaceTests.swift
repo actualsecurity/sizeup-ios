@@ -77,3 +77,13 @@ private func place(_ id: String, north: Double, live: Bool = true, age: TimeInte
     #expect(read.places[0].point == Point(latitude: 0.001, longitude: 0.003))
     #expect(!read.places[1].isRun && read.places[1].spot == nil)
 }
+
+/// A rig's mark is where the rig is, however many rigs and whatever else are there with it.
+@Test func aRigIsDrawnWhereItIsWhateverIsNearIt() throws {
+    let call = try call()
+    let marks = RigMark.marks(of: ["1", "2", "3"].map { place($0, north: 0) }, on: call, now: now)
+    #expect(marks.count == 3 && marks.allSatisfy { $0.drawn == call.point })
+    let alone = RigMark.marks(of: [place("1", north: 0.001)], on: call, now: now)
+    let among = RigMark.marks(of: [place("1", north: 0.001), place("2", north: 0.001), place("3", north: 0.0010001)], on: call, now: now)
+    #expect(among.first { $0.id == "1" }?.drawn == alone.first?.drawn && alone.first?.drawn == Point(latitude: 10.001, longitude: 20))
+}

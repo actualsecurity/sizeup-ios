@@ -53,23 +53,28 @@ private struct MapProof: UIViewRepresentable {
         }
         add("Call", .call, .call(.fire, isQuiet: false), call)
         func rig(_ code: String, _ kind: VehicleKind, _ state: MarkLook.RigState, _ heading: Double?, _ point: Point) {
-            add(code, .rig, .closure, point)
+            add(code, .rig, .closure(isFull: true), point)
             scene.marks[scene.marks.count - 1].rig = RigSign(kind: kind, code: code, state: state, heading: heading)
-            scene.marks[scene.marks.count - 1].order = state == .run ? 2 : state == .estimated ? 0 : 1
+            scene.marks[scene.marks.count - 1].order = scene.marks[scene.marks.count - 1].rig?.layer ?? 0
         }
-        rig("L99", .ladder, .run, 115, at(-49, 16))
-        rig("E99", .engine, .run, 40, at(-45, -37))
-        rig("TL99", .tower, .run, 205, at(56, 58))
-        rig("R99", .rescue, .other, 300, at(12, -66))
+        // (one at the scene, one a block away, two several blocks out; then an estimated one and an old one)
+        rig("E99", .engine, .run, 40, at(-22, -24))
+        rig("L99", .ladder, .run, 115, at(-105, 45))
+        rig("TL99", .tower, .run, 205, at(175, 165))
+        rig("R99", .rescue, .other, 300, at(120, -230))
         rig("E98", .engine, .estimated, nil, at(4, 14))
-        rig("C99", .suv, .stale(minutes: 3), 220, at(62, -14))
+        rig("C99", .suv, .stale(minutes: 3), 220, at(-190, -120))
         scene.hasRings = ProcessInfo.processInfo.environment["SIZEUP_MAP_RINGS"] != nil
         add("Nearest hydrant", .nearestHydrant, .hydrant(HydrantSign(rating: "AA", isLeast: true, words: "210 ft AA")), at(37, -41))
+        scene.marks[scene.marks.count - 1].from = MapLookFile.shared.zooms.hose
+        add("Nearest hydrant far", .nearestHydrant, .hydrantFar(isOut: false), at(37, -41))
+        scene.marks[scene.marks.count - 1].upTo = MapLookFile.shared.zooms.hose
         add("Hydrant A", .hydrant, .hydrant(HydrantSign(rating: "A", isLeast: false)), at(-36, 70))
         add("Hydrant B", .hydrant, .hydrant(HydrantSign(rating: "B", isLeast: false)), at(-52, -62))
         add("Hydrant out", .hydrant, .hydrant(HydrantSign(rating: nil, isLeast: false, isOut: true)), at(52, 17))
         scene.lay = [at(37, -41), at(-5, -14), call]
-        scene.closures = [MapClosure(id: "x", street: "Example Street", words: "Closed", isFull: true, shape: .line([at(14, 42), at(47, 26)]))]
+        scene.closures = [MapClosure(id: "x", street: "Example Street", words: "Closed", isFull: true, shape: .line([at(14, 42), at(47, 26)])),
+                          MapClosure(id: "y", street: "Example Avenue", words: "Partly closed", isFull: false, shape: .line([at(-40, -101), at(-8, -117)]))]
     }
 
     private struct Town: Decodable {

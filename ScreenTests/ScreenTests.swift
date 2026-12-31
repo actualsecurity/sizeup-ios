@@ -1947,10 +1947,12 @@ final class ScreenTests: XCTestCase {
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
         XCTAssert(reach("Map of the call"))
         for _ in 0..<6 where map.frame.maxY > app.frame.maxY - 90 { app.swipeUp(velocity: .slow) }
-        for said in ["Knox box", "Standpipe riser", "Least hose: Hydrant EX-1", "OUT OF SERVICE", "Example Engine Co. 1"] {
+        for said in ["Knox box", "Standpipe riser", "Least hose: Hydrant EX-1", "OUT OF SERVICE"] {
             let says = NSPredicate(format: "value CONTAINS %@", said)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
         }
+        // (a call's map has no firehouses)
+        XCTAssertFalse(String(describing: map.value).contains("Example Engine Co. 1"))
         // (the tiles may take a moment, or not come at all: the marks are the app's own)
         sleep(3)
         let picture = XCTAttachment(screenshot: map.screenshot())

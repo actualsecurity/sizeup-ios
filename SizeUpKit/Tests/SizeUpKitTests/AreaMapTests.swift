@@ -115,3 +115,9 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
     framing.see(map(firehouses: [house]))
     #expect(framing.frame?.turn == 2 && abs((framing.frame?.area.centre.latitude ?? 0) - 11) < 1e-9)
 }
+
+@Test func rigsAtOneSpotStayThereOnTheMapPageToo() throws {
+    let call = try mapCall(units: [("1", "OL"), ("2", "OL")])
+    let shown = map(calls: [call], units: [unit("1"), unit("2")], places: [place("1", 10.01), place("2", 10.01)])
+    #expect(shown.rigs.map { $0.drawn ?? $0.point } == [call.point, call.point].compactMap(\.self))
+}

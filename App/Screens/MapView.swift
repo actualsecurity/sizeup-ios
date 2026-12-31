@@ -53,15 +53,15 @@ struct MapView: UIViewRepresentable {
             case .stale(let minutes): (.stale(minutes: minutes), String(localized: "last heard \(minutes) minutes ago"))
             case .estimated: (.estimated, String(localized: "estimated"))
             }
-            // (those responding over the others, the estimated under)
-            add(.rig(rig.id), .rig, .closure, rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
+            add(.rig(rig.id), .rig, .closure(isFull: true), rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
                 detail: [rig.status, how].filter { !$0.isEmpty }.joined(separator: ", "),
-                order: rig.sureness == .estimated ? 0 : rig.isRun ? 2 : 1, glides: true)
+                glides: true)
             scene.marks[scene.marks.count - 1].ahead = rig.ahead
             scene.marks[scene.marks.count - 1].rig = RigSign(kind: rig.vehicle, code: rig.name, state: state, heading: rig.heading,
                                                              isOnScene: rig.call != nil && !rig.isGoing)
+            scene.marks[scene.marks.count - 1].order = scene.marks[scene.marks.count - 1].rig?.layer ?? 0
         }
-        scene.rigLength = 43
+        scene.rigCloseLength = scene.rigLength
         for house in content.firehouses {
             let inside = house.rigs.map(\.name)
             add(.firehouse(house.id), .firehouse, .firehouse(codes: inside.count > 4 ? String(localized: "\(inside.count) rigs") : inside.joined(separator: " ")),
@@ -75,8 +75,15 @@ struct MapView: UIViewRepresentable {
         for hydrant in hydrants {
             let sign = HydrantSign(hydrant, isLeast: hydrant.id == nearest)
             // (outside a call hydrants show only close in)
-            add(.hydrant(hydrant.id), sign.isLeast ? .nearestHydrant : .hydrant, .hydrant(sign), hydrant.point, id: "hydrant:\(hydrant.id)",
-                title: hydrant.spoken, order: Double(hydrant.lay?.feet ?? hydrant.straightFeet), from: sign.isLeast ? 0 : MapLookFile.shared.zooms.hydrantClass)
+            let rank: MapRank = sign.isLeast ? .nearestHydrant : .hydrant, id = "hydrant:\(hydrant.id)"
+            let order = Double(hydrant.lay?.feet ?? hydrant.straightFeet)
+            add(.hydrant(hydrant.id), rank, .hydrant(sign), hydrant.point, id: id, title: hydrant.spoken, order: order,
+                from: sign.isLeast ? MapLookFile.shared.zooms.hose : MapLookFile.shared.zooms.hydrantClass)
+            // (the least hose is on the map farther out too, as a plain hydrant)
+            if sign.isLeast {
+                add(.hydrant(hydrant.id), rank, .hydrantFar(isOut: sign.isOut), hydrant.point, id: id + "#far", title: hydrant.spoken, order: order)
+                scene.marks[scene.marks.count - 1].upTo = MapLookFile.shared.zooms.hose
+            }
             if sign.isLeast { scene.lay = hydrant.lay?.path ?? [] }
         }
         for (order, mark) in layers.enumerated() {
@@ -90,8 +97,11 @@ struct MapView: UIViewRepresentable {
         scene.closures = closures
         for closure in closures { picks["closure:\(closure.id)"] = .closure(closure.id) }
         scene.outlines = outlines
-        scene.said = scene.marks.map(\.spoken).joined(separator: ". ")
+        scene.said = scene.marks.filter { !$0.id.hasSuffix("#far") }.map(\.spoken).joined(separator: ". ")
         last.canvas.onPick = { [onPick] id in onPick(id.flatMap { picks[$0] }) }
+        last.canvas.onPickSeveral = { [onPick] ids in
+            onPick(.rigs(ids.compactMap { if case .rig(let id) = picks[$0] { id } else { nil } }))
+        }
         last.canvas.onMoved = onMoved
         last.canvas.onSettled = onSettled
         if map.showsUserLocation != showsUser { map.showsUserLocation = showsUser }

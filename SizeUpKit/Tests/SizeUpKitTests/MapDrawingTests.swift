@@ -86,25 +86,13 @@ struct GlideWayTests {
     }
 }
 
-struct MapSpreadTests {
-    private func box(_ id: String, _ x: Double, _ y: Double, _ rank: MapRank = .rig) -> MapTap.Box {
-        MapTap.Box(id: id, rank: rank, x: x, y: y, width: 60, height: 36)
-    }
-
-    private func isClear(_ a: MapTap.Box, _ b: MapTap.Box, moved: [String: MapSpread.Move]) -> Bool {
-        let (one, other) = (moved[a.id] ?? .init(), moved[b.id] ?? .init())
-        return abs(a.x + one.x - b.x - other.x) >= (a.width + b.width) / 2 || abs(a.y + one.y - b.y - other.y) >= (a.height + b.height) / 2
-    }
-
-    @Test func aRigNeverLiesOverTheCallNorOverAnotherRig() {
-        let call = box("call", 100, 100, .call)
-        let rigs = [box("one", 105, 102), box("two", 110, 98), box("far", 400, 400)]
-        let moved = MapSpread.moves(of: rigs, clearOf: [call])
-        for (index, rig) in rigs.enumerated() {
-            #expect(isClear(rig, call, moved: moved))
-            for other in rigs.dropFirst(index + 1) { #expect(isClear(rig, other, moved: moved)) }
-        }
-        #expect(moved["far"] == nil && moved["one"] != nil)
+struct MapHoseTests {
+    @Test func theHoseEndsAtTheBuildingsWall() {
+        func point(_ east: Double, _ north: Double) -> Point { Point(latitude: north / 1000, longitude: east / 1000) }
+        let house = [point(-1, -1), point(1, -1), point(1, 1), point(-1, 1)]
+        let way = MapOutline.way([point(5, -5), point(0, -5), point(0, 0)], upTo: house)
+        #expect(way.count == 3 && way[2].metres(to: point(0, -1)) < 0.01)
+        #expect(MapOutline.way([point(5, -5), point(3, -5)], upTo: house) == [point(5, -5), point(3, -5)])
     }
 }
 
@@ -112,8 +100,15 @@ struct MapBesideTests {
     @Test func aLabelTakesTheFirstFreeSide() {
         let rig = MapTap.Box(id: "rig", rank: .rig, x: 100, y: 100, width: 40, height: 40)
         let right = MapTap.Box(id: "other", rank: .call, x: 150, y: 100, width: 40, height: 40)
-        #expect(MapSpread.beside(rig, width: 40, height: 20, clearOf: []) == .init(x: 40))
-        #expect(MapSpread.beside(rig, width: 40, height: 20, clearOf: [right]) == .init(x: -40))
+        #expect(MapLabel.beside(rig, width: 40, height: 20, clearOf: []) == .init(x: 40))
+        #expect(MapLabel.beside(rig, width: 40, height: 20, clearOf: [right]) == .init(x: -40))
+    }
+
+    @Test func aTapOnRigsLyingTogetherMeansThemAll() {
+        let rigs = ["one", "two"].map { MapTap.Box(id: $0, rank: .rig, x: 100, y: 100, width: 40, height: 40) }
+        let far = MapTap.Box(id: "far", rank: .rig, x: 300, y: 100, width: 40, height: 40)
+        #expect(MapTap.under(rigs + [far], x: 105, y: 100) == ["one", "two"])
+        #expect(MapTap.hit(rigs + [far], x: 300, y: 100) == "far")
     }
 }
 

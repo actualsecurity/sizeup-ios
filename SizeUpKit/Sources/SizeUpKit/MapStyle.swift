@@ -20,7 +20,7 @@ public struct MapLookFile: Sendable, Decodable {
     public struct Change: Sendable, Decodable { public let from, to: Double }
     public struct Colors: Sendable, Decodable { public let call, hose, closure, side: String }
     public struct Widths: Sendable, Decodable {
-        public let roadCasing, road, mainRoad, hose, hoseRim, callBuildingLine: [Double]
+        public let roadCasing, road, mainRoad, hose, hoseRim, callBuildingLine, rigLength, pinScale: [Double]
         public let nearFactor, buildingLine, outlineLine, stream, rail, railTies, closureRim, closureFull, closurePart: Double
     }
     public struct Text: Sendable, Decodable {
@@ -28,7 +28,7 @@ public struct MapLookFile: Sendable, Decodable {
         public let water, town: Double
     }
     public struct Zooms: Sendable, Decodable {
-        public let buildings, buildingsFull, streetNames, houseNumbers, townNamesUpTo, sitePoints, rigTags, hydrantClass, sides, exits, mileposts, tracks: Double
+        public let buildings, buildingsFull, streetNames, houseNumbers, townNamesUpTo, sitePoints, rigTags, hose, rigGrows, rigGrown, hydrantClass, sides, exits, mileposts, tracks: Double
     }
 
     public let change: Change

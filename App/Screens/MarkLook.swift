@@ -17,7 +17,8 @@ enum MarkLook: Hashable {
     case hydrantFar(isOut: Bool)
     /// With the rigs in quarters under it.
     case firehouse(codes: String)
-    case closure
+    /// Closed, or (a warning, not a stop) partly closed.
+    case closure(isFull: Bool)
     /// A building with site information.
     case siteInfo
     case person(isStale: Bool)
@@ -54,12 +55,12 @@ enum MarkLook: Hashable {
             let icon = MapIcon.hydrant(MapHydrant(sign)).image(theme)
             // (the class is on the sign already: under it only the length, and any warning)
             let length = sign.words.split(separator: " ").filter { word in sign.rating.map { word != $0 && word != "\($0)?" } ?? true }.joined(separator: " ")
-            return sign.isLeast ? Self.labelled(icon, length, size: 18, ink: ink, halo: halo) : icon
+            return sign.isLeast ? Self.beside(icon, length, size: 18, ink: ink, halo: halo) : icon
         case .hydrantFar(let isOut): return MapIcon.hydrantFar(isOut: isOut).image(theme)
         case .firehouse(let codes):
             let icon = MapIcon.firehouse.image(theme)
             return codes.isEmpty ? icon : Self.labelled(icon, codes, size: 15, ink: ink, halo: halo)
-        case .closure: return MapIcon.closure.image(theme)
+        case .closure(let isFull): return isFull ? MapIcon.closure.image(theme) : Self.warning()
         case .siteInfo:
             return Self.draw(CGSize(width: 22, height: 22)) {
                 let circle = UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 20, height: 20))
@@ -98,6 +99,35 @@ enum MarkLook: Hashable {
         }
     }
 
+    /// How far the picture's middle is from its sign, where words stand to one side of it.
+    @MainActor func shift(isDark: Bool) -> CGFloat {
+        guard case .hydrant(let sign) = self, sign.isLeast else { return 0 }
+        return (image(isDark: isDark).size.width - MapIcon.hydrant(MapHydrant(sign)).image(isDark ? .night : .day).size.width) / 2
+    }
+
+    /// A yellow warning triangle with its mark, in a dark rim.
+    private static func warning() -> UIImage {
+        draw(CGSize(width: 34, height: 31)) {
+            let triangle = UIBezierPath()
+            triangle.move(to: CGPoint(x: 17, y: 2.5))
+            triangle.addLine(to: CGPoint(x: 32, y: 28.5))
+            triangle.addLine(to: CGPoint(x: 2, y: 28.5))
+            triangle.close()
+            triangle.lineJoinStyle = .round
+            UIColor.white.setStroke()
+            triangle.lineWidth = 5
+            triangle.stroke()
+            UIColor(hex: "#FFD60A").setFill()
+            triangle.fill()
+            UIColor(white: 0.08, alpha: 1).setStroke()
+            triangle.lineWidth = 2
+            triangle.stroke()
+            UIColor(white: 0.08, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 15.25, y: 11, width: 3.5, height: 9.5), cornerRadius: 1.75).fill()
+            UIBezierPath(ovalIn: CGRect(x: 15, y: 22, width: 4, height: 4)).fill()
+        }
+    }
+
     private static func draw(_ size: CGSize, _ paint: () -> Void) -> UIImage { UIGraphicsImageRenderer(size: size).image { _ in paint() } }
 
     private static func attributes(_ size: CGFloat) -> [NSAttributedString.Key: Any] { [.font: UIFont.systemFont(ofSize: size, weight: .heavy)] }
@@ -125,6 +155,17 @@ enum MarkLook: Hashable {
         return draw(whole) {
             icon.draw(at: CGPoint(x: (whole.width - icon.size.width) / 2, y: text.height))
             write(words, size: size, at: CGPoint(x: (whole.width - text.width) / 2, y: text.height + icon.size.height), ink: ink, halo: halo)
+        }
+    }
+
+    /// A sign with words right beside it (the hydrant's class sits on its upper shoulder, so they hang a little low).
+    private static func beside(_ icon: UIImage, _ words: String, size: CGFloat, ink: UIColor, halo: UIColor) -> UIImage {
+        let text = Self.size(of: words, size: size)
+        // (the sign's picture has 10 points of clear room about its disc)
+        let left = icon.size.width - 9
+        return draw(CGSize(width: left + text.width, height: icon.size.height)) {
+            icon.draw(at: .zero)
+            write(words, size: size, at: CGPoint(x: left, y: icon.size.height / 2 - 4), ink: ink, halo: halo)
         }
     }
 

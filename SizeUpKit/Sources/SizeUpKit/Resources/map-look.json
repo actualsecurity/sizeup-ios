@@ -127,7 +127,15 @@
   ],
   "closureRim": 11,
   "closureFull": 8,
-  "closurePart": 6
+  "closurePart": 6,
+  "rigLength": [
+   43,
+   56
+  ],
+  "pinScale": [
+   0.65,
+   1
+  ]
  },
  "callBuildingOpacity": [
   0.9,
@@ -155,6 +163,9 @@
   "townNamesUpTo": 15,
   "sitePoints": 15,
   "rigTags": 17.5,
+  "hose": 16.3,
+  "rigGrows": 16,
+  "rigGrown": 16.5,
   "hydrantClass": 16,
   "sides": 16.4,
   "exits": 13,
