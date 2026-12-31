@@ -271,3 +271,49 @@ private func coming(_ answers: [(String, String, Bool?)], mine: Int? = nil) asyn
     #expect(riding.holding("id-E60", in: try await coming([("1", "Alex Sample", nil), ("2", "Casey Example", true)], mine: 0)).words == nil)
     #expect(riding.holding("id-E60", in: try await coming([])).words == nil)
 }
+
+// MARK: - the three hubs the app meets
+
+/// The spec's answers to a call as each sends them, both people on E99, Alex's answer the earlier. `lists`: the hub has
+/// drivers' lists; `crew`: whom it calls crew, nil for a hub that calls nobody that.
+private func met(lists: Bool, crew: Int?) async throws -> (coming: Coming, page: RigPage) {
+    var json = try fixture("ResponseList")
+    var choice = try #require(json["rig_choice"] as? [String: Any]), items = try #require(json["items"] as? [[String: Any]])
+    if !lists {
+        choice["rigs"] = try #require(choice["rigs"] as? [[String: Any]]) + #require(choice["others"] as? [[String: Any]])
+        (choice["drives"], choice["from_list"], choice["others"]) = (nil, nil, nil)
+    }
+    for at in items.indices { items[at]["crew"] = at == crew ? true : nil }
+    (json["rig_choice"], json["items"], json["mine"]) = (choice, items, NSNull())
+    let coming = try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().coming(to: "1")
+    return (coming, RigPage(try #require(coming.rigChoice), primary: "E99", stars: nil, duty: nil, home: nil))
+}
+
+private func crewNames(_ coming: Coming) -> [String] { coming.answers.filter(coming.isCrew).map(\.member.name) }
+
+@Test func fromTodaysHubThePageAndWhoIsCrewAreAsBefore() async throws {
+    let (coming, page) = try await met(lists: false, crew: nil)
+    #expect(page.kind == .all && page.others.isEmpty && !page.isOthersOnly)
+    #expect(page.groups.flatMap { $0.tiles.map(\.rig.name) } == ["E99", "L99", "U99"])
+    #expect(page.heading(page.groups[0]) == "Example Engine Co. 1")
+    #expect(page.holding("3", in: coming).words == "Alex +1 have it")
+    #expect(page.holding("3", in: coming).spoken == ["Alex Sample E99 has it", "Robin Sample has it"])
+    #expect(crewNames(coming) == ["Robin Sample"])                        // (by the answers' times)
+}
+
+@Test func fromAHubThatOnlySaysWhoIsCrewThePageIsAsBeforeAndTheCrewAreTheHubs() async throws {
+    let (coming, page) = try await met(lists: false, crew: 0)
+    #expect(page.kind == .all && page.others.isEmpty)
+    #expect(page.groups.flatMap { $0.tiles.map(\.rig.name) } == ["E99", "L99", "U99"])
+    #expect(page.holding("3", in: coming).words == "Alex +1 have it")
+    #expect(crewNames(coming) == ["Alex Sample"])                         // (whoever picked first, if the hub says so)
+}
+
+@Test func fromAHubWithDriverListsThePageIsGroupedAndSaysWhoDrives() async throws {
+    let (coming, page) = try await met(lists: true, crew: 1)
+    #expect(page.kind == .driver && page.groups.flatMap { $0.tiles.map(\.rig.name) } == ["E99", "L99"])
+    #expect(page.others.flatMap { $0.tiles.map(\.rig.name) } == ["U99"])
+    #expect(page.holding("3", in: coming).words == "Alex has it")
+    #expect(page.holding("3", in: coming).spoken == ["Alex Sample E99 has it", "Robin Sample is crew"])
+    #expect(crewNames(coming) == ["Robin Sample"])
+}
