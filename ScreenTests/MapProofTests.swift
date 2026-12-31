@@ -1,0 +1,86 @@
+import XCTest
+
+/// The streets from a file, with every request refused. The file is no part of the repository: its path comes in
+/// `SIZEUP_TOWN` (`TEST_RUNNER_SIZEUP_TOWN` to xcodebuild), and without it these are skipped.
+@MainActor final class MapProofTests: XCTestCase {
+    /// The middle of the file's town.
+    private static let centre = "42.3900,-71.1000"
+
+    private func town() throws -> URL {
+        guard let path = ProcessInfo.processInfo.environment["SIZEUP_TOWN"] else { throw XCTSkip("no town file given") }
+        return URL(filePath: path)
+    }
+
+    private func open(_ file: URL, zoom: Int) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["SIZEUP_BASEMAP"] = file.path
+        app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(Self.centre),\(zoom)"
+        app.launch()
+        return app
+    }
+
+    /// What the map says it draws from.
+    private func source(_ app: XCUIApplication) -> String {
+        let map = app.descendants(matching: .any)["Proof map"].firstMatch
+        XCTAssert(map.waitForExistence(timeout: 30))
+        return map.value as? String ?? ""
+    }
+
+    private func picture(_ name: String) {
+        // (the tiles and the letters are drawn a moment after the map is there)
+        Thread.sleep(forTimeInterval: 4)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    /// A file of the test's own beside the given one.
+    private func copy(of data: Data, named name: String) throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appending(path: name)
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    func testTheStreetsDrawFromTheFileWithNoNetwork() throws {
+        let file = try town()
+        for (look, appearance) in [("day", XCUIDevice.Appearance.light), ("night", .dark)] {
+            XCUIDevice.shared.appearance = appearance
+            for zoom in [13, 15, 17] {
+                let app = open(file, zoom: zoom)
+                XCTAssert(source(app).hasSuffix(".pmtiles"), source(app))
+                picture("\(look)-\(zoom)")
+                app.terminate()
+            }
+        }
+    }
+
+    func testACutOffFileIsLeftAloneAndADamagedOneDoesNotCrash() throws {
+        let whole = try Data(contentsOf: town())
+        let cut = open(try copy(of: whole.prefix(whole.count / 2), named: "cut.pmtiles"), zoom: 15)
+        XCTAssertEqual(source(cut), "internet")
+        picture("cut-off")
+        cut.terminate()
+        var damaged = whole
+        let middle = damaged.count / 4
+        damaged.replaceSubrange(middle..<middle * 3, with: Data(repeating: 0x5A, count: middle * 2))
+        let app = open(try copy(of: damaged, named: "damaged.pmtiles"), zoom: 15)
+        _ = source(app)
+        picture("damaged")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    func testANewFileIsTakenUpWhileTheMapIsOpen() throws {
+        let data = try Data(contentsOf: town())
+        let file = try copy(of: data, named: "swapped.pmtiles")
+        let app = open(file, zoom: 15)
+        let before = source(app)
+        XCTAssert(before.hasSuffix(".pmtiles"), before)
+        Thread.sleep(forTimeInterval: 2)
+        _ = try copy(of: data, named: "swapped.pmtiles")
+        let map = app.descendants(matching: .any)["Proof map"].firstMatch
+        let changed = NSPredicate { _, _ in (map.value as? String).map { $0 != before && $0.hasSuffix(".pmtiles") } == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: changed, evaluatedWith: map)], timeout: 15), .completed, "\(String(describing: map.value))")
+        picture("swapped")
+    }
+}

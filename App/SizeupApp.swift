@@ -143,7 +143,7 @@ struct SizeupApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Root()
+            MapProofGate(content: Root())
                 .modifier(IconMenuPicks(actions: actions))
                 #if DEBUG
                 .modifier(ShortcutCheck())

@@ -52,6 +52,10 @@ struct MapScene {
     private weak var map: FramedMap?
     private var scene = MapScene(name: "")
     private var isDark = false
+    /// Where the streets come from just now.
+    private var streets = MapBase.internet
+    /// The same in a word: for the proof with no network.
+    var base: String { streets == .internet ? "internet" : String(streets.url.suffix(32)) }
     private var reduceMotion = false
     private var isStyled = false
     /// Where each gliding mark is drawn just now, and its way to where it belongs.
@@ -70,7 +74,8 @@ struct MapScene {
 
     func make(isDark: Bool) -> FramedMap {
         self.isDark = isDark
-        let map = FramedMap(frame: .zero, styleJSON: Self.style(isDark))
+        streets = MapBaseStore.current()
+        let map = FramedMap(frame: .zero, styleJSON: Self.style(isDark, streets))
         self.map = map
         map.delegate = self
         map.canvas = self
@@ -95,8 +100,8 @@ struct MapScene {
         return map
     }
 
-    private static func style(_ isDark: Bool) -> String {
-        String(decoding: MapStyle.json(isDark ? .night : .day, aerial: MapStyle.aerial), as: UTF8.self)
+    private static func style(_ isDark: Bool, _ base: MapBase) -> String {
+        String(decoding: MapStyle.json(isDark ? .night : .day, base: base, aerial: MapStyle.aerial), as: UTF8.self)
     }
 
     func show(_ new: MapScene, isDark: Bool, reduceMotion: Bool, on map: FramedMap) {
@@ -105,10 +110,11 @@ struct MapScene {
             || new.ofCall != scene.ofCall || new.outlines != scene.outlines
         glide(to: new.marks)
         scene = new
-        if isDark != self.isDark {
-            self.isDark = isDark
+        let base = MapBaseStore.current()
+        if isDark != self.isDark || base != streets {
+            (self.isDark, streets) = (isDark, base)
             isStyled = false
-            map.styleJSON = Self.style(isDark)
+            map.styleJSON = Self.style(isDark, base)
         } else if isDrawn, isStyled {
             draw()
         }

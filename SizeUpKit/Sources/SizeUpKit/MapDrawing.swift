@@ -67,3 +67,11 @@ public enum MapTap {
             .min { ($0.rank, hypot($0.x - x, $0.y - y)) < ($1.rank, hypot($1.x - x, $1.y - y)) }?.id
     }
 }
+
+extension Point {
+    /// Part of the way to `other`, 0 to 1: a rig's mark on its way to where the rig is now.
+    public func toward(_ other: Point, by part: Double) -> Point {
+        let part = min(1, max(0, part))
+        return Point(latitude: latitude + (other.latitude - latitude) * part, longitude: longitude + (other.longitude - longitude) * part)
+    }
+}

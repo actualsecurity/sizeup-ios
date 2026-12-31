@@ -21,6 +21,8 @@ public struct MapLayerGroup: Hashable, Sendable, Identifiable {
     public let id, title: String
     public let rows: [Row]
 
+    public init(id: String, title: String, rows: [Row]) { (self.id, self.title, self.rows) = (id, title, rows) }
+
     public static let all = [
         MapLayerGroup(id: "call", title: "This call", rows: [
             Row(id: "hydrants", name: "Hydrants", byDefault: .on, source: .call),

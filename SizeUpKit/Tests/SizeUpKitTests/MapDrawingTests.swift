@@ -57,3 +57,11 @@ struct MapDrawingTests {
         #expect(try Data(contentsOf: #require(URL(string: file))).count > 10_000)
     }
 }
+
+struct MapGlideTests {
+    @Test func aMarkOnItsWayStopsWhereItIsGoing() {
+        let there = Point(latitude: 11, longitude: 22)
+        #expect(here.toward(there, by: 0.5) == Point(latitude: 10.5, longitude: 21))
+        #expect(here.toward(there, by: 2) == there)
+    }
+}
