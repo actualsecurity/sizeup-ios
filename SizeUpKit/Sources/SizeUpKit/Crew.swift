@@ -227,11 +227,17 @@ public final class Crew {
         return .init(place: mine.firehouse?.id, rig: mine.rig?.id)
     }
 
-    /// "E60 · Firehouse", of what the person is going for; nil for nothing.
-    public func gettingName(_ call: String) -> String? {
+    /// Who else has the rig the person is going for.
+    public func sharingRig(_ call: String) -> [Member] { getting(call)?.rig.flatMap { coming[call]?.getting($0) } ?? [] }
+
+    /// The rig the person is going for, by its code alone.
+    public func gettingRig(_ call: String) -> String? { getting(call)?.rig.flatMap { pickedName($0, call) } }
+
+    /// "E60 with Casey · Firehouse", of what the person is going for; nil for nothing. `inFull`: as it is read out.
+    public func gettingName(_ call: String, inFull: Bool = false) -> String? {
         guard let getting = getting(call) else { return nil }
         let choice = coming[call]?.rigChoice, mine = answers[call]
-        let rig = getting.rig.flatMap { pickedName($0, call) }
+        let rig = gettingRig(call).map { RigPage.with($0, sharingRig(call), inFull: inFull) }
         let place = getting.place.flatMap { id in choice?.firehouses.first { $0.id == id }?.name ?? (mine?.firehouse?.id == id ? mine?.firehouse?.name : nil) }
         let words = [rig, place].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: " · ")
