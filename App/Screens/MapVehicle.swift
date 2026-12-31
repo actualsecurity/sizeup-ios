@@ -1,0 +1,188 @@
+import SizeUpKit
+import UIKit
+
+/// A rig seen from above, as the website draws it, turned to its heading, its number on the roof.
+@MainActor enum MapVehicle {
+    enum State: String, CaseIterable { case responding, idle, onScene, outOfService, stale, estimated }
+
+    /// Centred on the vehicle's middle. `length` is nose to tail in points; `heading` degrees from true north. With a
+    /// `code` that fits, it is on the roof (`showsNumber`); it is never upside down.
+    static func image(_ kind: VehicleKind, _ state: State, code: String? = nil, heading: Int, length: CGFloat, isDark: Bool) -> UIImage {
+        let turn = ((heading % 360) + 360) % 360
+        let key = "\(kind.rawValue)/\(state.rawValue)/\(code ?? "")/\(turn)/\(length)/\(isDark)" as NSString
+        if let kept = cache.object(forKey: key) { return kept }
+        let image = draw(kind, state, code: code, turn: turn, length: length, isDark: isDark)
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    /// False: no room for it at 12 points or more, so it goes in a label beside the rig.
+    static func showsNumber(_ code: String, _ kind: VehicleKind, length: CGFloat) -> Bool {
+        fontSize(code, kind, length: length) != nil
+    }
+
+    /// The clear stretch of roof behind the cab and light bar, as parts of the length from the nose.
+    static func roof(_ kind: VehicleKind) -> ClosedRange<Double> {
+        switch kind {
+        case .engine: 0.14...0.97
+        case .ladder: 0.23...0.95
+        case .tower: 0.22...0.96
+        case .rescue: 0.13...0.96
+        // (a car is mostly cab: the number goes from the light bar back, to fit at all)
+        case .suv: 0.28...0.99
+        case .arff: 0.18...0.97
+        case .other: 0.25...0.98
+        }
+    }
+
+    private static let cache = NSCache<NSString, UIImage>()
+
+    private static func font(_ size: CGFloat) -> UIFont { .systemFont(ofSize: size, weight: .bold) }
+
+    private static func fontSize(_ code: String, _ kind: VehicleKind, length: CGFloat) -> CGFloat? {
+        let range = roof(kind), room = CGFloat(range.upperBound - range.lowerBound) * length
+        return [15, 14, 13, 12].map { CGFloat($0) }.first { (code as NSString).size(withAttributes: [.font: font($0)]).width + 2 <= room }
+    }
+
+    private static func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+
+    private static func draw(_ kind: VehicleKind, _ state: State, code: String?, turn: Int, length: CGFloat, isDark: Bool) -> UIImage {
+        let shape = VehicleShape.of(kind)
+        // (never thinner than the website's least, and wide enough for the status colour to show beside the number)
+        let width = length * CGFloat(max(shape.width / shape.length, shape.leastWidth / shape.leastLength, 0.42))
+        let side = ceil(hypot(width, length)) + 8
+        let slate = rgb(isDark ? 0x3A4453 : 0x1F2937)
+        let status: UIColor = switch state {
+        case .responding: rgb(0xE8101C)
+        case .onScene: rgb(0x8E2A1E)
+        case .outOfService: rgb(0x6B7280)
+        case .idle, .stale, .estimated: slate
+        }
+        // (close in, the aerial's rails and rungs; smaller, a thin line)
+        let isNear = length >= 2 * CGFloat(shape.leastLength)
+        let layers = shape.layers.filter { !$0.style.hasSuffix(isNear ? " lo" : " hi") }
+        let scale = CGAffineTransform(scaleX: width / CGFloat(shape.width * 10), y: length / CGFloat(shape.length * 10))
+        func outline(_ data: String) -> UIBezierPath {
+            let path = bezier(data)
+            path.apply(scale)
+            return path
+        }
+
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = 3
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { renderer in
+            let context = renderer.cgContext
+            context.translateBy(x: side / 2, y: side / 2)
+            context.rotate(by: CGFloat(turn) * .pi / 180)
+            context.translateBy(x: -width / 2, y: -length / 2)
+
+            // The white edge, outside the body, with a little shade so that it shows on a pale map.
+            let bodies = layers.filter { $0.style == "b" }.map { outline($0.path) }
+            context.saveGState()
+            context.setShadow(offset: .zero, blur: 2.5, color: UIColor.black.withAlphaComponent(0.75).cgColor)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            for body in bodies {
+                body.lineJoinStyle = .round
+                body.lineWidth = state == .responding ? 5 : 2.5
+                if state == .estimated {
+                    (body.lineWidth, body.lineCapStyle) = (3, .round)
+                    body.setLineDash([0.5, 4.5], count: 2, phase: 0)
+                }
+                UIColor.white.setStroke()
+                body.stroke()
+            }
+            context.endTransparencyLayer()
+            context.restoreGState()
+
+            let faint: CGFloat = switch state {
+            case .stale: 0.25
+            case .estimated: 0.45
+            default: 1
+            }
+            for layer in layers {
+                let path = outline(layer.path)
+                var fill: UIColor?, line: UIColor?, weight: CGFloat = 0.5
+                let dark = rgb(0x080A0C, 0.75)
+                switch layer.style.prefix(while: { $0 != " " }) {
+                case "b":
+                    fill = switch state {
+                    case .stale: rgb(isDark ? 0x111315 : 0xF4F5F7)          // hollow
+                    case .estimated: rgb(isDark ? 0x111315 : 0xF4F5F7).mixed(with: status, 0.55)
+                    default: status
+                    }
+                    // (a hollow or a guessed one says its status on its edge)
+                    if state == .stale { (line, weight) = (isDark ? rgb(0x9AA3AD) : status, 2) }
+                case "g": fill = rgb(0x142030)
+                case "lt": fill = rgb(0xF4F6F8)
+                case "rd": fill = rgb(0xFF3B30)
+                case "d": fill = rgb(0x000000, 0.32)
+                case "p": fill = rgb(0xFFFFFF, 0.2)
+                case "h": fill = rgb(0xF0E8D4, 0.75)
+                case "m": (fill, line) = (rgb(0xD5DBE2), dark)
+                case "bk": (fill, line) = (rgb(0xF2F4F7), dark)
+                case "mi": fill = rgb(0xAEB6C0)
+                case "mf": fill = rgb(0xD5DBE2, 0.4)
+                case "k": (fill, line) = (rgb(0x59616B), dark)
+                case "ln": (line, weight) = (rgb(0x000000, 0.35), 0.6)
+                case "rg": (line, weight) = (rgb(0xD5DBE2), 0.8)
+                default: break
+                }
+                let alpha = layer.style == "b" ? 1 : faint
+                context.saveGState()
+                context.setAlpha(alpha)
+                if let fill {
+                    fill.setFill()
+                    path.fill()
+                }
+                if let line {
+                    line.setStroke()
+                    path.lineWidth = weight
+                    path.stroke()
+                }
+                context.restoreGState()
+            }
+
+            guard let code, !code.isEmpty, let size = fontSize(code, kind, length: length) else { return }
+            let attributes: [NSAttributedString.Key: Any] = [.font: font(size), .foregroundColor: UIColor.white]
+            let words = (code as NSString).size(withAttributes: attributes), range = roof(kind)
+            let long = min(words.width + 4, CGFloat(range.upperBound - range.lowerBound) * length)
+            let across = ceil(font(size).capHeight) + 2.5
+            context.translateBy(x: width / 2, y: CGFloat(range.lowerBound + range.upperBound) / 2 * length)
+            // Along the rig, reading from tail to nose; turned end for end where that would be upside down.
+            context.rotate(by: turn > 180 ? .pi / 2 : -.pi / 2)
+            // The plate is the status's own colour, a shade darker; a hollow or guessed rig's is plain dark.
+            let plate = UIBezierPath(roundedRect: CGRect(x: -long / 2, y: -across / 2, width: long, height: across), cornerRadius: 2.5)
+            (state == .stale || state == .estimated ? rgb(0x111318) : status.mixed(with: .black, 0.18)).setFill()
+            plate.fill()
+            (code as NSString).draw(at: CGPoint(x: -words.width / 2, y: -words.height / 2), withAttributes: attributes)
+        }
+    }
+
+    /// The brought-over paths: M, L, C and Z, absolute, numbers parted by a space.
+    private static func bezier(_ data: String) -> UIBezierPath {
+        let path = UIBezierPath()
+        for part in data.matches(of: /([MLCZ])([^MLCZ]*)/) {
+            let v = part.output.2.split(separator: " ").compactMap { Double($0) }.map { CGFloat($0) }
+            switch part.output.1 {
+            case "M" where v.count == 2: path.move(to: CGPoint(x: v[0], y: v[1]))
+            case "L" where v.count == 2: path.addLine(to: CGPoint(x: v[0], y: v[1]))
+            case "C" where v.count == 6:
+                path.addCurve(to: CGPoint(x: v[4], y: v[5]), controlPoint1: CGPoint(x: v[0], y: v[1]), controlPoint2: CGPoint(x: v[2], y: v[3]))
+            case "Z": path.close()
+            default: break
+            }
+        }
+        return path
+    }
+}
+
+private extension UIColor {
+    func mixed(with other: UIColor, _ part: CGFloat) -> UIColor {
+        var a: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0), b = a
+        getRed(&a.0, green: &a.1, blue: &a.2, alpha: &a.3)
+        other.getRed(&b.0, green: &b.1, blue: &b.2, alpha: &b.3)
+        return UIColor(red: a.0 + (b.0 - a.0) * part, green: a.1 + (b.1 - a.1) * part, blue: a.2 + (b.2 - a.2) * part, alpha: 1)
+    }
+}
