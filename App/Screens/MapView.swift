@@ -61,7 +61,7 @@ struct MapView: UIViewRepresentable {
                                                              isOnScene: rig.call != nil && !rig.isGoing)
             scene.marks[scene.marks.count - 1].order = scene.marks[scene.marks.count - 1].rig?.layer ?? 0
         }
-        scene.rigCloseLength = scene.rigLength
+        scene.isInCall = false
         for house in content.firehouses {
             let inside = house.rigs.map(\.name)
             add(.firehouse(house.id), .firehouse, .firehouse(codes: inside.count > 4 ? String(localized: "\(inside.count) rigs") : inside.joined(separator: " ")),

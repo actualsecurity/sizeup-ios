@@ -61,9 +61,8 @@ struct MapScene {
     var marks: [MapMark] = []
     /// The least hose, hydrant first.
     var lay: [Point] = []
-    /// A rig's least length, nose to tail, in points: zoomed out, and close in (longer in a call than on the Map page).
-    var rigLength = MapLookFile.shared.widths.rigLength[0]
-    var rigCloseLength = MapLookFile.shared.widths.rigLength[1]
+    /// A call's map: the rigs are bigger close in than on the Map page (`MapVehicle.engineLength`).
+    var isInCall = true
     /// Red rings that pulse under the rigs responding: a layer of their own. Off.
     var hasRings = MapScene.ringsAreOn
     static let ringsAreOn = false
@@ -466,19 +465,16 @@ struct MapScene {
         return at[mark.id] ?? mark.point
     }
 
-    /// A rig's length on the screen: at least what the scene asks for, its real size close in.
-    private func length(of rig: RigSign) -> Int {
-        guard let map else { return Int(scene.rigLength) }
-        let real = VehicleShape.of(rig.kind).length / map.metersPerPoint(atLatitude: map.centerCoordinate.latitude)
-        // (real size in steps: a drawing for every point of length would be a lot of drawings)
-        return Int(min(150, max(leastLength, (real / 4).rounded(.up) * 4)).rounded())
-    }
-
-    /// Short zoomed out, where the streets have to be seen round it; longer close in.
-    private var leastLength: Double {
+    /// What every rig is drawn by: an engine's length on the screen, each kind to scale with it. Growing close in on
+    /// a call, and real size once the map's scale is bigger.
+    private var engineLength: Int {
         let zooms = MapLookFile.shared.zooms
-        let part = ((map?.zoomLevel ?? 0) - zooms.rigGrows) / (zooms.rigGrown - zooms.rigGrows)
-        return scene.rigLength + (scene.rigCloseLength - scene.rigLength) * min(1, max(0, part))
+        let part = min(1, max(0, ((map?.zoomLevel ?? 0) - zooms.rigGrows) / (zooms.rigGrown - zooms.rigGrows)))
+        let metres = map.map { $0.metersPerPoint(atLatitude: $0.centerCoordinate.latitude) }
+        let far = MapVehicle.engineLength(isInCall: false, metersPerPoint: metres)
+        let near = MapVehicle.engineLength(isInCall: scene.isInCall, metersPerPoint: metres)
+        // (in whole points: a drawing for every fraction would be a lot of drawings)
+        return Int((far + (near - far) * part).rounded())
     }
 
     private func heading(of mark: MapMark, _ rig: RigSign) -> Int {
@@ -494,12 +490,12 @@ struct MapScene {
     /// Whether its code is read off the roof: not close in, where a label stands beside it.
     private func hasCodeOnRoof(_ rig: RigSign) -> Bool {
         guard let map, map.zoomLevel < MapLookFile.shared.zooms.rigTags else { return false }
-        return MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(length(of: rig)))
+        return MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(engineLength))
     }
 
     private func look(of mark: MapMark) -> MarkLook {
         guard let rig = mark.rig else { return mark.look }
-        return .vehicle(rig.kind, rig.drawnAs, code: hasCodeOnRoof(rig) ? rig.code : nil, heading: heading(of: mark, rig), length: length(of: rig))
+        return .vehicle(rig.kind, rig.drawnAs, code: hasCodeOnRoof(rig) ? rig.code : nil, heading: heading(of: mark, rig), length: engineLength)
     }
 
     private var pinScale: CGFloat {
@@ -514,7 +510,8 @@ struct MapScene {
             let size = look(of: mark).image(isDark: isDark).size, scale = mark.rank == .call ? pinScale : 1
             return CGSize(width: size.width * scale, height: size.height * scale)
         }
-        let long = Double(length(of: rig)), wide = long * 0.42, turn = Double(heading(of: mark, rig)) * .pi / 180
+        let drawn = MapVehicle.size(rig.kind, length: CGFloat(engineLength))
+        let long = Double(drawn.height), wide = Double(drawn.width), turn = Double(heading(of: mark, rig)) * .pi / 180
         return CGSize(width: abs(long * sin(turn)) + abs(wide * cos(turn)), height: abs(long * cos(turn)) + abs(wide * sin(turn)))
     }
 
@@ -786,7 +783,7 @@ struct MapScene {
         guard let style = map?.style, isStyled else { return }
         for (number, part) in parts.enumerated() {
             guard let layer = style.layer(withIdentifier: "rig-ring-\(number)") as? MLNCircleStyleLayer else { continue }
-            layer.circleRadius = Self.constant(leastLength * (0.5 + 0.5 * part))
+            layer.circleRadius = Self.constant(Double(engineLength) * (0.5 + 0.5 * part))
             layer.circleStrokeOpacity = Self.constant(0.9 * (1 - part * 0.8))
         }
     }

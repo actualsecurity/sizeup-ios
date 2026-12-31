@@ -128,10 +128,6 @@
   "closureRim": 11,
   "closureFull": 8,
   "closurePart": 6,
-  "rigLength": [
-   43,
-   56
-  ],
   "pinScale": [
    0.65,
    1
@@ -154,6 +150,12 @@
   ],
   "water": 12,
   "town": 15
+ },
+ "vehicles": {
+  "engineLength": 44,
+  "inCall": 1.3,
+  "widthPerMeter": 7.2,
+  "carLength": 30
  },
  "zooms": {
   "buildings": 15,

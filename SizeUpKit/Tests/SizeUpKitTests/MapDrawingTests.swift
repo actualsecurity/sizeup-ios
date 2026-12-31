@@ -104,6 +104,15 @@ struct MapBesideTests {
         #expect(MapLabel.beside(rig, width: 40, height: 20, clearOf: [right]) == .init(x: -40))
     }
 
+    @Test func itsOwnBoxNeverTakesASideFromALabel() {
+        for tenth in 0..<200 {
+            let x = 100 + Double(tenth) / 10.3
+            let rig = MapTap.Box(id: "rig", rank: .rig, x: x, y: x, width: 29.7, height: 55.3)
+            let pin = MapTap.Box(id: "call", rank: .call, x: x + 40, y: x, width: 41.6, height: 60)
+            #expect(MapLabel.beside(rig, width: 71.3, height: 22, clearOf: [rig, pin]).x < 0)
+        }
+    }
+
     @Test func aTapOnRigsLyingTogetherMeansThemAll() {
         let rigs = ["one", "two"].map { MapTap.Box(id: $0, rank: .rig, x: 100, y: 100, width: 40, height: 40) }
         let far = MapTap.Box(id: "far", rank: .rig, x: 300, y: 100, width: 40, height: 40)

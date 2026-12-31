@@ -149,7 +149,8 @@ public enum MapLabel {
         let (across, down) = ((box.width + width) / 2, (box.height + height) / 2)
         let sides = [Move(x: across), Move(x: -across), Move(y: down), Move(y: -down)]
         return sides.first { move in
-            !taken.contains { abs(box.x + move.x - $0.x) < (width + $0.width) / 2 && abs(box.y + move.y - $0.y) < (height + $0.height) / 2 }
+            // (touching is free: the label stands edge to edge with its own box, which a sum of fractions may miss by a hair)
+            !taken.contains { abs(box.x + move.x - $0.x) < (width + $0.width) / 2 - 0.01 && abs(box.y + move.y - $0.y) < (height + $0.height) / 2 - 0.01 }
         } ?? sides[0]
     }
 }

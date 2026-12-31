@@ -3,7 +3,7 @@
 1. `SizeUpKit/Sources/SizeUpKit/Resources/map-look.json` holds the colors (day, night), line widths, text sizes and zooms; icons are with the icon set.
 2. Quiet streets far out, a stronger pre-plan look close in: every value changes smoothly between `change.from` and `change.to`, never in a jump.
 3. Road widths are given at zooms 13, 16 and 18; close in they are `nearFactor` times wider.
-4. One set of marks at every zoom. Nothing but the call, a rig, water and a closure may use a strong color. A rig is `widths.rigLength` long (zoomed out, close in; the Map page keeps the first), growing between `zooms.rigGrows` and `zooms.rigGrown`, until its real size is larger.
+4. One set of marks at every zoom. Nothing but the call, a rig, water and a closure may use a strong color. Rigs are roughly to scale with each other (`vehicles`): an engine is `engineLength` long, and on a call `inCall` times that close in (growing between `zooms.rigGrows` and `zooms.rigGrown`), until its real size is larger.
 5. Drawn from the top: the call's pin, rigs (responding, then on scene, then idle, then old or estimated), nearest hydrant and its hose line, closed streets, site points, other hydrants, layer marks. Call, rigs and nearest hydrant are never left out to make room.
 6. Hydrants are one plain light blue until `zooms.hydrantClass`, then the color and the letter of their class; the nearest until `zooms.hose`, when its hose line, class and length come together. The line ends at the building's wall. Color never says anything alone.
 7. A street is drawn closed (the no-entry sign) only when it is closed fully; partly closed has a yellow warning triangle and a thin gapped line.
