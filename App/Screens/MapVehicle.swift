@@ -5,9 +5,15 @@ import UIKit
 @MainActor enum MapVehicle {
     enum State: String, CaseIterable { case responding, idle, onScene, outOfService, stale, estimated }
 
-    /// A car is drawn shorter, so that nobody takes a chief's for a rig. `length` below is always an engine's.
-    static func length(_ kind: VehicleKind, _ length: CGFloat) -> CGFloat {
-        kind == .suv || kind == .other ? (length * 0.8).rounded() : length
+    /// Nose to tail and across, in points, when an engine is `length` long (`VehicleScale`).
+    static func size(_ kind: VehicleKind, length: CGFloat) -> CGSize {
+        let size = VehicleScale.shared.size(kind, engine: Double(length))
+        return CGSize(width: size.width, height: size.length)
+    }
+
+    /// The `length` to pass: the page's or the call's, and the real one once the map's scale is bigger (105 at most).
+    static func engineLength(isInCall: Bool, metersPerPoint: Double?) -> CGFloat {
+        CGFloat(min(105, VehicleScale.shared.engineLength(isInCall: isInCall, metersPerPoint: metersPerPoint)))
     }
 
     /// Centred on the vehicle's middle. `length` is an engine's, nose to tail in points; `heading` degrees from true north. With a
@@ -34,9 +40,9 @@ import UIKit
         case .tower: 0.22...0.96
         case .rescue: 0.13...0.96
         // (a car is mostly cab: the number goes from the light bar back, to fit at all)
-        case .suv: 0.23...0.99
+        case .suv: 0.11...0.99
         case .arff: 0.18...0.97
-        case .other: 0.25...0.98
+        case .other: 0.11...0.99
         }
     }
 
@@ -45,8 +51,9 @@ import UIKit
     private static func font(_ size: CGFloat) -> UIFont { .systemFont(ofSize: size, weight: .bold) }
 
     private static func fontSize(_ code: String, _ kind: VehicleKind, length: CGFloat) -> CGFloat? {
-        let range = roof(kind), room = CGFloat(range.upperBound - range.lowerBound) * Self.length(kind, length)
-        return [15, 14, 13, 12].map { CGFloat($0) }.first { (code as NSString).size(withAttributes: [.font: font($0)]).width + 2 <= room }
+        let range = roof(kind), room = CGFloat(range.upperBound - range.lowerBound) * size(kind, length: length).height
+        let least = kind == .suv || kind == .other ? 11 : 12
+        return stride(from: 15, through: least, by: -1).map { CGFloat($0) }.first { (code as NSString).size(withAttributes: [.font: font($0)]).width + 2 <= room }
     }
 
     private static func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> UIColor {
@@ -54,9 +61,8 @@ import UIKit
     }
 
     private static func draw(_ kind: VehicleKind, _ state: State, code: String?, turn: Int, length engine: CGFloat, isDark: Bool) -> UIImage {
-        let shape = VehicleShape.of(kind), length = Self.length(kind, engine)
-        // (never thinner than the website's least, and wide enough for the status colour to show beside the number)
-        let width = length * CGFloat(max(shape.width / shape.length, shape.leastWidth / shape.leastLength, 0.42))
+        let shape = VehicleShape.of(kind), drawn = size(kind, length: engine)
+        let width = drawn.width, length = drawn.height
         let side = ceil(hypot(width, length)) + 8
         let slate = rgb(isDark ? 0x3A4453 : 0x1F2937)
         let status: UIColor = switch state {
