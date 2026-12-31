@@ -52,8 +52,7 @@ final class AutoDuty {
             [self?.lacking?.word, UIApplication.shared.backgroundRefreshStatus != .available ? "refresh" : nil,
              ProcessInfo.processInfo.isLowPowerModeEnabled ? "low_power" : nil].compactMap(\.self)
         }
-        let info = Bundle.main.infoDictionary
-        if let version = info?["CFBundleShortVersionString"] as? String { checks.version = "\(version) (\(info?["CFBundleVersion"] as? String ?? ""))" }
+        if let version = CheckLog.version(of: Bundle.main.infoDictionary) { checks.version = version }
         session.paused = { checks.note($0 ? .paused : .resumed) }
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
         real?.checks = checks

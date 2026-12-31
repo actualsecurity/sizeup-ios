@@ -105,6 +105,12 @@ public final class CheckLog {
     /// The hub was busy: nothing more until another wake.
     @ObservationIgnored private var isHeld = false
 
+    /// The app's version as the checks carry it, "1.0.2 (45)", from the bundle's own words. The hub refuses a whole
+    /// batch with any other shape.
+    public nonisolated static func version(of info: [String: Any]?) -> String? {
+        (info?["CFBundleShortVersionString"] as? String).map { "\($0) (\(info?["CFBundleVersion"] as? String ?? ""))" }
+    }
+
     public init(file: URL, now: @escaping () -> Date = { .now }) {
         (self.file, self.now) = (KeptFile(file), now)
         load()

@@ -246,3 +246,33 @@ private func refusing(_ status: Int) -> FakeHub {
     await next.upload()
     #expect(await hub.asked == nil)
 }
+
+/// The version this project builds with, and what goes to the hub for it, against the spec's own pattern.
+@Test @MainActor func theVersionSentForThisBuildIsOneTheHubTakes() async throws {
+    let root = URL(filePath: #filePath).appending(path: "../../../..").standardized
+    func read(_ path: String) throws -> String { try String(contentsOf: root.appending(path: path), encoding: .utf8) }
+    let spec = try read("SizeUpKit/Sources/SizeUpAPI/openapi.yaml")
+    let schema = try #require(spec.range(of: "\n    AreaChecksWrite:\n"))
+    let line = try #require(spec[schema.upperBound...].firstMatch(of: /\n +app:\n(?: +.*\n)*? +pattern: (.+)\n/))
+    let pattern = try Regex(String(line.1))
+    let project = try read("Sizeup.xcodeproj/project.pbxproj")
+    let versions = Set(project.matches(of: /MARKETING_VERSION = ([^;]+);/).map { String($0.1) })
+    var builds = Set(project.matches(of: /CURRENT_PROJECT_VERSION = ([^;]+);/).map { String($0.1) })
+    #expect(!versions.isEmpty && !builds.isEmpty)
+    builds.formUnion(["55", "1234"])                                        // (App Store Connect numbers what testers get)
+    for version in versions {
+        for build in builds {
+            let route = Route(), log = CheckLog(file: file())
+            route.wire(log)
+            log.version = try #require(CheckLog.version(of: ["CFBundleShortVersionString": version, "CFBundleVersion": build]))
+            log.add(.circle, found: .inArea)
+            await log.upload()
+            let sent = try #require(route.batches.first?.first?.app)
+            #expect(sent == "\(version) (\(build))")
+            #expect(try pattern.wholeMatch(in: sent) != nil, "\(sent)")
+        }
+    }
+    // (and with nothing set)
+    #expect(try pattern.wholeMatch(in: "0") != nil)
+    #expect(try pattern.wholeMatch(in: "a build of my own") == nil)
+}

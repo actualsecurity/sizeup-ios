@@ -1,4 +1,4 @@
-# sizeup add6c81860ec64833dd96ca454fb69c80675c910 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 051f521b5f0d026e1572495740d65a6d67b6c80c api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3253,9 +3253,10 @@ paths:
       description: 'Sent by the phone when it crosses the edge of a region, and again whenever it gets to run and
         can check, so that others see it was heard from lately. The value does not expire: it stands until the phone
         says otherwise, or sharing is off or paused. A report of being inside that was found 12 h ago or more changes
-        nothing (superseded); one of being outside counts however late. No history of it is kept. With `at`, the
-        hub also sets automatic duty (on after 2 minutes there, off 2 minutes after leaving, 30 minutes after the
-        close of a department call); duty set by hand is not touched.
+        nothing (superseded); one of being outside counts however late. The hub keeps no history of it; the app''s
+        own checks (PUT /me/area/checks) are kept 7 days, for admins. With `at`, the hub also sets automatic duty
+        (on after 2 minutes there, off 2 minutes after leaving, 30 minutes after the close of a department call);
+        duty set by hand is not touched.
 
         '
       requestBody:
@@ -3335,9 +3336,10 @@ paths:
         made without signal. It decides nothing (no duty, area or manning) and `PUT /me/area` never depends on it.
         Never a position: any field the schema does not name is refused. Sent while sharing is on, or paused by
         the app itself. Kept 7 days, at most 500 a person, read by app admins only; deleted when sharing is turned
-        off or the person is deactivated. The same `id` from the same phone replaces what was sent before. After
-        no signal, 429 or 503 the phone keeps the batch and sends it at a later wake (never a retry loop); after
-        400, 404 (an older hub) or 409 it drops it.
+        off, the phone signs out or is revoked, or the person is deactivated (with `area` and `responders` both
+        off, at the next start with either on; until then they can''t be read). The same `id` from the same phone
+        replaces what was sent before. After no signal, 429 or 503 the phone keeps the batch and sends it at a later
+        wake (never a retry loop); after 400, 404 (an older hub) or 409 it drops it.
 
         '
       requestBody:
@@ -4983,7 +4985,10 @@ components:
               at:
                 type: string
                 maxLength: 64
-                description: The firehouse's id; with `found` firehouse, and only then.
+                description: 'The firehouse''s id; with `found` firehouse, and only then. An id the hub does not
+                  know is kept as empty.
+
+                  '
               told:
                 type: string
                 enum:
@@ -5022,7 +5027,8 @@ components:
                 type: string
                 minLength: 1
                 maxLength: 32
-                description: The app's version.
+                pattern: ^[0-9]{1,4}(\.[0-9]{1,4}){0,3}( ?[(\[][0-9A-Za-z]{0,16}[)\]])?([ -][A-Za-z]{1,12})?$
+                description: 'The app''s version, with its build in brackets: "1.0.2 (45)".'
     AreaMine:
       type: object
       description: The signed-in person's own sharing. Off until they turn it on.
