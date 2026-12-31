@@ -73,6 +73,9 @@ public struct Answer: Hashable, Sendable, Identifiable {
     public let at: Date
     /// Sent by an automation. Only the person's own says so.
     public let isAutomatic: Bool
+    /// The hub's `crew`: not the rig's driver as far as is known. Nil: the driver, not known, or the hub doesn't say.
+    /// (Not read yet: it comes with the spec.)
+    public internal(set) var crew: Bool?
     public var id: String { member.id }
 
     init(_ response: Components.Schemas.Response) {
@@ -115,6 +118,13 @@ public struct RigChoice: Hashable, Sendable {
     public let rigs: [Rig]
     /// Those "Responding with the rig" can name (#1401); nil: the hub doesn't offer it.
     public let sceneRigs: [Rig]?
+    /// The hub's `drives`: `rigs` are those on the person's drivers list, else their company's, main one first. Nil: a
+    /// hub from before, and `rigs` is all they are offered. (This and the two below are not read yet: they come with the
+    /// spec.)
+    public internal(set) var drives: Bool?
+    /// Every other rig there is to ride, none of them in `rigs`; `sceneOthers` likewise beside `sceneRigs`.
+    public internal(set) var others: [Rig] = []
+    public internal(set) var sceneOthers: [Rig] = []
     /// `rigs` holds only the ones an admin listed for this person.
     public let isOwnList: Bool
 
@@ -144,12 +154,12 @@ public struct Coming: Hashable, Sendable {
     /// Closed: who had answered by then.
     public let isOpen: Bool
     /// Those there first, then those on the way, then the rest; the earliest answer first.
-    public let answers: [Answer]
+    public internal(set) var answers: [Answer]
     public var mine: Answer?
     /// Empty without profiles, and when no member has a qualification.
     public let qualCounts: [QualCount]
     /// Nil: this person isn't asked.
-    public let rigChoice: RigChoice?
+    public internal(set) var rigChoice: RigChoice?
     public let myUnit: MyUnit?
     public let asOf: Date
     /// The highest count the hub has from this phone.
@@ -177,11 +187,20 @@ public struct Coming: Hashable, Sendable {
         holders(of: rig).filter { $0.id != mine?.id }.map(\.member)
     }
 
-    /// Whether this answer picked a rig somebody else already had. The hub is to say so itself (`crew`): until the spec
-    /// has it, the order goes by the answers' times. Its field, once there, is to be preferred here.
+    /// Whether this answer rides a rig without driving it, as the hub says (`crew`). A hub that says nothing of it (no
+    /// `drives` and no `crew`): whoever picked a rig somebody else already had, by the answers' times.
     public func isCrew(_ answer: Answer) -> Bool {
-        guard let rig = answer.rig?.id else { return false }
-        return holders(of: rig).dropFirst().contains { $0.id == answer.id }
+        guard let rig = answer.rig?.id, holders(of: rig).contains(where: { $0.id == answer.id }) else { return false }
+        let isSaid = rigChoice?.drives != nil || mine?.crew != nil || answers.contains { $0.crew != nil }
+        return isSaid ? answer.crew == true : holders(of: rig).first?.id != answer.id
+    }
+
+    /// Whether anybody, the person too, is known to drive it.
+    public func hasDriver(_ rig: String) -> Bool { holders(of: rig).contains { !isCrew($0) } }
+
+    /// Of those `getting` it, who drives.
+    public func drivers(of rig: String) -> [Member] {
+        holders(of: rig).filter { $0.id != mine?.id && !isCrew($0) }.map(\.member)
     }
 
     /// Whoever has arrived first: an answer's time is that of its last tap, so arriving moves it past later picks.

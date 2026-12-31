@@ -174,3 +174,79 @@ private func file() -> KeptFile<RigStars.Kept> {
     stars.saw(try await offer(["E60"], isOwnList: false), board: board)
     #expect(stars.listed(primary: nil, board: board) == ["E60", "R90"])
 }
+
+// MARK: - the groups of a hub that says who drives
+
+private func grouped(drives: Bool?, _ rigs: [String], others: [String], primary: String? = nil, stars: Set<String>? = nil) throws -> RigPage {
+    var offer = try choice(rigs)
+    offer.drives = drives
+    offer.others = try choice(others).rigs
+    return RigPage(offer, primary: primary, stars: stars, duty: nil, home: nil)
+}
+
+private func rest(_ page: RigPage) -> [String] { page.others.map { ($0.firehouse?.id ?? "-") + ":" + $0.tiles.map(\.rig.name).joined(separator: ",") } }
+
+@Test func aHubThatDoesNotSayWhoDrivesHasThePageAsBefore() throws {
+    let page = try grouped(drives: nil, ["E60@a"], others: ["R90@b"], primary: "E60")
+    #expect(page.kind == .all && page.others.isEmpty && !page.opensOthers(picked: "id-R90"))
+    #expect(page.heading(page.groups[0]) == "Example Station a")
+}
+
+@Test func whoDrivesNoneSeesTheCompanysRigsWithTheMainOneLargeAndTheRestClosed() throws {
+    let page = try grouped(drives: false, ["E60@a", "E77@a", "U99@a"], others: ["TL9@c", "R90@b", "B1@-"], primary: "U99", stars: ["E77"])
+    #expect(shape(page) == ["a:E60!,E77,U99"])                        // (the hub's first, whatever they starred)
+    #expect(page.groups[0].tiles[0].isHuge && page.heading(page.groups[0]) == "Your company · Example Station a")
+    #expect(rest(page) == ["b:R90", "c:TL9", "-:B1"])
+    #expect(!page.others.flatMap(\.tiles).contains { $0.isHighlighted || $0.isHuge })
+    #expect(!page.opensOthers(picked: nil) && !page.opensOthers(picked: "id-E60"))
+    #expect(page.opensOthers(picked: "id-R90"))
+}
+
+@Test func aDriversRigsAreOnTopByFirehouseAndTheRestAsCrew() throws {
+    let page = try grouped(drives: true, ["E60@a", "R90@b"], others: ["TL9@c"], primary: "E60")
+    #expect(page.kind == .driver && shape(page) == ["a:E60!", "b:R90"] && rest(page) == ["c:TL9"])
+    #expect(page.heading(page.groups[1]) == "You drive · Example Station b")
+}
+
+@Test func withNothingOnTopTheRestIsOpenFromTheStart() throws {
+    for drives in [true, false] {
+        let page = try grouped(drives: drives, [], others: ["R90@b"])
+        #expect(!page.isEmpty && page.opensOthers(picked: nil))
+    }
+    #expect(try grouped(drives: false, [], others: []).isEmpty)
+}
+
+/// Answers on one rig, in the hub's order of picking; `crew` as the hub says it.
+private func coming(_ answers: [(String, String, Bool?)], mine: Int? = nil) async throws -> Coming {
+    var json = try fixture("ResponseList")
+    let one = try #require((json["items"] as? [[String: Any]])?.first)
+    json["items"] = answers.enumerated().map { at, answer -> [String: Any] in
+        var item = one
+        item["person"] = ["id": answer.0, "name": answer.1, "callsign": ""]
+        item["rig"] = ["id": "id-E60", "name": "E60"]
+        item["updated_at"] = 100 + at
+        return item
+    }
+    json["mine"] = NSNull()
+    var list = try await FakeHub(200, JSONSerialization.data(withJSONObject: json)).client().coming(to: "1")
+    for at in list.answers.indices { list.answers[at].crew = answers.first { $0.0 == list.answers[at].id }?.2 }
+    list.mine = mine.map { list.answers[$0] }
+    return list
+}
+
+@Test func theTileSaysTheDriverAsTheHubSaysAndNotByWhoWasFirst() async throws {
+    let riding = try grouped(drives: false, ["E60@a"], others: []), driving = try grouped(drives: true, ["E60@a"], others: [])
+    let list = try await coming([("1", "Alex Sample", true), ("2", "Casey Example", nil)])
+    #expect(riding.holding("id-E60", in: list).words == "Casey is driving")
+    #expect(riding.holding("id-E60", in: list).spoken == ["Alex Sample is crew", "Casey Example is driving"])
+    #expect(driving.holding("id-E60", in: list).words == "Casey has it")
+    #expect(list.answers.filter(list.isCrew).map(\.member.name) == ["Alex Sample"])
+}
+
+@Test func aRigOnlyCrewHaveHasNoDriverYet() async throws {
+    let riding = try grouped(drives: false, ["E60@a"], others: [])
+    #expect(riding.holding("id-E60", in: try await coming([("1", "Alex Sample", true)])).words == "No driver yet")
+    // (the person's own counts for having one, and is not said on the tile)
+    #expect(riding.holding("id-E60", in: try await coming([("1", "Alex Sample", nil), ("2", "Casey Example", true)], mine: 0)).words == nil)
+    #expect(riding.holding("id-E60", in: try await coming([])).words == nil)
+}
