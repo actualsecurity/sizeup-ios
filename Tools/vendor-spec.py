@@ -51,7 +51,7 @@ OPEN = [("Me", "role"), ("Me", "tier"), ("Response", "status"), ("ResponseResult
 # Read by the app one at a time (a list: each row of it), so that one it can't read never takes the calls, or the page,
 # with it: any value here. Readable without the whole answer: what may also be left out altogether.
 LOOSE = [*(("Snapshot", p) for p in ("incidents", "units", "alarms", "prealerts", "my_rig", "dispatching", "rig_sharing",
-                                     "epoch", "rev")),
+                                     "sharing_wording", "epoch", "rev")),
          *(("PrealertDetail", p) for p in ("facts", "aircraft_words", "transmissions")),
          *(("Incident", p) for p in ("place_notices", "route_notices"))]
 SPARE = {("Snapshot", "epoch"), ("Snapshot", "rev")}

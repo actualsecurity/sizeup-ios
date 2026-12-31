@@ -1,14 +1,26 @@
 import Foundation
 
 /// What is said of location sharing on the list of calls, each once: the question itself; after a yes, iOS's question
-/// where it was never asked, or "Always"; or that the iPhone refuses location.
+/// where it was never asked, or "Always"; or that the iPhone refuses location. `changed`: asked of whoever already
+/// shares, about what is new.
 public enum RigAsk: Equatable, Sendable {
-    case share, allow, always, off
+    case share, changed, allow, always, off
 
     /// `isQuiet`: nothing of ours is going on. `isAlertsAsked`: the question about alerts goes first.
     public init?(share: RigShare, isAnswered: Bool, isAlways: Bool, isAllowOffered: Bool, isAlwaysOffered: Bool, isOffClosed: Bool,
-                 isAlertsAsked: Bool, isQuiet: Bool) {
+                 isAlertsAsked: Bool, isQuiet: Bool, isSaidNo: Bool = false, isKeptOld: Bool = false) {
         guard isQuiet, isAlertsAsked, share.removing == nil else { return nil }
+        // (their own no on this phone stands, whatever the hub has of it)
+        if share.isYesToOldWords {
+            // (kept as it was: not asked again, and what the yes lacks on this phone is still said)
+            if !isKeptOld {
+                self = .changed
+                return
+            }
+        } else if share.isNewWordingDue, !(isAnswered && isSaidNo) {
+            self = .share
+            return
+        }
         switch (share.consent, share.location) {
         case (.unasked, _) where !isAnswered: self = .share
         case (.on, .off) where !isOffClosed: self = .off

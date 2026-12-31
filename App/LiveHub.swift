@@ -12,6 +12,7 @@ final class LiveHub {
     private(set) var units: [Rig] = []
     private(set) var myRig: MyRig?
     private(set) var rigSharing: RigConsent?
+    private(set) var sharingWording: SharingWording?
     private(set) var people: [RigPerson] = []
     private(set) var dispatching: Dispatching?
     /// Where the units are, while a call's map is on screen.
@@ -117,7 +118,7 @@ final class LiveHub {
     /// Signed out: everything goes.
     func forget() {
         (calls, alarms, units, myRig) = ([], [], [], nil)
-        (rigSharing, people) = (nil, [])
+        (rigSharing, sharingWording, people) = (nil, nil, [])
         (dispatching, unitList) = (nil, nil)
         (places, placesMark, placesReadAt) = ([], nil, nil)
         (opened, surroundings, callFailure) = ([:], [:], [:])
@@ -409,6 +410,7 @@ final class LiveHub {
             // (the units may have been read alone since this was asked for)
             if board.asOf >= unitList?.asOf ?? .distantPast { units = board.units }
             if !board.isMyRigUnread { (myRig, rigSharing) = (board.myRig, board.rigSharing) }
+            sharingWording = board.sharingWording
             isMyRigUnread = board.isMyRigUnread
             if !board.isDispatchingUnread { dispatching = board.dispatching }
             if let list = board.heardAlerts {

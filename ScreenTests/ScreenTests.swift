@@ -1819,6 +1819,84 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
+    func testWhoSharesIsToldWhatIsNewAndMayKeepTheOldYes() throws {
+        let now = Date.now.timeIntervalSince1970
+        func snapshot(_ wording: StubHub.JSON?) -> StubHub.JSON {
+            var said: StubHub.JSON = ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b",
+                                      "my_rig": NSNull(), "rig_sharing": "on"]
+            if let wording { said["sharing_wording"] = wording }
+            return said
+        }
+        try openAnsweringSetUp(asksRig: true)
+        hub.answer("/snapshot", snapshot(["asks": 2, "has": 1]))
+        hub.answer("/me/rig/sharing", ["rig_sharing": "on", "version": 2, "my_rig": NSNull(), "server_time": now + 1])
+        hub.answer("/snapshot", snapshot(nil), after: "/me/rig/sharing")
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "id": "dispatch:1", "kind": "dispatch", "phase": "new", "at": now, "expires_at": now + 900, "after": 600.0] as StubHub.JSON), as: UTF8.self)
+        app.launchArguments = ["-rigSaidNo", "NO", "-dutyCardShown", "0"]
+        open()
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
+        let question = app.staticTexts["Location sharing has changed"]
+        XCTAssert(question.waitForExistence(timeout: 10))
+        XCTAssert(text("The rest stays as it is").exists)
+        XCTAssert(text("route is kept for a year").exists)
+        XCTAssert(text("Your name may be listed").exists)
+        XCTAssert(text("stop somewhere for a few minutes").exists)
+        attach("wording-changed")
+        try audit()
+        app.buttons["Keep it as it was"].tap()
+        XCTAssert(question.waitForNonExistence(timeout: 5))
+        XCTAssert(hub.sent("/me/rig/sharing").isEmpty)
+        // Under the switch: what they said yes to, and the rest for whenever they like.
+        openSettings()
+        XCTAssert(app.switches["Share my location while responding"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Only the latest place is kept"))
+        XCTAssert(app.buttons["Share this too"].exists)
+        attach("wording-settings-kept")
+        app.buttons["Share this too"].tap()
+        XCTAssert(app.buttons["Share this too"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["version"] as? Int, 2)
+        XCTAssert(reach("route is kept for a year"))
+        attach("wording-settings")
+    }
+
+    func testARigThatLeftWithoutThemIsSaidAndTheyCanSayTheyAreInIt() throws {
+        let now = Date.now.timeIntervalSince1970
+        func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {
+            ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b",
+             "my_rig": rig, "rig_sharing": "on"]
+        }
+        let behind: StubHub.JSON = ["unit_id": "7", "name": "E99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
+                                    "left_behind": true, "incident_id": "1042"]
+        let inIt: StubHub.JSON = ["unit_id": "7", "name": "E99", "share": true, "this_phone": true, "reason": "on_call", "by": "choice",
+                                  "phase": "in_rig", "incident_id": "1042"]
+        var rigs = try StubHub.example("RigPlaces")
+        var person = (rigs["people"] as! [StubHub.JSON])[0]
+        (person["lat"], person["lon"], person["at"]) = (41.4997, -73.4996, now)
+        (rigs["people"], rigs["items"], rigs["server_time"]) = ([person], [StubHub.JSON](), now)
+        hub.answer("/rigs", rigs)
+        hub.answer("/snapshot", snapshot(behind))
+        hub.answer("/me/rig/position", ["share": true, "unit_id": "7", "kept": true, "reason": "on_call", "server_time": now])
+        hub.answer("/me/rig/phone", ["my_rig": inIt, "server_time": now + 1])
+        hub.answer("/snapshot", snapshot(inIt), after: "/me/rig/phone")
+        app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
+        open("1042")
+        XCTAssert(text("E99 left without you").waitForExistence(timeout: 15))
+        XCTAssert(text("shown in your own car").exists)
+        XCTAssertFalse(app.buttons["Not in the rig"].exists)
+        attach("left-behind")
+        try audit()
+        XCTAssert(reach("Map of the call"))
+        sleep(3)
+        attach("left-behind-map")
+        app.buttons["I'm in the rig"].tap()
+        XCTAssert(text("E99 left without you").waitForNonExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
+    }
+
     func testSettingsTakesThisPhoneOffTheRig() throws {
         let now = Date.now.timeIntervalSince1970
         func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {

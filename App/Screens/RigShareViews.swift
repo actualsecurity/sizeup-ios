@@ -25,13 +25,16 @@ struct RigBanner: View {
                 .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(BannerLook())
-        } else if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure {
+        } else if let rig = sharer.share.rig, sharer.share.isSending || sharer.share.isLost || unsure || rig.isLeftBehind {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Label(title(rig), systemImage: sharer.share.isReading && isPlaceUsed(rig) ? "location.fill" : "location.slash.fill")
                         .font(.headline)
                     if unsure {
                         Button("I'm in the rig") { Task { await sharer.say(inRig: true) } }.underline().frame(minHeight: 44)
+                    } else if rig.isLeftBehind, !sharer.share.isSending {
+                        // (nothing is read, so there is nothing to allow)
+                        Text("Your location isn't on the map.").font(.subheadline)
                     } else if sharer.share.isLost {
                         Text("No connection. Sharing stopped.").font(.subheadline)
                     } else if sharer.share.location == .unasked {
@@ -53,7 +56,9 @@ struct RigBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // (on the way there is nothing to say yet: "Not coming", or Settings, ends it)
-                if !(rig.isChoice && rig.phase == .onWay || sharer.share.shownInOwnCar == .onWay) {
+                if rig.isLeftBehind {
+                    button("I'm in the rig", inRig: true)
+                } else if !(rig.isChoice && rig.phase == .onWay || sharer.share.shownInOwnCar == .onWay) {
                     HStack(spacing: 8) {
                         if sharer.share.offersIn, !unsure { button("I'm in the rig", inRig: true) }     // (asked above when unsure)
                         button("Not in the rig", inRig: false)
@@ -65,6 +70,7 @@ struct RigBanner: View {
     }
 
     private func title(_ rig: MyRig) -> LocalizedStringKey {
+        if rig.isLeftBehind { return "\(rig.unit) left without you" }
         if !sharer.share.isReading { return rig.isChoice || sharer.share.shownInOwnCar != nil ? "Your location is not being shared" : "\(rig.unit) is not being shared" }
         // (a tied person in their own car: said as for anybody on the way)
         if let own = sharer.share.shownInOwnCar { return own == .atFirehouse ? "You're at the firehouse" : "You're shown on your way" }
@@ -107,6 +113,7 @@ struct RigBanner: View {
     }
 
     private func detail(_ rig: MyRig) -> LocalizedStringKey? {
+        if rig.isLeftBehind { return "You're shown in your own car" }
         if let own = sharer.share.shownInOwnCar {
             guard own == .onWay else { return "Your location isn't on the map." }
             return rig.place.map { "To \($0)" }
@@ -125,6 +132,7 @@ struct RigBanner: View {
     }
 
     private func isPlaceUsed(_ rig: MyRig) -> Bool {
+        if rig.isLeftBehind { return true }
         if sharer.share.shownInOwnCar == .onWay { return true }
         if sharer.session.signs { return sharer.share.isRig || rig.isChoice && (rig.phase == .onWay || rig.phase == .inRig && rig.reason == "standby") }
         return rig.isChoice ? rig.phase == .onWay || rig.phase == .inRig && !rig.asks : !rig.asks && sharer.share.isCounted
@@ -170,11 +178,93 @@ struct RigQuestion: View {
         .disabled(sharer.session.isBusy)
     }
 
-    private var words: LocalizedStringKey {
-        if let rig = sharer.share.rig, rig.isSharingOwnCar {
-            return "Shows you in your own car, on your way to the firehouse. Everyone signed in sees it on the map. \(rig.unit)'s location works either way."
+    private var words: LocalizedStringKey { SharingWords.of(sharer.share) }
+}
+
+/// Asked once of whoever said yes to the old words: what is new, and that the rest stays.
+struct RigChangedQuestion: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Location sharing has changed").font(.headline)
+            Text(SharingWords.new(sharer.share))
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)          // (all of it is read before saying yes)
+            VStack(spacing: 8) {
+                Button { Task { await sharer.agree(true) } } label: { Text("Share this too").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent)
+                Button { sharer.keepOld() } label: { Text("Keep it as it was").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.bordered).tint(.primary)
+            }
+            .font(.headline)
+            if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
         }
-        return "On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map."
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: 12))
+        .disabled(sharer.session.isBusy)
+    }
+}
+
+/// Under the switch of a yes to the old words: the yes to the rest, whenever they like.
+private struct RigRestRow: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        if sharer.share.isYesToOldWords {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("New: your car if the rig leaves without you, and the route and your name kept.").font(.subheadline)
+                Button("Share this too") { Task { await sharer.agree(true) } }.bold().frame(minHeight: 44)
+                    .buttonStyle(.borderless)
+            }
+        }
+    }
+}
+
+/// What a yes to sharing says, in the card and under the switch.
+private enum SharingWords {
+    /// What the new words add to the old ones.
+    static func new(_ share: RigShare) -> LocalizedStringKey {
+        if let rig = share.rig, rig.isSharingOwnCar {
+            return """
+                New: if \(rig.unit) leaves without you, your own car is shown until you reach the scene or a firehouse, or stop somewhere for a few minutes.
+
+                \(rig.unit)'s route is kept for a year under the rig's name, not yours. Your name may be listed with the call as on the rig. Officers and admins see both.
+
+                The rest stays as it is.
+                """
+        }
+        return """
+            New: if the rig leaves without you, your own car is shown until you reach the scene or a firehouse, or stop somewhere for a few minutes.
+
+            The rig's route is kept for a year under the rig's name, not yours. Your name may be listed with the call as on the rig. Officers and admins see both.
+
+            The rest stays as it is.
+            """
+    }
+
+    static func of(_ share: RigShare) -> LocalizedStringKey {
+        let own = share.rig.flatMap { $0.isSharingOwnCar ? $0.unit : nil }
+        // (under a switch that is on: what they said yes to, not what they haven't)
+        guard share.knowsNewWords, !share.isYesToOldWords else {
+            if let own { return "Shows you in your own car, on your way to the firehouse. Everyone signed in sees it on the map. \(own)'s location works either way." }
+            return "On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map."
+        }
+        // (the three things: shown after the rig has left, the route kept, and the list of who was on it)
+        if let own {
+            return """
+                Shows you in your own car on your way to the firehouse, and if \(own) leaves without you, until you reach the scene or a firehouse, or stop somewhere for a few minutes. Everyone signed in sees it on the map.
+
+                \(own)'s route is kept for a year under the rig's name, not yours. Your name may be listed with the call as on the rig. Officers and admins see both.
+
+                \(own)'s location works either way.
+                """
+        }
+        return """
+            On the way to the firehouse, then as the rig. If the rig leaves without you, your own car is shown until you reach the scene or a firehouse, or stop somewhere for a few minutes. Everyone signed in sees it on the map.
+
+            The rig's route is kept for a year under the rig's name, not yours. Your name may be listed with the call as on the rig. Officers and admins see both.
+            """
     }
 }
 
@@ -249,8 +339,9 @@ struct RigSettingsSection: View {
                 Toggle("Share my location while responding", isOn: Binding(
                     get: { isOn }, set: { on in Task { await sharer.agree(on) } }))
                     .frame(minHeight: 44)
-                Text("On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map.")
+                Text(SharingWords.of(sharer.share))
                     .font(.subheadline).foregroundStyle(.quiet)
+                RigRestRow()
                 if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
                 if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
                 LocationAllowed(isShared: isOn)
@@ -274,12 +365,16 @@ struct RigSettingsSection: View {
                     Toggle("Show me on my way", isOn: Binding(
                         get: { sharer.share.removing != .sharing && consent == .on }, set: { on in Task { await sharer.agree(on) } }))
                         .frame(minHeight: 44)
-                    Text("In your own car, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
+                    Text(sharer.share.knowsNewWords && !sharer.share.isYesToOldWords ? SharingWords.of(sharer.share) : "In your own car, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
                         .font(.subheadline).foregroundStyle(.quiet)
+                    RigRestRow()
                     if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
                 }
                 if rig.isThisPhone != true || sharer.share.stopsRig {
-                    Text("Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
+                    // (a route is kept only of a yes to the new words)
+                    Text(sharer.share.isYesToNewWords
+                         ? "Only while \(rig.unit) is on a call or returning, this phone sends where it is. \(rig.unit)'s route is kept for a year. Everyone signed in sees it on the map."
+                         : "Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
                         .font(.subheadline).foregroundStyle(.quiet)
                     Button(rig.isThisPhone == false ? "Use this phone instead" : "Use this phone") { Task { await sharer.say(inRig: true) } }
                         .bold().frame(minHeight: 44)
