@@ -1,0 +1,59 @@
+import Foundation
+import Testing
+@testable import SizeUpKit
+
+private let here = Point(latitude: 10, longitude: 20)
+
+/// A square of `side` metres whose middle is `east` metres from `here`.
+private func square(east: Double, side: Double) -> [Point] {
+    let metre = 1 / 111_320.0, half = side / 2, across = metre / cos(10 * .pi / 180)
+    return [(-half, -half), (half, -half), (half, half), (-half, half)].map { (x: Double, y: Double) in
+        Point(latitude: 10 + y * metre, longitude: 20 + (east + x) * across)
+    }
+}
+
+struct MapDrawingTests {
+    @Test func theCallsBuildingIsTheOneItIsInElseTheNearestWithin15Metres() {
+        let around = square(east: 0, side: 20), big = square(east: 0, side: 100)
+        let beside = square(east: 20, side: 20), far = square(east: 40, side: 20)
+        #expect(MapOutline.ofCall(at: here, among: [big, beside, around]) == around)
+        #expect(MapOutline.ofCall(at: here, among: [far, beside]) == beside)
+        #expect(MapOutline.ofCall(at: here, among: [far]) == nil)
+        #expect(MapOutline.ofCall(at: here, among: [[here, here]]) == nil)
+    }
+
+    @Test func aTapTakesTheMostImportantMarkUnderItAndEveryMarkIsAtLeast44Points() {
+        let boxes = [MapTap.Box(id: "hydrant", rank: .hydrant, x: 100, y: 100, width: 20, height: 20),
+                     MapTap.Box(id: "call", rank: .call, x: 130, y: 100, width: 20, height: 20)]
+        #expect(MapTap.hit(boxes, x: 79, y: 100) == "hydrant")
+        #expect(MapTap.hit(boxes, x: 115, y: 100) == "call")
+        #expect(MapTap.hit(boxes, x: 100, y: 130) == nil)
+    }
+
+    @Test func theCallAndTheRigsAreNeverLeftOut() {
+        #expect(MapRank.call < .rig && MapRank.rig < .nearestHydrant && MapRank.nearestHydrant < .closure)
+        #expect(MapRank.allCases.filter(\.isAlwaysShown) == [.call, .rig, .nearestHydrant])
+    }
+
+    @Test(arguments: [MapPalette.day, MapPalette.night]) func theStyleHasStreetsAndBuildingsAndNoShopsOrHeights(palette: MapPalette) throws {
+        let style = try #require(try JSONSerialization.jsonObject(with: MapStyle.json(palette)) as? [String: Any])
+        let layers = try #require(style["layers"] as? [[String: Any]])
+        let drawn = Set(layers.compactMap { $0["source-layer"] as? String })
+        #expect(drawn.isSuperset(of: ["transportation", "transportation_name", "building", "housenumber", "water"]))
+        #expect(!drawn.contains("poi") && !layers.contains { $0["type"] as? String == "fill-extrusion" })
+        let ids = layers.compactMap { $0["id"] as? String }
+        #expect(Set(ids).count == ids.count && ids.contains(MapStyle.firstWords) && ids.contains(MapStyle.buildings))
+    }
+
+    @Test func theStreetsCanComeFromAFileOnThePhone() throws {
+        let data = MapStyle.json(.night, base: .file(URL(filePath: "/tmp/example.pmtiles")))
+        let style = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let sources = try #require(style["sources"] as? [String: [String: String]])
+        #expect(sources[MapStyle.source]?["url"] == "pmtiles://file:///tmp/example.pmtiles")
+    }
+
+    @Test func theLettersAreInTheApp() throws {
+        let file = MapStyle.builtInGlyphs.replacingOccurrences(of: "{fontstack}", with: "Noto%20Sans%20Regular").replacingOccurrences(of: "{range}", with: "0-255")
+        #expect(try Data(contentsOf: #require(URL(string: file))).count > 10_000)
+    }
+}

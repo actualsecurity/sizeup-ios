@@ -21,7 +21,8 @@ let package = Package(
         .target(
             name: "SizeUpKit",
             dependencies: ["SizeUpAPI", "SizeUpLock", .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession")],
-            resources: [.process("Resources")]
+            // (MapFonts keeps its folders: the map asks for a letter range by the font's name)
+            resources: [.process("Resources"), .copy("MapFonts")]
         ),
         .testTarget(name: "SizeUpKitTests", dependencies: ["SizeUpKit", "SizeUpAPI", "SizeUpLock"], resources: [.copy("Fixtures")]),
     ]
