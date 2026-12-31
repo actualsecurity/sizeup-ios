@@ -7,6 +7,8 @@ struct CallMap: UIViewRepresentable {
     let call: SizeUp
     let water: Known<Water>?
     var rigs: [RigMark] = []
+    /// The list of units: what kind of vehicle each rig is.
+    var units: [SizeUpKit.Rig] = []
     /// On their way to a firehouse for one of these rigs: drawn where they fall in the view, never widening it.
     var people: [RigPerson] = []
     /// Photos of the place, each with the way it faces. A tap on one opens it.
@@ -38,7 +40,7 @@ struct CallMap: UIViewRepresentable {
         let lay = known?.best?.lay?.path ?? []
         last.onPick = { [onPhoto] id in if let id, id.hasPrefix("photo:") { onPhoto(String(id.dropFirst(6))) } }
         var scene = MapScene(name: String(localized: name))
-        scene.marks = pins.enumerated().flatMap { $1.marks($0, call: call) } + rigs.map(\.onMap) + people.map(\.onMap) + photos.compactMap(\.onMap)
+        scene.marks = pins.enumerated().flatMap { $1.marks($0, call: call) } + rigs.map { $0.onMap(units) } + people.map(\.onMap) + photos.compactMap(\.onMap)
         scene.lay = lay
         scene.ofCall = call.point
         scene.address = call.street
@@ -184,17 +186,20 @@ private extension RigMark {
 }
 
 private extension RigMark {
-    var onMap: MapMark {
+    func onMap(_ units: [SizeUpKit.Rig]) -> MapMark {
         let state: MarkLook.RigState = switch sureness {
         case .live: isRun ? .run : .other
         case .stale(let minutes): .stale(minutes: minutes)
         case .estimated: .estimated
         }
-        var mark = MapMark(id: "rig:\(id)", rank: .rig, look: MarkLook.rig(names, state, heading: heading), point: drawn)
+        // (several estimated to the same place share a mark: drawn as the first of them)
+        let kind = VehicleKind(kind: units.first { id.hasPrefix($0.id) }?.kind ?? "", name: names.first ?? "")
+        var mark = MapMark(id: "rig:\(id)", rank: .rig, look: .closure, point: drawn)
         (mark.title, mark.detail, mark.spoken, mark.glides) = (names.joined(separator: ", "), detail, spoken, true)
         mark.ahead = ahead
-        // (estimated ones under those that are known)
-        mark.order = sureness == .estimated ? 0 : 1
+        mark.rig = RigSign(kind: kind, code: MarkLook.code(names), state: state, heading: heading, isOnScene: !isComing)
+        // (those responding over the others, the estimated under)
+        mark.order = sureness == .estimated ? 0 : isRun ? 2 : 1
         return mark
     }
 }

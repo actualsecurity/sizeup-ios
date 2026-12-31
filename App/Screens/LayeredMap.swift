@@ -63,7 +63,7 @@ struct LayeredMap: View {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            CallMap(call: call, water: water, rigs: rigs, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
+            CallMap(call: call, water: water, rigs: rigs, units: live.units, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden, hasButton: !offered.isEmpty, name: name)
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !offered.isEmpty { button(offered) } }

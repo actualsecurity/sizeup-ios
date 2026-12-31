@@ -7,7 +7,10 @@ enum MarkLook: Hashable {
     enum RigState: Hashable { case run, other, stale(minutes: Int), estimated }
 
     case call(MapCallKind, isQuiet: Bool)
-    case rig(code: String, state: RigState, heading: Int?)
+    /// A rig seen from above (`MapVehicle`), its code on the roof when given.
+    case vehicle(VehicleKind, MapVehicle.State, code: String?, heading: Int, length: Int)
+    /// Its code in a small label beside it: close in, and where the roof has no room for it.
+    case rigTag(String, isRun: Bool)
     /// Close in; the nearest with its hose length under it.
     case hydrant(HydrantSign)
     /// Farther out: one light blue, whatever its class.
@@ -21,11 +24,7 @@ enum MarkLook: Hashable {
     case layer(MapLayers.Kind, label: String)
     case side(String)
 
-    static func rig(_ names: [String], _ state: RigState, heading: Double?) -> MarkLook {
-        let code = names.count > 3 ? "\(names[0]) +\(names.count - 1)" : names.joined(separator: " ")
-        // (to 15 degrees: a drawing for each degree would be a lot of drawings)
-        return .rig(code: code, state: state, heading: heading.map { Int(($0 / 15).rounded()) * 15 % 360 })
-    }
+    static func code(_ names: [String]) -> String { names.count > 3 ? "\(names[0]) +\(names.count - 1)" : names.joined(separator: " ") }
 
     @MainActor private static var drawn: [Drawn: UIImage] = [:]
 
@@ -46,7 +45,9 @@ enum MarkLook: Hashable {
         let ink: UIColor = isDark ? .white : UIColor(white: 0.08, alpha: 1), halo: UIColor = isDark ? .black : .white
         switch self {
         case .call(let kind, let isQuiet): return MapIcon.call(kind, isQuiet: isQuiet).image(theme)
-        case .rig(let code, let state, let heading): return Self.pill(code, state, heading: heading, theme: theme)
+        case .vehicle(let kind, let state, let code, let heading, let length):
+            return MapVehicle.image(kind, state, code: code, heading: heading, length: CGFloat(length), isDark: isDark)
+        case .rigTag(let words, let isRun): return Self.tag(words, edge: isRun ? UIColor(hex: MapLookFile.shared.colors.call) : UIColor(hex: "#64748B"))
         case .hydrant(let sign):
             let icon = MapIcon.hydrant(MapHydrant(sign)).image(theme)
             // (the class is on the sign already: under it only the length, and any warning)
@@ -113,52 +114,17 @@ enum MarkLook: Hashable {
         }
     }
 
-    /// A rig's pill: an arrow in the direction it drives and its code. Red while it runs, dark otherwise, grey with its
-    /// age when old, white and dashed with "est." when only estimated: told apart by words and looks, not colour alone.
-    private static func pill(_ code: String, _ state: RigState, heading: Int?, theme: MapTheme) -> UIImage {
-        let dark = UIColor(red: 0x1F / 255, green: 0x29 / 255, blue: 0x37 / 255, alpha: 1)
-        let (words, fill, ink): (String, UIColor, UIColor) = switch state {
-        case .run: (code, UIColor(red: 0xE8 / 255, green: 0x10 / 255, blue: 0x1C / 255, alpha: 1), .white)
-        case .other: (code, theme == .day ? dark : UIColor(red: 0x3A / 255, green: 0x44 / 255, blue: 0x53 / 255, alpha: 1), .white)
-        case .stale(let minutes): ("\(code) · \(minutes) min", UIColor(red: 0.42, green: 0.45, blue: 0.50, alpha: 1), .white)
-        case .estimated: ("\(code) est.", .white, dark)
-        }
-        let part: RigPart = heading == nil ? .truck : .arrow
-        let glyph = MapIcon.rigPart(part).image(theme, side: 20).withTintColor(ink, renderingMode: .alwaysOriginal)
-        var attributes = attributes(17)
-        attributes[.foregroundColor] = ink
+    private static func tag(_ words: String, edge: UIColor) -> UIImage {
+        var attributes = attributes(14)
+        attributes[.foregroundColor] = UIColor.white
         let text = (words as NSString).size(withAttributes: attributes)
-        // (the beacon tells a running rig apart without colour)
-        let beacon = state == .run ? UIImage(systemName: "light.beacon.max.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))?
-            .withTintColor(ink, renderingMode: .alwaysOriginal) : nil
-        let width = 9 + glyph.size.width + 6 + ceil(text.width) + (beacon.map { $0.size.width + 5 } ?? 0) + 11
-        return draw(CGSize(width: width + 2, height: 38)) {
-            UIGraphicsGetCurrentContext()?.translateBy(x: 1, y: 1)
-            let pill = UIBezierPath(roundedRect: CGRect(x: 1.25, y: 1.25, width: width - 2.5, height: 33.5), cornerRadius: 16.75)
-            fill.setFill()
-            pill.fill()
-            (state == .estimated ? dark : .white).setStroke()
-            pill.lineWidth = 2.5
-            if state == .estimated { pill.setLineDash([4, 3], count: 2, phase: 0) }
-            pill.stroke()
-            // (by day a thin dark line outside the white, so that it stands off a pale map)
-            if theme == .day {
-                let outline = UIBezierPath(roundedRect: CGRect(x: -0.5, y: -0.5, width: width + 1, height: 37), cornerRadius: 18.5)
-                UIColor(red: 0x11 / 255, green: 0x13 / 255, blue: 0x18 / 255, alpha: 0.7).setStroke()
-                outline.lineWidth = 1
-                outline.stroke()
-            }
-            if let context = UIGraphicsGetCurrentContext() {
-                context.saveGState()
-                context.translateBy(x: 9 + glyph.size.width / 2, y: 18)
-                context.rotate(by: CGFloat(heading ?? 0) * .pi / 180)
-                glyph.draw(at: CGPoint(x: -glyph.size.width / 2, y: -glyph.size.height / 2))
-                context.restoreGState()
-            }
-            var x = 9 + glyph.size.width + 6
-            (words as NSString).draw(at: CGPoint(x: x, y: 18 - text.height / 2), withAttributes: attributes)
-            x += ceil(text.width) + 5
-            if let beacon { beacon.draw(at: CGPoint(x: x, y: 18 - beacon.size.height / 2)) }
+        let size = CGSize(width: ceil(text.width) + 14, height: ceil(text.height) + 6)
+        return draw(size) {
+            UIColor(red: 21 / 255, green: 24 / 255, blue: 27 / 255, alpha: 0.92).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 5).fill()
+            edge.setFill()
+            UIRectFill(CGRect(x: 0, y: 3, width: 3, height: size.height - 6))
+            (words as NSString).draw(at: CGPoint(x: 8, y: 3), withAttributes: attributes)
         }
     }
 }

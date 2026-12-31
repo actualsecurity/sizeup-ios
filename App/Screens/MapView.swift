@@ -49,10 +49,15 @@ struct MapView: UIViewRepresentable {
             case .stale(let minutes): (.stale(minutes: minutes), String(localized: "last heard \(minutes) minutes ago"))
             case .estimated: (.estimated, String(localized: "estimated"))
             }
-            add(.rig(rig.id), .rig, MarkLook.rig([rig.name], state, heading: rig.heading), rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
-                detail: [rig.status, how].filter { !$0.isEmpty }.joined(separator: ", "), order: rig.sureness == .estimated ? 0 : 1, glides: true)
+            // (those responding over the others, the estimated under)
+            add(.rig(rig.id), .rig, .closure, rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
+                detail: [rig.status, how].filter { !$0.isEmpty }.joined(separator: ", "),
+                order: rig.sureness == .estimated ? 0 : rig.isRun ? 2 : 1, glides: true)
             scene.marks[scene.marks.count - 1].ahead = rig.ahead
+            scene.marks[scene.marks.count - 1].rig = RigSign(kind: rig.vehicle, code: rig.name, state: state, heading: rig.heading,
+                                                             isOnScene: rig.call != nil && !rig.isGoing)
         }
+        scene.rigLength = 43
         for house in content.firehouses {
             let inside = house.rigs.map(\.name)
             add(.firehouse(house.id), .firehouse, .firehouse(codes: inside.count > 4 ? String(localized: "\(inside.count) rigs") : inside.joined(separator: " ")),

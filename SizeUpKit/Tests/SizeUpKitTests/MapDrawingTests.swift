@@ -107,3 +107,12 @@ struct MapSpreadTests {
         #expect(moved["far"] == nil && moved["one"] != nil)
     }
 }
+
+struct MapBesideTests {
+    @Test func aLabelTakesTheFirstFreeSide() {
+        let rig = MapTap.Box(id: "rig", rank: .rig, x: 100, y: 100, width: 40, height: 40)
+        let right = MapTap.Box(id: "other", rank: .call, x: 150, y: 100, width: 40, height: 40)
+        #expect(MapSpread.beside(rig, width: 40, height: 20, clearOf: []) == .init(x: 40))
+        #expect(MapSpread.beside(rig, width: 40, height: 20, clearOf: [right]) == .init(x: -40))
+    }
+}

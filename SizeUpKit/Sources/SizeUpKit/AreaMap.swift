@@ -26,6 +26,8 @@ public struct AreaMap: Hashable, Sendable {
         public var drawn: Point? = nil
         /// Live and responding or returning.
         public var isRun = false
+        /// The vehicle it is drawn as.
+        public var vehicle = VehicleKind.other
 
         public var id: String { place.id }
         public var name: String { place.name }
@@ -81,7 +83,8 @@ public struct AreaMap: Hashable, Sendable {
             }
             let isGoing = on?.units.first { $0.id == place.id }.map { $0.progress != .onScene } ?? false
             rigs.append(Rig(place: place, sureness: sureness, status: status, call: on?.id, isGoing: isGoing,
-                            drawn: place.spot?.point, isRun: sureness == .live && place.isRun))
+                            drawn: place.spot?.point, isRun: sureness == .live && place.isRun,
+                            vehicle: VehicleKind(kind: unit?.kind ?? "", name: place.name)))
         }
         self.rigs = rigs.sorted { $0.id < $1.id }
         self.firehouses = firehouses.map { house in

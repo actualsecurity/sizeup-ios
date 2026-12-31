@@ -11,13 +11,14 @@ import XCTest
         return URL(filePath: path)
     }
 
-    private func open(_ file: URL, zoom: String, isNight: Bool = false, hasMarks: Bool = false, centre: String = MapProofTests.centre) -> XCUIApplication {
+    private func open(_ file: URL, zoom: String, isNight: Bool = false, hasMarks: Bool = false, centre: String = MapProofTests.centre, hasRings: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["SIZEUP_BASEMAP"] = file.path
         app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(centre),\(zoom)"
         app.launchEnvironment["SIZEUP_SHAPES"] = ProcessInfo.processInfo.environment["SIZEUP_SHAPES"]
         if isNight { app.launchEnvironment["SIZEUP_MAP_NIGHT"] = "1" }
         if hasMarks { app.launchEnvironment["SIZEUP_MAP_MARKS"] = "1" }
+        if hasRings { app.launchEnvironment["SIZEUP_MAP_RINGS"] = "1" }
         app.launch()
         return app
     }
@@ -65,10 +66,10 @@ import XCTest
         let said = try shapes.flatMap { try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: $0))) as? [String: Any] }
         let centre = said?["centre"] as? String ?? Self.centre
         for (look, isNight) in [("day", false), ("night", true)] {
-            for zoom in ["16", "17.35"] {
-                let app = open(file, zoom: zoom, isNight: isNight, hasMarks: true, centre: centre)
+            for (zoom, rings) in [("15.6", false), ("15.6", true), ("17.6", false)] {
+                let app = open(file, zoom: zoom, isNight: isNight, hasMarks: true, centre: centre, hasRings: rings)
                 XCTAssert(app.descendants(matching: .any)["Call"].firstMatch.waitForExistence(timeout: 30))
-                picture("marks-\(look)-\(zoom)")
+                picture("marks-\(look)-\(rings ? "rings" : "plain")-\(zoom.replacingOccurrences(of: ".", with: "p"))")
                 app.terminate()
             }
         }

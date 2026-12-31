@@ -52,9 +52,18 @@ private struct MapProof: UIViewRepresentable {
             scene.marks.append(MapMark(id: id, rank: rank, look: look, point: point, title: id, spoken: id))
         }
         add("Call", .call, .call(.fire, isQuiet: false), call)
-        add("Rig one", .rig, MarkLook.rig(["L99"], .run, heading: 115), at(-49, 16))
-        add("Rig two", .rig, MarkLook.rig(["E99"], .run, heading: 40), at(-45, -37))
-        add("Rig three", .rig, MarkLook.rig(["R99"], .estimated, heading: nil), at(4, 14))
+        func rig(_ code: String, _ kind: VehicleKind, _ state: MarkLook.RigState, _ heading: Double?, _ point: Point) {
+            add(code, .rig, .closure, point)
+            scene.marks[scene.marks.count - 1].rig = RigSign(kind: kind, code: code, state: state, heading: heading)
+            scene.marks[scene.marks.count - 1].order = state == .run ? 2 : state == .estimated ? 0 : 1
+        }
+        rig("L99", .ladder, .run, 115, at(-49, 16))
+        rig("E99", .engine, .run, 40, at(-45, -37))
+        rig("TL99", .tower, .run, 205, at(56, 58))
+        rig("R99", .rescue, .other, 300, at(12, -66))
+        rig("E98", .engine, .estimated, nil, at(4, 14))
+        rig("C99", .suv, .stale(minutes: 3), 220, at(62, -14))
+        scene.hasRings = ProcessInfo.processInfo.environment["SIZEUP_MAP_RINGS"] != nil
         add("Nearest hydrant", .nearestHydrant, .hydrant(HydrantSign(rating: "AA", isLeast: true, words: "210 ft AA")), at(37, -41))
         add("Hydrant A", .hydrant, .hydrant(HydrantSign(rating: "A", isLeast: false)), at(-36, 70))
         add("Hydrant B", .hydrant, .hydrant(HydrantSign(rating: "B", isLeast: false)), at(-52, -62))

@@ -21,6 +21,26 @@ struct MapMark: Equatable {
     var glides = false
     /// The street on from `point`, for the way to the next one.
     var ahead: [Point] = []
+    /// A rig: drawn as a vehicle, with its code on it or beside it, and `look` is not used.
+    var rig: RigSign? = nil
+}
+
+struct RigSign: Equatable {
+    let kind: VehicleKind
+    let code: String
+    let state: MarkLook.RigState
+    /// Degrees true; nil when the rig gave none: then it points at the call.
+    let heading: Double?
+    var isOnScene = false
+
+    var drawnAs: MapVehicle.State {
+        switch state {
+        case .run: .responding
+        case .other: isOnScene ? .onScene : .idle
+        case .stale: .stale
+        case .estimated: .estimated
+        }
+    }
 }
 
 /// Everything drawn on a map.
@@ -31,6 +51,11 @@ struct MapScene {
     var marks: [MapMark] = []
     /// The least hose, hydrant first.
     var lay: [Point] = []
+    /// A rig's least length, nose to tail, in points: longer in a call than on the Map page.
+    var rigLength = 56.0
+    /// Red rings that pulse under the rigs responding: a layer of their own. Off.
+    var hasRings = MapScene.ringsAreOn
+    static let ringsAreOn = false
     var closures: [MapClosure] = []
     /// The call whose building is outlined, and its address: what says which side is A.
     var ofCall: Point? = nil
@@ -70,6 +95,8 @@ struct MapScene {
     private var litTop: Double?
     /// Where rigs are drawn when moved clear of the call or of each other.
     private var moved: [String: Point] = [:]
+    /// Beats the rings under the rigs that are responding.
+    private var pulse: CADisplayLink?
     private var images: [MarkLook: String] = [:]
     private var bubble: UILabel?
     private var bubbleAt: String?
@@ -80,7 +107,8 @@ struct MapScene {
 
     private static let buildingSource = "call-building", laySource = "hose", closureSource = "closures",
                        outlineSource = "outlines", numberSource = "numbers", sideSource = "sides",
-                       leadSource = "rig-leads", leadEndSource = "rig-places"
+                       leadSource = "rig-leads", leadEndSource = "rig-places",
+                       tagSource = "rig-tags", ringSource = "rig-rings"
 
     func make(isDark: Bool) -> FramedMap {
         self.isDark = isDark
@@ -127,7 +155,7 @@ struct MapScene {
     func show(_ new: MapScene, isDark: Bool, reduceMotion: Bool, on map: FramedMap) {
         self.reduceMotion = reduceMotion
         let isDrawn = new.marks != scene.marks || new.lay != scene.lay || new.closures != scene.closures
-            || new.ofCall != scene.ofCall || new.outlines != scene.outlines
+            || new.ofCall != scene.ofCall || new.outlines != scene.outlines || new.hasRings != scene.hasRings
         glide(to: new.marks)
         scene = new
         let base = MapBaseStore.current()
@@ -246,6 +274,15 @@ struct MapScene {
         numbers.minimumZoomLevel = Float(file.zooms.houseNumbers)
         style.addLayer(numbers)
 
+        let beating = source(Self.ringSource, style)
+        for number in 0...1 {
+            let ring = MLNCircleStyleLayer(identifier: "rig-ring-\(number)", source: beating)
+            ring.circleColor = Self.constant(red)
+            ring.circleOpacity = Self.constant(number == 0 ? 0.14 : 0)
+            ring.circleStrokeColor = Self.constant(red)
+            ring.circleStrokeWidth = Self.constant(number == 0 ? 3 : 2)
+            ground(ring)
+        }
         let dark = isDark ? UIColor.white : UIColor(white: 0.1, alpha: 1)
         ground(line("lead-line", source(Self.leadSource, style), dark, width: Self.constant(2)))
         let ends = MLNCircleStyleLayer(identifier: "lead-end", source: source(Self.leadEndSource, style))
@@ -307,7 +344,7 @@ struct MapScene {
         set(Self.laySource, scene.lay.count > 1 ? [Self.polyline(scene.lay)] : [], style)
         drawOutlines(style)
         drawBuilding()
-        for band in Band.all { drawMarks(band, style) }
+        for band in Band.all where band.rank != .rig { drawMarks(band, style) }
         keepClear()
     }
 
@@ -358,7 +395,7 @@ struct MapScene {
         set(band.name, marks.filter { band.has($0) }.map { mark in
             let point = MLNPointFeature()
             point.coordinate = place(of: mark).coordinate
-            point.attributes = ["id": mark.id, "image": image(mark.look, style), "sort": mark.order]
+            point.attributes = ["id": mark.id, "image": image(look(of: mark), style), "sort": mark.order]
             return point
         }, style)
     }
@@ -368,6 +405,42 @@ struct MapScene {
     private func place(of mark: MapMark) -> Point {
         if mark.rank == .call, mark.point == scene.ofCall, let litTop { return Point(latitude: litTop, longitude: mark.point.longitude) }
         return moved[mark.id] ?? at[mark.id] ?? mark.point
+    }
+
+    /// A rig's length on the screen: at least what the scene asks for, its real size close in.
+    private func length(of rig: RigSign) -> Int {
+        guard let map else { return Int(scene.rigLength) }
+        let real = VehicleShape.of(rig.kind).length / map.metersPerPoint(atLatitude: map.centerCoordinate.latitude)
+        // (in steps: a drawing for every point of length would be a lot of drawings)
+        return Int((min(150, max(scene.rigLength, real)) / 4).rounded(.up)) * 4
+    }
+
+    private func heading(of mark: MapMark, _ rig: RigSign) -> Int {
+        var degrees = rig.heading ?? 0
+        if rig.heading == nil, let call = scene.ofCall {
+            let across = (call.longitude - mark.point.longitude) * cos(call.latitude * .pi / 180)
+            degrees = atan2(across, call.latitude - mark.point.latitude) * 180 / .pi
+        }
+        // (to 5 degrees, for the same reason)
+        return (Int((degrees / 5).rounded()) * 5 % 360 + 360) % 360
+    }
+
+    /// Whether its code is read off the roof: not close in, where a label stands beside it.
+    private func hasCodeOnRoof(_ rig: RigSign) -> Bool {
+        guard let map, map.zoomLevel < MapLookFile.shared.zooms.rigTags else { return false }
+        return MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(length(of: rig)))
+    }
+
+    private func look(of mark: MapMark) -> MarkLook {
+        guard let rig = mark.rig else { return mark.look }
+        return .vehicle(rig.kind, rig.drawnAs, code: hasCodeOnRoof(rig) ? rig.code : nil, heading: heading(of: mark, rig), length: length(of: rig))
+    }
+
+    /// What a mark takes up: a rig less than its square picture.
+    private func size(of mark: MapMark) -> CGSize {
+        guard let rig = mark.rig else { return look(of: mark).image(isDark: isDark).size }
+        let long = Double(length(of: rig)), wide = long * 0.42, turn = Double(heading(of: mark, rig)) * .pi / 180
+        return CGSize(width: abs(long * sin(turn)) + abs(wide * cos(turn)), height: abs(long * cos(turn)) + abs(wide * sin(turn)))
     }
 
     private func set(_ name: String, _ features: [MLNShape & MLNFeature], _ style: MLNStyle) {
@@ -514,7 +587,6 @@ struct MapScene {
             if part >= 1 { glides[id] = nil }
         }
         if let style = map?.style, isStyled {
-            for band in Band.all where band.rank == .rig { drawMarks(band, style) }
             spread()
         }
         // (the link holds on to us: it goes once nothing moves, or the map has gone)
@@ -555,34 +627,102 @@ struct MapScene {
         }
     }
 
-    /// Rigs step aside for the call, the nearest hydrant, a closure's sign and each other, with a line to where they are.
+    /// Rigs step aside for the call, the nearest hydrant, a closure's sign and each other, with a line to where they
+    /// are. A code that isn't on its roof goes in a label on a free side; those responding may have rings.
     private func spread() {
         guard let map, let style = map.style, isStyled, !map.bounds.isEmpty else { return }
         func box(_ mark: MapMark, _ frame: CGRect) -> MapTap.Box {
             MapTap.Box(id: mark.id, rank: mark.rank, x: frame.midX, y: frame.midY, width: frame.width, height: frame.height)
         }
+        func coordinate(_ x: Double, _ y: Double) -> CLLocationCoordinate2D { map.convert(CGPoint(x: x, y: y), toCoordinateFrom: map) }
         let shown = marks.filter { isShownAtThisZoom($0) }
         let fixed = shown.filter { $0.rank == .call || $0.rank == .nearestHydrant || $0.rank == .closure }.map { box($0, frame(of: $0)) }
-        // (those known keep their places before the estimated ones)
+        // (those responding keep their places first, the estimated ones last)
         let rigs = shown.filter { $0.rank == .rig }.sorted { ($0.order, $1.id) > ($1.order, $0.id) }
         let boxes = rigs.map { box($0, frame(at: $0, isTruePlace: true)) }
         let moves = MapSpread.moves(of: boxes, clearOf: fixed)
-        var places: [String: Point] = [:], lines: [MLNShape & MLNFeature] = [], ends: [MLNShape & MLNFeature] = []
-        for (mark, box) in zip(rigs, boxes) {
-            guard let move = moves[mark.id] else { continue }
-            let there = map.convert(CGPoint(x: box.x + move.x, y: box.y + move.y), toCoordinateFrom: map)
-            places[mark.id] = Point(latitude: there.latitude, longitude: there.longitude)
-            let truly = at[mark.id] ?? mark.point
-            lines.append(Self.polyline([truly, Point(latitude: there.latitude, longitude: there.longitude)]))
-            let end = MLNPointFeature()
-            end.coordinate = truly.coordinate
-            ends.append(end)
+        let there = boxes.map { one in
+            var there = one
+            (there.x, there.y) = (one.x + (moves[one.id]?.x ?? 0), one.y + (moves[one.id]?.y ?? 0))
+            return there
         }
-        let isNews = places != moved
+        var places: [String: Point] = [:], lines: [MLNShape & MLNFeature] = [], ends: [MLNShape & MLNFeature] = []
+        var tags: [MLNShape & MLNFeature] = [], rings: [MLNShape & MLNFeature] = [], taken = fixed + there
+        for (mark, box) in zip(rigs, there) {
+            var here = at[mark.id] ?? mark.point
+            if moves[mark.id] != nil {
+                let to = coordinate(box.x, box.y), truly = here
+                here = Point(latitude: to.latitude, longitude: to.longitude)
+                places[mark.id] = here
+                lines.append(Self.polyline([truly, here]))
+                let end = MLNPointFeature()
+                end.coordinate = truly.coordinate
+                ends.append(end)
+            }
+            guard let rig = mark.rig else { continue }
+            if scene.hasRings, rig.state == .run {
+                let ring = MLNPointFeature()
+                ring.coordinate = here.coordinate
+                rings.append(ring)
+            }
+            guard !hasCodeOnRoof(rig) else { continue }
+            let words = switch rig.state {
+            case .stale(let minutes): String(localized: "\(rig.code) · \(minutes) min")
+            case .estimated: String(localized: "\(rig.code) est.")
+            case .run, .other: rig.code
+            }
+            let look = MarkLook.rigTag(words, isRun: rig.state == .run), size = look.image(isDark: isDark).size
+            let move = MapSpread.beside(box, width: size.width, height: size.height, clearOf: taken)
+            let tag = MLNPointFeature()
+            tag.coordinate = coordinate(box.x + move.x, box.y + move.y)
+            tag.attributes = ["image": image(look, style)]
+            tags.append(tag)
+            taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: box.x + move.x, y: box.y + move.y, width: size.width, height: size.height))
+        }
         moved = places
+        for band in Band.all where band.rank == .rig { drawMarks(band, style) }
         set(Self.leadSource, lines, style)
         set(Self.leadEndSource, ends, style)
-        if isNews { for band in Band.all where band.rank == .rig { drawMarks(band, style) } }
+        set(Self.tagSource, tags, style)
+        set(Self.ringSource, rings, style)
+        beat(isNeeded: !rings.isEmpty)
+    }
+
+    /// Softly, and not at all for someone who asked for less motion or is saving the battery: then the ring stands still.
+    private func beat(isNeeded: Bool) {
+        let isStill = reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
+        if isNeeded, !isStill {
+            guard pulse == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(throb))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+            link.add(to: .main, forMode: .common)
+            pulse = link
+        } else {
+            pulse?.invalidate()
+            pulse = nil
+            if isNeeded { drawRings(at: [0.45, 0.9]) }
+        }
+    }
+
+    @objc private func throb(_ link: CADisplayLink) {
+        // (the link holds on to us: it goes once the map has gone)
+        guard map != nil else {
+            link.invalidate()
+            pulse = nil
+            return
+        }
+        let part = CACurrentMediaTime().truncatingRemainder(dividingBy: 1.6) / 1.6
+        drawRings(at: [part, (part + 0.5).truncatingRemainder(dividingBy: 1)])
+    }
+
+    /// Each ring this far, 0 to 1, on its way out.
+    private func drawRings(at parts: [Double]) {
+        guard let style = map?.style, isStyled else { return }
+        for (number, part) in parts.enumerated() {
+            guard let layer = style.layer(withIdentifier: "rig-ring-\(number)") as? MLNCircleStyleLayer else { continue }
+            layer.circleRadius = Self.constant(scene.rigLength * (0.5 + 0.5 * part))
+            layer.circleStrokeOpacity = Self.constant(0.9 * (1 - part * 0.8))
+        }
     }
 
     private func clearOfCall() -> CGVector {
@@ -603,7 +743,7 @@ struct MapScene {
     private func frame(at mark: MapMark, isTruePlace: Bool = false) -> CGRect {
         guard let map else { return .zero }
         let point = map.convert((isTruePlace ? at[mark.id] ?? mark.point : place(of: mark)).coordinate, toPointTo: map)
-        let size = mark.look.image(isDark: isDark).size
+        let size = size(of: mark)
         return CGRect(x: point.x - size.width / 2, y: point.y - (mark.rank == .call ? size.height : size.height / 2),
                       width: size.width, height: size.height)
     }

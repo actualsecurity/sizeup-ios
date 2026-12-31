@@ -123,6 +123,15 @@ public enum MapSpread {
 
     private static let step = 6.0, farthest = 240.0, directions = 16
 
+    /// Where a label goes beside its rig: the first side that is free, right, left, below, above; else the right.
+    public static func beside(_ box: MapTap.Box, width: Double, height: Double, clearOf taken: [MapTap.Box]) -> Move {
+        let (across, down) = ((box.width + width) / 2, (box.height + height) / 2)
+        let sides = [Move(x: across), Move(x: -across), Move(y: down), Move(y: -down)]
+        return sides.first { move in
+            !taken.contains { abs(box.x + move.x - $0.x) < (width + $0.width) / 2 && abs(box.y + move.y - $0.y) < (height + $0.height) / 2 }
+        } ?? sides[0]
+    }
+
     /// For the boxes that have to move, by how much. The first given keeps its place before the later ones.
     public static func moves(of boxes: [MapTap.Box], clearOf fixed: [MapTap.Box]) -> [String: Move] {
         var taken = fixed, moves: [String: Move] = [:]
