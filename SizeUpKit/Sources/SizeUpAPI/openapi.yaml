@@ -1,4 +1,4 @@
-# sizeup fc9f71cbdbf6c79fe3d76fa953d717bfe0cd0575 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 34fe5e3d2ee01da43db84a9aba2698a291807d16 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 # A local merge: sizeup main f3fa8908 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
 openapi: 3.1.0
 info:

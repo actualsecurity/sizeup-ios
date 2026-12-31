@@ -2070,6 +2070,43 @@ final class ScreenTests: XCTestCase {
     }
 
     /// One of ours on the board. What its status is called goes with the status, as the hub has it: the example's is its own.
+    func testWhatIsNotConfirmedSaysSo() throws {
+        let now = Date.now.timeIntervalSince1970
+        func onCall(_ id: String, _ name: String, _ changes: StubHub.JSON = [:]) -> StubHub.JSON {
+            ["unit_id": id, "name": name, "status": "RS", "status_name": "Responding", "status_role": "enroute",
+             "dispatched_at": now - 200, "enroute_at": now - 100].merging(changes) { $1 }
+        }
+        let call = try StubHub.example("Incident").merging(["units": [onCall("7", "E60", ["unconfirmed": true]), onCall("8", "E61")]]) { $1 }
+        let over: StubHub.JSON = ["state": "recent", "unconfirmed": true, "clear_at": now - 30, "ack_at": now - 30]
+        try board([call], alarms: [
+            alarm("1", ["unconfirmed": true]), alarm("2"),
+            alarm("3", over.merging(["clear_by": "Casey"]) { $1 }), alarm("4", over.merging(["clear_by": "new transcript: no mayday"]) { $1 })],
+            units: [unit("7", "E60", "Engine 60", "RS", ["incident_ids": ["1042"], "manning": ["state": "manned", "by": [Any](), "coming": [Any]()]])])
+        var whole = try StubHub.example("IncidentDetail")
+        (whole["units"], whole["server_time"]) = (call["units"], now)
+        hub.answer("/incidents/1042", whole)
+        open()
+        XCTAssert(text("MAYDAY (not confirmed) · E60 P1").waitForExistence(timeout: 20))
+        keep("unconfirmed-banners")
+        XCTAssert(reach("All clear by Casey"))
+        XCTAssert(reach("Ended, not confirmed"))
+        keep("unconfirmed-cleared")
+        text("MAYDAY (not confirmed) · E60 P1").tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        show("Crew")
+        XCTAssert(reach("not confirmed, "))
+        XCTAssert(reach("E61"))
+        keep("unconfirmed-call")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.tabBars.buttons["Units"].tap()
+        XCTAssert(text("Not confirmed").waitForExistence(timeout: 10))
+        keep("unconfirmed-units")
+        app.buttons["Manned"].firstMatch.tap()
+        XCTAssert(app.buttons["Done"].waitForExistence(timeout: 10))
+        XCTAssert(text("Not confirmed").exists)
+        keep("unconfirmed-manning")
+    }
+
     private func unit(_ id: String, _ name: String, _ title: String, _ status: String, _ changes: StubHub.JSON = [:]) throws -> StubHub.JSON {
         let known = ["AV": ("Available", "free"), "DP": ("Dispatched", "dispatched"), "RS": ("Responding", "enroute"),
                      "NR": ("Notified not responding", "free"), "OS": ("Out of service", "oos")]

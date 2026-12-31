@@ -321,8 +321,9 @@ private struct NoticeRow: View {
         if crew.isNew(call) { AcknowledgeButton(call: call.id) }
         if crew.person != nil { AcknowledgedSection(call: call) }
         ForEach(call.ours(of: live.units)) { unit in
-            Text("\(unit.name) · \(StatusWords.shown(unit.status))").font(.title3.bold())
-                .accessibilityLabel("\(unit.name), \(StatusWords.spoken(unit.status))")
+            Text("\(unit.name) · \(unit.said)").font(.title3).fontWeight(unit.isUnconfirmed ? .regular : .bold)
+                .foregroundStyle(unit.isUnconfirmed ? Color.quiet : .primary)
+                .accessibilityLabel("\(unit.name), \(unit.spoken)")
         }
         if let directions = call.directions {
             wide("Directions", "arrow.triangle.turn.up.right.diamond.fill") { openURL(directions) }

@@ -39,7 +39,10 @@ struct ManningScreen: View {
                     if let unit {
                         VStack(alignment: .leading, spacing: 2) {
                             if !unit.title.isEmpty { Text(unit.title).foregroundStyle(.quiet) }
-                            Text.status(unit.status).font(.title3.bold())
+                            let isUnconfirmed = live.isUnconfirmed(unit)
+                            Text.status(unit.status).font(.title3).fontWeight(isUnconfirmed ? .regular : .bold)
+                                .foregroundStyle(isUnconfirmed ? Color.quiet : .primary)
+                            if isUnconfirmed { Text("Not confirmed").font(.subheadline).foregroundStyle(.quiet) }
                             if let since = unit.since { Text("Since \(since.day(from: live.now()))").foregroundStyle(.quiet) }
                         }
                         .accessibilityElement(children: .combine)

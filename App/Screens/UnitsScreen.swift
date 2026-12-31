@@ -69,7 +69,8 @@ private struct OnCallRow: View {
             NavigationLink(value: call) {
                 VStack(alignment: .leading, spacing: 2) {
                     // (the row opens the call; who there is has a button of its own in it)
-                    UnitRow(unit: unit) { route.sheet = .manning(unit.id) }
+                    // (the board doesn't say which status was worked out: the calls it is on do)
+                    UnitRow(unit: unit, isUnconfirmed: live.isUnconfirmed(unit)) { route.sheet = .manning(unit.id) }
                     if let call = live.listed(call) { Text(call.address).font(.subheadline) }
                     if unit.callIDs.count > 1 { Text("On \(unit.callIDs.count) calls").font(.subheadline.bold()) }
                 }
@@ -80,6 +81,7 @@ private struct OnCallRow: View {
 
 private struct UnitRow: View {
     let unit: Rig
+    var isUnconfirmed = false
     /// Where the row itself leads somewhere else.
     var who: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
@@ -98,7 +100,8 @@ private struct UnitRow: View {
             if !isStacked { Spacer() }
             VStack(alignment: isStacked ? .leading : .trailing, spacing: 1) {
                 if !isSaidByHeading {
-                    Text.status(unit.status).font(.headline).foregroundStyle(unit.isAssumed ? Color.quiet : .primary)
+                    Text.status(unit.status).font(.headline).foregroundStyle(unit.isAssumed || isUnconfirmed ? Color.quiet : .primary)
+                    if isUnconfirmed { Text("Not confirmed").font(.subheadline).foregroundStyle(.quiet) }
                 }
                 if !unit.reason.isEmpty { Text(unit.reason).font(.subheadline).multilineTextAlignment(isStacked ? .leading : .trailing) }
                 if unit.state != .available, let since = unit.since { Text(since.clock).font(.subheadline).monospacedDigit().foregroundStyle(.quiet) }
