@@ -169,7 +169,8 @@ struct RigChoiceScreen: View {
                 // what is learned while the page is open changes no tile's size.
                 Text("Dispatched").lineLimit(1).hidden()
                     .frame(maxWidth: .infinity)
-                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).truncationMode(.tail) }
+                    // (a little smaller before any of it is cut: "Casey is driving" on a tile three across)
+                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail) }
                     .font(tile.isHuge ? .title3.bold() : .footnote.bold())
             }
             .padding(.horizontal, 6).padding(.vertical, 6)
