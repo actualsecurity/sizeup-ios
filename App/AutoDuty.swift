@@ -15,6 +15,9 @@ final class AutoDuty {
     /// What woke the app for automatic duty, and what came of it.
     let checks: CheckLog
     private(set) var need: LocationNeed?
+    private(set) var refreshState = BackgroundRefresh.on
+    /// What keeps it from working that the person can put right.
+    var lack: DutyLack? { DutyLack(isOn: session.isOn && !session.isBusy, location: need, refresh: refreshState) }
     /// iOS still has its own question for that: it shows each once, and after that only its Settings can change it.
     private(set) var mayAsk = false
     @ObservationIgnored private let watch: any RegionWatching
@@ -63,6 +66,11 @@ final class AutoDuty {
         // (turned off or narrowed in Settings, also while the app is closed)
         changes.changed = { [weak self] in Task { await self?.look() } }
         manager.delegate = changes
+        for name in [UIApplication.backgroundRefreshStatusDidChangeNotification, .NSProcessInfoPowerStateDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in await self?.look() }
+            }
+        }
         // (started before the first unlock: everything waits for it)
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.resume() }
@@ -159,7 +167,27 @@ final class AutoDuty {
         }
     }
 
+    private func readRefresh() -> BackgroundRefresh {
+        #if DEBUG
+        // `SIZEUP_REFRESH`: as iOS would report it, "off", "low" or "restricted".
+        switch ProcessInfo.processInfo.environment["SIZEUP_REFRESH"] {
+        case "off": return .off
+        case "low": return .lowPower
+        case "restricted": return .restricted
+        case "on": return .on
+        default: break
+        }
+        // (a screen test's phone is as it is said to be, not as the simulator happens to be set)
+        if watch is MadeWatch { return .on }
+        #endif
+        let status = UIApplication.shared.backgroundRefreshStatus
+        return BackgroundRefresh(isAvailable: status == .available, isRestricted: status == .restricted,
+                                 isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+
     func look() async {
+        refreshState = readRefresh()
+        session.background(refreshState)
         #if DEBUG
         // `SIZEUP_LOCATION_NEED`: as where iOS allows location only while the app is open.
         // "ask": and it hasn't been asked for more yet.
@@ -184,6 +212,9 @@ final class AutoDuty {
     private static func tell(_ notice: AreaSession.Notice) {
         let content = UNMutableNotificationContent()
         switch notice {
+        case .refresh:
+            content.title = "Turn on Background App Refresh"   // (a longer title is cut off on the banner)
+            content.body = "With the app closed you won't go on or off duty. Open Sizeup to fix it."
         case .location:
             content.title = "Automatic duty is paused"
             content.body = "You won't show as on duty at the firehouse. Open Sizeup to fix it."

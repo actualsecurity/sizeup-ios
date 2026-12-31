@@ -53,6 +53,8 @@ public final class AreaSession {
         /// Location was turned off or narrowed: the hub is told the sharing is paused.
         var isPaused = false
         public internal(set) var hadLocation = false
+        /// Background App Refresh was last seen on with it on. (Optional: an earlier version's file has none.)
+        var hadRefresh: Bool?
         /// The hub said this phone no longer reports.
         var wasStopped = false
         /// The firehouse of the person's company, as last read: it picks between two circles that both hold the phone.
@@ -75,6 +77,8 @@ public final class AreaSession {
     /// What the person is told of, once each time it happens, whether or not the app is on screen.
     public enum Notice: Equatable, Sendable {
         case location, stopped
+        /// Background App Refresh was switched off.
+        case refresh
         /// The sign-in, or the account, was ended for them.
         case signedOut
         /// The hub no longer does this.
@@ -256,7 +260,7 @@ public final class AreaSession {
     private func begin(through hub: any AreaHub) async -> Bool {
         failure = nil
         let chosen = choice
-        keep { ($0.trying, $0.isReportUnsent, $0.wasStopped, $0.said) = (nil, false, false, nil) }
+        keep { ($0.trying, $0.isReportUnsent, $0.wasStopped, $0.said, $0.hadRefresh) = (nil, false, false, nil, nil) }
         looked = nil
         do throws(HubFailure) {
             let answer = try await share(.on, age: { 0 }, through: hub) { choice == chosen }
@@ -349,6 +353,19 @@ public final class AreaSession {
         await watch?.recheck()
         guard kept.isOn, !kept.isPaused, let report = watch?.report(), report.ageSeconds < 60 else { return }
         await send()
+    }
+
+    /// What iOS says of Background App Refresh now. Said once when it goes off with this on; it pauses nothing, as it
+    /// all still works with the app open.
+    public func background(_ refresh: BackgroundRefresh) {
+        // (a phone paused for want of location has that to be told of first)
+        guard load(), kept.isOn, !kept.isPaused, !isBusy else { return }
+        if refresh == .on, kept.hadRefresh != true {
+            keep { $0.hadRefresh = true }
+        } else if refresh == .off, kept.hadRefresh == true {
+            keep { $0.hadRefresh = false }
+            tell(.refresh)
+        }
     }
 
     /// What iOS allows now. `isLacking`: too little to be told of circles while the app is closed.

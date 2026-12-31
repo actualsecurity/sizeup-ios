@@ -172,3 +172,27 @@ private func tiedOnTheWay() -> MyRig {
     share.removed(sharing: true, at: start + 1)
     #expect(share.stopsRig && share.shownInOwnCar == nil)
 }
+
+@Test func theListAsksAboutTheRigOnlyWhileThereIsACallItCanBeAbout() {
+    func on(_ calls: Set<SizeUp.ID>, reason: String = "not_in_rig") -> MyRig {
+        var said = rig(false, reason: reason)
+        said.calls = calls
+        return said
+    }
+    var share = RigShare()
+    // (the board not read yet)
+    #expect(!share.mayAskOfTheRig(isBoardFresh: false) && !share.mayAskOfTheRig(isBoardFresh: true))
+    share.heard(on(["1"]), at: start)
+    #expect(share.mayAskOfTheRig(isBoardFresh: true) && !share.mayAskOfTheRig(isBoardFresh: false))
+    // (the call closed: the hub still says "not in the rig", and nothing is asked)
+    share.heard(on([]), at: start + 60)
+    #expect(!share.mayAskOfTheRig(isBoardFresh: true))
+    // (the rig's next call)
+    share.heard(on(["2"], reason: "on_call"), at: start + 3600)
+    #expect(share.mayAskOfTheRig(isBoardFresh: true))
+    // (a "not in the rig" not yet sent stands while the call does, and not after it)
+    share.tapped(inRig: false, at: start + 3610)
+    #expect(share.isHeld && share.mayAskOfTheRig(isBoardFresh: false))
+    share.heard(on([]), at: start + 7200)
+    #expect(!share.mayAskOfTheRig(isBoardFresh: true) && !share.mayAskOfTheRig(isBoardFresh: false))
+}
