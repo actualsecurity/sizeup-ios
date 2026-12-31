@@ -145,6 +145,7 @@ struct MapScene {
                                      missing.bottomAnchor.constraint(equalTo: credit.topAnchor, constant: -6)])
         writeCredit()
         watchForStreets()
+        adoptStyle()
         return map
     }
 
@@ -152,7 +153,13 @@ struct MapScene {
         String(decoding: MapStyle.json(isDark ? .night : .day, base: base, aerial: MapStyle.aerial), as: UTF8.self)
     }
 
+    /// A style given as text can be loaded before the map has anyone to tell: then nobody says it is ready.
+    private func adoptStyle() {
+        if !isStyled, let map, let style = map.style { mapView(map, didFinishLoading: style) }
+    }
+
     func show(_ new: MapScene, isDark: Bool, reduceMotion: Bool, on map: FramedMap) {
+        adoptStyle()
         self.reduceMotion = reduceMotion
         let isDrawn = new.marks != scene.marks || new.lay != scene.lay || new.closures != scene.closures
             || new.ofCall != scene.ofCall || new.outlines != scene.outlines || new.hasRings != scene.hasRings
@@ -213,6 +220,8 @@ struct MapScene {
 
     func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
         isStyled = true
+        // (told twice about one style: it has its layers already)
+        guard style.source(withIdentifier: Self.buildingSource) == nil else { return }
         images = [:]
         let look = isDark ? MapLook.night : MapLook.day
         let file = MapLookFile.shared, widths = file.widths
@@ -586,9 +595,7 @@ struct MapScene {
             at[id] = Glide.point(on: glide.way, at: part)
             if part >= 1 { glides[id] = nil }
         }
-        if let style = map?.style, isStyled {
-            spread()
-        }
+        spread()
         // (the link holds on to us: it goes once nothing moves, or the map has gone)
         if glides.isEmpty || map?.window == nil {
             link.invalidate()
