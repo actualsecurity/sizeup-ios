@@ -35,8 +35,8 @@ struct MapDrawingTests {
         #expect(MapRank.allCases.filter(\.isAlwaysShown) == [.call, .rig, .nearestHydrant])
     }
 
-    @Test(arguments: [MapPalette.day, MapPalette.night]) func theStyleHasStreetsAndBuildingsAndNoShopsOrHeights(palette: MapPalette) throws {
-        let style = try #require(try JSONSerialization.jsonObject(with: MapStyle.json(palette)) as? [String: Any])
+    @Test(arguments: [MapLook.day, MapLook.night]) func theStyleHasStreetsAndBuildingsAndNoShopsOrHeights(look: MapLook) throws {
+        let style = try #require(try JSONSerialization.jsonObject(with: MapStyle.json(look)) as? [String: Any])
         let layers = try #require(style["layers"] as? [[String: Any]])
         let drawn = Set(layers.compactMap { $0["source-layer"] as? String })
         #expect(drawn.isSuperset(of: ["transportation", "transportation_name", "building", "housenumber", "water"]))
