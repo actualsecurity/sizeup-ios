@@ -149,17 +149,18 @@ extension MapLayers.Mark {
 
 extension MapLayers.Mark {
     /// Farther out than this, marks like it would crowd. The lower rank goes first when two would cover each other.
-    var fromZoom: Double { isTenth ? max(kind.fromZoom, 15.5) : kind.fromZoom }
+    var fromZoom: Double { isTenth ? max(kind.fromZoom, MapLookFile.shared.zooms.tracks) : kind.fromZoom }
     var rank: Int { isTenth ? 2 : kind.rank }
 }
 
 extension MapLayers.Kind {
     /// Farther out than this, marks of its kind would crowd.
     var fromZoom: Double {
-        switch self {
-        case .exit: 13
-        case .highwayMilepost, .railMilepost: 14
-        case .track, .pole: 15.5
+        let zooms = MapLookFile.shared.zooms
+        return switch self {
+        case .exit: zooms.exits
+        case .highwayMilepost, .railMilepost: zooms.mileposts
+        case .track, .pole: zooms.tracks
         }
     }
 

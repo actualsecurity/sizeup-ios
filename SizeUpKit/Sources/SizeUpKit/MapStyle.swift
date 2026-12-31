@@ -1,29 +1,49 @@
 import Foundation
 
-/// The map's colours, "#RRGGBB": a look of the streets is these values and nothing else.
-public struct MapPalette: Hashable, Sendable {
-    public var ground, road, casing, mainRoad, words, halo, building, buildingEdge, water, green, rail, houseNumber: String
+/// The map's colours, "#RRGGBB".
+public struct MapPalette: Hashable, Sendable, Decodable {
+    public let ground, road, casing, mainRoad, words, halo, building, buildingEdge, water, green, rail, houseNumber: String
 }
 
-/// The quiet streets seen from farther out, and the stronger ones of a pre-plan close in. Nothing here is red or
-/// strongly coloured: the call, the rigs and the water must be what stands out.
-public struct MapLook: Hashable, Sendable {
+/// The quiet streets seen from farther out, and the stronger ones of a pre-plan close in.
+public struct MapLook: Hashable, Sendable, Decodable {
     public let far, near: MapPalette
 
-    public static let day = MapLook(
-        far: MapPalette(ground: "#F1EFEA", road: "#FFFFFF", casing: "#CFCAC0", mainRoad: "#FFFFFF", words: "#23262B", halo: "#FFFFFF",
-                        building: "#E0DBD1", buildingEdge: "#CDC7BB", water: "#AFD0E6", green: "#DAE6CD", rail: "#6B6F76", houseNumber: "#77736A"),
-        near: MapPalette(ground: "#FFFFFF", road: "#D3D6DB", casing: "#A9AEB6", mainRoad: "#C5C9D0", words: "#000000", halo: "#FFFFFF",
-                         building: "#F6F7F8", buildingEdge: "#5E6671", water: "#BBDDF5", green: "#FFFFFF", rail: "#1B1E22", houseNumber: "#23262B"))
+    public static var day: MapLook { MapLookFile.shared.day }
+    public static var night: MapLook { MapLookFile.shared.night }
+}
 
-    public static let night = MapLook(
-        far: MapPalette(ground: "#15171B", road: "#3B414B", casing: "#15171B", mainRoad: "#565D69", words: "#F0F2F5", halo: "#15171B",
-                        building: "#23272E", buildingEdge: "#30353E", water: "#17324A", green: "#1A2420", rail: "#8A919C", houseNumber: "#8F96A1"),
-        near: MapPalette(ground: "#000000", road: "#4A4F57", casing: "#000000", mainRoad: "#4A4F57", words: "#FFFFFF", halo: "#000000",
-                         building: "#15181C", buildingEdge: "#98A0AC", water: "#0B2B45", green: "#000000", rail: "#D0D4DA", houseNumber: "#D6DAE0"))
+/// Resources/map-look.json: everything about the map's look that isn't tied to Swift, so that the website can read it too
+/// (docs/map-look.md).
+public struct MapLookFile: Sendable, Decodable {
+    /// The zooms over which the far look becomes the near one.
+    public struct Change: Sendable, Decodable { public let from, to: Double }
+    public struct Colors: Sendable, Decodable { public let call, hose, closure, side: String }
+    public struct Widths: Sendable, Decodable {
+        public let roadCasing, road, mainRoad, hose, hoseRim, callBuildingLine: [Double]
+        public let nearFactor, buildingLine, outlineLine, stream, rail, railTies, closureRim, closureFull, closurePart: Double
+    }
+    public struct Text: Sendable, Decodable {
+        public let houseNumber, street: [Double]
+        public let water, town: Double
+    }
+    public struct Zooms: Sendable, Decodable {
+        public let buildings, streetNames, houseNumbers, townNamesUpTo, sitePoints, hydrantClass, sides, exits, mileposts, tracks: Double
+    }
 
-    /// The zooms over which the one becomes the other.
-    public static let change = (from: 15.8, to: 16.4)
+    public let change: Change
+    public let day, night: MapLook
+    public let colors: Colors
+    public let widths: Widths
+    public let callBuildingOpacity: [Double]
+    public let text: Text
+    public let zooms: Zooms
+
+    // (the app's own file, and a test reads it: nothing to fall back to)
+    public static let shared: MapLookFile = {
+        let file = Bundle.module.url(forResource: "map-look", withExtension: "json")!
+        return try! JSONDecoder().decode(MapLookFile.self, from: Data(contentsOf: file))
+    }()
 }
 
 /// Where the streets come from: one value, and nothing else depends on which. Vector tiles in OpenMapTiles' layers,
@@ -66,17 +86,19 @@ public enum MapStyle {
     }
 
     private static func layers(_ look: MapLook, aerial: Bool) -> [[String: Any]] {
-        let (from, to) = MapLook.change
+        let file = MapLookFile.shared, widths = file.widths, sizes = file.text, zooms = file.zooms
+        let from = file.change.from, to = file.change.to
         /// The far value becoming the near one.
         func blend(_ far: Any, _ near: Any) -> Any { ["interpolate", ["linear"], ["zoom"], from, far, to, near] as [Any] }
         func color(_ path: KeyPath<MapPalette, String>) -> Any { blend(look.far[keyPath: path], look.near[keyPath: path]) }
         /// A road's width at zooms 13, 16 and 18; a quarter more close in.
-        func width(_ a: Double, _ b: Double, _ c: Double) -> [Any] {
+        func width(_ at: [Double]) -> [Any] {
+            let a = at[0], b = at[1], c = at[2]
             func far(_ z: Double) -> Double {
                 let z0 = z < 16 ? 13.0 : 16.0, z1 = z < 16 ? 16.0 : 18.0, v0 = z < 16 ? a : b, v1 = z < 16 ? b : c
                 return v0 + (v1 - v0) * (pow(1.6, z - z0) - 1) / (pow(1.6, z1 - z0) - 1)
             }
-            return ["interpolate", ["exponential", 1.6], ["zoom"], 13, a, from, far(from), to, far(to) * 1.25, 18, c * 1.25]
+            return ["interpolate", ["exponential", 1.6], ["zoom"], 13, a, from, far(from), to, far(to) * widths.nearFactor, 18, c * widths.nearFactor]
         }
         func layer(_ id: String, _ type: String, _ of: String, paint: [String: Any], layout: [String: Any] = [:],
                    filter: [Any]? = nil, zoom: Double? = nil) -> [String: Any] {
@@ -102,32 +124,32 @@ public enum MapStyle {
             layers.append(layer("green", "fill", "landcover", paint: ["fill-color": color(\.green)], filter: classes(["grass", "wood"])))
             layers.append(layer("park", "fill", "park", paint: ["fill-color": color(\.green)]))
             layers.append(layer("water", "fill", "water", paint: ["fill-color": color(\.water)]))
-            layers.append(layer("stream", "line", "waterway", paint: ["line-color": color(\.water), "line-width": 2]))
-            layers.append(layer("road-casing", "line", "transportation", paint: ["line-color": color(\.casing), "line-width": width(2.5, 9, 25)],
+            layers.append(layer("stream", "line", "waterway", paint: ["line-color": color(\.water), "line-width": widths.stream]))
+            layers.append(layer("road-casing", "line", "transportation", paint: ["line-color": color(\.casing), "line-width": width(widths.roadCasing)],
                                 layout: round, filter: streets))
-            layers.append(layer("road", "line", "transportation", paint: ["line-color": color(\.road), "line-width": width(1.5, 7, 22)],
+            layers.append(layer("road", "line", "transportation", paint: ["line-color": color(\.road), "line-width": width(widths.road)],
                                 layout: round, filter: streets))
-            layers.append(layer("main-road", "line", "transportation", paint: ["line-color": color(\.mainRoad), "line-width": width(3, 10, 28)],
+            layers.append(layer("main-road", "line", "transportation", paint: ["line-color": color(\.mainRoad), "line-width": width(widths.mainRoad)],
                                 layout: round, filter: main))
             layers.append(layer("building", "fill", buildings,
-                                paint: ["fill-color": color(\.building), "fill-outline-color": color(\.buildingEdge)], zoom: 14.5))
+                                paint: ["fill-color": color(\.building), "fill-outline-color": color(\.buildingEdge)], zoom: zooms.buildings))
             layers.append(layer("building-line", "line", buildings,
-                                paint: ["line-color": look.near.buildingEdge, "line-width": 1.4, "line-opacity": blend(0, 1)], zoom: from))
+                                paint: ["line-color": look.near.buildingEdge, "line-width": widths.buildingLine, "line-opacity": blend(0, 1)], zoom: from))
         }
         let rail = classes(["rail"])
-        layers.append(layer("rail", "line", "transportation", paint: ["line-color": color(\.rail), "line-width": 2], filter: rail))
+        layers.append(layer("rail", "line", "transportation", paint: ["line-color": color(\.rail), "line-width": widths.rail], filter: rail))
         layers.append(layer("rail-ties", "line", "transportation",
-                            paint: ["line-color": color(\.rail), "line-width": 8, "line-dasharray": [0.25, 1.6]], filter: rail))
+                            paint: ["line-color": color(\.rail), "line-width": widths.railTies, "line-dasharray": [0.25, 1.6]], filter: rail))
         layers.append(words(firstWords, "housenumber", field: ["get", "housenumber"],
-                            font: ["step", ["zoom"], ["literal", [font]], 16.1, ["literal", [bold]]], size: blend(11.5, 13),
-                            halo: 1.3, color: \.houseNumber, layout: ["text-padding": 6], zoom: 16.6))
+                            font: ["step", ["zoom"], ["literal", [font]], 16.1, ["literal", [bold]]], size: blend(sizes.houseNumber[0], sizes.houseNumber[1]),
+                            halo: 1.3, color: \.houseNumber, layout: ["text-padding": 6], zoom: zooms.houseNumbers))
         layers.append(words("street-name", "transportation_name", field: name, font: [bold],
-                            size: ["interpolate", ["linear"], ["zoom"], 14, 13, from, 14.8, to, 16, 17, 17], halo: 2.4,
-                            layout: ["symbol-placement": "line", "symbol-spacing": 260], filter: ["has", "name"], zoom: 13))
-        layers.append(words("water-name", "water_name", field: name, font: [font], size: 12, halo: 1.5))
-        var town = words("town-name", "place", field: name, font: [bold], size: 15, halo: 1.8,
+                            size: ["interpolate", ["linear"], ["zoom"], 14, sizes.street[0], from, sizes.street[1], to, sizes.street[2], 17, sizes.street[3]], halo: 2.4,
+                            layout: ["symbol-placement": "line", "symbol-spacing": 260], filter: ["has", "name"], zoom: zooms.streetNames))
+        layers.append(words("water-name", "water_name", field: name, font: [font], size: sizes.water, halo: 1.5))
+        var town = words("town-name", "place", field: name, font: [bold], size: sizes.town, halo: 1.8,
                          filter: classes(["city", "town", "village", "suburb", "neighbourhood"]))
-        town["maxzoom"] = 15
+        town["maxzoom"] = zooms.townNamesUpTo
         layers.append(town)
         return layers
     }

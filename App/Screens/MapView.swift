@@ -66,7 +66,7 @@ struct MapView: UIViewRepresentable {
             let sign = HydrantSign(hydrant, isLeast: hydrant.id == nearest)
             // (outside a call hydrants show only close in)
             add(.hydrant(hydrant.id), sign.isLeast ? .nearestHydrant : .hydrant, .hydrant(sign), hydrant.point, id: "hydrant:\(hydrant.id)",
-                title: hydrant.spoken, order: Double(hydrant.lay?.feet ?? hydrant.straightFeet), from: sign.isLeast ? 0 : 16)
+                title: hydrant.spoken, order: Double(hydrant.lay?.feet ?? hydrant.straightFeet), from: sign.isLeast ? 0 : MapLookFile.shared.zooms.hydrantClass)
             if sign.isLeast { scene.lay = hydrant.lay?.path ?? [] }
         }
         for (order, mark) in layers.enumerated() {

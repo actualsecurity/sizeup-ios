@@ -65,7 +65,6 @@ struct MapScene {
     private var bubbleAt: String?
     private let credit = UILabel()
 
-    private static let red = UIColor(red: 0xE8 / 255, green: 0x10 / 255, blue: 0x1C / 255, alpha: 1)
     private static let buildingSource = "call-building", laySource = "hose", closureSource = "closures",
                        outlineSource = "outlines", numberSource = "numbers", sideSource = "sides"
 
@@ -136,10 +135,11 @@ struct MapScene {
 
         /// The most important first.
         static let all: [Band] = MapRank.allCases.flatMap { rank in
+            let file = MapLookFile.shared.zooms
             let zooms: [(Double, Double)] = switch rank {
-            case .layer: [(0, 24), (13, 24), (14, 24), (15.5, 24)]
-            case .sitePoint: [(0, 24), (15, 24)]
-            case .hydrant: [(0, 16), (16, 24)]
+            case .layer: [(0, 24), (file.exits, 24), (file.mileposts, 24), (file.tracks, 24)]
+            case .sitePoint: [(0, 24), (file.sitePoints, 24)]
+            case .hydrant: [(0, file.hydrantClass), (file.hydrantClass, 24)]
             default: [(0, 24)]
             }
             return zooms.map { Band(rank: rank, from: $0.0, upTo: $0.1) }
@@ -147,9 +147,10 @@ struct MapScene {
     }
 
     /// A value going from one to another as the streets change their look.
-    private static func changing(_ far: Double, _ near: Double) -> NSExpression {
-        NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)",
-                     [MapLook.change.from: far, MapLook.change.to: near])
+    private static func changing(_ values: [Double]) -> NSExpression {
+        let look = MapLookFile.shared
+        return NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)",
+                     [look.change.from: values[0], look.change.to: values[1]])
     }
 
     private static func constant(_ value: Any) -> NSExpression { NSExpression(forConstantValue: value) }
@@ -158,6 +159,8 @@ struct MapScene {
         isStyled = true
         images = [:]
         let look = isDark ? MapLook.night : MapLook.day
+        let file = MapLookFile.shared, widths = file.widths
+        let red = UIColor(hex: file.colors.call)
         // (on the ground, under the street names)
         let words = style.layer(withIdentifier: MapStyle.firstWords)
         func ground(_ layer: MLNStyleLayer) {
@@ -169,23 +172,23 @@ struct MapScene {
         shapes.fillColor = Self.constant(UIColor(hex: look.near.building))
         shapes.predicate = NSPredicate(format: "wall == 0")
         ground(shapes)
-        ground(line("outline-line", outlines, UIColor(hex: look.near.buildingEdge), width: Self.constant(1.4)))
+        ground(line("outline-line", outlines, UIColor(hex: look.near.buildingEdge), width: Self.constant(widths.outlineLine)))
 
         let building = source(Self.buildingSource, style)
         let fill = MLNFillStyleLayer(identifier: "call-building-fill", source: building)
-        fill.fillColor = Self.constant(Self.red)
-        fill.fillOpacity = Self.changing(0.9, 0.22)
+        fill.fillColor = Self.constant(red)
+        fill.fillOpacity = Self.changing(file.callBuildingOpacity)
         ground(fill)
-        ground(line("call-building-line", building, Self.red, width: Self.changing(2, 5)))
+        ground(line("call-building-line", building, red, width: Self.changing(widths.callBuildingLine)))
 
         let hose = source(Self.laySource, style)
-        ground(line("hose-rim", hose, isDark ? .black : .white, width: Self.changing(9, 11)))
-        ground(line("hose-line", hose, UIColor(hex: "#1277E1"), width: Self.changing(5, 6)))
+        ground(line("hose-rim", hose, isDark ? .black : .white, width: Self.changing(widths.hoseRim)))
+        ground(line("hose-line", hose, UIColor(hex: file.colors.hose), width: Self.changing(widths.hose)))
 
         let closed = source(Self.closureSource, style)
-        ground(line("closed-rim", closed, .white, width: Self.constant(11)))
-        for (name, isFull, width, dash) in [("closed-full", 1, 8.0, [0.9, 0.7]), ("closed-part", 0, 6.0, [0.6, 1.4])] {
-            let layer = line(name, closed, UIColor(hex: "#E07800"), width: Self.constant(width))
+        ground(line("closed-rim", closed, .white, width: Self.constant(widths.closureRim)))
+        for (name, isFull, width, dash) in [("closed-full", 1, widths.closureFull, [0.9, 0.7]), ("closed-part", 0, widths.closurePart, [0.6, 1.4])] {
+            let layer = line(name, closed, UIColor(hex: file.colors.closure), width: Self.constant(width))
             layer.predicate = NSPredicate(format: "full == %d", isFull)
             layer.lineCap = Self.constant("butt")
             layer.lineDashPattern = Self.constant(dash)
@@ -195,11 +198,11 @@ struct MapScene {
         let numbers = MLNSymbolStyleLayer(identifier: Self.numberSource, source: source(Self.numberSource, style))
         numbers.text = NSExpression(forKeyPath: "number")
         numbers.textFontNames = Self.constant(["Noto Sans Bold"])
-        numbers.textFontSize = Self.changing(11.5, 13)
+        numbers.textFontSize = Self.changing(file.text.houseNumber)
         numbers.textColor = Self.constant(UIColor(hex: look.near.houseNumber))
         numbers.textHaloColor = Self.constant(UIColor(hex: look.near.halo))
         numbers.textHaloWidth = Self.constant(1.3)
-        numbers.minimumZoomLevel = 16.6
+        numbers.minimumZoomLevel = Float(file.zooms.houseNumbers)
         style.addLayer(numbers)
 
         // (the letters of the building's sides lie under every mark)
@@ -207,7 +210,7 @@ struct MapScene {
         sides.iconImageName = NSExpression(forKeyPath: "image")
         sides.iconAllowsOverlap = Self.constant(true)
         sides.iconIgnoresPlacement = Self.constant(true)
-        sides.minimumZoomLevel = Float(MapLook.change.to)
+        sides.minimumZoomLevel = Float(file.zooms.sides)
         style.addLayer(sides)
 
         // (the least important first: what is added later lies on top, and is placed before what is under it)
@@ -632,7 +635,7 @@ extension Point {
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
 
-private extension UIColor {
+extension UIColor {
     /// "#RRGGBB".
     convenience init(hex: String) {
         let value = UInt32(hex.dropFirst(), radix: 16) ?? 0

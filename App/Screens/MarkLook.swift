@@ -76,7 +76,7 @@ enum MarkLook: Hashable {
             return UIGraphicsImageRenderer(bounds: view.bounds).image { view.layer.render(in: $0.cgContext) }
         case .layer(let kind, let label): return MapIcon.road(kind, label: label).image(theme)
         case .side(let letter):
-            let red = UIColor(red: 0xE8 / 255, green: 0x10 / 255, blue: 0x1C / 255, alpha: 1)
+            let red = UIColor(hex: MapLookFile.shared.colors.side)
             return Self.draw(Self.size(of: letter, size: 20)) { Self.write(letter, size: 20, at: .zero, ink: red, halo: halo) }
         }
     }

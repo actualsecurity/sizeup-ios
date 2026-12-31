@@ -132,14 +132,14 @@ struct CallMap: UIViewRepresentable {
             case .call: mark = MapMark(id: "call", rank: .call, look: .call(MapCallKind(kind: call.kind, detail: call.detail), isQuiet: false), point: point)
             case .preplan(let kind):
                 mark = MapMark(id: "point:\(order)", rank: .sitePoint, look: .point(kind, isNearby: isNearby), point: point)
-                mark.from = 15
+                mark.from = MapLookFile.shared.zooms.sitePoints
             case .hydrant(let sign):
                 let id = "hydrant:\(hydrant?.id ?? title)"
                 mark = MapMark(id: id, rank: sign.isLeast ? .nearestHydrant : .hydrant, look: .hydrant(sign), point: point)
                 if !sign.isLeast {
-                    mark.from = 16
+                    mark.from = MapLookFile.shared.zooms.hydrantClass
                     far = MapMark(id: id + "#far", rank: .hydrant, look: .hydrantFar(isOut: sign.isOut), point: point)
-                    far?.upTo = 16
+                    far?.upTo = MapLookFile.shared.zooms.hydrantClass
                 }
             // (no firehouses on a call's map)
             case .firehouse: return []
