@@ -138,18 +138,19 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     log.add(.alert, found: .inArea)
     missing = ["precise", "low_power"]
     log.note(.paused)
-    log.sent(inArea)                                    // (a pause is no finding)
+    log.sent(inArea)                                    // (a pause is no finding: said of the alert's)
     missing = ["something_new"]
     log.note(.resumed)
+    log.add(.circle, found: .inArea)                    // (as the hub was last told)
     await log.upload()
     let sent = try #require(route.batches.first)
-    #expect(sent.map(\.woke) == ["circle", "moved", "refresh", "alert", "opened", "opened"])
-    #expect(sent.map(\.found) == ["firehouse", "area", "area", "area", "unknown", "unknown"])
-    #expect(sent.map(\.at) == ["example-1", nil, nil, nil, nil, nil])
-    #expect(sent.map(\.told) == ["not_sent", "failed", "taken", "unchanged", "not_sent", "not_sent"])
-    #expect(sent.map(\.answer) == [nil, "offline", nil, nil, nil, nil])
-    #expect(sent.map(\.missing) == [nil, nil, nil, nil, ["precise", "low_power"], nil])
-    #expect(sent.map(\.event) == [nil, nil, nil, nil, "paused", "resumed"])
+    #expect(sent.map(\.woke) == ["circle", "moved", "refresh", "alert", "opened", "opened", "circle"])
+    #expect(sent.map(\.found) == ["firehouse", "area", "area", "area", "unknown", "unknown", "area"])
+    #expect(sent.map(\.at) == ["example-1", nil, nil, nil, nil, nil, nil])
+    #expect(sent.map(\.told) == ["not_sent", "failed", "taken", "taken", "not_sent", "not_sent", "unchanged"])
+    #expect(sent.map(\.answer) == [nil, "offline", nil, nil, nil, nil, nil])
+    #expect(sent.map(\.missing) == [nil, nil, nil, nil, ["precise", "low_power"], nil, nil])
+    #expect(sent.map(\.event) == [nil, nil, nil, nil, "paused", "resumed", nil])
     let keys = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(sent[0])) as? [String: Any]).keys
     #expect(Set(keys) == ["id", "age_s", "woke", "found", "at", "told", "app"])
 }
