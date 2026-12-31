@@ -34,9 +34,9 @@ public struct Check: Codable, Equatable, Sendable, Identifiable {
     public internal(set) var reply: Reply?
     /// The hub's word for why it was not taken, or "offline".
     public internal(set) var answer: String?
-    /// What was missing then, in the hub's words: "always", "precise", "off", "refresh", "low_power". Kept as a word, so
+    /// What was missing then, in the hub's words: "always", "precise", "off", "refresh", "low_power". Kept as words, so
     /// that the app can note more than the hub knows yet.
-    public internal(set) var missing: String?
+    public internal(set) var missing: [String]?
     /// The app's version.
     public internal(set) var version: String?
     /// The hub has this check as it stands.
@@ -52,7 +52,7 @@ public struct CheckWire: Encodable, Equatable, Sendable {
     public let at: String?
     public let told: String
     public let answer: String?
-    public let missing: String?
+    public let missing: [String]?
     public let event: String?
     public let app: String
 
@@ -60,7 +60,9 @@ public struct CheckWire: Encodable, Equatable, Sendable {
 
     /// The hub stores nothing older.
     static let oldest: TimeInterval = 7 * 86400
-    static let most = 50
+    /// In one request; and the hub reads no more than this many bytes of one.
+    static let most = 20
+    static let mostBytes = 4096
     /// What `missing` may say. Anything else would have the whole batch refused.
     static let known: Set<String> = ["always", "precise", "off", "refresh", "low_power"]
 }
@@ -89,9 +91,9 @@ public final class CheckLog {
     @ObservationIgnored private var open: Int?
 
     /// What is missing now, and the app's version: noted in each check.
-    @ObservationIgnored public var missing: @MainActor () -> String? = { nil }
+    @ObservationIgnored public var missing: @MainActor () -> [String] = { [] }
     @ObservationIgnored public var version = "0"
-    /// Takes up to 50 checks to the hub, oldest first. Nil until the app can speak that route: they wait.
+    /// Takes up to 20 checks to the hub, oldest first. Nil until the app can speak that route: they wait.
     @ObservationIgnored public var toHub: (@MainActor ([CheckWire]) async throws(HubFailure) -> CheckUpload)?
     @ObservationIgnored private var isUploading = false
     @ObservationIgnored private var isNotServed = false
@@ -133,7 +135,8 @@ public final class CheckLog {
     @discardableResult private func insert(_ cause: Check.Cause, found: Check.Found?, event: Check.Event? = nil) -> Int {
         // (the hub replaces a check by its id: the count does not start over after the list was emptied)
         let id = items.first.map { $0.id + 1 } ?? max(1, Int(now().timeIntervalSince1970))
-        let check = Check(id: id, date: now(), cause: cause, found: found, event: event, missing: missing(), version: version)
+        let check = Check(id: id, date: now(), cause: cause, found: found, event: event,
+                          missing: Optional(missing()).flatMap { $0.isEmpty ? nil : $0 }, version: version)
         items = Array(([check] + items).prefix(Self.kept))
         save()
         return id
@@ -189,13 +192,21 @@ public final class CheckLog {
         defer { isUploading = false }
         while true {
             let time = now()
+            var batch: [Check] = [], wires: [CheckWire] = []
             // (not the row of a wake still under way)
-            let batch = Array(items.filter { $0.isUploaded != true && $0.id != open }.reversed().prefix(CheckWire.most))
+            for check in items.reversed() where check.isUploaded != true && check.id != open {
+                // (too old for the hub: done with, and not sent)
+                if time.timeIntervalSince(check.date) <= CheckWire.oldest {
+                    let more = wires + [wire(check, at: time)]
+                    guard more.count <= CheckWire.most, Self.bytes(more) <= CheckWire.mostBytes else { break }
+                    wires = more
+                }
+                batch.append(check)
+            }
             guard !batch.isEmpty else { return }
-            let young = batch.filter { time.timeIntervalSince($0.date) <= CheckWire.oldest }
             var outcome = CheckUpload.stored
-            if !young.isEmpty {
-                do { outcome = try await toHub(young.map { wire($0, at: time) }) } catch { return }
+            if !wires.isEmpty {
+                do { outcome = try await toHub(wires) } catch { return }
             }
             if outcome == .notServed { isNotServed = true }
             // (only as they went: one changed meanwhile goes again, and an emptied list is another)
@@ -205,6 +216,13 @@ public final class CheckLog {
             save()
             guard outcome == .stored else { return }
         }
+    }
+
+    /// The size of the body, written no more tightly than the generated client writes one.
+    static func bytes(_ checks: [CheckWire]) -> Int {
+        let coder = JSONEncoder()
+        coder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? coder.encode(["checks": checks]).count) ?? .max
     }
 
     private func wire(_ check: Check, at time: Date) -> CheckWire {
@@ -217,8 +235,8 @@ public final class CheckLog {
         case nil: found = "unknown"
         }
         let told = check.reply?.rawValue ?? (isNoChange(check) ? "unchanged" : "not_sent")
-        return CheckWire(id: check.id, ageS: max(0, time.timeIntervalSince(check.date)), woke: check.cause.rawValue, found: found, at: house,
-                         told: told, answer: check.answer, missing: check.missing.flatMap { CheckWire.known.contains($0) ? $0 : nil },
+        return CheckWire(id: check.id, ageS: max(0, time.timeIntervalSince(check.date).rounded()), woke: check.cause.rawValue, found: found, at: house,
+                         told: told, answer: check.answer, missing: check.missing.map { $0.filter(CheckWire.known.contains) }.flatMap { $0.isEmpty ? nil : $0 },
                          event: check.event?.rawValue, app: String(check.version.map { $0.isEmpty ? "0" : $0 }?.prefix(32) ?? "0"))
     }
 

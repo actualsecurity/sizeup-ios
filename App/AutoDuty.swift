@@ -42,10 +42,9 @@ final class AutoDuty {
         self.checks = checks
         session = AreaSession(hub: client.map { CheckedHub($0, log: checks) }, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         waited = session.isUnsent
-        // (location first: without it nothing else matters)
         checks.missing = { [weak self] in
-            self?.lacking?.word ?? (UIApplication.shared.backgroundRefreshStatus != .available ? "refresh"
-                : ProcessInfo.processInfo.isLowPowerModeEnabled ? "low_power" : nil)
+            [self?.lacking?.word, UIApplication.shared.backgroundRefreshStatus != .available ? "refresh" : nil,
+             ProcessInfo.processInfo.isLowPowerModeEnabled ? "low_power" : nil].compactMap(\.self)
         }
         let info = Bundle.main.infoDictionary
         if let version = info?["CFBundleShortVersionString"] as? String { checks.version = "\(version) (\(info?["CFBundleVersion"] as? String ?? ""))" }

@@ -34,12 +34,34 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     #expect(route.batches.map { $0.map(\.woke) } == [["circle", "refresh"], ["opened"]])
 }
 
-@Test @MainActor func moreThanFiftyGoInSeveralBatches() async {
+@Test @MainActor func manyGoInSeveralRequestsOfAtMostTwentyAndFourKilobytesOldestFirst() async {
     let route = Route(), log = CheckLog(file: file())
     route.wire(log)
-    for _ in 0..<60 { log.add(.circle, found: .inArea) }
+    for _ in 0..<45 { log.add(.circle, found: .inArea) }
     await log.upload()
-    #expect(route.batches.map(\.count) == [50, 10])
+    #expect(route.batches.allSatisfy { $0.count <= 20 && CheckLog.bytes($0) <= 4096 })
+    let ids = route.batches.flatMap { $0.map(\.id) }
+    #expect(ids.count == 45 && ids == ids.sorted())
+}
+
+@Test @MainActor func longChecksGoFewerToARequest() async {
+    let route = Route(), log = CheckLog(file: file())
+    route.wire(log)
+    log.missing = { ["always", "refresh", "low_power"] }
+    log.version = String(repeating: "9", count: 32)
+    for number in 0..<20 { log.add(.circle, found: .at("example-firehouse-with-a-long-identifier-\(number)")) }
+    await log.upload()
+    #expect(route.batches.count > 1 && route.batches.flatMap { $0 }.count == 20)
+    #expect(route.batches.allSatisfy { CheckLog.bytes($0) <= 4096 })
+}
+
+@Test @MainActor func theRestIsNotTriedAfterAFailure() async {
+    let route = Route(), log = CheckLog(file: file())
+    route.wire(log)
+    for _ in 0..<45 { log.add(.circle, found: .inArea) }
+    route.failure = .busy
+    await log.upload()
+    #expect(route.batches.count == 1)
 }
 
 @Test @MainActor func whatDoesNotGetThereStaysAndIsNotTriedAgainByItself() async {
@@ -104,7 +126,7 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
 @Test @MainActor func aCheckSaysWhatWasMissingTheVersionAndWhatCameBackInTheHubsKeys() async throws {
     let route = Route(), log = CheckLog(file: file())
     route.wire(log)
-    var missing: String?
+    var missing: [String] = []
     log.missing = { missing }
     log.version = "1.0 (99)"
     log.add(.circle, found: .at("example-1"))
@@ -114,10 +136,10 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     log.sent(inArea)
     log.replied(.failed, to: inArea)                    // (takes nothing back)
     log.add(.alert, found: .inArea)
-    missing = "precise"
+    missing = ["precise", "low_power"]
     log.note(.paused)
     log.sent(inArea)                                    // (a pause is no finding)
-    missing = "something_new"
+    missing = ["something_new"]
     log.note(.resumed)
     await log.upload()
     let sent = try #require(route.batches.first)
@@ -126,7 +148,7 @@ private let inArea = Presence.Report(inside: true, at: nil, forSeconds: nil, age
     #expect(sent.map(\.at) == ["example-1", nil, nil, nil, nil, nil])
     #expect(sent.map(\.told) == ["not_sent", "failed", "taken", "unchanged", "not_sent", "not_sent"])
     #expect(sent.map(\.answer) == [nil, "offline", nil, nil, nil, nil])
-    #expect(sent.map(\.missing) == [nil, nil, nil, nil, "precise", nil])
+    #expect(sent.map(\.missing) == [nil, nil, nil, nil, ["precise", "low_power"], nil])
     #expect(sent.map(\.event) == [nil, nil, nil, nil, "paused", "resumed"])
     let keys = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(sent[0])) as? [String: Any]).keys
     #expect(Set(keys) == ["id", "age_s", "woke", "found", "at", "told", "app"])
