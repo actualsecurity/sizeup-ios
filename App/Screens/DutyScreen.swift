@@ -7,7 +7,6 @@ struct DutyScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(AutoDuty.self) private var auto
     @Environment(\.scenePhase) private var phase
-    /// Here, not on the row: that moves as automatic duty turns on, and would take its sheet with it.
 
     var body: some View {
         NavigationStack {
