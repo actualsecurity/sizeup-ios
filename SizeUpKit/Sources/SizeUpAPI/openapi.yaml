@@ -1,4 +1,4 @@
-# sizeup a98af974146abee5fcf838f9d2350375de451664 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 8c86c2ba4f64aee42b66caac6e84959382bc49de api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -4706,10 +4706,18 @@ components:
           - 'null'
         clear_by:
           type: string
+          description: Who gave the all clear; on an alarm the hub ended itself, why.
         clear_at:
           type:
           - number
           - 'null'
+        unconfirmed:
+          type: boolean
+          description: 'A mayday heard by one speech model with no second one agreeing (#1664): show it as not confirmed,
+            and as critical as any mayday. Left out once it is confirmed, otherwise, and by an older hub. It may
+            be confirmed later with no second alert, or be ended, with the reason in `clear_by`.
+
+            '
         rev:
           $ref: '#/components/schemas/Rev'
     AlarmList:
@@ -5468,6 +5476,13 @@ components:
           description: 'The rig is on the call only by the full department rule and nothing says it went: draw it
             lighter. Left out otherwise, and never on a cleared row. Not to be worked out from the times or the
             status.
+
+            '
+        unconfirmed:
+          type: boolean
+          description: 'The status (Responding or On scene) was worked out, not said (#1672): show it as not confirmed,
+            never as a firm one. Left out once something confirms it, otherwise, and by an older hub. Not to be
+            worked out from the times or the status.
 
             '
     Boundary:
