@@ -181,11 +181,72 @@ struct RigQuestion: View {
     private var words: LocalizedStringKey { SharingWords.of(sharer.share) }
 }
 
+/// Asked once of whoever said yes to the old words: what is new, and that the rest stays.
+struct RigChangedQuestion: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Location sharing has changed").font(.headline)
+            Text(SharingWords.new(sharer.share))
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)          // (all of it is read before saying yes)
+            VStack(spacing: 8) {
+                Button { Task { await sharer.agree(true) } } label: { Text("Share this too").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent)
+                Button { sharer.keepOld() } label: { Text("Keep it as it was").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.bordered).tint(.primary)
+            }
+            .font(.headline)
+            if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+        }
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: 12))
+        .disabled(sharer.session.isBusy)
+    }
+}
+
+/// Under the switch of a yes to the old words: the yes to the rest, whenever they like.
+private struct RigRestRow: View {
+    @Environment(RigSharer.self) private var sharer
+
+    var body: some View {
+        if sharer.share.isYesToOldWords {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("New: your car if the rig leaves without you, and the route and your name kept.").font(.subheadline)
+                Button("Share this too") { Task { await sharer.agree(true) } }.bold().frame(minHeight: 44)
+                    .buttonStyle(.borderless)
+            }
+        }
+    }
+}
+
 /// What a yes to sharing says, in the card and under the switch.
 private enum SharingWords {
+    /// What the new words add to the old ones.
+    static func new(_ share: RigShare) -> LocalizedStringKey {
+        if let rig = share.rig, rig.isSharingOwnCar {
+            return """
+                New: if \(rig.unit) leaves without you, your own car is shown until you reach the scene or a firehouse, or stop somewhere for a few minutes.
+
+                \(rig.unit)'s route is kept for a year under the rig's name, not yours. Your name may be listed with the call as on the rig. Officers and admins see both.
+
+                The rest stays as it is.
+                """
+        }
+        return """
+            New: if the rig leaves without you, your own car is shown until you reach the scene or a firehouse, or stop somewhere for a few minutes.
+
+            The rig's route is kept for a year under the rig's name, not yours. Your name may be listed with the call as on the rig. Officers and admins see both.
+
+            The rest stays as it is.
+            """
+    }
+
     static func of(_ share: RigShare) -> LocalizedStringKey {
         let own = share.rig.flatMap { $0.isSharingOwnCar ? $0.unit : nil }
-        guard share.knowsNewWords else {
+        // (under a switch that is on: what they said yes to, not what they haven't)
+        guard share.knowsNewWords, !share.isYesToOldWords else {
             if let own { return "Shows you in your own car, on your way to the firehouse. Everyone signed in sees it on the map. \(own)'s location works either way." }
             return "On the way to the firehouse, then as the rig. Only the latest place is kept. Everyone signed in sees it on the map."
         }
@@ -280,6 +341,7 @@ struct RigSettingsSection: View {
                     .frame(minHeight: 44)
                 Text(SharingWords.of(sharer.share))
                     .font(.subheadline).foregroundStyle(.quiet)
+                RigRestRow()
                 if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
                 if let failure = sharer.session.failure { Label(failure.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
                 LocationAllowed(isShared: isOn)
@@ -303,12 +365,16 @@ struct RigSettingsSection: View {
                     Toggle("Show me on my way", isOn: Binding(
                         get: { sharer.share.removing != .sharing && consent == .on }, set: { on in Task { await sharer.agree(on) } }))
                         .frame(minHeight: 44)
-                    Text(sharer.share.knowsNewWords ? SharingWords.of(sharer.share) : "In your own car, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
+                    Text(sharer.share.knowsNewWords && !sharer.share.isYesToOldWords ? SharingWords.of(sharer.share) : "In your own car, to the firehouse. Everyone signed in sees it on the map. Off doesn't stop \(rig.unit)'s location.")
                         .font(.subheadline).foregroundStyle(.quiet)
+                    RigRestRow()
                     if sharer.share.removing == .sharing { Text("Waiting for a connection to tell Sizeup.") }
                 }
                 if rig.isThisPhone != true || sharer.share.stopsRig {
-                    Text("Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
+                    // (a route is kept only of a yes to the new words)
+                    Text(sharer.share.isYesToNewWords
+                         ? "Only while \(rig.unit) is on a call or returning, this phone sends where it is. \(rig.unit)'s route is kept for a year. Everyone signed in sees it on the map."
+                         : "Only while \(rig.unit) is on a call or returning, this phone sends where it is. Only the latest place is kept. Everyone signed in sees it on the map.")
                         .font(.subheadline).foregroundStyle(.quiet)
                     Button(rig.isThisPhone == false ? "Use this phone instead" : "Use this phone") { Task { await sharer.say(inRig: true) } }
                         .bold().frame(minHeight: 44)

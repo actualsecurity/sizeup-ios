@@ -1819,7 +1819,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, false)
     }
 
-    func testWhoSharesIsAskedOnceMoreInTheNewWordsAndSettingsSaysTheSame() throws {
+    func testWhoSharesIsToldWhatIsNewAndMayKeepTheOldYes() throws {
         let now = Date.now.timeIntervalSince1970
         func snapshot(_ wording: StubHub.JSON?) -> StubHub.JSON {
             var said: StubHub.JSON = ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b",
@@ -1838,19 +1838,27 @@ final class ScreenTests: XCTestCase {
         open()
         let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if phone.buttons["Allow"].waitForExistence(timeout: 3) { phone.buttons["Allow"].tap() }
-        let question = app.staticTexts["Share your location while responding?"]
+        let question = app.staticTexts["Location sharing has changed"]
         XCTAssert(question.waitForExistence(timeout: 10))
+        XCTAssert(text("The rest stays as it is").exists)
         XCTAssert(text("route is kept for a year").exists)
         XCTAssert(text("Your name may be listed").exists)
         XCTAssert(text("stop somewhere for a few minutes").exists)
-        attach("wording-question")
+        attach("wording-changed")
         try audit()
-        app.buttons["Share"].tap()
+        app.buttons["Keep it as it was"].tap()
         XCTAssert(question.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
-        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["version"] as? Int, 2)
+        XCTAssert(hub.sent("/me/rig/sharing").isEmpty)
+        // Under the switch: what they said yes to, and the rest for whenever they like.
         openSettings()
         XCTAssert(app.switches["Share my location while responding"].waitForExistence(timeout: 10))
+        XCTAssert(reach("Only the latest place is kept"))
+        XCTAssert(app.buttons["Share this too"].exists)
+        attach("wording-settings-kept")
+        app.buttons["Share this too"].tap()
+        XCTAssert(app.buttons["Share this too"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["on"] as? Bool, true)
+        XCTAssertEqual(hub.sent("/me/rig/sharing").last?["version"] as? Int, 2)
         XCTAssert(reach("route is kept for a year"))
         attach("wording-settings")
     }

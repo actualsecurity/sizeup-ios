@@ -56,6 +56,7 @@ struct BoardScreen: View {
                 Group {
                     switch ask {
                     case .share: RigQuestion()
+                    case .changed: RigChangedQuestion()
                     case .allow: RigAllowQuestion()
                     case .always: RigAlwaysQuestion()
                     case .off: RigRefusedCard()
@@ -176,7 +177,7 @@ struct BoardScreen: View {
         guard place.isPlaced else { return nil }
         return RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAllowOffered: sharer.isAllowOffered,
                       isAlwaysOffered: sharer.isAlwaysOffered, isOffClosed: sharer.isOffClosed,
-                      isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet, isSaidNo: sharer.isSaidNo)
+                      isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet, isSaidNo: sharer.isSaidNo, isKeptOld: sharer.isKeptOld)
     }
 
     private var dutyNeed: DutyLack? {

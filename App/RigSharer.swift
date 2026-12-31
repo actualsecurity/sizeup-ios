@@ -18,6 +18,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     var isAnswered: Bool { said.covers(share) }
     /// The answer this phone last knew of was a no.
     private(set) var isSaidNo = UserDefaults.standard.bool(forKey: saidNo)
+    /// "Keep it as it was" to what is new: nothing was sent, and it isn't asked again on this phone.
+    private(set) var isKeptOld = UserDefaults.standard.bool(forKey: keptOld)
     /// Of the cards after a yes, each offered once: location at all, "Always", and that the iPhone refuses it.
     private(set) var isAllowOffered = UserDefaults.standard.bool(forKey: allowOffered)
     private(set) var isAlwaysOffered = UserDefaults.standard.bool(forKey: offered)
@@ -31,7 +33,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var beat: Task<Void, Never>?
     private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", answeredFor = "rigAnsweredFor", offered = "rigAlwaysOffered"
     private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed", followed = "rigFollows"
-    private static let saidNo = "rigSaidNo", newWords = "rigNewWords"
+    private static let saidNo = "rigSaidNo", keptOld = "rigKeptOld", newWords = "rigNewWords"
     private static let bySigns = "rigSigns", provedShare = "rigProved", lastWord = "rigWordAt"
 
     init(client: HubClient?) {
@@ -107,7 +109,16 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     func agree(_ on: Bool) async {
         if on { askAlways() } else { asking?.cancel() }
         keep(isSaidNo: !on)
+        keep(isKeptOld: false)
         await deliver(mustArrive: !on) { await session.agree(on) }
+    }
+
+    /// Their old yes stands on the hub and covers what it covered.
+    func keepOld() { keep(isKeptOld: true) }
+
+    private func keep(isKeptOld: Bool) {
+        self.isKeptOld = isKeptOld
+        UserDefaults.standard.set(isKeptOld, forKey: Self.keptOld)
     }
 
     private func keep(isSaidNo: Bool) {
@@ -183,9 +194,9 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// Signed out: the next person on this phone has said nothing yet.
     func forgetAnswers() {
         asking?.cancel()
-        (said, isAllowOffered, isAlwaysOffered, isOffClosed, isSaidNo) = (RigAnswered(), false, false, false, false)
+        (said, isAllowOffered, isAlwaysOffered, isOffClosed, isSaidNo, isKeptOld) = (RigAnswered(), false, false, false, false, false)
         session.knowsNewWords = false
-        for key in [Self.saidNo, Self.newWords, Self.answered, Self.answeredFor, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in [Self.saidNo, Self.keptOld, Self.newWords, Self.answered, Self.answeredFor, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     func forget() {

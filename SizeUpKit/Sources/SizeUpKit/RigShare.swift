@@ -151,6 +151,10 @@ public struct RigShare: Sendable {
         guard let wording, removing != .sharing, wording.has < min(wording.asks, SharingWording.known) else { return false }
         return wording.has == 0 ? consent != .off : consent == .on
     }
+    /// Their yes is to the old words: what is new is said of it, and they may keep it as it was.
+    public var isYesToOldWords: Bool { isNewWordingDue && consent == .on }
+    /// Their yes covers the new words, so routes are kept of it (false where nothing says so).
+    public var isYesToNewWords: Bool { consent == .on && knowsNewWords && wording == nil && removing != .sharing }
     /// Whether "Responding with the rig" may bring iOS's question about location: only for somebody the hub asks about
     /// sharing, or has the yes of. Anybody else just has the answer sent.
     public var asksLocationWithRig: Bool { removing != .sharing && (consent == .unasked || consent == .on) }

@@ -13,13 +13,14 @@ private func share(_ consent: RigConsent?, has: Int?, asks: Int = 2) -> RigShare
     return share
 }
 
-private func ask(_ share: RigShare, answered: Bool = false, saidNo: Bool = false, quiet: Bool = true) -> RigAsk? {
-    RigAsk(share: share, isAnswered: answered, isAlways: true, isAllowOffered: true, isAlwaysOffered: true, isOffClosed: true,
-           isAlertsAsked: true, isQuiet: quiet, isSaidNo: saidNo)
+private func ask(_ share: RigShare, answered: Bool = false, saidNo: Bool = false, quiet: Bool = true, keptOld: Bool = false,
+                 always: Bool = true) -> RigAsk? {
+    RigAsk(share: share, isAnswered: answered, isAlways: always, isAllowOffered: true, isAlwaysOffered: always, isOffClosed: true,
+           isAlertsAsked: true, isQuiet: quiet, isSaidNo: saidNo, isKeptOld: keptOld)
 }
 
 @Test func theNewWordsAreAskedOfAYesToTheOldOnesAndOfSomebodyWithNoAnswer() {
-    #expect(ask(share(.on, has: 1), answered: true) == .share)       // (a yes from before: asked once more)
+    #expect(ask(share(.on, has: 1), answered: true) == .changed)     // (a yes from before: told what is new, once)
     #expect(ask(share(.unasked, has: 0)) == .share)
     #expect(ask(share(nil, has: 0)) == .share)                        // (never asked before this wording)
     #expect(ask(share(.unasked, has: 0), answered: true) == .share)   // (the hub has no answer, whatever this phone had)
@@ -39,11 +40,24 @@ private func ask(_ share: RigShare, answered: Bool = false, saidNo: Bool = false
     #expect(ask(share(.unasked, has: 0), answered: true, saidNo: true) == nil)
 }
 
+@Test func aYesKeptAsItWasIsNotAskedAgainAndNothingElseIsHeldBack() {
+    let old = share(.on, has: 1)
+    #expect(old.isYesToOldWords && !old.isYesToNewWords)
+    #expect(ask(old, answered: true, keptOld: true) == nil)
+    // (what the iPhone still lacks of that yes is said as before)
+    var lacking = share(.on, has: 1)
+    lacking.location = .granted
+    #expect(ask(lacking, answered: true, keptOld: true, always: false) == .always)
+    // (somebody with no answer is asked the whole question, whatever this phone kept)
+    #expect(ask(share(.unasked, has: 0), keptOld: true) == .share)
+    #expect(share(.on, has: nil).isYesToNewWords == false)          // (a hub from before keeps no route)
+}
+
 @Test func anAnswerEndsTheQuestionAtOnceAndTheNewWordsStay() {
     var mine = share(.on, has: 1)
     #expect(mine.version == 2)
     mine.agreed(nil, consent: .on, asOf: start, at: start)
-    #expect(!mine.isNewWordingDue && mine.knowsNewWords)
+    #expect(!mine.isNewWordingDue && mine.knowsNewWords && mine.isYesToNewWords)
     mine.heard(consent: .on, wording: SharingWording(asks: 2, has: 1), asOf: start - 5)     // (read before the answer)
     #expect(!mine.isNewWordingDue)
     #expect(share(.on, has: nil).version == nil)
