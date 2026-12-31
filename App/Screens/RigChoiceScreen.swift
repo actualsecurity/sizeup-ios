@@ -47,8 +47,8 @@ struct RigChoiceScreen: View {
                             if page.kind == .company { Text("You'll ride as crew").font(.subheadline).foregroundStyle(.quiet) }
                             ForEach(page.groups) { group(of: $0, title: page.heading($0), on: page, picked: picked) }
                             if !page.others.isEmpty {
-                                othersRow(page)
-                                if isOthersOpen {
+                                if !page.isOthersOnly { othersRow(page) }
+                                if isOthersOpen || page.isOthersOnly {
                                     ForEach(page.others) { group(of: $0, title: $0.firehouse?.name ?? String(localized: "No station set"), on: page, picked: picked) }
                                 }
                             }

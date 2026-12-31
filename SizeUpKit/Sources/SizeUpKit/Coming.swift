@@ -117,7 +117,7 @@ public struct RigChoice: Hashable, Sendable {
     /// Those still there to be taken, in the hub's order: the due ones first.
     public let rigs: [Rig]
     /// Those "Responding with the rig" can name (#1401); nil: the hub doesn't offer it.
-    public let sceneRigs: [Rig]?
+    public internal(set) var sceneRigs: [Rig]?
     /// The hub's `drives`: `rigs` are those on the person's drivers list, else their company's, main one first. Nil: a
     /// hub from before, and `rigs` is all they are offered.
     public internal(set) var drives: Bool?
@@ -137,6 +137,9 @@ public struct RigChoice: Hashable, Sendable {
         sceneOthers = (choice.sceneOthers ?? []).map(rig)
         isOwnList = choice.fromList ?? false
     }
+
+    /// "Responding with the rig", for somebody who drives none and has no rig of their own: only the others, as crew.
+    public var isSceneCrewOnly: Bool { drives == false && sceneRigs?.isEmpty == true && !sceneOthers.isEmpty }
 
     /// Nil: those with no firehouse set.
     public func rigs(at place: String?) -> [Rig] { rigs.filter { $0.place == place } }

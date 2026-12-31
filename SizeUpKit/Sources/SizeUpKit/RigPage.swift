@@ -30,6 +30,9 @@ public struct RigPage: Hashable, Sendable {
     /// The rest, for the closed "Other rigs" row: none highlighted.
     public let others: [Group]
     public var isEmpty: Bool { groups.isEmpty && others.isEmpty }
+    /// Somebody who drives none and has no rig on top (no company, or theirs are all taken): the rest are the page, shown
+    /// at once with no row to open.
+    public var isOthersOnly: Bool { kind == .company && groups.isEmpty && !others.isEmpty }
 
     /// Whether the row opens by itself: the picked rig is in there, or there is nothing on top.
     public func opensOthers(picked: String?) -> Bool {

@@ -2788,6 +2788,16 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(lastSaid?["place"] as? String, "s2")
     }
 
+    func testWithNoRigsAndNoCompanyEveryRigIsShownAtOnce() throws {
+        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99")
+        XCTAssert(text("You'll ride as crew").exists)
+        XCTAssertFalse(otherRigs.exists)
+        XCTAssert(rigTile("R99").exists && rigTile("TL99").exists)
+        XCTAssert(rigTile("E99").label.contains("Casey Example is driving"), rigTile("E99").label)
+        try audit()
+        attach("rig-page-crew-no-company")
+    }
+
     func testADriverSeesTheirRigsByFirehouseAndTheRestAsCrew() throws {
         try openGroupedRigs(drives: true, on: ["E99", "U99", "R99"], taken: "R99")
         XCTAssert(text("You drive · Example Station 1").exists)

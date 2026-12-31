@@ -202,6 +202,27 @@ private func rest(_ page: RigPage) -> [String] { page.others.map { ($0.firehouse
     #expect(page.opensOthers(picked: "id-R90"))
 }
 
+@Test func withNoRigsAndNoCompanyTheRestAreShownWithNoRowToOpen() throws {
+    let page = try grouped(drives: false, [], others: ["E60@a", "R90@b"])
+    #expect(page.isOthersOnly && !page.isEmpty && rest(page) == ["a:E60", "b:R90"])
+    #expect(try !grouped(drives: true, [], others: ["R90@b"]).isOthersOnly)        // (a driver keeps the row, open)
+    #expect(try !grouped(drives: false, ["E60@a"], others: ["R90@b"]).isOthersOnly)
+    #expect(try !grouped(drives: nil, [], others: []).isOthersOnly)
+}
+
+@Test func respondingWithTheRigWithNoneOfTheirOwnIsAsCrew() throws {
+    let offer = try choice(["E60@a"])
+    let others = try choice(["R90@b"]).rigs
+    func said(_ drives: Bool?, _ scene: [RigChoice.Rig]?, _ rest: [RigChoice.Rig]) -> Bool {
+        var one = offer
+        (one.drives, one.sceneRigs, one.sceneOthers) = (drives, scene, rest)
+        return one.isSceneCrewOnly
+    }
+    #expect(said(false, [], others))
+    #expect(!said(true, [], others) && !said(nil, [], others) && !said(false, offer.rigs, others))
+    #expect(!said(false, [], []) && !said(false, nil, others))
+}
+
 @Test func aDriversRigsAreOnTopByFirehouseAndTheRestAsCrew() throws {
     let page = try grouped(drives: true, ["E60@a", "R90@b"], others: ["TL9@c"], primary: "E60")
     #expect(page.kind == .driver && shape(page) == ["a:E60!", "b:R90"] && rest(page) == ["c:TL9"])

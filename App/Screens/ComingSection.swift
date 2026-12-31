@@ -134,6 +134,8 @@ struct MyAnswer: View {
                 // (the first list has to be gone before the next can come)
                 Button("Other rigs") { Task { isPickingOther = true } }
             }
+        } message: {
+            if crew.coming[call]?.rigChoice?.isSceneCrewOnly == true { Text("You'll ride as crew") }
         }
         .background {
             Color.clear.confirmationDialog("Other rigs", isPresented: $isPickingOther, titleVisibility: .visible) { rigButtons(sceneOthers) }
