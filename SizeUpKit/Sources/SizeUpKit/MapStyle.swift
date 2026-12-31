@@ -2,21 +2,12 @@ import Foundation
 
 /// The map's colours, "#RRGGBB".
 public struct MapPalette: Hashable, Sendable, Decodable {
-    public fileprivate(set) var ground: String
-    public let road, casing, mainRoad, words, halo, building, buildingEdge, water, green, rail, houseNumber: String
+    public let ground, road, casing, mainRoad, words, halo, building, buildingEdge, water, green, rail, houseNumber: String
 }
 
 /// The quiet streets seen from farther out, and the stronger ones of a pre-plan close in.
 public struct MapLook: Hashable, Sendable, Decodable {
-    public let far: MapPalette
-    public private(set) var near: MapPalette
-
-    /// With no building outlines to stand in, the house numbers keep the far look's ground under them close in.
-    var withoutShapes: MapLook {
-        var look = self
-        look.near.ground = far.ground
-        return look
-    }
+    public let far, near: MapPalette
 
     public static var day: MapLook { MapLookFile.shared.day }
     public static var night: MapLook { MapLookFile.shared.night }
@@ -66,7 +57,7 @@ public struct MapBase: Hashable, Sendable {
     public static func file(_ file: URL) -> MapBase { MapBase(url: "pmtiles://" + file.absoluteString) }
 }
 
-/// The app's own style: streets, names, buildings and their house numbers, water and rail. No shops or other points of
+/// The app's own style: streets, names, buildings, water and rail. No shops or other points of
 /// interest, and nothing in three dimensions.
 public enum MapStyle {
     /// Said on the map itself, not only behind a button.
@@ -76,7 +67,7 @@ public enum MapStyle {
     /// The style's source of the streets.
     public static let source = "base"
     /// What the app draws of its own on the ground goes under this layer, so that street names stay on top.
-    public static let firstWords = "house-number"
+    public static let firstWords = "street-name"
     static let font = "Noto Sans Regular", bold = "Noto Sans Bold"
     /// Where aerial photos would come from. Their source and its terms are not settled: nothing shows them yet.
     public static let aerial: String? = nil
@@ -87,10 +78,10 @@ public enum MapStyle {
         return fonts + (fonts.hasSuffix("/") ? "" : "/") + "{fontstack}/{range}.pbf"
     }
 
-    public static func json(_ look: MapLook, base: MapBase = .internet, glyphs: String = builtInGlyphs, aerial: String? = nil, hasShapes: Bool = true) -> Data {
+    public static func json(_ look: MapLook, base: MapBase = .internet, glyphs: String = builtInGlyphs, aerial: String? = nil) -> Data {
         var sources: [String: Any] = [source: ["type": "vector", "url": base.url]]
         if let aerial { sources["aerial"] = ["type": "raster", "tiles": [aerial], "tileSize": 256] }
-        let style: [String: Any] = ["version": 8, "glyphs": glyphs, "sources": sources, "layers": layers(hasShapes ? look : look.withoutShapes, aerial: aerial != nil)]
+        let style: [String: Any] = ["version": 8, "glyphs": glyphs, "sources": sources, "layers": layers(look, aerial: aerial != nil)]
         return (try? JSONSerialization.data(withJSONObject: style, options: .sortedKeys)) ?? Data()
     }
 
@@ -151,10 +142,7 @@ public enum MapStyle {
         layers.append(layer("rail", "line", "transportation", paint: ["line-color": color(\.rail), "line-width": widths.rail], filter: rail))
         layers.append(layer("rail-ties", "line", "transportation",
                             paint: ["line-color": color(\.rail), "line-width": widths.railTies, "line-dasharray": [0.25, 1.6]], filter: rail))
-        layers.append(words(firstWords, "housenumber", field: ["get", "housenumber"],
-                            font: ["step", ["zoom"], ["literal", [font]], 16.1, ["literal", [bold]]], size: blend(sizes.houseNumber[0], sizes.houseNumber[1]),
-                            halo: 1.3, color: \.houseNumber, layout: ["text-padding": 6], zoom: zooms.houseNumbers))
-        layers.append(words("street-name", "transportation_name", field: name, font: [bold],
+        layers.append(words(firstWords, "transportation_name", field: name, font: [bold],
                             size: ["interpolate", ["linear"], ["zoom"], 14, sizes.street[0], from, sizes.street[1], to, sizes.street[2], 17, sizes.street[3]], halo: 2.4,
                             layout: ["symbol-placement": "line", "symbol-spacing": 260], filter: ["has", "name"], zoom: zooms.streetNames))
         layers.append(words("water-name", "water_name", field: name, font: [font], size: sizes.water, halo: 1.5))

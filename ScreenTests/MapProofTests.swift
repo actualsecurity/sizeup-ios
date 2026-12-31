@@ -11,10 +11,11 @@ import XCTest
         return URL(filePath: path)
     }
 
-    private func open(_ file: URL, zoom: Int, isNight: Bool = false, hasMarks: Bool = false) -> XCUIApplication {
+    private func open(_ file: URL, zoom: String, isNight: Bool = false, hasMarks: Bool = false, centre: String = MapProofTests.centre) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["SIZEUP_BASEMAP"] = file.path
-        app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(Self.centre),\(zoom)"
+        app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(centre),\(zoom)"
+        app.launchEnvironment["SIZEUP_SHAPES"] = ProcessInfo.processInfo.environment["SIZEUP_SHAPES"]
         if isNight { app.launchEnvironment["SIZEUP_MAP_NIGHT"] = "1" }
         if hasMarks { app.launchEnvironment["SIZEUP_MAP_MARKS"] = "1" }
         app.launch()
@@ -48,7 +49,7 @@ import XCTest
         let file = try town()
         for (look, isNight) in [("day", false), ("night", true)] {
             for zoom in [13, 15, 17] {
-                let app = open(file, zoom: zoom, isNight: isNight)
+                let app = open(file, zoom: "\(zoom)", isNight: isNight)
                 XCTAssert(source(app).hasSuffix(".pmtiles"), source(app))
                 picture("\(look)-\(zoom)")
                 app.terminate()
@@ -59,9 +60,13 @@ import XCTest
     /// The call as the drawings have it, over the town's streets with invented marks.
     func testTheMarksOfACall() throws {
         let file = try town()
+        // (buildings for them, and where to look: a file of the machine's own, as the town's is)
+        let shapes = ProcessInfo.processInfo.environment["SIZEUP_SHAPES"]
+        let said = try shapes.flatMap { try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: $0))) as? [String: Any] }
+        let centre = said?["centre"] as? String ?? Self.centre
         for (look, isNight) in [("day", false), ("night", true)] {
-            for zoom in [16, 17] {
-                let app = open(file, zoom: zoom, isNight: isNight, hasMarks: true)
+            for zoom in ["16", "17.35"] {
+                let app = open(file, zoom: zoom, isNight: isNight, hasMarks: true, centre: centre)
                 XCTAssert(app.descendants(matching: .any)["Call"].firstMatch.waitForExistence(timeout: 30))
                 picture("marks-\(look)-\(zoom)")
                 app.terminate()
@@ -71,7 +76,7 @@ import XCTest
 
     func testACutOffFileIsLeftAloneAndADamagedOneDoesNotCrash() throws {
         let whole = try Data(contentsOf: town())
-        let cut = open(try copy(of: whole.prefix(whole.count / 2), named: "cut.pmtiles"), zoom: 15)
+        let cut = open(try copy(of: whole.prefix(whole.count / 2), named: "cut.pmtiles"), zoom: "15")
         XCTAssert(source(cut).hasPrefix("internet"), source(cut))
         let map = cut.descendants(matching: .any)["Proof map"].firstMatch
         let said = NSPredicate { _, _ in (map.value as? String)?.contains("Map not available") == true }
@@ -81,7 +86,7 @@ import XCTest
         var damaged = whole
         let middle = damaged.count / 4
         damaged.replaceSubrange(middle..<middle * 3, with: Data(repeating: 0x5A, count: middle * 2))
-        let app = open(try copy(of: damaged, named: "damaged.pmtiles"), zoom: 15)
+        let app = open(try copy(of: damaged, named: "damaged.pmtiles"), zoom: "15")
         _ = source(app)
         picture("damaged")
         XCTAssertEqual(app.state, .runningForeground)
@@ -90,7 +95,7 @@ import XCTest
     func testANewFileIsTakenUpWhileTheMapIsOpen() throws {
         let data = try Data(contentsOf: town())
         let file = try copy(of: data, named: "swapped.pmtiles")
-        let app = open(file, zoom: 15)
+        let app = open(file, zoom: "15")
         let before = source(app)
         XCTAssert(before.hasSuffix(".pmtiles"), before)
         Thread.sleep(forTimeInterval: 2)

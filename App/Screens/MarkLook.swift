@@ -49,7 +49,9 @@ enum MarkLook: Hashable {
         case .rig(let code, let state, let heading): return Self.pill(code, state, heading: heading, theme: theme)
         case .hydrant(let sign):
             let icon = MapIcon.hydrant(MapHydrant(sign)).image(theme)
-            return sign.isLeast ? Self.labelled(icon, sign.words, size: 18, ink: ink, halo: halo) : icon
+            // (the class is on the sign already: under it only the length, and any warning)
+            let length = sign.words.split(separator: " ").filter { word in sign.rating.map { word != $0 && word != "\($0)?" } ?? true }.joined(separator: " ")
+            return sign.isLeast ? Self.labelled(icon, length, size: 18, ink: ink, halo: halo) : icon
         case .hydrantFar(let isOut): return MapIcon.hydrantFar(isOut: isOut).image(theme)
         case .firehouse(let codes):
             let icon = MapIcon.firehouse.image(theme)

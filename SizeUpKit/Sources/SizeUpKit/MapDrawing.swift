@@ -55,7 +55,8 @@ public enum MapTap {
     public struct Box: Sendable {
         public let id: String
         public let rank: MapRank
-        public let x, y, width, height: Double
+        public var x, y: Double
+        public let width, height: Double
 
         public init(id: String, rank: MapRank, x: Double, y: Double, width: Double, height: Double) {
             (self.id, self.rank, self.x, self.y, self.width, self.height) = (id, rank, x, y, width, height)
@@ -108,5 +109,48 @@ public enum Glide {
             left -= length
         }
         return way.last
+    }
+}
+
+/// Where rigs go when they would lie over the call, another sign that stays, or each other: moved just clear, and drawn
+/// with a line back to where they are. None is ever left out.
+public enum MapSpread {
+    /// On the screen, in points.
+    public struct Move: Hashable, Sendable {
+        public var x, y: Double
+        public init(x: Double = 0, y: Double = 0) { (self.x, self.y) = (x, y) }
+    }
+
+    private static let step = 6.0, farthest = 240.0, directions = 16
+
+    /// For the boxes that have to move, by how much. The first given keeps its place before the later ones.
+    public static func moves(of boxes: [MapTap.Box], clearOf fixed: [MapTap.Box]) -> [String: Move] {
+        var taken = fixed, moves: [String: Move] = [:]
+        for box in boxes {
+            func covered(_ move: Move) -> MapTap.Box? {
+                taken.first { abs(box.x + move.x - $0.x) < (box.width + $0.width) / 2 && abs(box.y + move.y - $0.y) < (box.height + $0.height) / 2 }
+            }
+            var chosen = Move()
+            if let under = covered(chosen) {
+                // (away from what it lies on first, then to either side of that)
+                let away = atan2(box.y - under.y, box.x - under.x)
+                search: for far in stride(from: step, through: farthest, by: step) {
+                    for turn in 0..<directions {
+                        let side = Double((turn + 1) / 2) * (turn.isMultiple(of: 2) ? -1 : 1)
+                        let angle = away + side * 2 * .pi / Double(directions)
+                        let move = Move(x: far * cos(angle), y: far * sin(angle))
+                        if covered(move) == nil {
+                            chosen = move
+                            break search
+                        }
+                    }
+                }
+            }
+            if chosen != Move() { moves[box.id] = chosen }
+            var there = box
+            (there.x, there.y) = (box.x + chosen.x, box.y + chosen.y)
+            taken.append(there)
+        }
+        return moves
     }
 }

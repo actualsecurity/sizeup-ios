@@ -39,7 +39,8 @@ struct MapDrawingTests {
         let style = try #require(try JSONSerialization.jsonObject(with: MapStyle.json(look)) as? [String: Any])
         let layers = try #require(style["layers"] as? [[String: Any]])
         let drawn = Set(layers.compactMap { $0["source-layer"] as? String })
-        #expect(drawn.isSuperset(of: ["transportation", "transportation_name", "building", "housenumber", "water"]))
+        #expect(drawn.isSuperset(of: ["transportation", "transportation_name", "building", "water"]))
+        #expect(!drawn.contains("housenumber"))   // (numbers are written only in outlines)
         #expect(!drawn.contains("poi") && !layers.contains { $0["type"] as? String == "fill-extrusion" })
         let ids = layers.compactMap { $0["id"] as? String }
         #expect(Set(ids).count == ids.count && ids.contains(MapStyle.firstWords) && ids.contains(MapStyle.buildings))
@@ -85,9 +86,24 @@ struct GlideWayTests {
     }
 }
 
-struct MapShapelessTests {
-    @Test func withoutOutlinesTheGroundStaysTheFarLooksOne() {
-        #expect(MapLook.day.withoutShapes.near.ground == MapLook.day.far.ground)
-        #expect(MapLook.day.near.ground != MapLook.day.far.ground)
+struct MapSpreadTests {
+    private func box(_ id: String, _ x: Double, _ y: Double, _ rank: MapRank = .rig) -> MapTap.Box {
+        MapTap.Box(id: id, rank: rank, x: x, y: y, width: 60, height: 36)
+    }
+
+    private func isClear(_ a: MapTap.Box, _ b: MapTap.Box, moved: [String: MapSpread.Move]) -> Bool {
+        let (one, other) = (moved[a.id] ?? .init(), moved[b.id] ?? .init())
+        return abs(a.x + one.x - b.x - other.x) >= (a.width + b.width) / 2 || abs(a.y + one.y - b.y - other.y) >= (a.height + b.height) / 2
+    }
+
+    @Test func aRigNeverLiesOverTheCallNorOverAnotherRig() {
+        let call = box("call", 100, 100, .call)
+        let rigs = [box("one", 105, 102), box("two", 110, 98), box("far", 400, 400)]
+        let moved = MapSpread.moves(of: rigs, clearOf: [call])
+        for (index, rig) in rigs.enumerated() {
+            #expect(isClear(rig, call, moved: moved))
+            for other in rigs.dropFirst(index + 1) { #expect(isClear(rig, other, moved: moved)) }
+        }
+        #expect(moved["far"] == nil && moved["one"] != nil)
     }
 }
