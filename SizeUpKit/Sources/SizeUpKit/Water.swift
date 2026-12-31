@@ -67,21 +67,31 @@ extension Known where Value == Water {
     }
 }
 
-extension Hydrant {
-    init(_ hydrant: Components.Schemas.Hydrant) {
-        id = hydrant.id
-        number = hydrant.number
-        status = switch hydrant.status {
+extension Hydrant.Status {
+    init(code: String) {
+        self = switch code {
         case "in_service": .inService
         case "oos": .outOfService
         case "dry": .dry
         case "restricted": .restricted
         case "unknown", "": .notKnown
-        default: .other(hydrant.status)
+        default: .other(code)
         }
-        grade = if let tested = hydrant.testedClass { .tested(tested) }
-            else if let assumed = hydrant.assumedClass { .assumed(assumed) }
-            else { .notKnown }
+    }
+}
+
+extension Hydrant.Grade {
+    init(tested: String?, assumed: String?) {
+        self = if let tested { .tested(tested) } else if let assumed { .assumed(assumed) } else { .notKnown }
+    }
+}
+
+extension Hydrant {
+    init(_ hydrant: Components.Schemas.Hydrant) {
+        id = hydrant.id
+        number = hydrant.number
+        status = Status(code: hydrant.status)
+        grade = Grade(tested: hydrant.testedClass, assumed: hydrant.assumedClass)
         gallonsPerMinute = hydrant.flowGpm
         lay = hydrant.lay.map { lay in
             Lay(feet: lay.lengthFt, path: lay.path.compactMap { $0.count >= 2 ? Point($0[1], $0[0]) : nil })
