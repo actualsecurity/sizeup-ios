@@ -38,6 +38,15 @@ struct UnconfirmedTests {
         #expect(try LockedCard.Alarm(alarm(["what": "mayday"])).words.hasPrefix("MAYDAY ·"))
     }
 
+    @Test func aPersonsAllClearWinsTheWords() throws {
+        for who in ["Casey", ""] {
+            let cleared = try alarm(["what": "mayday (not confirmed)", "unconfirmed": true, "state": "recent", "clear_at": 2.0, "clear_by": who])
+            #expect(!cleared.isUnconfirmed && cleared.what == "Mayday" && cleared.stage == .cleared(by: who))
+        }
+        let ended = try alarm(["what": "mayday", "unconfirmed": true, "state": "recent", "clear_at": 2.0, "clear_by": "new transcript: no mayday"])
+        #expect(ended.isUnconfirmed && ended.what == "MAYDAY (not confirmed)" && !ended.isUrgent)
+    }
+
     @Test func confirmingChangesTheWordsAndNothingAboutHowPressingItIs() throws {
         let before = try alarm(["id": "7", "what": "mayday", "unconfirmed": true])
         let after = try alarm(["id": "7", "what": "mayday"])

@@ -69,8 +69,8 @@ private struct OnCallRow: View {
             NavigationLink(value: call) {
                 VStack(alignment: .leading, spacing: 2) {
                     // (the row opens the call; who there is has a button of its own in it)
-                    // (the board doesn't say which status was worked out: the call it is on does)
-                    UnitRow(unit: unit, isUnconfirmed: live.listed(call)?.units.contains { $0.id == unit.id && $0.isUnconfirmed } ?? false) { route.sheet = .manning(unit.id) }
+                    // (the board doesn't say which status was worked out: the calls it is on do)
+                    UnitRow(unit: unit, isUnconfirmed: live.isUnconfirmed(unit)) { route.sheet = .manning(unit.id) }
                     if let call = live.listed(call) { Text(call.address).font(.subheadline) }
                     if unit.callIDs.count > 1 { Text("On \(unit.callIDs.count) calls").font(.subheadline.bold()) }
                 }

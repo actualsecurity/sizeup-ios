@@ -112,6 +112,11 @@ final class LiveHub {
     func heardID(for alert: PushAlert.ID) -> HeardAlert.ID { heardBook.id(for: alert) }
 
     /// The one that says the same as this alarm, and more.
+    /// Whether any call it is on has its status as worked out, not said.
+    func isUnconfirmed(_ unit: Rig) -> Bool {
+        unit.callIDs.contains { listed($0)?.units.contains { $0.id == unit.id && $0.isUnconfirmed } ?? false }
+    }
+
     func heardAlert(of alarm: Alarm) -> HeardAlert? { heardAlerts.items.first { $0.alarmID == alarm.id } }
 
     /// Signed out: everything goes.

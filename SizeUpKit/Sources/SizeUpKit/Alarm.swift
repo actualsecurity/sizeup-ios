@@ -66,6 +66,9 @@ public struct Alarm: Hashable, Sendable, Identifiable {
 }
 
 extension Alarm {
+    /// The hub's `clear_by` on a mayday it ended itself (sizeup's `WORD_GONE`): no person.
+    private static let endedByHub = "new transcript: no mayday"
+
     /// "Mayday"; of one that isn't confirmed, "MAYDAY (not confirmed)". The hub may have written the mark already.
     private static func said(_ what: String, isUnconfirmed: Bool) -> String {
         var said = what.prefix(1).uppercased() + what.dropFirst()
@@ -86,8 +89,10 @@ extension Alarm {
         kind = if alarm.source == "adsb" { .aircraft }
             else if alarm.what.lowercased().hasPrefix("emergency button"), !alarm.what.contains(" + ") { .button }  // ("emergency button + mayday")
             else { .mayday }
-        isUnconfirmed = alarm.unconfirmed ?? false
-        what = Self.said(alarm.what, isUnconfirmed: isUnconfirmed)
+        // (a person's all clear settles it, whatever else the hub sends: only its own ending leaves it unconfirmed)
+        let isSettled = alarm.clearAt != nil && alarm.clearBy != Self.endedByHub
+        isUnconfirmed = !isSettled && alarm.unconfirmed ?? false
+        what = Self.said(isSettled ? alarm.what.replacing(" (not confirmed)", with: "") : alarm.what, isUnconfirmed: isUnconfirmed)
         who = alarm.who
         channel = alarm.channel
         words = alarm.text
