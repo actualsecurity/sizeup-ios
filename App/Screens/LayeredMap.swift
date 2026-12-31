@@ -17,24 +17,57 @@ struct LayeredMap: View {
     @Environment(LiveHub.self) private var live
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
-    @AppStorage("map.railroad") private var railroad: Choice = .whenItMatters
-    @AppStorage("map.highway") private var highway: Choice = .whenItMatters
+    @AppStorage("map.layers") private var stored = ""
+    // (as a version before the list kept them: 1 on, 2 off)
+    @AppStorage("map.railroad") private var oldRailroad = 0
+    @AppStorage("map.highway") private var oldHighway = 0
 
-    private enum Choice: Int {
-        case whenItMatters, on, off
-        var chosen: Bool? { self == .whenItMatters ? nil : self == .on }
+    private var choices: MapLayerChoices {
+        var choices = MapLayerChoices(stored: stored)
+        for (id, old) in [("railroad", oldRailroad), ("highway", oldHighway)] where old != 0 && choices.chosen[id] == nil {
+            choices.set(id, old == 1)
+        }
+        return choices
+    }
+
+    /// Only what there is something of is in the list.
+    private var offered: [MapLayerGroup] {
+        MapLayerGroup.all.compactMap { group in
+            let rows = group.rows.filter { row in
+                switch row.source {
+                case .builtIn(let group): around.offered.contains(group)
+                case .aerial: MapStyle.aerial != nil
+                case .call:
+                    switch row.id {
+                    case "hydrants": if case .known(let water) = water { !water.usable.isEmpty || !water.unusable.isEmpty } else { false }
+                    case "points": call.facts.values.contains { $0.contains { $0.point != nil } }
+                    case "rigs": !rigs.isEmpty
+                    default: false
+                    }
+                }
+            }
+            return rows.isEmpty ? nil : MapLayerGroup(id: group.id, title: group.title, rows: rows)
+        }
+    }
+
+    private func isOn(_ row: MapLayerGroup.Row) -> Bool {
+        let matters = if case .builtIn(let group) = row.source { around.mattering.contains(group) } else { false }
+        return choices.isOn(row, matters: matters)
     }
 
     var body: some View {
-        let shown = Set(MapLayers.Group.allCases.filter { around.isShown($0, chosen: choice($0).wrappedValue.chosen) })
+        let offered = offered
+        let rows = offered.flatMap(\.rows)
+        let shown = Set(rows.compactMap { row -> MapLayers.Group? in if case .builtIn(let group) = row.source, isOn(row) { group } else { nil } })
+        let hidden = Set(rows.filter { !isOn($0) }.map(\.id))
         VStack(alignment: .leading, spacing: 8) {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            CallMap(call: call, water: water, rigs: rigs, firehouses: firehouses, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
-                    layers: around.marks.filter { shown.contains($0.kind.group) }, hasButton: !around.offered.isEmpty, name: name)
+            CallMap(call: call, water: water, rigs: rigs, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
+                    layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden, hasButton: !offered.isEmpty, name: name)
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
-                .overlay(alignment: .topLeading) { if !around.offered.isEmpty { button(shown) } }
+                .overlay(alignment: .topLeading) { if !offered.isEmpty { button(offered) } }
         }
         .task(id: Looked(point: call.point, versions: hub.layers.map { $0.version + $0.credit })) { await look() }
     }
@@ -44,14 +77,19 @@ struct LayeredMap: View {
         let versions: [String]
     }
 
-    private func button(_ shown: Set<MapLayers.Group>) -> some View {
+    private func button(_ groups: [MapLayerGroup]) -> some View {
         Menu {
-            // (the credit the data asks for, over what it is about)
-            SwiftUI.Section(([credit] + around.credits).joined(separator: "\n")) {
-                ForEach(around.offered, id: \.self) { group in
-                    Toggle(group == .highway ? "Highway exits and mileposts"
-                           : around.marks.contains { $0.kind == .pole } ? "Railroad poles, mileposts and tracks" : "Railroad mileposts and tracks",
-                           isOn: Binding(get: { shown.contains(group) }, set: { choice(group).wrappedValue = $0 ? .on : .off }))
+            ForEach(groups) { group in
+                // (the credit the data asks for, over what it is about)
+                SwiftUI.Section(([group.title] + (group.id == "around" ? [credit] + around.credits : [])).filter { !$0.isEmpty }.joined(separator: "\n")) {
+                    ForEach(group.rows) { row in
+                        Toggle(row.id == "railroad" && around.marks.contains { $0.kind == .pole } ? "Railroad poles, mileposts and tracks" : row.name,
+                               isOn: Binding(get: { isOn(row) }, set: { on in
+                                   var choices = choices
+                                   choices.set(row.id, on)
+                                   stored = choices.stored
+                               }))
+                    }
                 }
             }
         } label: {
@@ -62,8 +100,6 @@ struct LayeredMap: View {
         .accessibilityLabel("Layers")
         .padding(8)
     }
-
-    private func choice(_ group: MapLayers.Group) -> Binding<Choice> { group == .railroad ? $railroad : $highway }
 
     /// Never a guess about which track, nor which direction.
     private func line(_ near: MapLayers.Nearest) -> String {

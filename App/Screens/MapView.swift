@@ -1,19 +1,97 @@
+import MapLibre
 import SizeUpKit
 import SwiftUI
 
-/// The Map page's map. (A stub: the drawing comes in the next commit.)
-struct MapView: View {
+/// The Map page's map: plain values in, what was tapped out.
+struct MapView: UIViewRepresentable {
     let content: AreaMap
     var hydrants: [Hydrant] = []
+    /// The one that gets its hose line.
     var nearest: Hydrant.ID? = nil
     var layers: [MapLayers.Mark] = []
     var closures: [MapClosure] = []
+    /// From the hub; without them the streets' own buildings are drawn.
+    var outlines: MapOutlines? = nil
+    /// The camera moves only when its `turn` changes.
     var frame: MapFrame? = nil
     var showsUser = false
     var name: LocalizedStringResource = "Map"
+    /// What the page's own buttons lie over.
     var covered = EdgeInsets()
     var onPick: (MapPick?) -> Void = { _ in }
     var onMoved: () -> Void = {}
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View { Color.secondary.opacity(0.2).accessibilityLabel(Text(name)) }
+    func makeUIView(context: Context) -> FramedMap {
+        let canvas = context.coordinator.canvas
+        canvas.saysWhatIsTapped = false                   // (the page says it)
+        return canvas.make(isDark: scheme == .dark)
+    }
+
+    func updateUIView(_ map: FramedMap, context: Context) {
+        let last = context.coordinator
+        var scene = MapScene(name: String(localized: name))
+        var picks: [String: MapPick] = [:]
+        func add(_ pick: MapPick, _ rank: MapRank, _ look: MarkLook, _ point: Point, id: String, title: String, detail: String = "",
+                 order: Double = 0, from: Double = 0, glides: Bool = false) {
+            picks[id] = pick
+            scene.marks.append(MapMark(id: id, rank: rank, look: look, point: point, title: title, detail: detail,
+                                       spoken: detail.isEmpty ? title : "\(title), \(detail)", order: order, from: from, glides: glides))
+        }
+        for call in content.calls {
+            add(.call(call.id), .call, .call(MapCallKind(kind: call.kind, detail: call.detail), isQuiet: !call.isOurs && !call.isEmergency), call.point,
+                id: "call:\(call.id)", title: call.kind, detail: call.address, order: call.isOurs ? 1 : 0)
+        }
+        for rig in content.rigs {
+            let (state, how): (MarkLook.RigState, String) = switch rig.sureness {
+            case .live: rig.isRun ? (.run, String(localized: "live, responding or returning")) : (.other, String(localized: "live"))
+            case .stale(let minutes): (.stale(minutes: minutes), String(localized: "last heard \(minutes) minutes ago"))
+            case .estimated: (.estimated, String(localized: "estimated"))
+            }
+            add(.rig(rig.id), .rig, MarkLook.rig([rig.name], state, heading: rig.heading), rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
+                detail: [rig.status, how].filter { !$0.isEmpty }.joined(separator: ", "), order: rig.sureness == .estimated ? 0 : 1, glides: true)
+        }
+        for house in content.firehouses {
+            let inside = house.rigs.map(\.name)
+            add(.firehouse(house.id), .firehouse, .firehouse(codes: inside.count > 4 ? String(localized: "\(inside.count) rigs") : inside.joined(separator: " ")),
+                house.point, id: "firehouse:\(house.id)", title: house.name,
+                detail: inside.isEmpty ? "" : String(localized: "In quarters: \(inside.joined(separator: ", "))"))
+        }
+        for person in content.people {
+            add(.person(person.id), .person, .person(isStale: person.isStale), person.drawn, id: "person:\(person.id)",
+                title: person.spoken, detail: String(localized: "On the way for \(person.rig)"))
+        }
+        for hydrant in hydrants {
+            let sign = HydrantSign(hydrant, isLeast: hydrant.id == nearest)
+            // (outside a call hydrants show only close in)
+            add(.hydrant(hydrant.id), sign.isLeast ? .nearestHydrant : .hydrant, .hydrant(sign), hydrant.point, id: "hydrant:\(hydrant.id)",
+                title: hydrant.spoken, order: Double(hydrant.lay?.feet ?? hydrant.straightFeet), from: sign.isLeast ? 0 : 16)
+            if sign.isLeast { scene.lay = hydrant.lay?.path ?? [] }
+        }
+        for (order, mark) in layers.enumerated() {
+            add(.layer(mark), .layer, .layer(mark.kind, label: mark.label), mark.point, id: "layer:\(order)", title: mark.title,
+                order: Double(mark.rank * 10_000 + order), from: mark.fromZoom)
+        }
+        scene.closures = closures
+        for closure in closures { picks["closure:\(closure.id)"] = .closure(closure.id) }
+        scene.outlines = outlines
+        scene.said = scene.marks.map(\.spoken).joined(separator: ". ")
+        last.canvas.onPick = { [onPick] id in onPick(id.flatMap { picks[$0] }) }
+        last.canvas.onMoved = onMoved
+        if map.showsUserLocation != showsUser { map.showsUserLocation = showsUser }
+        map.margin = UIEdgeInsets(top: covered.top + 28, left: covered.leading + 28, bottom: covered.bottom + 42, right: covered.trailing + 28)
+        last.canvas.show(scene, isDark: scheme == .dark, reduceMotion: reduceMotion, on: map)
+        if let frame, frame.turn != last.turn {
+            last.turn = frame.turn
+            map.frameOn(frame.area)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor final class Coordinator {
+        let canvas = MapCanvas()
+        var turn: Int?
+    }
 }

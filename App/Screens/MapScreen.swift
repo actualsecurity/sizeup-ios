@@ -25,7 +25,7 @@ struct MapScreen: View {
         TimelineView(.periodic(from: .now, by: 10)) { time in
             let map = AreaMap(calls: live.calls, units: live.units, places: live.places, firehouses: crew.roster?.firehouses ?? [],
                               people: live.people.map { live.marked($0) }, now: live.now(time.date))
-            TodaysMap(content: shown(map), frame: framing.frame, showsUser: showsUser, name: "Map",
+            MapView(content: shown(map), frame: framing.frame, showsUser: showsUser, name: "Map",
                       covered: EdgeInsets(top: live.canLookUp ? 60 : 0, leading: 0, bottom: 0, trailing: 56),
                       onPick: { picked = $0 }, onMoved: { framing.moved() })
                 .ignoresSafeArea(edges: .horizontal)
@@ -189,93 +189,5 @@ private struct MapButtonFace: View {
         Image(systemName: sign).font(.title2).frame(width: 48, height: 48)
             .background(.regularMaterial, in: .rect(cornerRadius: 10))
             .contentShape(.rect)
-    }
-}
-
-/// Stands in for `MapView` until that is in: the same values in and out, drawn with the call map's own marks.
-private struct TodaysMap: UIViewRepresentable {
-    let content: AreaMap
-    let frame: MapFrame?
-    let showsUser: Bool
-    let name: LocalizedStringResource
-    let covered: EdgeInsets
-    let onPick: (MapPick) -> Void
-    let onMoved: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    func makeUIView(context: Context) -> FramedMap {
-        let map = FramedMap(frame: .zero, styleURL: style)
-        map.delegate = context.coordinator
-        map.allowsRotating = false
-        map.allowsTilting = false
-        map.logoView.isHidden = true                      // (the attribution button stays: OpenStreetMap requires it)
-        map.isAccessibilityElement = true
-        map.accessibilityLabel = String(localized: name)
-        return map
-    }
-
-    func updateUIView(_ map: FramedMap, context: Context) {
-        let last = context.coordinator
-        if map.styleURL != style { map.styleURL = style }
-        if map.showsUserLocation != showsUser { map.showsUserLocation = showsUser }
-        last.onPick = onPick
-        last.onMoved = onMoved
-        if content != last.content {
-            last.content = content
-            map.removeAnnotations(map.annotations ?? [])
-            last.picks = [:]
-            var said: [String] = []
-            func add(_ annotation: MLNPointAnnotation, _ pick: MapPick, saying words: String) {
-                last.picks[ObjectIdentifier(annotation)] = pick
-                said.append(words)
-                map.addAnnotation(annotation)
-            }
-            for house in content.firehouses {
-                add(CallMap.Pin(title: house.name, detail: "", point: house.point, sign: .firehouse).annotation, .firehouse(house.id), saying: house.name)
-            }
-            for call in content.calls {
-                add(CallMap.Pin(title: call.address, detail: "", point: call.point, sign: .call).annotation, .call(call.id), saying: "\(call.kind), \(call.address)")
-            }
-            for rig in content.rigs { add(RigAnnotation(rig.mark), .rig(rig.id), saying: rig.name) }
-            for person in content.people { add(PersonAnnotation(person), .person(person.id), saying: person.spoken) }
-            map.said = said.joined(separator: ". ")
-        }
-        if let frame, frame.turn != last.turn {
-            last.turn = frame.turn
-            map.margin = UIEdgeInsets(top: covered.top + 28, left: covered.leading + 56, bottom: covered.bottom + 42, right: covered.trailing + 28)
-            map.frameOn(.init(sw: .init(latitude: frame.area.south, longitude: frame.area.west),
-                              ne: .init(latitude: frame.area.north, longitude: frame.area.east)))
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    private var style: URL {
-        URL(string: "https://tiles.openfreemap.org/styles/\(scheme == .dark ? "fiord" : "liberty")")!
-    }
-
-    /// MapLibre calls its delegate on the main thread, but does not say so to Swift.
-    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
-        var content: AreaMap?
-        var turn = 0
-        var picks: [ObjectIdentifier: MapPick] = [:]
-        var onPick: (MapPick) -> Void = { _ in }
-        var onMoved: () -> Void = {}
-        private let marks = CallMap.Coordinator()
-
-        func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? { marks.mapView(map, viewFor: annotation) }
-
-        func mapView(_: MLNMapView, annotationCanShowCallout _: any MLNAnnotation) -> Bool { false }
-
-        func mapView(_ map: MLNMapView, didSelect annotation: any MLNAnnotation) {
-            map.deselectAnnotation(annotation, animated: false)
-            if let pick = picks[ObjectIdentifier(annotation as AnyObject)] { onPick(pick) }
-        }
-
-        func mapView(_ map: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated _: Bool) {
-            guard !reason.isDisjoint(with: [.gesturePan, .gesturePinch, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom]) else { return }
-            (map as? FramedMap)?.letGo()
-            onMoved()
-        }
     }
 }
