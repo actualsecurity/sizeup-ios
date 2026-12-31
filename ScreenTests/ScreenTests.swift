@@ -2706,6 +2706,93 @@ final class ScreenTests: XCTestCase {
         XCTAssert(rigTile("E99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
     }
 
+    /// The page with driver lists (#1678): Casey has `taken` as its driver, and `crewOnly` has nobody but crew.
+    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil) throws {
+        try openAnsweringSetUp(asksRig: true)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+        hub.answer("/me/profile", try StubHub.example("MyProfile"))
+        var choice = manyRigs
+        var rigs = try XCTUnwrap(choice["rigs"] as? [StubHub.JSON])
+        rigs.append(["id": "8", "name": "E98", "title": "", "kind": "engine", "spare": true, "due": false, "place_id": "s1"])
+        rigs.removeAll { $0["id"] as? String == "6" }                     // (E98 is the first station's spare here)
+        func named(_ name: String) throws -> StubHub.JSON { try XCTUnwrap(rigs.first { $0["name"] as? String == name }) }
+        choice["drives"] = drives
+        choice["rigs"] = try on.map(named)
+        choice["others"] = rigs.filter { !on.contains($0["name"] as? String ?? "") }
+        var list = try StubHub.responses()
+        let one = try XCTUnwrap((list["items"] as? [StubHub.JSON])?.first)
+        func answered(_ id: String, _ name: String, _ rig: String, crew: Bool) throws -> StubHub.JSON {
+            var item = one
+            item["person"] = ["id": id, "name": name, "callsign": ""]
+            item["rig"] = ["id": try named(rig)["id"], "name": rig]
+            item["crew"] = crew ? true : nil
+            return item
+        }
+        var items = [try answered("77", "Casey Example", taken, crew: false)]
+        if let crewOnly { items.append(try answered("78", "Robin Sample", crewOnly, crew: true)) }
+        (list["rig_choice"], list["items"], list["mine"]) = (choice, items, NSNull())
+        hub.answer("/incidents/1042/responders", list)
+        var result = try StubHub.example("ResponseResult")
+        var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
+        (mine["place"], mine["rig"], mine["status"], mine["to"]) = (nil, nil, "responding", "station")
+        result["current"] = mine
+        hub.answer("/me/incidents/1042/response", result)
+        var after = list
+        (after["mine"], after["items"]) = (mine, items + [mine])
+        hub.answer("/incidents/1042/responders", after, after: "/me/incidents/1042/response")
+        open("1042")
+        answer("To station")
+        XCTAssert(rigPage.waitForExistence(timeout: 10))
+        XCTAssert(rigTile("E99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    }
+
+    private var otherRigs: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Other rigs'")).firstMatch }
+
+    private func openOtherRigs(line: UInt = #line) {
+        XCTAssert(otherRigs.wait(for: \.isEnabled, toEqual: true, timeout: 10), line: line)
+        otherRigs.tap()
+    }
+
+    func testWhoDrivesNoneSeesTheCompanysRigsAndTheRestOnATap() throws {
+        try openGroupedRigs(drives: false, on: ["E99", "E98", "U99"], taken: "E99", crewOnly: "R99")
+        XCTAssert(text("You'll ride as crew").exists)
+        XCTAssert(text("Your company · Example Station 1").exists)
+        XCTAssert(rigTile("E99").label.contains("Main rig"), rigTile("E99").label)
+        XCTAssert(rigTile("E99").label.contains("Casey Example is driving"), rigTile("E99").label)
+        XCTAssertFalse(rigTile("R99").exists)
+        try audit()
+        attach("rig-page-crew")
+        openOtherRigs()
+        XCTAssert(rigTile("R99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssert(rigTile("R99").label.contains("No driver yet"), rigTile("R99").label)
+        XCTAssert(rigTile("TL99").exists)
+        try audit()
+        attach("rig-page-crew-open")
+        pickRig("R99")
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
+        waitForSaid(2)
+        XCTAssertEqual(lastSaid?["rig"] as? String, "4")
+        XCTAssertEqual(lastSaid?["place"] as? String, "s2")
+    }
+
+    func testADriverSeesTheirRigsByFirehouseAndTheRestAsCrew() throws {
+        try openGroupedRigs(drives: true, on: ["E99", "U99", "R99"], taken: "R99")
+        XCTAssert(text("You drive · Example Station 1").exists)
+        XCTAssert(text("You drive · Example Station 2").exists)
+        XCTAssertFalse(text("You'll ride as crew").exists)
+        XCTAssert(rigTile("E99").label.contains("Your rig"), rigTile("E99").label)
+        XCTAssert(rigTile("R99").label.contains("Casey Example has it"), rigTile("R99").label)
+        XCTAssert(otherRigs.label.contains("as crew"), otherRigs.label)
+        XCTAssertFalse(rigTile("L99").exists)
+        try audit()
+        attach("rig-page-driver")
+        openOtherRigs()
+        XCTAssert(rigTile("L99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        try audit()
+        attach("rig-page-driver-open")
+    }
+
     func testRigsStarredInSettingsAreTheOnesShownFirst() throws {
         try openManyRigs()
         // Nothing chosen: their primary unit, large, and its firehouse first.
