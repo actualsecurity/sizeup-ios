@@ -20,11 +20,10 @@ struct MapSidesTests {
         #expect(MapSides.letters(around: house, address: address, streets: [.init(name: "Example Avenue", line: south)]).isEmpty)
     }
 
-    @Test func theCallsOutlineFromTheHubIsTheOneNamed() {
-        let shapes = [MapOutlines.Shape(id: "a", kind: .building, rings: [house])]
-        #expect(MapOutlines(shapes: shapes, callBuilding: "a", credit: "").call?.id == "a")
-        #expect(MapOutlines(shapes: shapes, callBuilding: nil, credit: "").call == nil)
-        #expect(MapOutlines(shapes: shapes, callBuilding: "b", credit: "").call == nil)
+    @Test func theCallsOutlinesFromTheHubAreThoseNamed() {
+        let shapes = ["a", "b"].map { MapOutlines.Shape(id: $0, kind: .building, rings: [house]) }
+        #expect(MapOutlines(shapes: shapes, callBuildings: ["a", "b", "c"], credit: "").called.map(\.id) == ["a", "b"])
+        #expect(MapOutlines(shapes: shapes, callBuildings: [], credit: "").called.isEmpty)
     }
 
     @Test func whatAPersonSwitchedIsKeptByIdAndAnUnknownIdDoesNothing() {
