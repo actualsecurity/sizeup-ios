@@ -19,6 +19,8 @@ struct MapMark: Equatable {
     var upTo = 24.0
     /// Moves to a new place smoothly.
     var glides = false
+    /// The street on from `point`, for the way to the next one.
+    var ahead: [Point] = []
 }
 
 /// Everything drawn on a map.
@@ -60,14 +62,19 @@ struct MapScene {
     private var isStyled = false
     /// Where each gliding mark is drawn just now, and its way to where it belongs.
     private var at: [String: Point] = [:]
-    private var glides: [String: (from: Point, to: Point, since: CFTimeInterval)] = [:]
+    private var glides: [String: (way: [Point], since: CFTimeInterval)] = [:]
     private var link: CADisplayLink?
     /// The call's building as found in the streets' tiles.
     private var building: (call: Point, ring: [Point]?)?
+    /// The top of the lit building.
+    private var litTop: Double?
     private var images: [MarkLook: String] = [:]
     private var bubble: UILabel?
     private var bubbleAt: String?
     private let credit = UILabel()
+    /// Said when no streets have come: the marks are drawn all the same.
+    private let missing = UILabel()
+    private var streetCheck: Task<Void, Never>?
 
     private static let buildingSource = "call-building", laySource = "hose", closureSource = "closures",
                        outlineSource = "outlines", numberSource = "numbers", sideSource = "sides"
@@ -75,13 +82,14 @@ struct MapScene {
     func make(isDark: Bool) -> FramedMap {
         self.isDark = isDark
         streets = MapBaseStore.current()
-        let map = FramedMap(frame: .zero, styleJSON: Self.style(isDark, streets))
+        let map = FramedMap(frame: .zero, styleJSON: Self.style(isDark, streets, hasShapes: false))
         self.map = map
         map.delegate = self
         map.canvas = self
         map.allowsRotating = false
         map.allowsTilting = false
-        map.logoView.isHidden = true                      // (the attribution button stays: OpenStreetMap requires it)
+        map.logoView.isHidden = true
+        map.attributionButton.isHidden = true             // (the credit is written on the map itself, always)
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         for other in map.gestureRecognizers ?? [] where (other as? UITapGestureRecognizer)?.numberOfTapsRequired ?? 0 > 1 {
             tap.require(toFail: other)
@@ -95,13 +103,21 @@ struct MapScene {
         map.addSubview(credit)
         NSLayoutConstraint.activate([credit.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 6),
                                      credit.bottomAnchor.constraint(equalTo: map.bottomAnchor, constant: -4),
-                                     credit.trailingAnchor.constraint(lessThanOrEqualTo: map.trailingAnchor, constant: -40)])
+                                     credit.trailingAnchor.constraint(lessThanOrEqualTo: map.trailingAnchor, constant: -6)])
+        missing.font = .preferredFont(forTextStyle: .headline)
+        missing.text = " " + String(localized: "Map not available") + " "
+        missing.isHidden = true
+        missing.isAccessibilityElement = false
+        missing.translatesAutoresizingMaskIntoConstraints = false
+        map.addSubview(missing)
+        NSLayoutConstraint.activate([missing.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 6),
+                                     missing.bottomAnchor.constraint(equalTo: credit.topAnchor, constant: -6)])
         writeCredit()
         return map
     }
 
-    private static func style(_ isDark: Bool, _ base: MapBase) -> String {
-        String(decoding: MapStyle.json(isDark ? .night : .day, base: base, aerial: MapStyle.aerial), as: UTF8.self)
+    private static func style(_ isDark: Bool, _ base: MapBase, hasShapes: Bool) -> String {
+        String(decoding: MapStyle.json(isDark ? .night : .day, base: base, aerial: MapStyle.aerial, hasShapes: hasShapes), as: UTF8.self)
     }
 
     func show(_ new: MapScene, isDark: Bool, reduceMotion: Bool, on map: FramedMap) {
@@ -109,12 +125,14 @@ struct MapScene {
         let isDrawn = new.marks != scene.marks || new.lay != scene.lay || new.closures != scene.closures
             || new.ofCall != scene.ofCall || new.outlines != scene.outlines
         glide(to: new.marks)
+        let hadShapes = scene.outlines?.shapes.isEmpty == false, hasShapes = new.outlines?.shapes.isEmpty == false
         scene = new
         let base = MapBaseStore.current()
-        if isDark != self.isDark || base != streets {
+        if isDark != self.isDark || base != streets || hasShapes != hadShapes {
             (self.isDark, streets) = (isDark, base)
-            isStyled = false
-            map.styleJSON = Self.style(isDark, base)
+            (isStyled, missing.isHidden) = (false, true)
+            streetCheck?.cancel()
+            map.styleJSON = Self.style(isDark, base, hasShapes: hasShapes)
         } else if isDrawn, isStyled {
             draw()
         }
@@ -124,7 +142,8 @@ struct MapScene {
     private func writeCredit() {
         credit.text = " " + [MapStyle.credit, scene.outlines?.credit].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ") + " "
         credit.textColor = isDark ? .lightGray : .darkGray
-        credit.backgroundColor = (isDark ? UIColor.black : UIColor.white).withAlphaComponent(0.7)
+        credit.backgroundColor = isDark ? .black : .white
+        (missing.textColor, missing.backgroundColor) = (isDark ? .white : .black, credit.backgroundColor)
     }
 
     // MARK: Layers
@@ -164,6 +183,7 @@ struct MapScene {
     func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
         isStyled = true
         images = [:]
+        watchForStreets()
         let look = isDark ? MapLook.night : MapLook.day
         let file = MapLookFile.shared, widths = file.widths
         let red = UIColor(hex: file.colors.call)
@@ -177,8 +197,16 @@ struct MapScene {
         let shapes = MLNFillStyleLayer(identifier: "outline-fill", source: outlines)
         shapes.fillColor = Self.constant(UIColor(hex: look.near.building))
         shapes.predicate = NSPredicate(format: "wall == 0")
+        // (buildings come in from 15, ours and the streets' own alike)
+        let zooms = [file.zooms.buildings: 0, file.zooms.buildingsFull: 1]
+        let fading = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
+        shapes.fillOpacity = fading
+        shapes.minimumZoomLevel = Float(file.zooms.buildings)
         ground(shapes)
-        ground(line("outline-line", outlines, UIColor(hex: look.near.buildingEdge), width: Self.constant(widths.outlineLine)))
+        let edges = line("outline-line", outlines, UIColor(hex: look.near.buildingEdge), width: Self.constant(widths.outlineLine))
+        edges.lineOpacity = fading
+        edges.minimumZoomLevel = Float(file.zooms.buildings)
+        ground(edges)
 
         let building = source(Self.buildingSource, style)
         let fill = MLNFillStyleLayer(identifier: "call-building-fill", source: building)
@@ -315,10 +343,17 @@ struct MapScene {
     private func drawMarks(_ band: Band, _ style: MLNStyle) {
         set(band.name, marks.filter { band.has($0) }.map { mark in
             let point = MLNPointFeature()
-            point.coordinate = (at[mark.id] ?? mark.point).coordinate
+            point.coordinate = place(of: mark).coordinate
             point.attributes = ["id": mark.id, "image": image(mark.look, style), "sort": mark.order]
             return point
         }, style)
+    }
+
+    /// Where a mark is drawn. The call's pin stands on the top edge of its building when that is lit, so that the
+    /// building and its number can still be seen.
+    private func place(of mark: MapMark) -> Point {
+        if mark.rank == .call, mark.point == scene.ofCall, let litTop { return Point(latitude: litTop, longitude: mark.point.longitude) }
+        return at[mark.id] ?? mark.point
     }
 
     private func set(_ name: String, _ features: [MLNShape & MLNFeature], _ style: MLNStyle) {
@@ -353,7 +388,7 @@ struct MapScene {
     private func drawBuilding() {
         guard let map, let style = map.style else { return }
         guard let call = scene.ofCall else {
-            building = nil
+            (building, litTop) = (nil, nil)
             set(Self.buildingSource, [], style)
             set(Self.sideSource, [], style)
             return
@@ -368,6 +403,11 @@ struct MapScene {
             rings = building?.ring.map { [[$0]] } ?? []
         }
         set(Self.buildingSource, rings.compactMap { Self.polygon($0) }, style)
+        let top = rings.first?.first?.map(\.latitude).max()
+        if top != litTop {
+            litTop = top
+            for band in Band.all where band.rank == .call { drawMarks(band, style) }
+        }
         drawSides(rings.count == 1 ? rings[0].first ?? [] : [], style)
     }
 
@@ -410,6 +450,21 @@ struct MapScene {
         if fullyRendered, isStyled, scene.outlines == nil, building?.ring == nil, scene.ofCall != nil { drawBuilding() }
     }
 
+    // MARK: No streets
+
+    /// A style that has no streets a few seconds on says so, and is looked at again until they come. (MapLibre doesn't
+    /// reliably say that tiles it can't fetch have failed.)
+    private func watchForStreets(after seconds: Double = 5) {
+        streetCheck?.cancel()
+        streetCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, let style = map?.style else { return }
+            let isMissing = !["transportation", "water", "landcover", "place"].contains { !self.tileFeatures($0, style).isEmpty }
+            missing.isHidden = !isMissing
+            if isMissing { watchForStreets(after: 3) }
+        }
+    }
+
     // MARK: Gliding
 
     private func glide(to new: [MapMark]) {
@@ -420,7 +475,8 @@ struct MapScene {
                 (at[mark.id], glides[mark.id]) = (nil, nil)
                 continue
             }
-            if glides[mark.id]?.to != mark.point { (at[mark.id], glides[mark.id]) = (drawn, (drawn, mark.point, now)) }
+            let street = scene.marks.first { $0.id == mark.id }?.ahead ?? []
+            if glides[mark.id]?.way.last != mark.point { (at[mark.id], glides[mark.id]) = (drawn, (Glide.way(from: drawn, to: mark.point, along: street), now)) }
         }
         let here = Set(new.map(\.id))
         (at, glides) = (at.filter { here.contains($0.key) }, glides.filter { here.contains($0.key) })
@@ -439,7 +495,7 @@ struct MapScene {
         let now = CACurrentMediaTime()
         for (id, glide) in glides {
             let part = (now - glide.since) / Self.glideTime
-            at[id] = glide.from.toward(glide.to, by: part)
+            at[id] = Glide.point(on: glide.way, at: part)
             if part >= 1 { glides[id] = nil }
         }
         if let style = map?.style, isStyled { for band in Band.all where band.rank == .rig { drawMarks(band, style) } }
@@ -495,7 +551,7 @@ struct MapScene {
     /// A mark's box on the screen, before anything moves it out of the way.
     private func frame(at mark: MapMark) -> CGRect {
         guard let map else { return .zero }
-        let point = map.convert((at[mark.id] ?? mark.point).coordinate, toPointTo: map)
+        let point = map.convert(place(of: mark).coordinate, toPointTo: map)
         let size = mark.look.image(isDark: isDark).size
         return CGRect(x: point.x - size.width / 2, y: point.y - (mark.rank == .call ? size.height : size.height / 2),
                       width: size.width, height: size.height)
@@ -562,7 +618,7 @@ struct MapScene {
     fileprivate func elements(in map: FramedMap) -> [UIAccessibilityElement] {
         let whole = UIAccessibilityElement(accessibilityContainer: map)
         whole.accessibilityLabel = scene.name
-        whole.accessibilityValue = scene.said
+        whole.accessibilityValue = [scene.said, missing.isHidden ? "" : String(localized: "Map not available")].filter { !$0.isEmpty }.joined(separator: ". ")
         whole.accessibilityFrameInContainerSpace = map.bounds
         whole.accessibilityCustomActions = scene.actions.map { action in
             UIAccessibilityCustomAction(name: action.name) { [weak self] _ in

@@ -51,6 +51,7 @@ struct MapView: UIViewRepresentable {
             }
             add(.rig(rig.id), .rig, MarkLook.rig([rig.name], state, heading: rig.heading), rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
                 detail: [rig.status, how].filter { !$0.isEmpty }.joined(separator: ", "), order: rig.sureness == .estimated ? 0 : 1, glides: true)
+            scene.marks[scene.marks.count - 1].ahead = rig.ahead
         }
         for house in content.firehouses {
             let inside = house.rigs.map(\.name)

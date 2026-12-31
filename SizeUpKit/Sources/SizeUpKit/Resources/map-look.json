@@ -67,7 +67,26 @@
   "call": "#E8101C",
   "hose": "#1277E1",
   "closure": "#E07800",
-  "side": "#E8101C"
+  "side": "#E8101C",
+  "quiet": "#1F2937",
+  "site": "#1F2937",
+  "rig": "#1F2937",
+  "firehouse": "#FFFFFF",
+  "firehouseMark": "#1F2937",
+  "hydrantAA": "#1277E1",
+  "hydrantA": "#12934A",
+  "hydrantB": "#E07800",
+  "hydrantC": "#8E0A1E",
+  "hydrantUnknown": "#6B7280",
+  "hydrantFar": "#5B9FE3",
+  "amber": "#F5B83D"
+ },
+ "nightColors": {
+  "quiet": "#3A4453",
+  "site": "#3A4453",
+  "rig": "#3A4453",
+  "firehouse": "#2B313A",
+  "firehouseMark": "#FFFFFF"
  },
  "widths": {
   "roadCasing": [
@@ -126,9 +145,10 @@
   "town": 15
  },
  "zooms": {
-  "buildings": 14.5,
+  "buildings": 15,
+  "buildingsFull": 15.3,
   "streetNames": 13,
-  "houseNumbers": 16.6,
+  "houseNumbers": 16.3,
   "townNamesUpTo": 15,
   "sitePoints": 15,
   "hydrantClass": 16,

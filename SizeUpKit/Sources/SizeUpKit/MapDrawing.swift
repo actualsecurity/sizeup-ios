@@ -75,3 +75,38 @@ extension Point {
         return Point(latitude: latitude + (other.latitude - latitude) * part, longitude: longitude + (other.longitude - longitude) * part)
     }
 }
+
+/// A mark's way to its next place: along the street that was ahead of it where the new place lies on that street, so
+/// that it goes round a bend and not through the houses. Straight there otherwise.
+public enum Glide {
+    /// A place this far off the street ahead was not reached along it. In metres.
+    private static let offStreet = 25.0
+
+    public static func way(from: Point, to: Point, along ahead: [Point]) -> [Point] {
+        var best: (off: Double, leg: Int)?
+        for leg in ahead.indices.dropLast() {
+            let a = ahead[leg], b = ahead[leg + 1]
+            let narrow = cos(a.latitude * .pi / 180)
+            let (x, y) = ((b.longitude - a.longitude) * narrow, b.latitude - a.latitude)
+            let (u, v) = ((to.longitude - a.longitude) * narrow, to.latitude - a.latitude)
+            let length = x * x + y * y
+            let off = a.toward(b, by: length > 0 ? (u * x + v * y) / length : 0).metres(to: to)
+            if off < (best?.off ?? offStreet) { best = (off, leg) }
+        }
+        guard let best else { return [from, to] }
+        return [from] + ahead.prefix(best.leg + 1).dropFirst() + [to]
+    }
+
+    /// The point part of the way, 0 to 1, by length.
+    public static func point(on way: [Point], at part: Double) -> Point? {
+        let legs = zip(way, way.dropFirst()).map { $0.metres(to: $1) }
+        let part = max(0, min(1, part))
+        var left = part * legs.reduce(0, +)
+        if part == 1 { return way.last }
+        for (leg, length) in legs.enumerated() {
+            if left <= length, length > 0 { return way[leg].toward(way[leg + 1], by: left / length) }
+            left -= length
+        }
+        return way.last
+    }
+}

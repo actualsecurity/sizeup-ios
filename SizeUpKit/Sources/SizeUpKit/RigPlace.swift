@@ -36,13 +36,16 @@ public struct RigPlace: Hashable, Sendable {
 public struct DrawnSpot: Hashable, Sendable {
     public let point: Point
     public let heading: Double
+    /// The street on from `point`, while it moves: to glide along between places.
+    public var ahead: [Point] = []
 
-    public init(point: Point, heading: Double) { (self.point, self.heading) = (point, heading) }
+    public init(point: Point, heading: Double, ahead: [Point] = []) { (self.point, self.heading, self.ahead) = (point, heading, ahead) }
 
     /// Nil for one this version can't read: then it is drawn where it was reported.
     init?(_ said: Components.Schemas.RigSpot) {
         guard said.ll.count == 2 else { return nil }
-        self.init(point: Point(latitude: said.ll[1], longitude: said.ll[0]), heading: said.heading)
+        let ahead = (said.ahead ?? []).compactMap { $0.count == 2 ? Point(latitude: $0[1], longitude: $0[0]) : nil }
+        self.init(point: Point(latitude: said.ll[1], longitude: said.ll[0]), heading: said.heading, ahead: ahead)
     }
 }
 
@@ -95,6 +98,8 @@ public struct RigMark: Hashable, Sendable, Identifiable {
     public let point: Point
     /// Where the map draws it.
     public var drawn: Point
+    /// The street on from `drawn`, while it moves.
+    public var ahead: [Point] = []
     public let sureness: Sureness
     public let heading: Double?
     /// Live and responding or returning.
@@ -122,6 +127,7 @@ public struct RigMark: Hashable, Sendable, Identifiable {
             marks.append(RigMark(id: place.id, names: [place.name], point: place.point, drawn: place.spot?.point ?? place.point, sureness: sureness,
                                  heading: sureness == .live ? heading : nil, isRun: sureness == .live && place.isRun, isComing: isComing,
                                  away: place.point.metres(to: scene)))
+            marks[marks.count - 1].ahead = place.spot?.ahead ?? []
         }
         for (point, here) in estimated {
             let here = here.sorted { $0.0.name < $1.0.name }

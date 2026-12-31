@@ -71,7 +71,9 @@ private func place(_ id: String, north: Double, live: Bool = true, age: TimeInte
 @Test func runAndSpotAreReadFromTheHubAndAnOlderHubHasNeither() async throws {
     let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPlaces")))
     let read = try #require(try await fake.client().rigs(since: nil))
-    #expect(read.places[0].isRun && read.places[0].spot == DrawnSpot(point: Point(latitude: 0.0011, longitude: 0.0031), heading: 90))
+    let spot = try #require(read.places[0].spot)
+    #expect(read.places[0].isRun && spot.point == Point(latitude: 0.0011, longitude: 0.0031) && spot.heading == 90)
+    #expect(spot.ahead.count > 1)
     #expect(read.places[0].point == Point(latitude: 0.001, longitude: 0.003))
     #expect(!read.places[1].isRun && read.places[1].spot == nil)
 }

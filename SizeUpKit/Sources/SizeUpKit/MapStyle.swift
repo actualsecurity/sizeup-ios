@@ -2,12 +2,21 @@ import Foundation
 
 /// The map's colours, "#RRGGBB".
 public struct MapPalette: Hashable, Sendable, Decodable {
-    public let ground, road, casing, mainRoad, words, halo, building, buildingEdge, water, green, rail, houseNumber: String
+    public fileprivate(set) var ground: String
+    public let road, casing, mainRoad, words, halo, building, buildingEdge, water, green, rail, houseNumber: String
 }
 
 /// The quiet streets seen from farther out, and the stronger ones of a pre-plan close in.
 public struct MapLook: Hashable, Sendable, Decodable {
-    public let far, near: MapPalette
+    public let far: MapPalette
+    public private(set) var near: MapPalette
+
+    /// With no building outlines to stand in, the house numbers keep the far look's ground under them close in.
+    var withoutShapes: MapLook {
+        var look = self
+        look.near.ground = far.ground
+        return look
+    }
 
     public static var day: MapLook { MapLookFile.shared.day }
     public static var night: MapLook { MapLookFile.shared.night }
@@ -28,7 +37,7 @@ public struct MapLookFile: Sendable, Decodable {
         public let water, town: Double
     }
     public struct Zooms: Sendable, Decodable {
-        public let buildings, streetNames, houseNumbers, townNamesUpTo, sitePoints, hydrantClass, sides, exits, mileposts, tracks: Double
+        public let buildings, buildingsFull, streetNames, houseNumbers, townNamesUpTo, sitePoints, hydrantClass, sides, exits, mileposts, tracks: Double
     }
 
     public let change: Change
@@ -78,10 +87,10 @@ public enum MapStyle {
         return fonts + (fonts.hasSuffix("/") ? "" : "/") + "{fontstack}/{range}.pbf"
     }
 
-    public static func json(_ look: MapLook, base: MapBase = .internet, glyphs: String = builtInGlyphs, aerial: String? = nil) -> Data {
+    public static func json(_ look: MapLook, base: MapBase = .internet, glyphs: String = builtInGlyphs, aerial: String? = nil, hasShapes: Bool = true) -> Data {
         var sources: [String: Any] = [source: ["type": "vector", "url": base.url]]
         if let aerial { sources["aerial"] = ["type": "raster", "tiles": [aerial], "tileSize": 256] }
-        let style: [String: Any] = ["version": 8, "glyphs": glyphs, "sources": sources, "layers": layers(look, aerial: aerial != nil)]
+        let style: [String: Any] = ["version": 8, "glyphs": glyphs, "sources": sources, "layers": layers(hasShapes ? look : look.withoutShapes, aerial: aerial != nil)]
         return (try? JSONSerialization.data(withJSONObject: style, options: .sortedKeys)) ?? Data()
     }
 
@@ -132,7 +141,9 @@ public enum MapStyle {
             layers.append(layer("main-road", "line", "transportation", paint: ["line-color": color(\.mainRoad), "line-width": width(widths.mainRoad)],
                                 layout: round, filter: main))
             layers.append(layer("building", "fill", buildings,
-                                paint: ["fill-color": color(\.building), "fill-outline-color": color(\.buildingEdge)], zoom: zooms.buildings))
+                                paint: ["fill-color": color(\.building), "fill-outline-color": color(\.buildingEdge),
+                                        "fill-opacity": ["interpolate", ["linear"], ["zoom"], zooms.buildings, 0, zooms.buildingsFull, 1] as [Any]],
+                                zoom: zooms.buildings))
             layers.append(layer("building-line", "line", buildings,
                                 paint: ["line-color": look.near.buildingEdge, "line-width": widths.buildingLine, "line-opacity": blend(0, 1)], zoom: from))
         }

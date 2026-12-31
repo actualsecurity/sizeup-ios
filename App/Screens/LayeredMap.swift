@@ -78,19 +78,7 @@ struct LayeredMap: View {
 
     private func button(_ groups: [MapLayerGroup]) -> some View {
         Menu {
-            ForEach(groups) { group in
-                // (the credit the data asks for, over what it is about)
-                SwiftUI.Section(([group.title] + (group.id == "around" ? [credit] + around.credits : [])).filter { !$0.isEmpty }.joined(separator: "\n")) {
-                    ForEach(group.rows) { row in
-                        Toggle(row.id == "railroad" && around.marks.contains { $0.kind == .pole } ? "Railroad poles, mileposts and tracks" : row.name,
-                               isOn: Binding(get: { isOn(row) }, set: { on in
-                                   var choices = choices
-                                   choices.set(row.id, on)
-                                   stored = choices.stored
-                               }))
-                    }
-                }
-            }
+            ForEach(groups) { group in section(group) }
         } label: {
             Image(systemName: "square.3.layers.3d").font(.title2).frame(width: 48, height: 48)
                 .background(.regularMaterial, in: .rect(cornerRadius: 10))
@@ -98,6 +86,28 @@ struct LayeredMap: View {
         .tint(.primary)
         .accessibilityLabel("Layers")
         .padding(8)
+    }
+
+    // (in pieces: as one expression the compiler gave up on it on a slower Mac)
+    private func section(_ group: MapLayerGroup) -> some View {
+        // (the credit the data asks for, over what it is about)
+        var lines = [group.title]
+        if group.id == "around" { lines += [credit] + around.credits }
+        let title: String = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        return SwiftUI.Section(title) {
+            ForEach(group.rows) { row in toggle(row) }
+        }
+    }
+
+    private func toggle(_ row: MapLayerGroup.Row) -> some View {
+        var name: String = row.name
+        if row.id == "railroad", around.marks.contains(where: { $0.kind == .pole }) { name = String(localized: "Railroad poles, mileposts and tracks") }
+        let isShown = Binding<Bool>(get: { isOn(row) }, set: { on in
+            var chosen = choices
+            chosen.set(row.id, on)
+            stored = chosen.stored
+        })
+        return Toggle(name, isOn: isShown)
     }
 
     /// Never a guess about which track, nor which direction.

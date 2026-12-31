@@ -30,7 +30,10 @@ public struct AreaMap: Hashable, Sendable {
         public var id: String { place.id }
         public var name: String { place.name }
         public var point: Point { place.point }
-        public var heading: Double? { sureness == .live ? place.heading : nil }
+        /// Along the street where the hub drew it on one; none where the rig gave no heading.
+        public var heading: Double? { sureness == .live ? place.heading.map { place.spot?.heading ?? $0 } : nil }
+        /// The street on from where it is drawn, while it moves.
+        public var ahead: [Point] { place.spot?.ahead ?? [] }
     }
 
     /// A rig that is in quarters, as its firehouse lists it.
@@ -77,7 +80,8 @@ public struct AreaMap: Hashable, Sendable {
                 continue
             }
             let isGoing = on?.units.first { $0.id == place.id }.map { $0.progress != .onScene } ?? false
-            rigs.append(Rig(place: place, sureness: sureness, status: status, call: on?.id, isGoing: isGoing))
+            rigs.append(Rig(place: place, sureness: sureness, status: status, call: on?.id, isGoing: isGoing,
+                            drawn: place.spot?.point, isRun: sureness == .live && place.isRun))
         }
         self.rigs = rigs.sorted { $0.id < $1.id }
         self.firehouses = firehouses.map { house in

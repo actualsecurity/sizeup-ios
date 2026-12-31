@@ -35,6 +35,11 @@ public struct HydrantSign: Hashable, Sendable {
     /// "210 ft A", "⚠ 330 ft C?", "OOS", "DRY".
     public let words: String
 
+    /// A sign made of what it says: for the proof map's invented hydrants.
+    public init(rating: String?, isLeast: Bool, isOut: Bool = false, words: String = "") {
+        (self.rating, self.isAssumed, self.isRestricted, self.isOut, self.isLeast, self.words) = (rating, false, false, isOut, isLeast, words)
+    }
+
     public init(_ hydrant: Hydrant, isLeast: Bool) {
         isOut = hydrant.status.hasNoWater
         isRestricted = hydrant.status.isDoubtful

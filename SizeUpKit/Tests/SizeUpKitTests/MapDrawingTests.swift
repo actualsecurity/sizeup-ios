@@ -65,3 +65,29 @@ struct MapGlideTests {
         #expect(here.toward(there, by: 2) == there)
     }
 }
+
+struct GlideWayTests {
+    private let corner = Point(latitude: 10, longitude: 20.001)
+    private var street: [Point] { [Point(latitude: 10, longitude: 20), corner, Point(latitude: 10.001, longitude: 20.001)] }
+
+    @Test func aMarkGoesRoundTheBendOfTheStreetThatWasAhead() {
+        let there = Point(latitude: 10.0005, longitude: 20.001)
+        let way = Glide.way(from: street[0], to: there, along: street)
+        #expect(way == [street[0], corner, there])
+        #expect(Glide.point(on: way, at: 1) == there)
+        #expect(Glide.point(on: way, at: 0) == street[0])
+    }
+
+    @Test func aPlaceOffThatStreetIsGoneToStraight() {
+        let there = Point(latitude: 10.0005, longitude: 20)
+        #expect(Glide.way(from: street[0], to: there, along: street) == [street[0], there])
+        #expect(Glide.way(from: street[0], to: there, along: []) == [street[0], there])
+    }
+}
+
+struct MapShapelessTests {
+    @Test func withoutOutlinesTheGroundStaysTheFarLooksOne() {
+        #expect(MapLook.day.withoutShapes.near.ground == MapLook.day.far.ground)
+        #expect(MapLook.day.near.ground != MapLook.day.far.ground)
+    }
+}

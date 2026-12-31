@@ -10,3 +10,5 @@
 8. The call's building is outlined only when it is known; sides A to D only when the street of the address is (A faces it, then clockwise).
 9. No shops or other points of interest, nothing in three dimensions.
 10. The credit stays visible on the map: OpenMapTiles and OpenStreetMap, and the county's when its outlines are drawn.
+
+`colors` are the day's; `nightColors` holds only those that differ by night.

@@ -11,10 +11,12 @@ import XCTest
         return URL(filePath: path)
     }
 
-    private func open(_ file: URL, zoom: Int) -> XCUIApplication {
+    private func open(_ file: URL, zoom: Int, isNight: Bool = false, hasMarks: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["SIZEUP_BASEMAP"] = file.path
         app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(Self.centre),\(zoom)"
+        if isNight { app.launchEnvironment["SIZEUP_MAP_NIGHT"] = "1" }
+        if hasMarks { app.launchEnvironment["SIZEUP_MAP_MARKS"] = "1" }
         app.launch()
         return app
     }
@@ -44,12 +46,24 @@ import XCTest
 
     func testTheStreetsDrawFromTheFileWithNoNetwork() throws {
         let file = try town()
-        for (look, appearance) in [("day", XCUIDevice.Appearance.light), ("night", .dark)] {
-            XCUIDevice.shared.appearance = appearance
+        for (look, isNight) in [("day", false), ("night", true)] {
             for zoom in [13, 15, 17] {
-                let app = open(file, zoom: zoom)
+                let app = open(file, zoom: zoom, isNight: isNight)
                 XCTAssert(source(app).hasSuffix(".pmtiles"), source(app))
                 picture("\(look)-\(zoom)")
+                app.terminate()
+            }
+        }
+    }
+
+    /// The call as the drawings have it, over the town's streets with invented marks.
+    func testTheMarksOfACall() throws {
+        let file = try town()
+        for (look, isNight) in [("day", false), ("night", true)] {
+            for zoom in [16, 17] {
+                let app = open(file, zoom: zoom, isNight: isNight, hasMarks: true)
+                XCTAssert(app.descendants(matching: .any)["Call"].firstMatch.waitForExistence(timeout: 30))
+                picture("marks-\(look)-\(zoom)")
                 app.terminate()
             }
         }
@@ -58,7 +72,10 @@ import XCTest
     func testACutOffFileIsLeftAloneAndADamagedOneDoesNotCrash() throws {
         let whole = try Data(contentsOf: town())
         let cut = open(try copy(of: whole.prefix(whole.count / 2), named: "cut.pmtiles"), zoom: 15)
-        XCTAssertEqual(source(cut), "internet")
+        XCTAssert(source(cut).hasPrefix("internet"), source(cut))
+        let map = cut.descendants(matching: .any)["Proof map"].firstMatch
+        let said = NSPredicate { _, _ in (map.value as? String)?.contains("Map not available") == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: map)], timeout: 15), .completed, "\(String(describing: map.value))")
         picture("cut-off")
         cut.terminate()
         var damaged = whole

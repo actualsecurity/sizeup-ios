@@ -117,7 +117,7 @@ enum MarkLook: Hashable {
         let dark = UIColor(red: 0x1F / 255, green: 0x29 / 255, blue: 0x37 / 255, alpha: 1)
         let (words, fill, ink): (String, UIColor, UIColor) = switch state {
         case .run: (code, UIColor(red: 0xE8 / 255, green: 0x10 / 255, blue: 0x1C / 255, alpha: 1), .white)
-        case .other: (code, dark, .white)
+        case .other: (code, theme == .day ? dark : UIColor(red: 0x3A / 255, green: 0x44 / 255, blue: 0x53 / 255, alpha: 1), .white)
         case .stale(let minutes): ("\(code) · \(minutes) min", UIColor(red: 0.42, green: 0.45, blue: 0.50, alpha: 1), .white)
         case .estimated: ("\(code) est.", .white, dark)
         }

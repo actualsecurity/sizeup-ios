@@ -192,6 +192,7 @@ private extension RigMark {
         }
         var mark = MapMark(id: "rig:\(id)", rank: .rig, look: MarkLook.rig(names, state, heading: heading), point: drawn)
         (mark.title, mark.detail, mark.spoken, mark.glides) = (names.joined(separator: ", "), detail, spoken, true)
+        mark.ahead = ahead
         // (estimated ones under those that are known)
         mark.order = sureness == .estimated ? 0 : 1
         return mark
