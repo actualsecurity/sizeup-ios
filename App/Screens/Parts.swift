@@ -30,6 +30,13 @@ extension Standing {
     }
 }
 
+extension View {
+    /// Asks where the units are while a map that shows them is in front, and only then.
+    func followingRigs(_ live: LiveHub, while isInFront: Bool) -> some View {
+        task(id: isInFront) { if isInFront { await live.followRigs() } }
+    }
+}
+
 /// Shown while the hub can't be reached: the screen under it is the last thing known, not the present.
 struct StaleBanner: View {
     /// The call on screen; nil for the list.

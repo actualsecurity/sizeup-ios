@@ -402,6 +402,7 @@ private struct Tabs: View {
         @Bindable var route = route
         TabView(selection: $route.place) {
             Tab("Calls", systemImage: "flame.fill", value: .calls) { BoardScreen() }.badge(live.calls.calls.count)
+            Tab("Map", systemImage: "map.fill", value: .map) { MapScreen() }
             Tab("Units", systemImage: "truck.box.fill", value: .units) { UnitsScreen() }
             if hasDuty { Tab("Duty", systemImage: "person.2.fill", value: .duty) { DutyScreen() } }
         }

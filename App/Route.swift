@@ -4,7 +4,7 @@ import SwiftUI
 /// Where the app is. In one place, so a tapped alert gets there whatever is open.
 @Observable @MainActor
 final class Route {
-    enum Place { case calls, units, duty }
+    enum Place { case calls, map, units, duty }
     enum Sheet: Hashable, Identifiable {
         case alertSettings, emergencies, incoming, lookUp, listen, past, settings, site
         /// Who there is for a unit.

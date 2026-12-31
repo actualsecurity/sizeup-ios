@@ -5,6 +5,8 @@ public struct AreaMap: Hashable, Sendable {
     public struct Call: Hashable, Sendable, Identifiable {
         public let id: SizeUp.ID
         public let kind, address: String
+        /// What is said under the type: "Gas leak".
+        public let detail: String
         public let point: Point
         public let isOurs, isEmergency: Bool
     }
@@ -29,6 +31,11 @@ public struct AreaMap: Hashable, Sendable {
         public var name: String { place.name }
         public var point: Point { place.point }
         public var heading: Double? { sureness == .live ? place.heading : nil }
+
+        /// The same as a call map's mark, for the view that draws those.
+        public var mark: RigMark {
+            RigMark(id: id, names: [name], point: point, sureness: sureness, heading: heading, isComing: isGoing, away: 0)
+        }
     }
 
     /// A rig that is in quarters, as its firehouse lists it.
@@ -45,10 +52,10 @@ public struct AreaMap: Hashable, Sendable {
     }
 
     public let calls: [Call]
-    public let rigs: [Rig]
-    public let firehouses: [Station]
+    public var rigs: [Rig]
+    public var firehouses: [Station]
     /// On their way for a call shown here, as that call's map shows them.
-    public let people: [RigPerson]
+    public var people: [RigPerson]
 
     /// A rig this close to a firehouse, and on no call, is in quarters. In metres.
     private static let inQuarters = 100.0
@@ -57,7 +64,7 @@ public struct AreaMap: Hashable, Sendable {
     public init(calls: [SizeUp], units: [SizeUpKit.Rig], places: [RigPlace], firehouses: [Firehouse], people: [RigPerson], now: Date) {
         let open = calls.filter { $0.isOpen && !$0.isNotice && $0.point != nil }
         self.calls = open.compactMap { call in
-            call.point.map { Call(id: call.id, kind: call.kind, address: call.address, point: $0, isOurs: call.isOurs, isEmergency: call.isEmergency) }
+            call.point.map { Call(id: call.id, kind: call.kind, address: call.address, detail: call.detail, point: $0, isOurs: call.isOurs, isEmergency: call.isEmergency) }
         }
         var rigs: [Rig] = [], quartered: [String: [Quartered]] = [:]
         for place in places {

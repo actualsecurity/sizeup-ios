@@ -118,9 +118,7 @@ struct SizeUpScreen: View {
         .onChange(of: call.map { $0.isOpen && !$0.isNotice } == true, initial: true) { _, isForCard in if isForCard { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
-        .task(id: phase == .active && call?.isOpen == true && call?.point != nil) {
-            if phase == .active, call?.isOpen == true, call?.point != nil { await live.followRigs() }
-        }
+        .followingRigs(live, while: phase == .active && call?.isOpen == true && call?.point != nil)
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
