@@ -196,3 +196,16 @@ private func tiedOnTheWay() -> MyRig {
     share.heard(on([]), at: start + 7200)
     #expect(!share.mayAskOfTheRig(isBoardFresh: true) && !share.mayAskOfTheRig(isBoardFresh: false))
 }
+
+@Test(arguments: [RigConsent.unasked, .on]) func whoIsAskedAboutSharingMayGetTheQuestionWithTheRig(consent: RigConsent) {
+    var share = RigShare()
+    share.heard(consent: consent)
+    #expect(share.asksLocationWithRig)
+}
+
+/// Nil: the hub sent no `rig_sharing` for them. `off`: they said no.
+@Test(arguments: [RigConsent?.none, .off]) func nobodyElseIsAskedByRespondingWithTheRig(consent: RigConsent?) {
+    var share = RigShare()
+    share.heard(consent: consent)
+    #expect(!share.asksLocationWithRig)
+}
