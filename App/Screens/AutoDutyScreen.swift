@@ -26,7 +26,7 @@ struct AutoDutyScreen: View {
                         "Which firehouse you're at and since when, and whether you're in the area.",
                         "Never your exact location.",
                         "Everyone signed in can see who is on duty and where, who is in the area, and when a silent iPhone was last heard.",
-                        "Duty you set yourself is kept for a year. Sizeup keeps no history of automatic duty or the area. Your iPhone keeps the last 30 checks until you sign out.",
+                        "Duty you set yourself is kept for a year. To find out why automatic duty didn't work, your iPhone's checks are kept 7 days, for admins. No map position.",
                     ])
                     part("Turning it off", [
                         auto.session.isOn ? "Tap Turn off below." : "Come back here and tap Turn off.",
@@ -38,15 +38,6 @@ struct AutoDutyScreen: View {
                         "Don't swipe the app closed. It may stop working until you open it again.",
                         "Leave Background App Refresh on, so it can notice that you left.",
                     ])
-                    NavigationLink { RecentChecks() } label: {
-                        HStack {
-                            Text("Recent checks").font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.forward").foregroundStyle(.secondary).accessibilityHidden(true)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(.rect)
-                    }
                 }
                 .padding()
             }
@@ -227,55 +218,6 @@ struct DutyNotWorking: View {
         }
         .padding(12)
         .background(.quaternary, in: .rect(cornerRadius: 12))
-    }
-}
-
-/// What woke the app for automatic duty, what it found, and whether that was sent.
-private struct RecentChecks: View {
-    @Environment(AutoDuty.self) private var auto
-    @Environment(Crew.self) private var crew
-
-    var body: some View {
-        List(auto.checks.items) { check in
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(time(check.date)) · \(cause(check.cause))").font(.subheadline)
-                Text([found(check.found), outcome(check)].compactMap { $0 }.joined(separator: " · ")).font(.headline)
-            }
-            .accessibilityElement(children: .combine)
-        }
-        .overlay { if auto.checks.items.isEmpty { ContentUnavailableView("No checks yet", systemImage: "clock") } }
-        .navigationTitle("Recent checks")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func time(_ date: Date) -> String {
-        date.formatted(Calendar.current.isDateInToday(date) ? .dateTime.hour().minute().second() : .dateTime.weekday().hour().minute().second())
-    }
-
-    private func cause(_ cause: Check.Cause) -> String {
-        switch cause {
-        case .circle: "Circle"
-        case .record: "iOS record"
-        case .moved: "Moved"
-        case .alert: "Alert"
-        case .refresh: "Refresh"
-        case .opened: "Opened"
-        }
-    }
-
-    private func outcome(_ check: Check) -> String? {
-        if check.isSent { return "Sent" }
-        if auto.checks.isNoChange(check) { return "No change" }
-        return check.found == nil ? nil : "Not sent"
-    }
-
-    private func found(_ found: Check.Found?) -> String {
-        switch found {
-        case .inArea: "In the area"
-        case .outOfArea: "Out of the area"
-        case .at(let id): "At \(crew.roster?.firehouses.first { $0.id == id }?.name ?? "a firehouse")"
-        case nil: "No location"
-        }
     }
 }
 
