@@ -8,8 +8,7 @@ public enum MapRead: String, CaseIterable, Sendable {
     /// How often it is asked again while the page is in front, after the first ask as the page opens.
     var every: TimeInterval {
         switch self {
-        case .roads: 30
-        case .hydrants, .sites: 60
+        case .roads, .hydrants, .sites: 60
         case .firehouses: 3600
         }
     }
@@ -22,6 +21,8 @@ public enum MapReply: Sendable {
     /// 304: what was read before is still right.
     case unchanged
     case new(Data, etag: String?)
+    /// 429 or 503: `Retry-After`, when it was said.
+    case later(after: TimeInterval?)
 }
 
 /// The hub's side of it: made from the generated client once the spec is on the hub's main.
@@ -166,6 +167,7 @@ public final class MapObjects {
                 guard !Task.isCancelled else { return }
                 switch reply {
                 case .unchanged: if copies[what] != nil { said(what) }
+                case .later(let after): wait = min(60, max(1, after ?? 10))
                 case .new(let data, let etag):
                     // (one that can't be read leaves the last good one, and is asked for whole again)
                     if take(data, as: what) {

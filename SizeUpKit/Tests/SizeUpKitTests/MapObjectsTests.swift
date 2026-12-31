@@ -152,3 +152,18 @@ private let on = ["map_objects": true, "site_info": true]
     await objects.readDue(features: on)
     #expect(objects.hydrants == nil)
 }
+
+@MainActor @Test(arguments: [(3.0, 3.0), (600, 60)])
+func itAsksAgainWhenTheAnswerSaidTo(said: Double, waits: Double) async {
+    let source = Source(), clock = Ticks()
+    source.replies[.roads] = .success(.later(after: said))
+    let objects = MapObjects(source: source, folder: nil) { clock.now }
+    await objects.readDue(features: on)
+    source.asked = []
+    clock.now += waits - 1
+    await objects.readDue(features: on)
+    #expect(!source.asked.contains { $0.0 == .roads })
+    clock.now += 1
+    await objects.readDue(features: on)
+    #expect(source.asked.contains { $0.0 == .roads })
+}
