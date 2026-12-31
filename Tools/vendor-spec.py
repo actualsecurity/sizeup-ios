@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Vendors sizeup's /api/v1 OpenAPI spec at a pinned commit, as the one file the Swift generator reads.
 
-    python3 Tools/vendor-spec.py <sizeup checkout> <commit>
+    python3 Tools/vendor-spec.py <sizeup checkout> <commit> [what the commit is made of]
+
+The last is for a commit made here by merging, which nobody else has: it goes into the file's header.
 
 The spec is many files joined by relative $refs, which swift-openapi-generator does not follow. Every file under
 schemas/ becomes #/components/schemas/<Name>, so a shape used twice is one Swift type; anything else is inlined.
@@ -66,6 +68,7 @@ def dump(path: Path, obj) -> None:
 
 def main() -> None:
     repo, commit = sys.argv[1:3]
+    made_of = f"# A local merge: {' '.join(sys.argv[3:])}.\n" if sys.argv[3:] else ""
     git = lambda *a: subprocess.check_output(["git", "-C", repo, *a], text=True)
     sha = git("rev-parse", f"{commit}^{{commit}}").strip()
     load = lambda path: yaml.safe_load(git("show", f"{sha}:{path}"))
@@ -129,7 +132,7 @@ def main() -> None:
     for schema, name in anything:
         schema["properties"][name] = {"description": schema["properties"][name]["description"]}
     doc.setdefault("components", {})["schemas"] = dict(sorted(schemas.items()))
-    head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n"
+    head = f"# sizeup {sha} {ROOT}: made by Tools/vendor-spec.py, never edited by hand.\n" + made_of
     OUT.write_text(head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110))
     lists = json.loads(git("show", f"{sha}:data/cad_lists.json"))
     names = {k: {x["code"]: x["name"] for x in lists[f"event_{k}"]} for k in ("types", "subtypes")}
