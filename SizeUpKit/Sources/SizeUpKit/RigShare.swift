@@ -291,6 +291,10 @@ public struct RigShare: Sendable {
     }
 
     public var isHeld: Bool { held != nil }
+    /// Whether the list of calls may ask about being in the rig: only while there is a call it can be about. The hub
+    /// keeps "not in the rig" until the rig's next call, long after the last one closed. `isBoardFresh`: what is on
+    /// the list is the hub's word of just now; a "Not in the rig" still on its way stands without that.
+    public func mayAskOfTheRig(isBoardFresh: Bool) -> Bool { !calls.isEmpty && (isBoardFresh || isHeld) }
     public var isUnsure: Bool { held?.isUnsure == true }
 
     /// Before an unsent "not in the rig" is told: is it still about what the rig is doing?
