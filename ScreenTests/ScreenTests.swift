@@ -65,6 +65,15 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5), line: line)
     }
 
+    /// The Duty tab's row goes to the switch in Settings; from there, the page that says what automatic duty does.
+    private func aboutAutomaticDuty(from row: XCUIElement, line: UInt = #line) {
+        row.tap()
+        let how = app.buttons["How automatic duty works"]
+        XCTAssert(how.waitForExistence(timeout: 5), line: line)
+        sleep(1)                                                 // (as in `pick`)
+        how.tap()
+    }
+
     /// What VoiceOver reads of "…" after its name: nothing, or that alerts are off.
     private func assertMoreSays(_ value: String, line: UInt = #line) {
         let says = value.isEmpty ? NSPredicate(format: "exists == true AND (value == nil OR value == '')") : NSPredicate(format: "value == %@", value)
@@ -1776,8 +1785,10 @@ final class ScreenTests: XCTestCase {
 
     func testAPhoneIsSetForARigAndSaysWhenItIsNotInIt() throws {
         let now = Date.now.timeIntervalSince1970
+        // (the board has the rig on a call: the list asks about being in it only then)
+        let onCall = try unit("7", "E60", "Engine 60", "RS", ["incident_ids": ["1042"]])
         func snapshot(_ rig: StubHub.JSON) -> StubHub.JSON {
-            ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig]
+            ["incidents": [], "units": [onCall], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b", "my_rig": rig]
         }
         let none: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": true, "this_phone": NSNull(), "reason": "on_call"]
         let mine: StubHub.JSON = ["unit_id": "7", "name": "E60", "share": true, "this_phone": true, "reason": "on_call"]
@@ -1792,6 +1803,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Use this phone"].waitForExistence(timeout: 10))
         XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
         try audit()
+        attach("rig-row-on-call")
         app.buttons["Use this phone"].tap()
         XCTAssert(text("Sharing E60's location").waitForExistence(timeout: 15))
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
@@ -3549,7 +3561,7 @@ final class ScreenTests: XCTestCase {
 
     /// A hub that does automatic duty, for a person who never switched it: and iOS asked about alerts, as the card
     /// waits for that.
-    private func openForTheDutyCard(silentFor: TimeInterval? = nil) throws {
+    private func openForTheDutyCard(silentFor: TimeInterval? = nil, sharing: String? = nil) throws {
         let now = Date.now.timeIntervalSince1970
         var roster = try StubHub.example("DutyRoster")
         roster["server_time"] = now
@@ -3573,6 +3585,10 @@ final class ScreenTests: XCTestCase {
         hub.answer("/me/area", ["result": "applied", "current": mine, "last_seq": NSNull(), "server_time": now])
         hub.answer("/area", area, after: "/me/area/sharing")
         try board([])
+        if let sharing {
+            hub.answer("/snapshot", ["incidents": [], "units": [], "alarms": [], "server_time": now, "epoch": NSNull(), "rev": "0a1b2c3d4e5f6a7b",
+                                     "my_rig": NSNull(), "rig_sharing": sharing] as StubHub.JSON)
+        }
         app.launchEnvironment["SIZEUP_HERE"] = "10.01,20.01"
         app.launchEnvironment["SIZEUP_AUTODUTY_NEW"] = "1"
         app.launchEnvironment["SIZEUP_ALERT"] = String(decoding: try JSONSerialization.data(withJSONObject: [
@@ -3602,7 +3618,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("In the area").exists)
         XCTAssert(text("Last heard 7 hours ago").exists)
         attach("duty-page")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch.tap()
+        aboutAutomaticDuty(from: app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch)
         XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
         XCTAssert(text("After you leave: off after 2 minutes").exists)
         attach("duty-screen")
@@ -3632,6 +3648,53 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("choose “Change to Always Allow”").exists)
         XCTAssert(app.buttons["Allow location"].exists)
         attach("duty-allow")
+        // Location right again, and Background App Refresh off: the same card, with that.
+        app.terminate()
+        app.launchEnvironment["SIZEUP_LOCATION_NEED"] = nil
+        app.launchEnvironment["SIZEUP_REFRESH"] = "off"
+        open()
+        XCTAssert(card.waitForExistence(timeout: 10))
+        XCTAssert(text("Turn on Background App Refresh in Settings").exists)
+        XCTAssert(app.buttons["Open Settings"].exists)
+        XCTAssertFalse(app.buttons["Allow location"].exists)
+        attach("duty-refresh")
+        try audit()
+        // Low Power Mode alone: nothing to switch, so no card.
+        app.terminate()
+        app.launchEnvironment["SIZEUP_REFRESH"] = "low"
+        open()
+        XCTAssert(app.tabBars.buttons["Duty"].waitForExistence(timeout: 10))
+        XCTAssertFalse(card.waitForExistence(timeout: 3))
+    }
+
+    /// Both switches in Settings, off and on, and what is wrong with the one that is on.
+    func testSettingsHasTheAutomaticDutyAndSharingSwitches() throws {
+        app.launchEnvironment["SIZEUP_REFRESH"] = "off"
+        try openForTheDutyCard(sharing: "off")
+        openSettings()
+        let duty = app.switches["Automatic duty"], sharing = app.switches["Share my location while responding"]
+        XCTAssert(duty.waitForExistence(timeout: 10))
+        XCTAssert(sharing.waitForExistence(timeout: 10))
+        XCTAssertEqual(duty.value as? String, "0")
+        XCTAssertEqual(sharing.value as? String, "0")
+        XCTAssertFalse(text("Not working yet").exists)
+        attach("switches-off")
+        // (the switch itself is at the row's end)
+        duty.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let isOn = expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: duty)
+        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 10), .completed)
+        XCTAssert(text("Turn on Background App Refresh in Settings").waitForExistence(timeout: 10))
+        XCTAssertEqual(hub.sent("/me/area/sharing").first?["sharing"] as? String, "on")
+        attach("switches-on")
+        try audit()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        app.tabBars.buttons["Duty"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        XCTAssert(row.label.contains("check Background App Refresh"), row.label)
+        row.tap()
+        XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertEqual(duty.value as? String, "1")
     }
 
     func testNotNowIsNotAskedAgain() throws {
@@ -3671,7 +3734,7 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Duty"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 5))
-        row.tap()
+        aboutAutomaticDuty(from: row)
         XCTAssert(text("Never your exact location").waitForExistence(timeout: 5))
         XCTAssert(hub.sent("/me/area/sharing").isEmpty && hub.sent("/me/area").isEmpty)
         try audit()
@@ -3694,7 +3757,7 @@ final class ScreenTests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = ("checks", .keepAlways)
         add(shot)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars["Recent checks"].buttons.element(boundBy: 0).tap()   // (Settings has a bar under this sheet)
         app.buttons["Turn off"].tap()
         XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
         start = Date.now
@@ -3726,7 +3789,7 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Duty"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 5))
-        row.tap()
+        aboutAutomaticDuty(from: row)
         let on = app.buttons["Turn on"]
         XCTAssert(on.waitForExistence(timeout: 5))
         on.tap()
@@ -3778,11 +3841,12 @@ final class ScreenTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic duty'")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Go off duty"].exists)
-        row.tap()
+        aboutAutomaticDuty(from: row)
         XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
         app.buttons["Turn on"].tap()
         XCTAssert(app.buttons["Turn off"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
+        app.navigationBars["Automatic duty"].buttons["Done"].tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
         XCTAssert(app.buttons["Go off duty"].waitForExistence(timeout: 5))
         automatic["place"] = NSNull()
         roster["mine"] = automatic

@@ -1,5 +1,6 @@
 import SizeUpKit
 import SwiftUI
+import UIKit
 
 /// What automatic duty does, what is sent of the person, and how to turn it off: read before iOS asks.
 struct AutoDutyScreen: View {
@@ -9,8 +10,9 @@ struct AutoDutyScreen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let need = auto.need { missing(need) } else if let search = auto.session.search { finding(search) }
-                    if let trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
+                    if let lack = auto.lack { missing(lack) } else if let search = auto.session.search { finding(search) }
+                    if let held = auto.heldBack { Label(held, systemImage: "info.circle") }
+                    if let trouble = auto.session.trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
                     part("What it does", [
                         "After 2 minutes at a firehouse, you show as on duty there.",
                         "After you leave: off after 2 minutes.",
@@ -65,15 +67,6 @@ struct AutoDutyScreen: View {
         }
     }
 
-    private var trouble: LocalizedStringKey? {
-        let session = auto.session
-        if session.isOffUnsent { return "Off on this iPhone, but not sent yet. Others may still see you until it is." }
-        if session.isUnsent { return "Not sent yet. It sends when you have signal and the app can run." }
-        if session.turnOnFailed { return "Couldn't turn it on. Check your connection and try again." }
-        if session.wasStopped { return "Automatic duty is off. It was turned off, or another of your phones does it now." }
-        return nil
-    }
-
     @ViewBuilder private func finding(_ search: AreaSession.Search) -> some View {
         switch search {
         case .looking:
@@ -90,11 +83,11 @@ struct AutoDutyScreen: View {
         }
     }
 
-    private func missing(_ need: LocationNeed) -> some View {
+    private func missing(_ lack: DutyLack) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Not working yet", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical)
-            Text(auto.mayAsk ? LocationNeed.answer : need.remedy)
-            AllowButton()
+            DutyRemedy(lack: lack)
+            DutyFixButton(lack: lack)
         }
     }
 
@@ -120,33 +113,113 @@ extension LocationNeed {
     }
 }
 
-/// iOS's own question where it still has one, else its Settings.
-private struct AllowButton: View {
+extension AreaSession {
+    /// What went wrong with what the person asked for.
+    var trouble: LocalizedStringKey? {
+        if isOffUnsent { return "Off on this iPhone, but not sent yet. Others may still see you until it is." }
+        if isUnsent { return "Not sent yet. It sends when you have signal and the app can run." }
+        if turnOnFailed { return "Couldn't turn it on. Check your connection and try again." }
+        if wasStopped { return "Automatic duty is off. It was turned off, or another of your phones does it now." }
+        return nil
+    }
+}
+
+extension AutoDuty {
+    /// What holds it back that there is nothing to switch for.
+    var heldBack: LocalizedStringKey? {
+        guard session.isOn else { return nil }
+        return switch refreshState {
+        case .lowPower: "Low Power Mode is on. Duty may not change while the app is closed."
+        case .restricted: "This iPhone restricts Background App Refresh. Duty may not change while the app is closed."
+        case .on, .off: nil
+        }
+    }
+}
+
+/// The way to put it right, in a line.
+private struct DutyRemedy: View {
+    let lack: DutyLack
     @Environment(AutoDuty.self) private var auto
 
     var body: some View {
-        Button { Task { await auto.allow() } } label: { Text(auto.mayAsk ? "Allow location" : "Open Settings").frame(maxWidth: .infinity, minHeight: 44) }
+        switch lack {
+        case .location(let need): Text(auto.mayAsk ? LocationNeed.answer : need.remedy)
+        // (the app's own page has no such switch while the whole phone's is off)
+        case .refresh: Text("Turn on Background App Refresh in Settings. If it isn't there, turn it on under General.")
+        }
+    }
+}
+
+/// iOS's own question where it still has one (for location only), else its Settings.
+private struct DutyFixButton: View {
+    let lack: DutyLack
+    @Environment(AutoDuty.self) private var auto
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            if lack == .refresh {
+                if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+            } else {
+                Task { await auto.allow() }
+            }
+        } label: { Text(lack != .refresh && auto.mayAsk ? "Allow location" : "Open Settings").frame(maxWidth: .infinity, minHeight: 44) }
             .buttonStyle(.borderedProminent)
+    }
+}
+
+/// The switch, in Settings: what it does, and what is wrong with it if something is.
+struct DutySwitchSection: View {
+    @Environment(AutoDuty.self) private var auto
+    @State private var isAboutShown = false
+
+    var body: some View {
+        let session = auto.session
+        if session.isOffered || session.isOn || session.isUnsent || session.wasStopped {
+            SwiftUI.Section {
+                Toggle("Automatic duty", isOn: Binding(
+                    get: { session.isOn || session.isBusy },
+                    set: { on in Task { if on { await auto.turnOn() } else { await auto.turnOff() } } }))
+                    .font(.headline)
+                    .frame(minHeight: 44)
+                    .disabled(session.isBusy || !session.isOn && !session.isOffered)
+                Text("Shows you on duty at a firehouse and as in the area. Everyone signed in sees that, never your exact location.")
+                    .font(.subheadline).foregroundStyle(.quiet)
+                if let lack = auto.lack {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Not working yet", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical)
+                        DutyRemedy(lack: lack)
+                        DutyFixButton(lack: lack)
+                    }
+                }
+                if let held = auto.heldBack { Label(held, systemImage: "info.circle") }
+                if session.search == .failed { Label("Can't find your location. Go outside or try again.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
+                if let trouble = session.trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
+                // (the sheet hangs on the button: on a section, each of its rows would present one)
+                Button("How automatic duty works") { isAboutShown = true }
+                    .frame(minHeight: 44)
+                    .sheet(isPresented: $isAboutShown) { AutoDutyScreen() }
+            }
+        }
     }
 }
 
 /// On the list of calls: automatic duty is on, and iOS doesn't let it work.
 struct DutyNotWorking: View {
-    let need: LocationNeed
+    let lack: DutyLack
     let close: () -> Void
-    @Environment(AutoDuty.self) private var auto
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label { Text("Automatic duty isn't working") } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
                 .font(.headline)
             Group {
-                Text("You won't show as on duty at the firehouse.")
-                Text(auto.mayAsk ? LocationNeed.answer : need.remedy)
+                Text(lack == .refresh ? "With the app closed, you won't go on or off duty." : "You won't show as on duty at the firehouse.")
+                DutyRemedy(lack: lack)
             }
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                AllowButton()
+                DutyFixButton(lack: lack)
                 Button(action: close) { Text("Not now").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.bordered).tint(.primary)
             }
