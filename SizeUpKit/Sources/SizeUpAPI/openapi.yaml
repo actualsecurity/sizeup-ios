@@ -1,4 +1,5 @@
-# sizeup 5dffea1e4bbcda7819c5d7ae4c6d266c37fc2831 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 4538fdc31c0a9e77c655f92e65fbbb87bf141905 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# A local merge: sizeup main 9eea8bf0 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
