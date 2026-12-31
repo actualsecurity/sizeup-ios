@@ -20,8 +20,8 @@ private func sent(_ hub: FakeHub) async throws -> [String: Any] {
 
 @Test func whoIsComingIsReadWithThoseNotComingLast() async throws {
     let list = try await FakeHub(200, body("ResponseList")).client().coming(to: "1042")
-    #expect(list.isOpen && list.answers.map(\.said) == [.toStation, .notComing] && list.last == 58)
-    #expect(list.count(.toStation) == 1 && list.count(.arrived) == 0)
+    #expect(list.isOpen && list.answers.map(\.said) == [.toStation, .toStation, .notComing] && list.last == 58)
+    #expect(list.count(.toStation) == 2 && list.count(.arrived) == 0)
     #expect(list.mine?.said == .toStation && list.mine?.member.name == "Alex Sample")
 }
 
@@ -36,7 +36,7 @@ private func sent(_ hub: FakeHub) async throws -> [String: Any] {
         items[0]["status"] = "standing_by"
         $0["items"] = items
     }).client().coming(to: "1")
-    #expect(list.answers.map(\.said) == [nil, .notComing])
+    #expect(list.answers.map(\.said) == [.toStation, nil, .notComing])
 }
 
 @Test func anAnswerIsSentWithItsCountAndAge() async throws {
@@ -130,7 +130,7 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     let list = try await FakeHub(200, body("ResponseList")).client().coming(to: "1042"), choice = try #require(list.rigChoice)
     #expect(choice.firehouses.map(\.id) == ["example-engine-1", "example-ladder-2"])
     #expect(choice.rigs(at: "example-engine-1").map(\.name) == ["E99"] && choice.rigs(at: "example-engine-1")[0].isDue)
-    #expect(choice.rigs(at: nil).map(\.name) == ["U99"])                    // no firehouse set: under every one
+    #expect(choice.rigs(at: nil).isEmpty && choice.others.map(\.name) == ["U99"] && choice.others[0].place == nil)
     #expect(list.answers[0].rig?.name == "E99" && list.answers[0].firehouse?.name == "Example Engine Co. 1")
     #expect(try await FakeHub(200, body("ResponseList") { $0["rig_choice"] = nil }).client().coming(to: "1").rigChoice == nil)
 }
@@ -141,6 +141,7 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
             var items = $0["items"] as! [[String: Any]]
             items[0]["status"] = status
             items[0]["to"] = to
+            items.remove(at: 1)                                             // (one holder is enough here)
             $0["items"] = items
             if !mine { $0["mine"] = NSNull() }
         }).client().coming(to: "1").getting("3").map(\.name)
@@ -167,6 +168,29 @@ func whatTheHubWillNeverTake(status: Int, outcome: Outbox.Outcome) async throws 
     #expect(with["rig"] as? String == "3" && with["place"] == nil)
     #expect(try await said(.toScene, .init(place: "example-engine-1")).count == 4)
     #expect(try await said(.notComing, .init(place: nil, rig: "3"))["rig"] == nil)
+}
+
+@Test func whoDrivesTheOtherRigsAndWhoIsCrewAreReadFromTheHub() async throws {
+    let list = try await FakeHub(200, body("ResponseList") {
+        var choice = $0["rig_choice"] as! [String: Any]
+        choice["scene_rigs"] = choice["rigs"]
+        choice["scene_others"] = choice["others"]
+        $0["rig_choice"] = choice
+    }).client().coming(to: "1"), choice = try #require(list.rigChoice)
+    #expect(choice.drives == true && choice.rigs.map(\.name) == ["E99", "L99"] && choice.others.map(\.name) == ["U99"])
+    #expect(choice.sceneRigs?.map(\.name) == ["E99", "L99"] && choice.sceneOthers.map(\.name) == ["U99"])
+    #expect(list.answers.map(\.crew) == [nil, true, nil] && list.mine?.crew == nil)
+    #expect(list.answers.filter(list.isCrew).map(\.member.name) == ["Robin Sample"])
+}
+
+@Test func aHubFromBeforeDriverListsSaysNoneOfIt() async throws {
+    let list = try await FakeHub(200, body("ResponseList") {
+        var choice = $0["rig_choice"] as! [String: Any], items = $0["items"] as! [[String: Any]]
+        (choice["drives"], choice["others"], items[1]["crew"]) = (nil, nil, nil)
+        ($0["rig_choice"], $0["items"]) = (choice, items)
+    }).client().coming(to: "1"), choice = try #require(list.rigChoice)
+    #expect(choice.drives == nil && choice.others.isEmpty && choice.sceneOthers.isEmpty)
+    #expect(list.answers.allSatisfy { $0.crew == nil })
 }
 
 /// Kept by a version of the app that didn't ask which rig.
@@ -221,6 +245,7 @@ private func list(_ answers: [(String, String, String, String?, Bool, Double)]) 
             return item
         }
         $0["mine"] = NSNull()
+        $0["rig_choice"] = nil                                              // (a hub that says nothing of who drives)
     }).client().coming(to: "1")
 }
 

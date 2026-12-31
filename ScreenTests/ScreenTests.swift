@@ -695,7 +695,7 @@ final class ScreenTests: XCTestCase {
         try board([call])
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["auto_answers": true],
                              "server_time": now, "epoch": NSNull()])
-        var list = try StubHub.example("ResponseList"), result = try StubHub.example("ResponseResult")
+        var list = try StubHub.responses(), result = try StubHub.example("ResponseResult")
         list["rig_choice"] = nil
         var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
         (mine["status"], mine["to"], mine["auto"], result["current"]) = ("responding", "station", true, mine)
@@ -1443,7 +1443,7 @@ final class ScreenTests: XCTestCase {
         try board([call])
         // The hub's answers from here on: what the person has said so far.
         func has(_ getting: StubHub.JSON) throws {
-            var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+            var result = try StubHub.example("ResponseResult"), list = try StubHub.responses()
             var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
             (mine["place"], mine["rig"]) = (nil, nil)
             mine.merge(getting) { $1 }
@@ -1487,7 +1487,7 @@ final class ScreenTests: XCTestCase {
         engine["manning"] = ["state": "manned", "by": [driver]]
         try board(boardCalls, units: [engine, unit("3", "L31", "Ladder 31", "OS", ["out_of_service": "Pump test"]), car])
         try openAnsweringSetUp(asksRig: true)
-        var list = try StubHub.example("ResponseList"), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        var list = try StubHub.responses(), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
         items[0]["person"] = driver
         items[0]["rig"] = ["id": "5", "name": "L99"]
         items[1]["person"] = chief
@@ -2269,7 +2269,7 @@ final class ScreenTests: XCTestCase {
         func call(_ id: String, _ address: String, ago: Double, emergency: Bool = false) throws -> StubHub.JSON {
             try StubHub.example("Incident").merging(["id": id, "address": address, "created_at": now - ago, "emergency": emergency]) { $1 }
         }
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         list["rig_choice"] = nil
         for id in ["1042", "1043", "1044", "1045"] {
             hub.answer("/incidents/\(id)/responders", list.merging(["incident_id": id, "mine": id == "1042" ? list["mine"]! : NSNull()]) { $1 })
@@ -2299,7 +2299,7 @@ final class ScreenTests: XCTestCase {
     }
 
     func testAnOpenedCallIsOnTheLockScreenUntilItCloses() throws {
-        hub.answer("/incidents/1042/responders", try StubHub.example("ResponseList"))
+        hub.answer("/incidents/1042/responders", try StubHub.responses())
         try board([StubHub.example("Incident").merging(["created_at": Date.now.timeIntervalSince1970 - 200]) { $1 }], alarms: [alarm("1", ["drill": false])])
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 20))
@@ -2514,7 +2514,7 @@ final class ScreenTests: XCTestCase {
 
     private func openAnsweringSetUp(asksRig: Bool = false) throws {
         // (the call is setUp's, of now: an old one has the "Updating" bar come and go)
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         if !asksRig { list["rig_choice"] = nil }
         hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
         hub.answer("/me/incidents/1042/response", try StubHub.example("ResponseResult"))
@@ -2587,7 +2587,7 @@ final class ScreenTests: XCTestCase {
 
     /// The hub's answers from here on: what the person has said so far.
     private func said(_ getting: StubHub.JSON, choice: StubHub.JSON? = nil) throws {
-        var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+        var result = try StubHub.example("ResponseResult"), list = try StubHub.responses()
         var mine = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
         (mine["place"], mine["rig"]) = (nil, nil)
         mine.merge(getting) { $1 }
@@ -2653,7 +2653,7 @@ final class ScreenTests: XCTestCase {
     func testWithNoRigOnOfferThePageStaysShut() throws {
         try openAnswering(asksRig: true)
         try said([:], choice: ["places": [], "rigs": [], "from_list": true])
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         list["rig_choice"] = ["places": [], "rigs": [], "from_list": true] as StubHub.JSON
         hub.answer("/incidents/1042/responders", list.merging(["mine": NSNull()]) { $1 })
         app.terminate()
@@ -2687,7 +2687,7 @@ final class ScreenTests: XCTestCase {
             profile["person"] = person
         }
         hub.answer("/me/profile", profile)
-        var list = try StubHub.example("ResponseList"), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        var list = try StubHub.responses(), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
         items[0]["person"] = ["id": "77", "name": "Casey Example", "callsign": ""] as StubHub.JSON
         items[0]["rig"] = ["id": "6", "name": "E98"]
         (list["rig_choice"], list["items"], list["mine"]) = (manyRigs, items, NSNull())
@@ -2748,7 +2748,7 @@ final class ScreenTests: XCTestCase {
         var mine = try XCTUnwrap(result["current"] as? StubHub.JSON)
         (mine["status"], mine["to"], mine["place"], mine["rig"]) = ("responding", "station", ["id": "s2", "name": "Example Station 2"], ["id": "4", "name": "R99"])
         (result["current"], result["server_time"]) = (mine, Date.now.timeIntervalSince1970)
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         (list["rig_choice"], list["mine"], list["items"], list["server_time"]) = (manyRigs, mine, [mine], Date.now.timeIntervalSince1970 + 1)
         hub.answer("/me/incidents/1042/response", result)
         hub.answer("/incidents/1042/responders", list, after: "/me/incidents/1042/response")
@@ -2781,7 +2781,7 @@ final class ScreenTests: XCTestCase {
         let before = frames()
         XCTAssertEqual(before[0].minY, before[2].minY, "three across")
 
-        var list = try StubHub.example("ResponseList"), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
+        var list = try StubHub.responses(), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
         items[0]["person"] = ["id": "78", "name": "Christopherson Example", "callsign": ""] as StubHub.JSON
         items[0]["rig"] = ["id": "1", "name": "E99"]
         var mine = items[0]
@@ -2890,7 +2890,7 @@ final class ScreenTests: XCTestCase {
         // A rig picked: no question, one quiet line, and the way to stop behind it.
         app.tabBars.buttons["Calls"].tap()
         text("100 Example Ave").tap()
-        var result = try StubHub.example("ResponseResult"), list = try StubHub.example("ResponseList")
+        var result = try StubHub.example("ResponseResult"), list = try StubHub.responses()
         var said = try XCTUnwrap(result["current"] as? StubHub.JSON), items = try XCTUnwrap(list["items"] as? [StubHub.JSON])
         (said["status"], said["to"], said["place"], said["rig"]) = ("responding", "station", NSNull(), NSNull())
         (result["current"], items[0], list["mine"], list["server_time"]) = (said, said, said, Date.now.timeIntervalSince1970)
@@ -3165,7 +3165,7 @@ final class ScreenTests: XCTestCase {
             hub.answer("/me/rig/position", reply)
         }
         try openAnsweringSetUp(asksRig: true)
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         var choice = try XCTUnwrap(list["rig_choice"] as? StubHub.JSON)
         var option = try XCTUnwrap((choice["rigs"] as? [StubHub.JSON])?.first)
         (option["id"], option["name"]) = ("5", "L99")
@@ -3247,7 +3247,7 @@ final class ScreenTests: XCTestCase {
 
     func testSeveralRigsToRespondWithAreAShortList() throws {
         try openAnsweringSetUp(asksRig: true)
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         var choice = try XCTUnwrap(list["rig_choice"] as? StubHub.JSON)
         let option = try XCTUnwrap((choice["rigs"] as? [StubHub.JSON])?.first)
         choice["scene_rigs"] = [("5", "L99"), ("6", "E98"), ("7", "E97")].map { id, name in
@@ -3293,7 +3293,7 @@ final class ScreenTests: XCTestCase {
     func testAChiefsToSceneSaysTheirCarIsOnTheCall() throws {
         try openAnsweringSetUp()
         let now = Date.now.timeIntervalSince1970
-        var list = try StubHub.example("ResponseList")
+        var list = try StubHub.responses()
         var result = try StubHub.example("ResponseResult")
         var said = try XCTUnwrap(result["current"] as? StubHub.JSON)
         (said["status"], said["to"], said["rig"], said["place"]) = ("responding", "scene", nil, nil)

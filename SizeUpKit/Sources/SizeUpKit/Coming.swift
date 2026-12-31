@@ -74,12 +74,12 @@ public struct Answer: Hashable, Sendable, Identifiable {
     /// Sent by an automation. Only the person's own says so.
     public let isAutomatic: Bool
     /// The hub's `crew`: not the rig's driver as far as is known. Nil: the driver, not known, or the hub doesn't say.
-    /// (Not read yet: it comes with the spec.)
     public internal(set) var crew: Bool?
     public var id: String { member.id }
 
     init(_ response: Components.Schemas.Response) {
         isAutomatic = response.auto ?? false
+        crew = response.crew
         member = Member(response.person)
         place = response.to.flatMap(Place.init)
         eta = response.etaAt.map(Date.init(timeIntervalSince1970:))
@@ -119,8 +119,7 @@ public struct RigChoice: Hashable, Sendable {
     /// Those "Responding with the rig" can name (#1401); nil: the hub doesn't offer it.
     public let sceneRigs: [Rig]?
     /// The hub's `drives`: `rigs` are those on the person's drivers list, else their company's, main one first. Nil: a
-    /// hub from before, and `rigs` is all they are offered. (This and the two below are not read yet: they come with the
-    /// spec.)
+    /// hub from before, and `rigs` is all they are offered.
     public internal(set) var drives: Bool?
     /// Every other rig there is to ride, none of them in `rigs`; `sceneOthers` likewise beside `sceneRigs`.
     public internal(set) var others: [Rig] = []
@@ -133,6 +132,9 @@ public struct RigChoice: Hashable, Sendable {
         let rig = { (r: Components.Schemas.RigOption) in Rig(id: r.id, name: r.name, title: r.title, isSpare: r.spare, isDue: r.due, place: r.placeId) }
         rigs = choice.rigs.map(rig)
         sceneRigs = choice.sceneRigs?.map(rig)
+        drives = choice.drives
+        others = (choice.others ?? []).map(rig)
+        sceneOthers = (choice.sceneOthers ?? []).map(rig)
         isOwnList = choice.fromList ?? false
     }
 

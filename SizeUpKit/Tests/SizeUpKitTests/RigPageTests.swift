@@ -97,7 +97,7 @@ private func page(_ rigs: [String] = usual, primary: String? = "E60", stars: Set
 
 @Test func whoHasARigIsSaidInAFewWords() async throws {
     let answers = try await FakeHub(200, JSONSerialization.data(withJSONObject: fixture("ResponseList"))).client().coming(to: "1042").answers
-    let two = answers.map(\.member)
+    let two = answers.prefix(2).map(\.member)
     #expect(RigPage.taken(by: []) == nil)
     #expect(RigPage.taken(by: [two[0]]) == "Alex has it")
     #expect(RigPage.taken(by: two)?.hasPrefix("Alex +1") == true)

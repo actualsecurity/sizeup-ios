@@ -1,4 +1,4 @@
-# sizeup 4ec925a9093eefe05238cc677de6fcba7aca0628 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup fc6653774f1e129038d03267869bfea1ae78e493 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -7069,6 +7069,47 @@ components:
           at:
             type: number
             description: Unix seconds, on the same clock as the stream's `at`.
+      - title: page
+        description: 'A page going out now on a picked paging channel: the departments whose tones have been heard,
+          in the order heard and in the console''s words. Sent when the first is heard (at once on a listen opened
+          meanwhile), when one is added or corrected, and at its end. `ended` true: stop showing `id`; its departments
+          may then be empty.
+
+          '
+        required:
+        - type
+        - id
+        - channel
+        - departments
+        - ours
+        - ended
+        properties:
+          type:
+            const: page
+          id:
+            type: string
+            description: Names this page; the same until it ends.
+          channel:
+            type: string
+            description: The channel's key.
+          departments:
+            type: array
+            items:
+              type: object
+              required:
+              - name
+              - ours
+              properties:
+                name:
+                  type: string
+                  description: 'A tone pair nobody knows: "unknown 741.3/623.7".'
+                ours:
+                  type: boolean
+          ours:
+            type: boolean
+            description: One of them is ours.
+          ended:
+            type: boolean
       - title: alert
         description: An alert is sounding on the person's devices. Make way for it. It carries no content of the
           alert.
@@ -7361,7 +7402,14 @@ components:
             | off | not_in_rig (false). Which phone is chosen is this_phone''s to say. A client goes by `share`
             and reads an unknown reason as none. With `rig_follow` also, after "Responding with the rig", too_far
             and no_place (false). With response_location also: standby (true), no_firehouse | getting_other | too_long
-            (false).
+            (false). With `rig_follow`, after "Responding with the rig", not_at_station (false): the rig was moved,
+            and this phone, never seen at its firehouse for the call, is not its.
+
+            '
+        waits:
+          type: string
+          description: 'Only after "Responding with the rig" (`rig_follow`), and only while the rig''s radio is
+            all that is missing for it to move the rig: "radio". Left out otherwise. Read an unknown value as none.
 
             '
         by:
@@ -7431,9 +7479,11 @@ components:
           description: Its board code.
         state:
           type: string
-          description: 'waiting: not put on yet (still being written, or a picked rig until the person''s phone
-            is at the firehouse). on: it is on the call, by this answer or already. not_put: it won''t be, see `why`.
-            off: the app put it on and took it off again after a changed answer. Read an unknown value as not_put.
+          description: 'waiting: not put on yet (still being written; a picked rig "to the station" until the person''s
+            phone is at the firehouse; "Responding with the rig" until the phone''s first place is near and the
+            rig''s radio is heard). on: it is on the call, by this answer or already. not_put: it won''t be, see
+            `why`. off: the app put it on and took it off again after a changed answer. Read an unknown value as
+            not_put.
 
             '
         why:
@@ -8346,6 +8396,15 @@ components:
           $ref: '#/components/schemas/DutyPlace'
         rig:
           $ref: '#/components/schemas/RigRef'
+        crew:
+          type: boolean
+          description: 'True: as far as is known, this answer is not the `rig`''s driver. With `driver_lists`: the
+            rig isn''t on the person''s driver list (also when they are the only one with it), or another of its
+            drivers had it on this call before them. Without it: somebody else had it first. Also one who said "Not
+            in the rig". It follows the answers as they change. Left out: nothing is said (read as the driver, or
+            not known). It changes nothing about the rig''s place.
+
+            '
         by_hub:
           type: boolean
           description: 'True when the hub wrote this answer itself: the person was in a rig that was put on this
@@ -8559,18 +8618,40 @@ components:
       - places
       - rigs
       properties:
-        from_list:
+        drives:
           type: boolean
-          description: 'Only with the `driver_lists` feature. True: an admin gave this person a list of the rigs
-            they drive, and `rigs` holds only those of it that can be taken now, so it may be empty. Left out: false,
-            everyone is offered all.
+          description: 'Only with the `driver_lists` feature (#1678). True: this person has a driver list, and `rigs`
+            holds those of it that can be taken now. False: they have none, and `rigs` holds their company''s, main
+            one first. Either way it may be empty, and every other rig is in `others`.
 
             '
+        from_list:
+          type: boolean
+          description: 'For builds from before `drives`: true exactly when `drives` is true. Left out otherwise.
+
+            '
+        others:
+          type: array
+          description: 'Only with `driver_lists`: every other rig that can be taken now, never one of `rigs`. The
+            app keeps them under "Other rigs". A pick from here is crew.
+
+            '
+          items:
+            $ref: '#/components/schemas/RigOption'
+        scene_others:
+          type: array
+          description: 'Only where `scene_rigs` is, with `driver_lists`: the rest of those "Responding with the
+            rig" can name, grouped as `others` is.
+
+            '
+          items:
+            $ref: '#/components/schemas/RigOption'
         scene_rigs:
           type: array
           description: 'Only with the `rig_follow` feature (#1401): the rigs this person can answer "Responding
-            with the rig" for, to the scene: of their driver list (else of all the department''s apparatus), those
-            available, in quarters or already on this call in any status. Left out: the app doesn''t offer it.
+            with the rig" for, to the scene: those available, in quarters or already on this call in any status.
+            With `driver_lists` only those of the same group as `rigs`; the rest are in `scene_others`. Left out:
+            the app doesn''t offer it.
 
             '
           items:
@@ -8583,11 +8664,9 @@ components:
         rigs:
           type: array
           description: 'The department''s apparatus that is available or in quarters and on no call, or dispatched
-            to this call and not out yet; those first, spares last. Who else is getting one is in `items`. Titles
-            and qualifications do not narrow it. Only a driver list does (`from_list`): then only those on it (and
-            the unit they are tied to), of any kind of the department''s own, the person''s company''s rigs before
-            the others among them (#1475). The list is empty when none of theirs can be taken. `scene_rigs` is in
-            the same order.
+            to this call and not out yet; those first, spares last, and the person''s company''s before the others
+            (#1475). Who else is getting one is in `items`. Titles and qualifications do not narrow it. With `driver_lists`
+            it is the first of two groups (`drives`; the second is `others`). `scene_rigs` is in the same order.
 
             '
           items:
