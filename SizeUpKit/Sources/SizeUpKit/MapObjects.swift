@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -38,7 +39,10 @@ public struct MapHydrants: Hashable, Sendable {
     public init(json: Data) throws {
         let said = try JSONDecoder().decode(Wire.self, from: json)
         credit = said.credit
-        hydrants = said.hydrants.compactMap(\.value).map { one in
+        // (none that can be read is an answer this version can't read: never "there are no hydrants")
+        let read = said.hydrants.compactMap(\.value)
+        guard !read.isEmpty else { throw HubFailure.unexpected }
+        hydrants = read.map { one in
             Hydrant(id: one.id, number: one.number, status: .init(code: one.status), grade: .init(tested: one.tested_class, assumed: one.assumed_class),
                     gallonsPerMinute: one.flow_gpm, lay: nil, straightFeet: 0, point: Point(latitude: one.lat, longitude: one.lon))
         }
@@ -130,10 +134,19 @@ public final class MapObjects {
         let etag: String?
     }
 
+    /// When the hub last confirmed a copy, and which: it says nothing of any other.
+    private struct Stamp: Codable {
+        let mark: String
+        let at: Date
+    }
+
     private let source: (any MapSource)?
     private let folder: URL?
     private let now: () -> Date
     private var copies: [MapRead: Copy] = [:]
+    /// The mark of the copy held, and of the one on disk: they differ when it couldn't be written.
+    private var held: [MapRead: String] = [:]
+    private var written: [MapRead: String] = [:]
     private var due: [MapRead: Date] = [:]
 
     public init(source: (any MapSource)?, folder: URL?, now: @escaping () -> Date = Date.init) {
@@ -141,12 +154,14 @@ public final class MapObjects {
         for what in MapRead.allCases where what.isKept {
             guard let copy = (try? file(what)?.read()) ?? nil, take(copy.data, as: what) else { continue }
             copies[what] = copy
-            confirmed[what] = (try? stamp(what)?.read()) ?? nil
+            let mark = Self.mark(copy.data)
+            (held[what], written[what]) = (mark, mark)
+            if let stamp = (try? stamp(what)?.read()) ?? nil, stamp.mark == mark { confirmed[what] = stamp.at }
         }
     }
 
     /// For as long as the page is in front: the task is cancelled when it isn't. Everything is asked for as it opens.
-    public func follow(features: [String: Bool]) async {
+    public func follow(features: [String: Bool]?) async {
         due = [:]
         while !Task.isCancelled {
             await readDue(features: features)
@@ -154,8 +169,10 @@ public final class MapObjects {
         }
     }
 
-    /// Without the feature nothing is asked and nothing is held: the page is as it was.
-    func readDue(features: [String: Bool]) async {
+    /// Without the feature nothing is asked and nothing is held: the page is as it was. Features not yet read (nil or
+    /// empty) say nothing, and change nothing.
+    func readDue(features: [String: Bool]?) async {
+        guard let features, !features.isEmpty else { return }
         guard features["map_objects"] == true else { return forget() }
         guard let source else { return }
         for what in MapRead.allCases {
@@ -173,11 +190,13 @@ public final class MapObjects {
                     if take(data, as: what) {
                         let copy = Copy(data: data, etag: etag)
                         copies[what] = copy
-                        try? file(what)?.write(copy)
+                        held[what] = Self.mark(data)
+                        if let file = file(what), (try? file.write(copy)) != nil { written[what] = held[what] }
                         said(what)
                     }
                 }
             } catch {
+                if error == .signInNeeded || error == .accountInactive { return forget() }
                 // (the first build of an answer, or a handover: soon again. Not served: nothing of it is shown)
                 if error == .busy { wait = 10 }
                 if error == .notServed { drop(what) }
@@ -193,6 +212,9 @@ public final class MapObjects {
         return now().timeIntervalSince(read) > max(150, what.every * 2) ? read : nil
     }
 
+    /// The closures and notices as the page shows them now; nil before any were read.
+    public var roadsShown: MapRoads.Shown? { roads?.shown(at: now(), isOld: oldSince(.roads) != nil) }
+
     /// Signed out, or the feature is off.
     public func forget() {
         for what in MapRead.allCases { drop(what) }
@@ -201,11 +223,13 @@ public final class MapObjects {
 
     private func said(_ what: MapRead) {
         confirmed[what] = now()
-        try? stamp(what)?.write(now())
+        // (stamped only when what is on disk is what was confirmed)
+        guard let mark = held[what], written[what] == mark else { return }
+        try? stamp(what)?.write(Stamp(mark: mark, at: now()))
     }
 
     private func drop(_ what: MapRead) {
-        (copies[what], confirmed[what]) = (nil, nil)
+        (copies[what], confirmed[what], held[what], written[what]) = (nil, nil, nil, nil)
         file(what)?.remove()
         stamp(what)?.remove()
         switch what {
@@ -228,12 +252,14 @@ public final class MapObjects {
         } catch { return false }
     }
 
+    private static func mark(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
     private func file(_ what: MapRead) -> KeptFile<Copy>? {
         what.isKept ? folder.map { KeptFile($0.appending(path: "map-\(what.rawValue).json")) } : nil
     }
 
     /// (beside the copy, so that a copy of megabytes isn't written again each time it is only confirmed)
-    private func stamp(_ what: MapRead) -> KeptFile<Date>? {
+    private func stamp(_ what: MapRead) -> KeptFile<Stamp>? {
         what.isKept ? folder.map { KeptFile($0.appending(path: "map-\(what.rawValue)-read.json")) } : nil
     }
 }

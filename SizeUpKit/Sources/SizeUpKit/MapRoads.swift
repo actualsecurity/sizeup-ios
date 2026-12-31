@@ -32,6 +32,19 @@ public struct MapRoads: Hashable, Sendable {
         public let point: Point?
     }
 
+    /// A source of road closures, so that "not read" is told from "none".
+    public struct Source: Hashable, Sendable, Identifiable {
+        public let id, name: String
+        public let checkedAt: Date?
+        /// Read lately enough that its items are here.
+        public let isCurrent: Bool
+        /// It can list a closure: a village's notices cannot.
+        public let canListClosures: Bool
+    }
+
+    /// Which roads were checked, in the hub's one sentence: shown with the list, an empty one too.
+    let coverage: String?
+    let sources: [Source]
     /// Nil: not known. Never "none".
     let closures: [Road]?
     /// Nil: they couldn't be read.
@@ -46,29 +59,45 @@ public struct MapRoads: Hashable, Sendable {
         /// Lanes, ramps and the rest with no place to draw: never worded as closed.
         public let alsoAffected: [Road]
         public let notices, unplacedNotices: [Notice]
+        /// To be shown whenever the list is, so that no items is "none listed", never "none". Nil when not known.
+        public let coverage: String?
+        public let sources: [Source]
         /// What the page says about the list itself; nil when it is whole.
         public let warning: String?
     }
 
-    public func shown(at now: Date) -> Shown {
+    /// `isOld`: the hub hasn't confirmed it lately. (The page asks `MapObjects.roadsShown`, which knows.)
+    func shown(at now: Date, isOld: Bool = false) -> Shown {
         let isOn = { (until: Date?) in until.map { $0 > now } ?? true }
         let roads = (closures ?? []).filter { isOn($0.until) }, up = (notices ?? []).filter { isOn($0.until) }
-        let warning: String? = closures == nil ? String(localized: "Road closures not available")
-            : isPartial ? String(localized: "List may not be complete") : nil
+        var said: [String] = []
+        if closures == nil {
+            said = [notices == nil ? String(localized: "Road closures and notices not available") : String(localized: "Road closures not available")]
+        } else {
+            if notices == nil { said = [String(localized: "Notices not available")] }
+            if isPartial || isOld { said.append(String(localized: "List may not be complete")) }
+        }
         return Shown(drawn: roads.filter { $0.shape != .unplaced },
                      alsoClosed: roads.filter { $0.shape == .unplaced && $0.isClosed },
                      alsoAffected: roads.filter { $0.shape == .unplaced && !$0.isClosed },
-                     notices: up.filter { $0.point != nil }, unplacedNotices: up.filter { $0.point == nil }, warning: warning)
+                     notices: up.filter { $0.point != nil }, unplacedNotices: up.filter { $0.point == nil },
+                     coverage: closures == nil ? nil : coverage, sources: sources,
+                     warning: said.isEmpty ? nil : said.joined(separator: ". "))
     }
 
     public init(json: Data) throws {
         let said = try JSONDecoder().decode(Wire.self, from: json)
         closures = said.closures.map { $0.compactMap(\.value).map(\.item) }
         notices = said.notices.map { $0.compactMap(\.value).map(\.notice) }
+        coverage = said.coverage
+        sources = (said.sources ?? []).map {
+            Source(id: $0.id ?? "", name: $0.name ?? "", checkedAt: $0.checked_at.map(Date.init(timeIntervalSince1970:)),
+                   isCurrent: $0.current, canListClosures: $0.closures ?? false)
+        }
         // (one this version couldn't read is missing from the list too)
         let isUnread = said.closures?.contains { $0.value == nil } == true || said.notices?.contains { $0.value == nil } == true
         isPartial = isUnread || (said.not_dated ?? 0) > 0 || said.local_checked == false || said.sources?.contains { !$0.current } == true
-            || said.truncated?.isEmpty == false || said.failed?.isEmpty == false
+            || said.truncated?.isEmpty == false || said.failed?.contains { $0 != "notices" || said.notices != nil } == true
     }
 
     private struct Wire: Decodable {
@@ -78,8 +107,14 @@ public struct MapRoads: Hashable, Sendable {
         let local_checked: Bool?
         let sources: [Source]?
         let truncated, failed: [String]?
+        let coverage: String?
 
-        struct Source: Decodable { let current: Bool }
+        struct Source: Decodable {
+            let id, name: String?
+            let checked_at: Double?
+            let current: Bool
+            let closures: Bool?
+        }
     }
 
     private struct WireRoad: Decodable {

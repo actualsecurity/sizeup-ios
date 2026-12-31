@@ -167,3 +167,86 @@ func itAsksAgainWhenTheAnswerSaidTo(said: Double, waits: Double) async {
     await objects.readDue(features: on)
     #expect(source.asked.contains { $0.0 == .roads })
 }
+
+@MainActor @Test func aNewerAnswerThatCouldNotBeWrittenNeverFreshensTheOldCopy() async throws {
+    let source = Source(), clock = Ticks(), place = try folder()
+    let file = place.appending(path: "map-hydrants.json")
+    defer {
+        try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
+        try? FileManager.default.removeItem(at: place)
+    }
+    source.replies[.hydrants] = .success(.new(hydrants("in_service"), etag: "\"a\""))
+    let objects = MapObjects(source: source, folder: place) { clock.now }
+    await objects.readDue(features: on)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)     // (as on a full disk)
+    source.replies[.hydrants] = .success(.new(hydrants("oos"), etag: "\"b\""))
+    clock.now += 3600
+    await objects.readDue(features: on)
+    source.replies[.hydrants] = .success(.unchanged)
+    clock.now += 60
+    await objects.readDue(features: on)
+    #expect(objects.hydrants?.hydrants.first?.status == .outOfService && objects.oldSince(.hydrants) == nil)
+    let later = MapObjects(source: nil, folder: place) { clock.now }
+    #expect(later.hydrants?.hydrants.first?.status == .inService)
+    #expect(later.oldSince(.hydrants) != nil)
+}
+
+@MainActor @Test(arguments: [HubFailure.signInNeeded, .accountInactive])
+func nothingIsKeptOnceThePhoneIsRefused(failure: HubFailure) async throws {
+    let source = Source(), clock = Ticks(), place = try folder()
+    defer { try? FileManager.default.removeItem(at: place) }
+    source.replies[.hydrants] = .success(.new(hydrants("oos"), etag: nil))
+    let objects = MapObjects(source: source, folder: place) { clock.now }
+    await objects.readDue(features: on)
+    source.replies[.roads] = .failure(failure)
+    clock.now += 60
+    await objects.readDue(features: on)
+    #expect(objects.hydrants == nil && MapObjects(source: nil, folder: place).hydrants == nil)
+}
+
+@MainActor @Test func featuresNotYetReadChangeNothing() async {
+    let source = Source()
+    source.replies[.hydrants] = .success(.new(hydrants("oos"), etag: nil))
+    let objects = MapObjects(source: source, folder: nil)
+    await objects.readDue(features: on)
+    await objects.readDue(features: [:])
+    await objects.readDue(features: nil)
+    #expect(objects.hydrants != nil)
+    await objects.readDue(features: ["map_objects": false])
+    #expect(objects.hydrants == nil)
+}
+
+@Test func anAnswerWithNoHydrantThatCanBeReadIsNoList() {
+    for list in [[Any](), [["id": 1]]] {
+        #expect(throws: (any Error).self) { try MapHydrants(json: data(["version": "v", "credit": "Sample GIS", "hydrants": list])) }
+    }
+}
+
+@Test func whatWasCheckedGoesWithTheList() throws {
+    let shown = try roads([Any](), changes: [
+        "coverage": "Road closures checked with Example source.",
+        "sources": [["id": "a", "name": "Example source", "checked_at": 1_799_999_100, "current": true, "closures": true],
+                    ["id": "b", "name": "Example village", "checked_at": NSNull(), "current": true, "closures": false]],
+    ]).shown(at: start)
+    #expect(shown.coverage == "Road closures checked with Example source." && shown.warning == nil)
+    #expect(shown.sources.map(\.canListClosures) == [true, false] && shown.sources[1].checkedAt == nil)
+}
+
+@Test func noticesThatFailedAreSaid() throws {
+    let both: [String: Any] = ["notices": NSNull(), "failed": ["notices"]]
+    #expect(try roads(NSNull(), changes: both).shown(at: start).warning == "Road closures and notices not available")
+    #expect(try roads([Any](), changes: both).shown(at: start).warning == "Notices not available")
+}
+
+@MainActor @Test func anOldListOfClosuresSaysSo() async throws {
+    let source = Source(), clock = Ticks()
+    let answer = data(["closures": [Any](), "notices": [Any](), "local_checked": true, "not_dated": 0])
+    source.replies[.roads] = .success(.new(answer, etag: nil))
+    let objects = MapObjects(source: source, folder: nil) { clock.now }
+    await objects.readDue(features: on)
+    #expect(objects.roadsShown?.warning == nil)
+    source.replies[.roads] = .failure(.unreachable)
+    clock.now += 151
+    await objects.readDue(features: on)
+    #expect(objects.roadsShown?.warning == "List may not be complete")
+}
