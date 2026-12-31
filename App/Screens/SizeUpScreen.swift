@@ -283,7 +283,6 @@ struct SizeUpScreen: View {
             // (by the clock too: a place grows old while nothing comes in)
             TimelineView(.periodic(from: .now, by: 10)) { time in
                 LayeredMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
-                           firehouses: crew.roster?.firehouses ?? [],
                            people: call.isOpen ? live.people.filter { $0.call == call.id } : [], photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: mapHeight)
             }
             // (on a short page, a strip beside it to scroll by)

@@ -29,6 +29,8 @@ enum MapIcon: Hashable {
     case call(MapCallKind, isQuiet: Bool)
     case rigPart(RigPart)
     case hydrant(MapHydrant)
+    /// Zoomed out: one light blue, no letter.
+    case hydrantFar(isOut: Bool)
     case closure, firehouse
     case site(PreplanKind)
     case road(MapLayers.Kind, label: String)
@@ -41,6 +43,7 @@ enum MapIcon: Hashable {
         case .hydrant(let h):
             (["hydrant", h.rating ?? "x"] + [(h.isNearest, "nearest"), (h.isOut, "out"), (h.isRestricted, "restricted"), (h.isAssumed, "assumed")]
                 .filter(\.0).map(\.1)).joined(separator: "-")
+        case .hydrantFar(let isOut): "hydrant-far" + (isOut ? "-out" : "")
         case .closure: "closure"
         case .firehouse: "firehouse"
         case .site(let kind): "site-\(kind.rawValue)"
@@ -55,6 +58,7 @@ enum MapIcon: Hashable {
         case .call(let kind, let isQuiet): paint.call(kind, isQuiet: isQuiet)
         case .rigPart(let part): paint.rigPart(part)
         case .hydrant(let hydrant): paint.hydrant(hydrant)
+        case .hydrantFar(let isOut): paint.hydrantFar(isOut: isOut)
         case .closure: paint.disc(32, fill: Paint.orange) { Paint.fill("M5 10h14v4H5z", .white) }
         case .firehouse: paint.firehouse()
         case .site(let kind): paint.disc(30, fill: paint.slate) { paint.site(kind) }
@@ -75,6 +79,7 @@ private struct Paint {
 
     static let red = rgb(0xE8101C), orange = rgb(0xE07800), amber = rgb(0xF5B83D), ink = rgb(0x111318)
     /// What is about a place and not about an emergency. A step lighter at night, to stand off the dark ground.
+    static let outline = ink.withAlphaComponent(0.7)
     var slate: UIColor { Self.rgb(isNight ? 0x3A4453 : 0x1F2937) }
 
     static func rgb(_ hex: Int) -> UIColor {
@@ -94,9 +99,14 @@ private struct Paint {
         let fill = isQuiet ? slate : Self.red
         return render(CGSize(width: 46, height: 57)) {
             let tail = Self.path("M14 41h18L23 56z")
+            if !isNight {                                  // (the white point would be lost on a pale map)
+                (tail.lineWidth, tail.lineJoinStyle) = (2, .round)
+                Self.outline.setStroke()
+                tail.stroke()
+            }
             UIColor.white.setFill()
             tail.fill()
-            Self.circle(23, 23, 21.5, fill: fill, rim: .white, width: 3)
+            disc(23, 23, outer: 23, fill: fill, rim: 3)
             Self.within(CGRect(x: 9, y: 9, width: 28, height: 28)) { glyph(kind, on: fill) }
         }
     }
@@ -139,26 +149,49 @@ private struct Paint {
         }
     }
 
+    /// The classes' colours as the department knows them; grey when it isn't known. C is darker than a call's red.
+    private static func classColor(_ rating: String?) -> UIColor {
+        switch rating {
+        case "AA": rgb(0x1277E1)
+        case "A": rgb(0x12934A)
+        case "B": rgb(0xE07800)
+        case "C": rgb(0x8E0A1E)
+        default: rgb(0x6B7280)
+        }
+    }
+
     func hydrant(_ h: MapHydrant) -> UIImage {
         let across: CGFloat = h.isNearest ? 36 : 28, badge: CGFloat = h.isNearest ? 20 : 17
-        let size = across + 10, middle = size / 2
-        let blue = Self.rgb(h.isNearest ? (isNight ? 0x2F8BEA : 0x0A62C4) : (isNight ? 0x4C8FDB : 0x2A7DD1))
+        // (room around the disc, so that the letter sits on its shoulder and the hydrant still shows)
+        let size = across + 20, middle = size / 2
         return render(CGSize(width: size, height: size)) {
-            let ground = h.isOut ? Self.rgb(0x6B7280) : blue
-            Self.circle(middle, middle, across / 2 - 1.25, fill: ground, rim: .white, width: 2.5, dash: h.isAssumed ? [4, 2.5] : [])
-            let inner = across * 0.6
+            disc(middle, middle, outer: across / 2, fill: Self.classColor(h.isOut ? nil : h.rating), rim: 2.5, dash: h.isAssumed ? [4, 2.5] : [])
+            let inner = across * 0.64
             Self.within(CGRect(x: middle - inner / 2, y: middle - inner / 2, width: inner, height: inner)) { Self.fill(Self.hydrantShape, .white) }
             if h.isOut {
-                let reach = across * 0.34
-                let (low, high) = (middle - reach, middle + reach)
-                for (width, color) in [(7.0, UIColor.white), (4, Self.red)] {
-                    Self.stroke("M\(low) \(low)L\(high) \(high)M\(high) \(low)L\(low) \(high)", color, width: width)
-                }
+                bar(middle, reach: across * 0.33)
             } else if h.rating != nil || h.isAssumed {
-                Self.tag((h.rating ?? "") + (h.isAssumed ? "?" : ""), right: size, top: 0, height: badge, fill: .white, ink: Self.ink)
+                let letter = (h.rating ?? "") + (h.isAssumed ? "?" : "")
+                Self.tag(letter, left: size - max(Self.tagWidth(letter, height: badge), badge + 4), top: 0, height: badge, fill: .white, ink: Self.ink)
             }
-            if h.isRestricted, !h.isOut { Self.tag("!", left: 0, top: size - badge, height: badge, fill: Self.amber, ink: Self.ink) }
+            if h.isRestricted, !h.isOut { Self.tag("!", left: 1, top: size - badge - 1, height: badge, fill: Self.amber, ink: Self.ink) }
         }
+    }
+
+    func hydrantFar(isOut: Bool) -> UIImage {
+        render(CGSize(width: 24, height: 24)) {
+            disc(12, 12, outer: 12, fill: Self.rgb(isOut ? 0x6B7280 : 0x5B9FE3), rim: 2.5)
+            Self.within(CGRect(x: 5, y: 5, width: 14, height: 14)) { Self.fill(Self.hydrantShape, .white) }
+            if isOut { bar(12, reach: 7) }
+        }
+    }
+
+    /// Out of service: one red bar, with the hydrant still to be seen under it.
+    private func bar(_ middle: CGFloat, reach: CGFloat) {
+        let (low, high) = (middle - reach, middle + reach)
+        let line = "M\(low) \(high)L\(high) \(low)"
+        Self.stroke(line, .white, width: 5.5)
+        Self.stroke(line, Self.red, width: 3.5)
     }
 
     func firehouse() -> UIImage {
@@ -177,10 +210,16 @@ private struct Paint {
     /// A round mark: `paint` draws on the 24 box inside it.
     func disc(_ side: CGFloat, fill: UIColor, _ paint: () -> Void) -> UIImage {
         render(CGSize(width: side, height: side)) {
-            Self.circle(side / 2, side / 2, side / 2 - 1.25, fill: fill, rim: .white, width: 2.5)
+            disc(side / 2, side / 2, outer: side / 2, fill: fill, rim: 2.5)
             let inner = side * 0.64
             Self.within(CGRect(x: (side - inner) / 2, y: (side - inner) / 2, width: inner, height: inner), paint)
         }
+    }
+
+    /// A disc with its white rim, `outer` points from its middle to its edge; by day a thin dark line is round the white.
+    private func disc(_ x: CGFloat, _ y: CGFloat, outer: CGFloat, fill: UIColor, rim: CGFloat, dash: [CGFloat] = []) {
+        if !isNight { Self.circle(x, y, outer, fill: Self.outline) }
+        Self.circle(x, y, outer - (isNight ? 0 : 1) - rim / 2, fill: fill, rim: .white, width: rim, dash: dash)
     }
 
     func site(_ kind: PreplanKind) {
@@ -235,7 +274,13 @@ private struct Paint {
         }
         return render(CGSize(width: Self.tagWidth(words, height: 24), height: 24)) {
             // (a track's number is round, the rest are plates)
-            Self.tag(words, left: 0, top: 0, height: 24, fill: fill, ink: ink, rim: rim, corner: kind == .track ? 12 : 6)
+            let corner: CGFloat = kind == .track ? 12 : 6
+            Self.tag(words, left: 0, top: 0, height: 24, fill: fill, ink: ink, rim: rim, corner: corner)
+            if !isNight, rim == .white {
+                let edge = UIBezierPath(roundedRect: CGRect(x: 0.5, y: 0.5, width: Self.tagWidth(words, height: 24) - 1, height: 23), cornerRadius: corner)
+                Self.outline.setStroke()
+                edge.stroke()
+            }
         }
     }
 

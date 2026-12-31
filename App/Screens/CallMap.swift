@@ -158,6 +158,8 @@ struct CallMap: UIViewRepresentable {
         }
     }
 
+}
+
 private extension RigMark {
     var far: String { Measurement(value: away, unit: UnitLength.meters).formatted(.measurement(width: .wide, usage: .road)) }
 

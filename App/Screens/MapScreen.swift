@@ -26,7 +26,7 @@ struct MapScreen: View {
             let map = AreaMap(calls: live.calls, units: live.units, places: live.places, firehouses: crew.roster?.firehouses ?? [],
                               people: live.people.map { live.marked($0) }, now: live.now(time.date))
             MapView(content: shown(map), frame: framing.frame, showsUser: showsUser, name: "Map",
-                      covered: EdgeInsets(top: live.canLookUp ? 60 : 0, leading: 0, bottom: 0, trailing: 56),
+                      covered: EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 56),
                       onPick: { picked = $0 }, onMoved: { framing.moved() })
                 .ignoresSafeArea(edges: .horizontal)
                 .overlay(alignment: .top) { if live.canLookUp { search } }

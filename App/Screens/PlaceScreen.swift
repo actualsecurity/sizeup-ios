@@ -127,7 +127,7 @@ struct PlaceScreen: View {
             }
             if tab == .sizeUp {
                 ForEach(call.placeNotices) { PlaceNoticeCard(notice: $0) }
-                LayeredMap(call: call, water: around.water, rigs: [], firehouses: crew.roster?.firehouses ?? [], name: "Map of the place",
+                LayeredMap(call: call, water: around.water, rigs: [], name: "Map of the place",
                            photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: 300)
                 WaterSection(water: around.water, oldSince: failure != nil ? around.waterAsOf : nil)
                 if case .known(let building) = around.building { BuildingBrief(building: building) { self.tab = .building } }

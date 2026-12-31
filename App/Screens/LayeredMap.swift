@@ -6,7 +6,6 @@ struct LayeredMap: View {
     let call: SizeUp
     let water: Known<Water>?
     let rigs: [RigMark]
-    let firehouses: [Firehouse]
     var people: [RigPerson] = []
     var name: LocalizedStringResource = "Map of the call"
     var photos: [SiteRecord.Photo] = []
