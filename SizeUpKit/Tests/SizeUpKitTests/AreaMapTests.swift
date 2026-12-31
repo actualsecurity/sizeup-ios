@@ -7,7 +7,7 @@ private let now = Date(timeIntervalSince1970: 1_767_225_800)
 private let house = Firehouse(id: "h1", name: "Example Firehouse 1", point: Point(latitude: 10, longitude: 20))
 private let second = Firehouse(id: "h2", name: "Example Firehouse 2", point: Point(latitude: 10.02, longitude: 20.02))
 
-private func call(_ id: String = "c1", units: [(String, String)] = [], open: Bool = true, ours: Bool = true, at: (Double, Double)? = (10.01, 20)) throws -> SizeUp {
+private func mapCall(_ id: String = "c1", units: [(String, String)] = [], open: Bool = true, ours: Bool = true, at: (Double, Double)? = (10.01, 20)) throws -> SizeUp {
     var json = try #require(try fixture("IncidentDetail") as? [String: Any])
     json["id"] = id
     json["lat"] = at?.0 ?? NSNull()
@@ -35,7 +35,7 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
 }
 
 @Test func onlyOpenCallsWithAPlaceAreOnTheMap() throws {
-    let shown = map(calls: [try call("open"), try call("closed", open: false), try call("nowhere", at: nil)])
+    let shown = map(calls: [try mapCall("open"), try mapCall("closed", open: false), try mapCall("nowhere", at: nil)])
     #expect(shown.calls.map(\.id) == ["open"])
 }
 
@@ -48,7 +48,7 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
 }
 
 @Test func aRigOnACallIsItsOwnMarkEvenAtTheFirehouse() throws {
-    let shown = map(calls: [try call(units: [("1", "ET")])], units: [unit("1", .onCall(.responding))], places: [place("1", 10)])
+    let shown = map(calls: [try mapCall(units: [("1", "ET")])], units: [unit("1", .onCall(.responding))], places: [place("1", 10)])
     #expect(shown.rigs.map(\.call) == ["c1"] && shown.rigs[0].isGoing)
     #expect(shown.firehouses[0].rigs.isEmpty)
 }
@@ -64,7 +64,7 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
         RigPerson(id: id, name: "Casey Example", rig: "E91", call: call, point: Point(latitude: 10, longitude: 20), isStale: false)
     }
     // (one not of ours, one the list of units hasn't got, and a person for a call that isn't open)
-    let shown = map(calls: [try call()], units: [unit("1", ours: false)], places: [place("1", 10.005), place("7", 10.006)],
+    let shown = map(calls: [try mapCall()], units: [unit("1", ours: false)], places: [place("1", 10.005), place("7", 10.006)],
                     people: [person("p", "gone"), person("q", "c1")])
     #expect(shown.rigs.isEmpty && shown.firehouses.allSatisfy(\.rigs.isEmpty))
     #expect(shown.people.map(\.id) == ["q"])
@@ -72,13 +72,13 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
 
 @Test func withNoCallOfOursTheViewFitsOurArea() throws {
     var framing = MapFraming()
-    framing.see(map(calls: [try call(ours: false, at: (11, 21))]))
+    framing.see(map(calls: [try mapCall(ours: false, at: (11, 21))]))
     #expect(framing.frame == MapFrame(area: MapArea(south: 10, west: 20, north: 10.02, east: 20.02), turn: 1))
 }
 
 @Test func withACallOfOursTheViewFitsItAndTheRigsGoing() throws {
     var framing = MapFraming()
-    framing.see(map(calls: [try call(units: [("1", "ET"), ("2", "ET")])], units: [unit("1", .onCall(.responding)), unit("2", .onCall(.responding))],
+    framing.see(map(calls: [try mapCall(units: [("1", "ET"), ("2", "ET")])], units: [unit("1", .onCall(.responding)), unit("2", .onCall(.responding))],
                     places: [place("1", 10.03), place("2", 12)]))
     let area = try #require(framing.frame).area
     #expect(abs(area.south - 10.01) < 1e-9 && abs(area.north - 10.03) < 1e-9)
@@ -86,7 +86,7 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
 
 @Test func aViewThePersonChoseStaysUntilANewCallOfOurs() throws {
     var framing = MapFraming()
-    let quiet = map(), one = map(calls: [try call()])
+    let quiet = map(), one = map(calls: [try mapCall()])
     framing.see(quiet)
     framing.moved()
     framing.see(quiet)
@@ -102,7 +102,7 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
 
 @Test func theViewIsNotMovedByARigThatOnlyMoved() throws {
     var framing = MapFraming()
-    let calls = [try call(units: [("1", "ET")])], units = [unit("1", .onCall(.responding))]
+    let calls = [try mapCall(units: [("1", "ET")])], units = [unit("1", .onCall(.responding))]
     framing.see(map(calls: calls, units: units, places: [place("1", 10.03)]))
     framing.see(map(calls: calls, units: units, places: [place("1", 10.02)]))
     #expect(framing.frame?.turn == 1)

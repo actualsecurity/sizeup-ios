@@ -1764,6 +1764,53 @@ final class ScreenTests: XCTestCase {
         try audit(textSizes: true)
     }
 
+    func testTheMapTabShowsTheCallItsRigsAndTheFirehouse() throws {
+        let now = Date.now.timeIntervalSince1970
+        let going = { (id: String, name: String) -> StubHub.JSON in
+            ["unit_id": id, "name": name, "status": "ET", "dispatched_at": now - 200, "enroute_at": now - 120, "onscene_at": NSNull(), "cleared_at": NSNull()]
+        }
+        let call = try StubHub.example("Incident").merging(["address": "100 Example Ave", "source": "CAD feed", "emergency": false,
+                                                             "units": [going("1", "E60"), going("3", "L31")]]) { $1 }
+        try board([call], units: [unit("1", "E60", "Engine 60", "RS", ["incident_ids": ["1042"]]), unit("2", "E61", "Engine 61", "AV"),
+                                  unit("3", "L31", "Ladder 31", "RS", ["incident_ids": ["1042"]])])
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["places"] = [["id": "example-engine-1", "name": "Example Engine Co. 1", "lat": 41.501, "lon": -73.5018]]
+        hub.answer("/duty", roster)
+        hub.answer("/places", try StubHub.example("PlaceList"))
+        // (one rig each side of the call, so that the view's middle is the call)
+        let place = { (id: String, name: String, lat: Double, live: Bool, heading: Any) -> StubHub.JSON in
+            ["unit_id": id, "name": name, "lat": lat, "lon": -73.5, "live": live, "at": live ? now as Any : NSNull(), "stale": false, "heading": heading]
+        }
+        var quarters = place("2", "E61", 41.501, false, NSNull())
+        quarters["lon"] = -73.5018
+        hub.answer("/rigs", ["items": [place("1", "E60", 41.5025, true, 180), place("3", "L31", 41.4975, true, 0), quarters],
+                             "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        open()
+        XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Map"].tap()
+        let says = NSPredicate(format: "label == 'Map' AND value CONTAINS %@ AND value CONTAINS %@ AND value CONTAINS %@",
+                               "100 Example Ave", "E60", "Example Engine Co. 1")
+        let map = app.descendants(matching: .any).matching(says).firstMatch
+        XCTAssert(map.waitForExistence(timeout: 20))
+        // (the tiles may take a moment, or not come at all: the marks are the app's own)
+        sleep(8)
+        attachScreen("map-day")
+        XCUIDevice.shared.appearance = .dark
+        sleep(8)
+        attachScreen("map-night")
+        XCUIDevice.shared.appearance = .light
+        // The call is in the middle of what is left clear: a tap on its sign brings its card, and that opens it.
+        sleep(3)
+        settled(map).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -14, dy: -5)).tap()
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "100 Example Ave")).firstMatch
+        XCTAssert(card.waitForExistence(timeout: 10))
+        attachScreen("map-card")
+        try audit()
+        card.tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
     func testTheCallsRigsAreOnItsMap() throws {
         let now = Date.now.timeIntervalSince1970
         hub.answer("/rigs", ["items": [["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225]],
