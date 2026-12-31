@@ -10,14 +10,14 @@ public final class RigSession {
         var send: @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> RigReply
         var read: @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
         var remove: @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date)
-        var consent: @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date)
+        var consent: @Sendable (Bool, Int?) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date)
         var signs: @Sendable () async throws(HubFailure) -> Bool
 
         public init(tell: @escaping @Sendable (Bool) async throws(HubFailure) -> (rig: MyRig?, asOf: Date),
                     send: @escaping @Sendable (RigFix, TimeInterval) async throws(HubFailure) -> RigReply,
                     read: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date),
                     remove: @escaping @Sendable () async throws(HubFailure) -> (rig: MyRig?, asOf: Date) = { () throws(HubFailure) in throw .notServed },
-                    consent: @escaping @Sendable (Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) = { _ throws(HubFailure) in throw .notServed },
+                    consent: @escaping @Sendable (Bool, Int?) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) = { _, _ throws(HubFailure) in throw .notServed },
                     signs: @escaping @Sendable () async throws(HubFailure) -> Bool = { () throws(HubFailure) in throw .notServed }) {
             (self.tell, self.send, self.read, self.remove, self.consent, self.signs) = (tell, send, read, remove, consent, signs)
         }
@@ -31,7 +31,7 @@ public final class RigSession {
                           return (board.myRig, board.asOf)
                       },
                       remove: { () throws(HubFailure) in try await client.removeRigPhone() },
-                      consent: { on throws(HubFailure) in try await client.rigSharing(on) },
+                      consent: { on, version throws(HubFailure) in try await client.rigSharing(on, version: version) },
                       signs: { () throws(HubFailure) in try await client.tellsRigBySigns() })
         }
     }
@@ -117,7 +117,7 @@ public final class RigSession {
         share.isTelling = true
         let (tap, asked) = (share.taps, run)
         do throws(HubFailure) {
-            let said = try await hub.consent(true)
+            let said = try await hub.consent(true, share.version)
             guard asked == run else { return }
             share.isTelling = false
             // (a tap made while it was on its way says otherwise)
@@ -133,6 +133,11 @@ public final class RigSession {
         tellShown()
         // (and that tap is told now)
         await tell()
+    }
+
+    public var knowsNewWords: Bool {
+        get { share.knowsNewWords }
+        set { if newValue != share.knowsNewWords { share.knowsNewWords = newValue } }
     }
 
     public var follows: Bool {
@@ -176,7 +181,7 @@ public final class RigSession {
             guard asked == run else { return }
             let sent = share.moment
             if let said = try? await hub.read(), asked == run {
-                heard(said.rig, consent: share.consent, asOf: said.asOf, sent: sent)
+                heard(said.rig, consent: share.consent, wording: share.wording, asOf: said.asOf, sent: sent)
                 // (it is in it, or the hub has said why not)
                 if said.rig?.unit == unit, said.rig?.phase == .inRig || share.notMoved != nil { return }
             }
@@ -224,7 +229,7 @@ public final class RigSession {
             if let owed = share.removing {
                 do throws(HubFailure) {
                     if owed == .sharing {
-                        let said = try await hub.consent(false)
+                        let said = try await hub.consent(false, share.version)
                         guard asked == run else { return }
                         if share.confirmedRemoval(tap: tap, said.rig, consent: said.consent, asOf: said.asOf, at: now()) { failure = nil }
                     } else {
@@ -261,8 +266,8 @@ public final class RigSession {
     }
 
     /// What a read of the board said of the rig; `sent`: the share's moment as it was asked.
-    public func heard(_ rig: MyRig?, consent: RigConsent? = nil, asOf: Date, sent: RigShare.Moment? = nil) {
-        share.heard(consent: consent, asOf: asOf, sent: sent)
+    public func heard(_ rig: MyRig?, consent: RigConsent? = nil, wording: SharingWording? = nil, asOf: Date, sent: RigShare.Moment? = nil) {
+        share.heard(consent: consent, wording: wording, asOf: asOf, sent: sent)
         if share.heard(rig, asOf: asOf, sent: sent, at: now()) { share.readBoard() }
         hasHeard = true
         tellShown()
@@ -354,8 +359,9 @@ public final class RigSession {
     public func lastWord(within: Duration = .seconds(3)) -> (@MainActor () async -> Void)? {
         guard let hub, share.removing == .sharing else { return nil }
         let (done, finish) = AsyncStream<Void>.makeStream()
+        let version = share.version
         Task {
-            _ = try? await hub.consent(false)
+            _ = try? await hub.consent(false, version)
             finish.finish()
         }
         return {

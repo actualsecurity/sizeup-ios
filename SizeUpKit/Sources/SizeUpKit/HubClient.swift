@@ -43,6 +43,8 @@ public struct HubClient: Sendable {
         public var isMyRigUnread = false
         /// Nil for a person who isn't asked whether to share.
         public var rigSharing: RigConsent? = nil
+        /// Nil where the hub asks no new wording of this person, and from a hub from before.
+        public var sharingWording: SharingWording? = nil
         /// Nil from a hub that doesn't say who is dispatching.
         public var dispatching: Dispatching? = nil
         /// The hub said who is, and that can't be read: what was known stays.
@@ -120,6 +122,7 @@ public struct HubClient: Sendable {
             let alarms = snapshot.alarms.enumerated().compactMap { Components.Schemas.Alarm.board($1, at: $0) }
             let sharing: String? = snapshot.rigSharing?.read()
             let dispatching: Components.Schemas.Dispatching? = snapshot.dispatching?.read()
+            let wording: WordingRow? = snapshot.sharingWording?.read()
             return Board(calls: snapshot.incidents.enumerated().compactMap { SizeUp.board($1, at: $0, asOf: snapshot.serverTime) },
                          alarms: Alarm.inOrder(alarms.filter { !$0.quiet }.map(Alarm.init)),
                          units: units,
@@ -127,6 +130,7 @@ public struct HubClient: Sendable {
                          myRig: mine,
                          isMyRigUnread: snapshot.myRig != nil && myRig == nil,
                          rigSharing: sharing.map { RigConsent(rawValue: $0) ?? .off },
+                         sharingWording: wording.map { SharingWording(asks: $0.asks, has: $0.has) },
                          dispatching: dispatching.flatMap { Dispatching(mode: $0.mode, label: $0.label, since: $0.since) },
                          isDispatchingUnread: snapshot.dispatching != nil && dispatching == nil,
                          heardAlerts: snapshot.prealerts.map {
@@ -180,8 +184,12 @@ public struct HubClient: Sendable {
     }
 
     /// The person's yes or no to sharing their location while responding to a rig they picked.
-    public func rigSharing(_ on: Bool) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) {
-        let answer = try await reaching { try await api.putMyRigSharing(body: .json(.init(on: on))) }
+    /// `version`: the wording it was said to. A hub from before refuses the field, and is told without it.
+    public func rigSharing(_ on: Bool, version: Int? = nil) async throws(HubFailure) -> (consent: RigConsent?, rig: MyRig?, asOf: Date) {
+        var answer = try await reaching { try await api.putMyRigSharing(body: .json(.init(on: on, version: version))) }
+        if version != nil, case .badRequest = answer {
+            answer = try await reaching { try await api.putMyRigSharing(body: .json(.init(on: on))) }
+        }
         switch answer {
         case .ok(let ok):
             let said = try reading { try ok.body.json }
@@ -579,11 +587,17 @@ struct BearerToken: ClientMiddleware {
     }
 }
 
+/// The snapshot's `sharing_wording`, read by itself: a shape this version can't read takes nothing with it.
+private struct WordingRow: Decodable {
+    let asks, has: Int
+}
+
 extension MyRig {
     init(_ rig: Components.Schemas.MyRig) {
         self.init(unit: rig.name, isShared: rig.share, isThisPhone: rig.thisPhone, reason: rig.reason ?? "")
         (isChoice, phase, asks, place) = (rig.by == "choice", rig.phase.flatMap(RigPhase.init), rig.ask ?? false, rig.place?.name)
         (call, isYesKept, unitID) = (rig.incidentId, rig.yesKept ?? false, rig.unitId)
         (isSharingOwnCar, ownCar) = (rig.sharingOwnCar ?? false, rig.ownCar.flatMap(RigPhase.init))
+        isLeftBehind = rig.leftBehind ?? false
     }
 }

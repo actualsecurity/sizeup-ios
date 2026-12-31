@@ -36,6 +36,8 @@ public struct RigPerson: Hashable, Sendable, Identifiable {
     public private(set) var member: Member?
     /// Their unit is a chief officer's: the screen's to say, which has the board.
     public var isChief = false
+    /// Their rig has left without them (#1503): the place is their own car's.
+    public var isLeftBehind = false
 
     /// The name, unit, rank and qualifications in a line, and the same as it is read out.
     public var written: String { member?.written(isChief: isChief) ?? name }
@@ -50,6 +52,7 @@ public struct RigPerson: Hashable, Sendable, Identifiable {
         self.init(id: person.person.id, name: person.person.name, rig: person.rig.name, call: person.incidentId,
                   point: Point(latitude: latitude, longitude: longitude), isStale: person.stale)
         member = Member(person.person)
+        isLeftBehind = person.leftBehind ?? false
     }
 }
 

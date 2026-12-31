@@ -244,7 +244,7 @@ private struct Root: View {
         .onChange(of: own.profile?.member.id, initial: true) { _, id in if let id { stars.signedIn(as: id) } }
         .onChange(of: crew.coming) { _, coming in for list in coming.values { stars.saw(list, board: live.units) } }
         // (here, not on the tabs: whatever is on screen, what the hub says of the rig decides)
-        .onChange(of: live.boardAsOf) { _, asOf in if let asOf, !live.isMyRigUnread { sharer.heard(live.myRig, consent: live.rigSharing, asOf: asOf, sent: live.boardRigMoment) } }
+        .onChange(of: live.boardAsOf) { _, asOf in if let asOf, !live.isMyRigUnread { sharer.heard(live.myRig, consent: live.rigSharing, wording: live.sharingWording, asOf: asOf, sent: live.boardRigMoment) } }
         .onChange(of: crew.followsRigs) { _, follows in if follows { sharer.hubFollows() } }
         .task(id: phase == .active && account.state == .signedIn) {
             if phase == .active, account.state == .signedIn { await sharer.readSigns() }

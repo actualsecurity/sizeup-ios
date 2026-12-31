@@ -16,6 +16,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     private var said = RigAnswered(of: UserDefaults.standard.string(forKey: answeredFor)
         ?? (UserDefaults.standard.bool(forKey: answered) ? "" : nil))     // (an earlier version kept only that it was)
     var isAnswered: Bool { said.covers(share) }
+    /// The answer this phone last knew of was a no.
+    private(set) var isSaidNo = UserDefaults.standard.bool(forKey: saidNo)
     /// Of the cards after a yes, each offered once: location at all, "Always", and that the iPhone refuses it.
     private(set) var isAllowOffered = UserDefaults.standard.bool(forKey: allowOffered)
     private(set) var isAlwaysOffered = UserDefaults.standard.bool(forKey: offered)
@@ -29,6 +31,7 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var beat: Task<Void, Never>?
     private static let held = "rigHold", removing = "rigRemoval", answered = "rigAnswered", answeredFor = "rigAnsweredFor", offered = "rigAlwaysOffered"
     private static let allowOffered = "rigAllowOffered", offClosed = "rigOffClosed", followed = "rigFollows"
+    private static let saidNo = "rigSaidNo", newWords = "rigNewWords"
     private static let bySigns = "rigSigns", provedShare = "rigProved", lastWord = "rigWordAt"
 
     init(client: HubClient?) {
@@ -45,15 +48,16 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         session.asks = { AskNotice.tell($0) }
         session.went = { AlongNotice.tell($0) }
         session.follows = UserDefaults.standard.bool(forKey: Self.followed)
+        session.knowsNewWords = UserDefaults.standard.bool(forKey: Self.newWords)
         session.signs = UserDefaults.standard.bool(forKey: Self.bySigns)
         look()
     }
 
     var share: RigShare { session.share }
 
-    func heard(_ rig: MyRig?, consent: RigConsent?, asOf: Date, sent: RigShare.Moment?) {
+    func heard(_ rig: MyRig?, consent: RigConsent?, wording: SharingWording?, asOf: Date, sent: RigShare.Moment?) {
         // (a share stopped for want of an answer starts again only with the app open)
-        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, asOf: asOf, sent: sent) }
+        if !share.isLost || UIApplication.shared.applicationState == .active { session.heard(rig, consent: consent, wording: wording, asOf: asOf, sent: sent) }
     }
 
     /// Came back with the person's own answer. Only with the app open: iOS lets nothing start otherwise.
@@ -102,7 +106,13 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// The person's yes or no to sharing their location while responding.
     func agree(_ on: Bool) async {
         if on { askAlways() } else { asking?.cancel() }
+        keep(isSaidNo: !on)
         await deliver(mustArrive: !on) { await session.agree(on) }
+    }
+
+    private func keep(isSaidNo: Bool) {
+        self.isSaidNo = isSaidNo
+        UserDefaults.standard.set(isSaidNo, forKey: Self.saidNo)
     }
 
     private func deliver(mustArrive: Bool, _ tap: () async -> Void) async {
@@ -173,8 +183,9 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// Signed out: the next person on this phone has said nothing yet.
     func forgetAnswers() {
         asking?.cancel()
-        (said, isAllowOffered, isAlwaysOffered, isOffClosed) = (RigAnswered(), false, false, false)
-        for key in [Self.answered, Self.answeredFor, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
+        (said, isAllowOffered, isAlwaysOffered, isOffClosed, isSaidNo) = (RigAnswered(), false, false, false, false)
+        session.knowsNewWords = false
+        for key in [Self.saidNo, Self.newWords, Self.answered, Self.answeredFor, Self.allowOffered, Self.offered, Self.offClosed] { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     func forget() {
@@ -200,6 +211,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.set(share.proved, forKey: Self.provedShare)
         UserDefaults.standard.set(share.wordAt, forKey: Self.lastWord)
         UserDefaults.standard.set(share.signs, forKey: Self.bySigns)
+        UserDefaults.standard.set(share.knowsNewWords, forKey: Self.newWords)
+        if share.consent == .on || share.consent == .off, isSaidNo != (share.consent == .off) { keep(isSaidNo: share.consent == .off) }
         if said.look(share) { UserDefaults.standard.set(said.of, forKey: Self.answeredFor) }
         let wants = share.isReading
         guard wants != isReading else { return }

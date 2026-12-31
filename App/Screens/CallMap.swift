@@ -77,7 +77,8 @@ struct CallMap: UIViewRepresentable {
         let isDrawn = pins != last.pins || lay != last.lay
         guard isDrawn || isNews || isButtonNews else { return }    // (nothing moved: the person may be looking around)
         if isDrawn {
-            if let old = map.annotations?.filter({ !($0 is RigAnnotation) && !($0 is PhotoAnnotation) }) { map.removeAnnotations(old) }
+            // (people and rigs are not the pins': each is added when it changes, so taken away here it would stay gone)
+            if let old = map.annotations?.filter({ !($0 is RigAnnotation) && !($0 is PhotoAnnotation) && !($0 is PersonAnnotation) }) { map.removeAnnotations(old) }
             if lay.count > 1 {
                 var line = lay.map(\.coordinate)
                 map.addAnnotation(MLNPolyline(coordinates: &line, count: UInt(line.count)))
@@ -326,7 +327,8 @@ final class PersonAnnotation: MLNPointAnnotation {
         super.init()
         coordinate = person.point.coordinate
         title = person.written
-        subtitle = String(localized: "On the way for \(person.rig)")
+        subtitle = person.isLeftBehind ? String(localized: "Own car. \(person.rig) left without them")
+            : String(localized: "On the way for \(person.rig)")
     }
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
@@ -344,12 +346,13 @@ private final class PersonView: MLNAnnotationView {
         alpha = person.isStale ? 0.45 : 0.8
         let image = UIImageView(frame: bounds)
         image.contentMode = .center
-        image.image = UIImage(systemName: "figure.walk", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        image.image = UIImage(systemName: person.isLeftBehind ? "car.fill" : "figure.walk", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
         image.tintColor = .systemIndigo
         addSubview(image)
         layer.zPosition = 0.8
         isAccessibilityElement = true
-        accessibilityLabel = String(localized: "\(person.spoken), on the way for \(person.rig)")
+        accessibilityLabel = person.isLeftBehind ? String(localized: "\(person.spoken), in their own car, \(person.rig) left without them")
+            : String(localized: "\(person.spoken), on the way for \(person.rig)")
     }
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }

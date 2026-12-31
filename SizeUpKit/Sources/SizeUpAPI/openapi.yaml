@@ -1,4 +1,4 @@
-# sizeup a98af974146abee5fcf838f9d2350375de451664 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# sizeup 20025d18329f7bb20e6822e8d03591d733e76a81 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -3335,8 +3335,9 @@ paths:
         from the phone that picked a rig and said yes to sharing, #1380), only while the hub says to share: every
         5 to 10 s while moving, every 30 s when stopped. Another phone gets share false (other_phone, or no_phone)
         and its fixes are not kept. The hub keeps the newest fix of the unit, in memory: no track, nothing written
-        to a database. A retry is harmless. Don''t queue for long: after a dead spot send the last few once. A fix
-        the hub won''t use is not an error: the answer says to stop (share false) or to go on without it (kept false).
+        to a database (for a yes with sharing version 1; see docs/mobile-api.md section 6.2). A retry is harmless.
+        Don''t queue for long: after a dead spot send the last few once. A fix the hub won''t use is not an error:
+        the answer says to stop (share false) or to go on without it (kept false).
 
         '
       requestBody:
@@ -7451,6 +7452,14 @@ components:
             '
         place:
           $ref: '#/components/schemas/DutyPlace'
+        left_behind:
+          type: boolean
+          description: 'True: the rig they picked has left without them (#1503). The app says so and offers "To
+            scene", "Another rig" and "Stand by at the firehouse", which are the answers as they are. Their place
+            stands for no rig. `share` says whether to go on sending: only for a yes with `version` 2. Left out:
+            no.
+
+            '
         incident_id:
           type: string
           description: 'For a choice, the call it was picked for; with `own_car`, the call they answered. With `rig_follow`
@@ -8839,6 +8848,10 @@ components:
           type: string
         place:
           $ref: '#/components/schemas/DutyPlace'
+        left_behind:
+          type: boolean
+          description: True where the rig named left without them (#1503) and they are in their own car. Left out
+            otherwise.
         state:
           type: string
           description: Read an unknown value as other, and draw no marker for it.
@@ -8976,6 +8989,10 @@ components:
           - string
           - 'null'
           description: As the snapshot's, after the tap; null for a person who is not asked.
+        version:
+          type: integer
+          description: The wording the hub holds for this phone's yes (RigSharingWrite). Left out unless rig_sharing
+            is on.
         my_rig:
           $ref: '#/components/schemas/MyRig'
         server_time:
@@ -8991,6 +9008,15 @@ components:
           type: boolean
           description: 'True: this phone may share its location while I am responding to a rig I picked. False:
             none of my phones may; sharing ends at once.
+
+            '
+        version:
+          type: integer
+          minimum: 1
+          description: 'Which wording the person was shown when they said yes (#1503). Left out: 1, the wording
+            from before, which every yes already stored is. 2: the wording that also says they may be shown after
+            their rig has left without them, and that routes and the crew list may be kept (docs/mobile-api.md section
+            6.2). A hub from before refuses this field.
 
             '
     RouteNotice:
@@ -9747,6 +9773,7 @@ components:
           type: array
           items: {}
         my_rig: {}
+        sharing_wording: {}
         rig_sharing: {}
         dispatching: {}
         prealerts:

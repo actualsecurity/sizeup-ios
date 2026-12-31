@@ -7,8 +7,13 @@ public enum RigAsk: Equatable, Sendable {
 
     /// `isQuiet`: nothing of ours is going on. `isAlertsAsked`: the question about alerts goes first.
     public init?(share: RigShare, isAnswered: Bool, isAlways: Bool, isAllowOffered: Bool, isAlwaysOffered: Bool, isOffClosed: Bool,
-                 isAlertsAsked: Bool, isQuiet: Bool) {
+                 isAlertsAsked: Bool, isQuiet: Bool, isSaidNo: Bool = false) {
         guard isQuiet, isAlertsAsked, share.removing == nil else { return nil }
+        // (their own no on this phone stands, whatever the hub has of it)
+        if share.isNewWordingDue, !(isAnswered && isSaidNo) {
+            self = .share
+            return
+        }
         switch (share.consent, share.location) {
         case (.unasked, _) where !isAnswered: self = .share
         case (.on, .off) where !isOffClosed: self = .off

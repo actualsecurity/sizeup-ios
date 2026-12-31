@@ -176,7 +176,7 @@ struct BoardScreen: View {
         guard place.isPlaced else { return nil }
         return RigAsk(share: sharer.share, isAnswered: sharer.isAnswered, isAlways: sharer.isAlways, isAllowOffered: sharer.isAllowOffered,
                       isAlwaysOffered: sharer.isAlwaysOffered, isOffClosed: sharer.isOffClosed,
-                      isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet)
+                      isAlertsAsked: alerts.permission.map { $0.status != .notDetermined } ?? false, isQuiet: isQuiet, isSaidNo: sharer.isSaidNo)
     }
 
     private var dutyNeed: DutyLack? {

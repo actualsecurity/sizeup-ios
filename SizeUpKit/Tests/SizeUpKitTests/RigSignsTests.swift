@@ -399,7 +399,7 @@ private actor SlowHub {
     let session = RigSession(hub: .init(tell: { _ throws(HubFailure) in try await hub.tell() },
                                         send: { fix, _ throws(HubFailure) in try await hub.take(fix) },
                                         read: { () throws(HubFailure) in try await hub.read() },
-                                        consent: { on throws(HubFailure) in
+                                        consent: { on, _ throws(HubFailure) in
                                             let said = try await hub.tell()
                                             return (on ? .on : .off, said.rig, said.asOf)
                                         }), now: { start + 4 })

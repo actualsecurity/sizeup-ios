@@ -305,7 +305,7 @@ private func choice(_ phase: RigPhase?, asks: Bool = false, reason: String = "on
     let session = RigSession(hub: .init(tell: { inRig throws(HubFailure) in try await hub.tell(inRig) },
                                         send: { _, _ throws(HubFailure) in try await hub.send() },
                                         read: { () throws(HubFailure) in try await hub.read() },
-                                        consent: { on throws(HubFailure) in try await consent.tell(on) }),
+                                        consent: { on, _ throws(HubFailure) in try await consent.tell(on) }),
                              now: { clock.now })
     session.location = .granted
     session.heard(choice(.onWay), consent: .on, asOf: start)
@@ -394,7 +394,7 @@ private actor Sharing {
     RigSession(hub: .init(tell: { inRig throws(HubFailure) in try await hub.tell(inRig) },
                           send: { _, _ throws(HubFailure) in RigReply(share: false, reason: "not_on_call") },
                           read: { () throws(HubFailure) in try await hub.read() },
-                          consent: { on throws(HubFailure) in try await sharing.tell(on) }),
+                          consent: { on, _ throws(HubFailure) in try await sharing.tell(on) }),
                now: { start })
 }
 
