@@ -192,7 +192,8 @@ private struct MapButtonFace: View {
     }
 }
 
-/// Stands in for `MapView` until that is in: the same values in and out, drawn with the call map's own marks.
+/// Stands in for `MapView` until that is in: the same values in and out. Calls and firehouses have the map's new
+/// signs; rigs and people the call map's marks.
 private struct TodaysMap: UIViewRepresentable {
     let content: AreaMap
     let frame: MapFrame?
@@ -220,21 +221,25 @@ private struct TodaysMap: UIViewRepresentable {
         if map.showsUserLocation != showsUser { map.showsUserLocation = showsUser }
         last.onPick = onPick
         last.onMoved = onMoved
-        if content != last.content {
-            last.content = content
+        let theme: MapTheme = scheme == .dark ? .night : .day
+        if content != last.content || theme != last.theme {
+            (last.content, last.theme) = (content, theme)
             map.removeAnnotations(map.annotations ?? [])
             last.picks = [:]
             var said: [String] = []
-            func add(_ annotation: MLNPointAnnotation, _ pick: MapPick, saying words: String) {
+            last.icons = [:]
+            func add(_ annotation: MLNPointAnnotation, _ pick: MapPick, saying words: String, sign: MapIcon? = nil) {
+                last.icons[ObjectIdentifier(annotation)] = sign
                 last.picks[ObjectIdentifier(annotation)] = pick
                 said.append(words)
                 map.addAnnotation(annotation)
             }
             for house in content.firehouses {
-                add(CallMap.Pin(title: house.name, detail: "", point: house.point, sign: .firehouse).annotation, .firehouse(house.id), saying: house.name)
+                add(CallMap.Pin(title: house.name, detail: "", point: house.point, sign: .firehouse).annotation, .firehouse(house.id), saying: house.name, sign: .firehouse)
             }
             for call in content.calls {
-                add(CallMap.Pin(title: call.address, detail: "", point: call.point, sign: .call).annotation, .call(call.id), saying: "\(call.kind), \(call.address)")
+                add(CallMap.Pin(title: call.address, detail: "", point: call.point, sign: .call).annotation, .call(call.id), saying: "\(call.kind), \(call.address)",
+                    sign: .call(MapCallKind(kind: call.kind, detail: call.detail), isQuiet: !call.isOurs && !call.isEmergency))
             }
             for rig in content.rigs { add(RigAnnotation(rig.mark), .rig(rig.id), saying: rig.name) }
             for person in content.people { add(PersonAnnotation(person), .person(person.id), saying: person.spoken) }
@@ -257,13 +262,29 @@ private struct TodaysMap: UIViewRepresentable {
     /// MapLibre calls its delegate on the main thread, but does not say so to Swift.
     @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
         var content: AreaMap?
+        var theme = MapTheme.day
+        var icons: [ObjectIdentifier: MapIcon] = [:]
         var turn = 0
         var picks: [ObjectIdentifier: MapPick] = [:]
         var onPick: (MapPick) -> Void = { _ in }
         var onMoved: () -> Void = {}
         private let marks = CallMap.Coordinator()
 
-        func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? { marks.mapView(map, viewFor: annotation) }
+        func mapView(_ map: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? {
+            guard let icon = icons[ObjectIdentifier(annotation as AnyObject)] else { return marks.mapView(map, viewFor: annotation) }
+            let image = UIImageView(image: icon.image(theme))
+            let view = MLNAnnotationView(reuseIdentifier: nil)
+            view.frame = image.bounds
+            view.addSubview(image)
+            // (a call's point is the tip of its tail; calls over everything)
+            if case .call = icon {
+                view.centerOffset = CGVector(dx: 0, dy: -image.bounds.height / 2)
+                view.layer.zPosition = 2
+            } else {
+                view.layer.zPosition = 0.2
+            }
+            return view
+        }
 
         func mapView(_: MLNMapView, annotationCanShowCallout _: any MLNAnnotation) -> Bool { false }
 
