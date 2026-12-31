@@ -38,6 +38,8 @@ public struct Alarm: Hashable, Sendable, Identifiable {
     public let isNotice: Bool
     public let stage: Stage
     public let callID: SizeUp.ID?
+    /// A mayday only one speech model heard. It is as pressing as any: only its words say so.
+    public let isUnconfirmed: Bool
 
     /// Not over yet: no all clear, and it hasn't ended by itself.
     public var isOpen: Bool {
@@ -64,6 +66,17 @@ public struct Alarm: Hashable, Sendable, Identifiable {
 }
 
 extension Alarm {
+    /// The hub's `clear_by` on a mayday it ended itself (sizeup's `WORD_GONE`): no person.
+    private static let endedByHub = "new transcript: no mayday"
+
+    /// "Mayday"; of one that isn't confirmed, "MAYDAY (not confirmed)". The hub may have written the mark already.
+    private static func said(_ what: String, isUnconfirmed: Bool) -> String {
+        var said = what.prefix(1).uppercased() + what.dropFirst()
+        guard isUnconfirmed else { return said }
+        if said.hasPrefix("Mayday") { said = "MAYDAY" + said.dropFirst("Mayday".count) }
+        return said.contains("(not confirmed)") ? said : "\(said) (not confirmed)"
+    }
+
     /// The real before drills, then what nobody has acknowledged, then a mayday before a button however new.
     private var rank: Int { (isDrill ? 100 : 0) + (stage == .raised ? 0 : 10) + kind.rawValue }
 
@@ -76,7 +89,10 @@ extension Alarm {
         kind = if alarm.source == "adsb" { .aircraft }
             else if alarm.what.lowercased().hasPrefix("emergency button"), !alarm.what.contains(" + ") { .button }  // ("emergency button + mayday")
             else { .mayday }
-        what = alarm.what.prefix(1).uppercased() + alarm.what.dropFirst()
+        // (a person's all clear settles it, whatever else the hub sends: only its own ending leaves it unconfirmed)
+        let isSettled = alarm.clearAt != nil && alarm.clearBy != Self.endedByHub
+        isUnconfirmed = !isSettled && alarm.unconfirmed ?? false
+        what = Self.said(isSettled ? alarm.what.replacing(" (not confirmed)", with: "") : alarm.what, isUnconfirmed: isUnconfirmed)
         who = alarm.who
         channel = alarm.channel
         words = alarm.text

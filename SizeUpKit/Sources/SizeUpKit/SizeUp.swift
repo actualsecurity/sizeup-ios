@@ -28,6 +28,13 @@ public struct UnitOnCall: Hashable, Sendable, Identifiable {
     public let since: Date?
     /// On the call only by the full department rule, and nothing says it went: shown lighter.
     public let isAssumed: Bool
+    /// Its status was worked out, not said (the hub's `unconfirmed`): never shown as a firm one.
+    public var isUnconfirmed = false
+
+    /// The status as it is said on a call: "Responding · not confirmed".
+    public var said: String { Self.said(StatusWords.shown(status), isUnconfirmed: isUnconfirmed) }
+    public var spoken: String { Self.said(StatusWords.spoken(status), isUnconfirmed: isUnconfirmed) }
+    private static func said(_ status: String, isUnconfirmed: Bool) -> String { isUnconfirmed ? "\(status) · not confirmed" : status }
 }
 
 /// One thing known about the building: an address note or a pre-plan point.
@@ -349,6 +356,8 @@ extension UnitOnCall {
         case .other: nil
         }
         since = time.map(Date.init(timeIntervalSince1970:))
+        // (a unit that has cleared is past being asked about)
+        isUnconfirmed = progress != .clear && unit.unconfirmed ?? false
     }
 }
 

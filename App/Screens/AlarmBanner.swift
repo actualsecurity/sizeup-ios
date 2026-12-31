@@ -184,6 +184,8 @@ struct AlarmRow: View {
             switch alarm.stage {
             case .raised: EmptyView()
             case .acknowledged(let person): Text(person.isEmpty ? "Acknowledged" : "Acknowledged by \(person)").foregroundStyle(.quiet)
+            // (never confirmed, and over: what the hub says of why, which may be no person)
+            case .cleared(let why) where alarm.isUnconfirmed: Text(why.isEmpty ? "Ended, not confirmed" : "Ended, not confirmed: \(why)").foregroundStyle(.quiet)
             case .cleared(let person): Text(person.isEmpty ? "All clear" : "All clear by \(person)").foregroundStyle(.quiet)
             case .ended: Text("Ended").foregroundStyle(.quiet)
             }

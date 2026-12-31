@@ -106,7 +106,7 @@ extension LockedCard.Alarm {
     /// Who was talking and what was said stay in the app.
     init(_ alarm: SizeUpKit.Alarm) {
         let what = switch alarm.kind {
-        case .mayday: "MAYDAY"
+        case .mayday: alarm.isUnconfirmed ? "MAYDAY (not confirmed)" : "MAYDAY"
         case .button: "Emergency button"
         case .aircraft: "Aircraft emergency"
         }

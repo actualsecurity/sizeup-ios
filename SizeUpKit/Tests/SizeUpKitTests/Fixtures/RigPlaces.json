@@ -8,7 +8,27 @@
    "live": true,
    "at": 1767225799.0,
    "stale": false,
-   "heading": 92.0
+   "heading": 92.0,
+   "run": true,
+   "spot": {
+    "ll": [
+     0.0031,
+     0.0011
+    ],
+    "heading": 90.0,
+    "on": "street_centre",
+    "off_m": 16,
+    "ahead": [
+     [
+      0.0031,
+      0.0011
+     ],
+     [
+      0.0035,
+      0.0011
+     ]
+    ]
+   }
   },
   {
    "unit_id": "8",
