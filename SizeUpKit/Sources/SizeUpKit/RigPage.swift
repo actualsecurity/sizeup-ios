@@ -72,7 +72,27 @@ public struct RigPage: Hashable, Sendable {
     /// Who has a rig, in the few words of its tile: "Casey has it", "Casey +1 has it". Nil: nobody has said.
     public static func taken(by members: [Member]) -> String? {
         guard let one = members.first else { return nil }
-        let name = one.name == Member.unnamed ? "Someone" : one.name.split(separator: " ").first.map(String.init) ?? one.name
-        return members.count == 1 ? "\(name) has it" : "\(name) +\(members.count - 1) have it"
+        return members.count == 1 ? "\(first(one)) has it" : "\(first(one)) +\(members.count - 1) have it"
     }
+
+    /// The rig the person picked, with who else has it: "E99 with Casey". `inFull`: everyone by name, as read out.
+    public static func with(_ rig: String, _ members: [Member], inFull: Bool = false) -> String {
+        guard let one = members.first else { return rig }
+        if inFull { return "\(rig) with \(all(members))" }
+        return members.count == 1 ? "\(rig) with \(first(one))" : "\(rig) with \(first(one)) +\(members.count - 1)"
+    }
+
+    /// A rig as it is offered in a list of plain buttons: its code first, and first names, as iOS shrinks and cuts the
+    /// middle of a long one.
+    public static func offered(_ rig: String, _ members: [Member]) -> String {
+        members.isEmpty ? rig : "\(rig) · \(list(members.map(first))) \(members.count == 1 ? "has" : "have") it"
+    }
+
+    private static func first(_ member: Member) -> String {
+        member.name == Member.unnamed ? "Someone" : member.name.split(separator: " ").first.map(String.init) ?? member.name
+    }
+
+    private static func all(_ members: [Member]) -> String { list(members.map { $0.name == Member.unnamed ? "Someone" : $0.name }) }
+
+    private static func list(_ names: [String]) -> String { names.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) }
 }

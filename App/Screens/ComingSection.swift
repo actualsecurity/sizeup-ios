@@ -96,7 +96,9 @@ struct MyAnswer: View {
     private var sceneRigs: [RigChoice.Rig] { crew.coming[call]?.rigChoice?.sceneRigs ?? [] }
 
     /// The rig of "Responding with the rig", when that is their answer.
-    private var myRigName: String? { crew.mine(call) == .toScene && crew.getting(call)?.rig != nil ? crew.gettingName(call) : nil }
+    private var myRigName: String? { crew.mine(call) == .toScene ? crew.gettingRig(call) : nil }
+
+    private func others(_ rig: RigChoice.Rig) -> [Member] { crew.coming[call]?.getting(rig.id) ?? [] }
 
     /// One tap with one rig to name, else the short list.
     private var withRig: some View {
@@ -106,7 +108,13 @@ struct MyAnswer: View {
             guard !isSettling else { return }
             if let one { respond(with: one) } else { isPickingRig = true }
         } label: {
-            Label(one.map { "Responding with \($0.name)" } ?? "Responding with the rig", systemImage: isMine ? "checkmark.circle.fill" : "truck.box.fill")
+            Label {
+                VStack(spacing: 0) {
+                    Text(one.map { "Responding with \($0.name)" } ?? "Responding with the rig")
+                    // (with one rig there is no list: who has it is said on the button)
+                    if !isMine, let taken = one.flatMap({ RigPage.taken(by: others($0)) }) { Text(taken).font(.footnote.bold()) }
+                }
+            } icon: { Image(systemName: isMine ? "checkmark.circle.fill" : "truck.box.fill") }
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(isMine && !isUnsent ? .white : .primary)
@@ -114,9 +122,10 @@ struct MyAnswer: View {
                 .contentShape(.rect)
         }
         .buttonStyle(Touched(touch: touch))
+        .accessibilityLabel(one.map { "Responding with \(RigPage.offered($0.name, others($0)))" } ?? "Responding with the rig")
         .accessibilityAddTraits(isMine ? .isSelected : [])
         .confirmationDialog("Which rig are you in?", isPresented: $isPickingRig, titleVisibility: .visible) {
-            ForEach(sceneRigs) { rig in Button(rig.name) { respond(with: rig) } }
+            ForEach(sceneRigs) { rig in Button(RigPage.offered(rig.name, others(rig))) { respond(with: rig) } }
         }
     }
 
@@ -140,7 +149,9 @@ struct MyAnswer: View {
     /// Once answered, one line.
     private func answered(_ answer: Statement.Answer) -> some View {
         let isSent = !isUnsent
-        let title = myRigName.map { String(localized: "Responding with \($0)") } ?? answer.title
+        let sharing = crew.sharingRig(call)
+        let title = myRigName.map { sharing.isEmpty ? String(localized: "Responding with \($0)") : String(localized: "Responding: \(RigPage.with($0, sharing))") } ?? answer.title
+        let spoken = myRigName.map { String(localized: "Responding with \(RigPage.with($0, sharing, inFull: true))") } ?? answer.title
         return HStack(spacing: 8) {
             Label(isSent ? title : "\(title) · \(sending)", systemImage: isSent ? "checkmark.circle.fill" : "arrow.up.circle")
                 .font(.headline)
@@ -149,7 +160,7 @@ struct MyAnswer: View {
                 .foregroundStyle(isSent ? .white : .primary)
                 .background(isSent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) }
-                .accessibilityLabel(isSent ? "Your answer: \(title)" : "Your answer: \(title). \(sending)")
+                .accessibilityLabel(isSent ? "Your answer: \(spoken)" : "Your answer: \(spoken). \(sending)")
             Button { isChanging = true } label: {
                 Text("Change").font(.headline).padding(.horizontal, 16).frame(minHeight: 52)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
@@ -175,7 +186,7 @@ struct MyAnswer: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name.map { "Your rig: \($0)" } ?? "Choose a rig")
+        .accessibilityLabel(crew.gettingName(call, inFull: true).map { "Your rig: \($0)" } ?? "Choose a rig")
     }
 
     private func choice(_ answer: Statement.Answer) -> some View {
@@ -314,7 +325,7 @@ struct ComingSection: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 1) {
                         MemberName(member: answer.member)
-                        if let rig = answer.rig { Label(rig.name, systemImage: "truck.box.fill").font(.headline) }
+                        if let rig = answer.rig { Label(list.isCrew(answer) ? "\(rig.name) · crew" : rig.name, systemImage: "truck.box.fill").font(.headline) }
                         if let place = answer.firehouse { Label(place.name, systemImage: "house.fill").font(.subheadline) }
                     }
                     Spacer()
