@@ -151,7 +151,8 @@ final class ScreenTests: XCTestCase {
             let tabBar = self.app.tabBars.firstMatch
             if issue.auditType == .contrast, tabBar.exists, element.frame.maxY > tabBar.frame.minY, !["Calls", "Units"].contains(element.label) { return true }
             // (scrolled away under the title bar's blur)
-            if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            let bar = self.app.navigationBars.firstMatch              // (the map's page has none)
+            if issue.auditType == .contrast, bar.exists, element.frame.minY < bar.frame.maxY { return true }
             // (scrolled away under a button held at the bottom)
             let held = self.app.buttons["Turn on"]
             if issue.auditType == .contrast, held.exists, element.frame.maxY > held.frame.minY - 20 { return true }
@@ -1777,7 +1778,7 @@ final class ScreenTests: XCTestCase {
         roster["server_time"] = now
         roster["places"] = [["id": "example-engine-1", "name": "Example Engine Co. 1", "lat": 41.501, "lon": -73.5018]]
         hub.answer("/duty", roster)
-        hub.answer("/places", try StubHub.example("PlaceList"))
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["lookup": true], "server_time": now, "epoch": NSNull()])
         // (one rig each side of the call, so that the view's middle is the call)
         let place = { (id: String, name: String, lat: Double, live: Bool, heading: Any) -> StubHub.JSON in
             ["unit_id": id, "name": name, "lat": lat, "lon": -73.5, "live": live, "at": live ? now as Any : NSNull(), "stale": false, "heading": heading]
@@ -1795,11 +1796,8 @@ final class ScreenTests: XCTestCase {
         XCTAssert(map.waitForExistence(timeout: 20))
         // (the tiles may take a moment, or not come at all: the marks are the app's own)
         sleep(8)
-        attachScreen("map-day")
-        XCUIDevice.shared.appearance = .dark
-        sleep(8)
-        attachScreen("map-night")
-        XCUIDevice.shared.appearance = .light
+        attachScreen("map")
+        XCTAssert(app.buttons["Address or place"].exists)
         // The call is in the middle of what is left clear: a tap on its sign brings its card, and that opens it.
         sleep(3)
         settled(map).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -14, dy: -5)).tap()

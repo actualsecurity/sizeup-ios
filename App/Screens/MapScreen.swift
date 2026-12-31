@@ -51,7 +51,7 @@ struct MapScreen: View {
                 .font(.title3).foregroundStyle(.quiet)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .padding(.horizontal, 12)
-                .background(.regularMaterial, in: .rect(cornerRadius: 12))
+                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))     // (solid: read over any map)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -178,7 +178,7 @@ private struct MapCard<Content: View>: View {
                 .accessibilityLabel("Close")
         }
         .padding(12)
-        .background(.regularMaterial)
+        .background(Color(uiColor: .systemBackground))
     }
 }
 
@@ -187,7 +187,7 @@ private struct MapButtonFace: View {
 
     var body: some View {
         Image(systemName: sign).font(.title2).frame(width: 48, height: 48)
-            .background(.regularMaterial, in: .rect(cornerRadius: 10))
+            .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 10))
             .contentShape(.rect)
     }
 }

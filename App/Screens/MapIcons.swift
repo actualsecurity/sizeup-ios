@@ -59,9 +59,9 @@ enum MapIcon: Hashable {
         case .rigPart(let part): paint.rigPart(part)
         case .hydrant(let hydrant): paint.hydrant(hydrant)
         case .hydrantFar(let isOut): paint.hydrantFar(isOut: isOut)
-        case .closure: paint.disc(32, fill: Paint.orange) { Paint.fill("M5 10h14v4H5z", .white) }
+        case .closure: paint.disc(32, fill: Paint.orange) { Paint.draw(.closure) }
         case .firehouse: paint.firehouse()
-        case .site(let kind): paint.disc(30, fill: paint.slate) { paint.site(kind) }
+        case .site(let kind): paint.disc(30, fill: paint.slate) { Paint.draw(.site(kind)) }
         case .road(let kind, let label): paint.road(kind, label)
         }
         guard let side, side != image.size.height else { return image }
@@ -70,7 +70,7 @@ enum MapIcon: Hashable {
     }
 }
 
-/// Glyphs are paths on a 24 by 24 box.
+/// The glyphs are SizeUpKit's (`MapGlyph`), paths on a 24 by 24 box.
 private struct Paint {
     let theme: MapTheme
     init(_ theme: MapTheme) { self.theme = theme }
@@ -86,13 +86,6 @@ private struct Paint {
         UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 
-    static let flame = "M12.6 1.5c.7 3.6-1 5.2-2.7 7.1C8.3 10.3 6 12.3 6 15.7 6 19.6 8.8 22.5 12.2 22.5s6.3-2.7 6.3-6.5c0-3.3-1.7-5.6-3-7-.2 1.5-.8 2.5-1.9 3.1.5-3.9-.1-7.7-1-10.6z"
-    static let bolt = "M13.5 1.5 4.5 13.5h6L9 22.5l10-13h-6.5z"
-    static let drop = "M12 2C12 2 5 10.5 5 15.2 5 19.1 8.1 22 12 22s7-2.9 7-6.8C19 10.5 12 2 12 2z"
-    static let bell = "M12 3C8 3 6.8 6.2 6.8 10v5L4 18h16l-2.8-3v-5C17.2 6.2 16 3 12 3z"
-    static let house = "M12 2.5 1.5 10H4v11.5h16V10h2.5zM7.5 12h9v9.5h-9zM8.5 13.5v1.8h7v-1.8zM8.5 16.5v1.8h7v-1.8z"
-    static let hydrantShape = "M9.5 2h5v1.7C16 4.5 17 5.8 17.2 7.5H19v2.3h-1.7v2h2.5v4.7h-2.5V20H19v2H5v-2h1.7v-3.5H4.2v-4.7h2.5v-2H5V7.5h1.8C7 5.8 8 4.5 9.5 3.7z"
-
     // MARK: - The signs
 
     func call(_ kind: MapCallKind, isQuiet: Bool) -> UIImage {
@@ -107,45 +100,13 @@ private struct Paint {
             UIColor.white.setFill()
             tail.fill()
             disc(23, 23, outer: 23, fill: fill, rim: 3)
-            Self.within(CGRect(x: 9, y: 9, width: 28, height: 28)) { glyph(kind, on: fill) }
-        }
-    }
-
-    private func glyph(_ kind: MapCallKind, on ground: UIColor) {
-        switch kind {
-        case .fire: Self.fill(Self.flame, .white)
-        case .ems: Self.fill("M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z", .white)
-        case .alarm:
-            Self.fill(Self.bell, .white)
-            Self.circle(12, 20.6, 2.2, fill: .white)
-        case .gas: Self.fill("M12 1 23 12 12 23 1 12zM10.7 6h2.6v7.5h-2.6zM10.7 15.2h2.6v2.6h-2.6z", .white)
-        case .water: Self.fill(Self.drop, .white)
-        case .wires: Self.fill(Self.bolt, .white)
-        case .vehicle:
-            Self.fill("M6.5 3.5h11L20 10h2v8h-2v3h-4v-3H8v3H4v-3H2v-8h2zM7.7 5.8 6.3 10h11.4l-1.4-4.2zM5 13v2.6h3.5V13zM15.5 13v2.6H19V13z", .white)
-        case .rescue:                                      // a ring buoy
-            Self.circle(12, 12, 10.5, fill: .white)
-            Self.stroke("M4.6 4.6 19.4 19.4M19.4 4.6 4.6 19.4", ground, width: 3)
-            Self.circle(12, 12, 4.8, fill: ground, rim: .white, width: 1.6)
-        case .other:
-            Self.fill("M10 2.5h4l-.8 12.5h-2.4z", .white)
-            Self.circle(12, 19.5, 2.4, fill: .white)
+            Self.within(CGRect(x: 9, y: 9, width: 28, height: 28)) { Self.draw(.call(kind), on: fill) }
         }
     }
 
     func rigPart(_ part: RigPart) -> UIImage {
         render(CGSize(width: 24, height: 24)) {
-            switch part {
-            case .arrow: Self.fill("M12 2 21 22 12 17.5 3 22z", .white)
-            case .truck:
-                Self.fill("M1 6.5h13.5v10H1zM15.5 9h4.3L23 12.6v3.9h-7.5z", .white)
-                for x in [6.0, 18] { Self.circle(x, 18, 2.6, fill: .white) }
-            case .chiefCar, .privateCar:
-                Self.fill("M1.5 17v-4.5l3-1.2L8 7h8l3.5 4.3 3 1.2V17z", .white)
-                for x in [6.5, 17.5] { Self.circle(x, 17.5, 2.6, fill: .white) }
-                // (the beacon is what tells a chief's car from anyone's)
-                if part == .chiefCar { Self.fill("M9 5.8V3.6C9 2.7 9.7 2 10.6 2h2.8c.9 0 1.6.7 1.6 1.6v2.2z", .white) }
-            }
+            if let shape = MapGlyph.Rig(rawValue: part.rawValue) { Self.draw(.rig(shape)) }
         }
     }
 
@@ -167,7 +128,7 @@ private struct Paint {
         return render(CGSize(width: size, height: size)) {
             disc(middle, middle, outer: across / 2, fill: Self.classColor(h.isOut ? nil : h.rating), rim: 2.5, dash: h.isAssumed ? [4, 2.5] : [])
             let inner = across * 0.64
-            Self.within(CGRect(x: middle - inner / 2, y: middle - inner / 2, width: inner, height: inner)) { Self.fill(Self.hydrantShape, .white) }
+            Self.within(CGRect(x: middle - inner / 2, y: middle - inner / 2, width: inner, height: inner)) { Self.draw(.hydrant) }
             if h.isOut {
                 bar(middle, reach: across * 0.33)
             } else if h.rating != nil || h.isAssumed {
@@ -181,7 +142,7 @@ private struct Paint {
     func hydrantFar(isOut: Bool) -> UIImage {
         render(CGSize(width: 24, height: 24)) {
             disc(12, 12, outer: 12, fill: Self.rgb(isOut ? 0x6B7280 : 0x5B9FE3), rim: 2.5)
-            Self.within(CGRect(x: 5, y: 5, width: 14, height: 14)) { Self.fill(Self.hydrantShape, .white) }
+            Self.within(CGRect(x: 5, y: 5, width: 14, height: 14)) { Self.draw(.hydrant) }
             if isOut { bar(12, reach: 7) }
         }
     }
@@ -203,7 +164,7 @@ private struct Paint {
             ink.setStroke()
             tile.lineWidth = 2.5
             tile.stroke()
-            Self.within(CGRect(x: 6.5, y: 6, width: 23, height: 23)) { Self.fill(Self.house, ink) }
+            Self.within(CGRect(x: 6.5, y: 6, width: 23, height: 23)) { Self.draw(.firehouse, ink) }
         }
     }
 
@@ -220,47 +181,6 @@ private struct Paint {
     private func disc(_ x: CGFloat, _ y: CGFloat, outer: CGFloat, fill: UIColor, rim: CGFloat, dash: [CGFloat] = []) {
         if !isNight { Self.circle(x, y, outer, fill: Self.outline) }
         Self.circle(x, y, outer - (isNight ? 0 : 1) - rim / 2, fill: fill, rim: .white, width: rim, dash: dash)
-    }
-
-    func site(_ kind: PreplanKind) {
-        let white = UIColor.white
-        let line = { (path: String) in Self.stroke(path, white, width: 2.4) }
-        switch kind {
-        case .knoxBox:                                     // a key
-            Self.stroke("M11 12c0 2.2-1.8 4-4 4s-4-1.8-4-4 1.8-4 4-4 4 1.8 4 4z", white, width: 2.4)
-            line("M11 12h11M17.5 12v4.5M21.5 12v3.5")
-        case .fdc:                                         // two inlets into one
-            line("M6.5 6.5 12 13l5.5-6.5M12 13v8.5")
-            for x in [6.0, 18] { Self.circle(x, 5.5, 3, fill: white) }
-        case .standpipeRiser:                              // a riser with an outlet each side
-            Self.fill("M10 2h4v20h-4z", white)
-            Self.fill("M14 6.5h5v2.6h-5zM5 14.5h5v2.6H5z", white)
-            Self.circle(20, 7.8, 2.4, fill: white)
-            Self.circle(4, 15.8, 2.4, fill: white)
-        case .sprinklerValve:                              // a valve: the bow tie, its stem and wheel
-            Self.fill("M3 10v11l9-5.5zM21 10v11l-9-5.5z", white)
-            line("M12 15.5V5M7 4.5h10")
-        case .alarmPanel:
-            Self.fill(Self.bell, white)
-            Self.circle(12, 20.6, 2.2, fill: white)
-        case .gasShutoff: Self.fill(Self.flame, white)
-        case .electricShutoff: Self.fill(Self.bolt, white)
-        case .waterShutoff: Self.fill(Self.drop, white)
-        case .elevator:                                    // a car, up and down
-            line("M5 3h14v18H5z")
-            Self.fill("M12 5.5 15.8 10.5H8.2zM12 18.5 8.2 13.5h7.6z", white)
-        case .roofAccess: line("M7 2v20M17 2v20M7 6h10M7 12h10M7 18h10")
-        case .gateAccess: line("M4 6v16M20 6v16M4 10h16M4 18h16M4 18 20 10")      // posts, rails and a brace
-        case .hazmatStorage:                               // the 704 diamond
-            line("M12 2 22 12 12 22 2 12z")
-            Self.stroke("M7 7l10 10M17 7 7 17", white, width: 1.6)
-        case .solarDisconnect:                             // the sun
-            Self.circle(12, 12, 4.6, fill: white)
-            line("M12 1.5v3.5M12 19v3.5M1.5 12H5M19 12h3.5M4.6 4.6 7 7M17 17l2.4 2.4M19.4 4.6 17 7M7 17l-2.4 2.4")
-        case .other:                                       // a ringed dot
-            Self.stroke("M20 12c0 4.4-3.6 8-8 8s-8-3.6-8-8 3.6-8 8-8 8 3.6 8 8z", white, width: 2.4)
-            Self.circle(12, 12, 3, fill: white)
-        }
     }
 
     func road(_ kind: MapLayers.Kind, _ label: String) -> UIImage {
@@ -296,6 +216,13 @@ private struct Paint {
         context.scaleBy(x: rect.width / 24, y: rect.height / 24)
         paint()
         context.restoreGState()
+    }
+
+    static func draw(_ glyph: MapGlyph, _ mark: UIColor = .white, on ground: UIColor = .clear) {
+        for layer in glyph.layers {
+            let color = layer.ink == .mark ? mark : ground
+            if let width = layer.width { stroke(layer.path, color, width: width) } else { fill(layer.path, color) }
+        }
     }
 
     static func fill(_ data: String, _ color: UIColor) {
