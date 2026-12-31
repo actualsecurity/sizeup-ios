@@ -22,15 +22,56 @@ public struct RigPage: Hashable, Sendable {
         public var id: String { firehouse?.id ?? "" }
     }
 
+    /// Whose the rigs on top are. `all`: a hub from before, everything they are offered.
+    public enum Kind: Hashable, Sendable { case all, driver, company }
+    public let kind: Kind
     /// Only firehouses with a rig on offer; those with no firehouse last.
     public let groups: [Group]
-    public var isEmpty: Bool { groups.isEmpty }
+    /// The rest, for the closed "Other rigs" row: none highlighted.
+    public let others: [Group]
+    public var isEmpty: Bool { groups.isEmpty && others.isEmpty }
+    /// Somebody who drives none and has no rig on top (no company, or theirs are all taken): the rest are the page, shown
+    /// at once with no row to open.
+    public var isOthersOnly: Bool { kind == .company && groups.isEmpty && !others.isEmpty }
+
+    /// Whether the row opens by itself: the picked rig is in there, or there is nothing on top.
+    public func opensOthers(picked: String?) -> Bool {
+        !others.isEmpty && (groups.isEmpty || others.contains { $0.tiles.contains { $0.id == picked } })
+    }
+
+    /// Over a firehouse's rigs on top.
+    public func heading(_ group: Group) -> String {
+        let house = group.firehouse?.name
+        switch kind {
+        case .all: return house ?? "No station set"
+        case .driver: return ["You drive", house].compactMap(\.self).joined(separator: " · ")
+        case .company: return ["Your company", house].compactMap(\.self).joined(separator: " · ")
+        }
+    }
+
+    /// Who has a rig, on its tile and as it is read out. A hub that says who drives: the driver by name, "is driving"
+    /// to somebody who would ride and "has it" to another driver; "No driver yet" where only crew have it.
+    public func holding(_ rig: String, in coming: Coming) -> (words: String?, spoken: [String]) {
+        let having = coming.getting(rig), drivers = coming.drivers(of: rig)
+        func said(_ member: Member, _ what: String) -> String {
+            "\([member.name, member.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ")) \(what)"
+        }
+        guard kind != .all else { return (Self.taken(by: having), having.map { said($0, "has it") }) }
+        let drives = kind == .company ? "is driving" : "has it"
+        let spoken = having.map { said($0, drivers.contains($0) ? drives : "is crew") }
+        if !having.isEmpty, !coming.hasDriver(rig) { return ("No driver yet", ["No driver yet"] + spoken) }
+        guard let one = drivers.first else { return (nil, spoken) }
+        let name = drivers.count == 1 ? Self.first(one) : "\(Self.first(one)) +\(drivers.count - 1)"
+        return (kind == .company ? "\(name) is driving" : Self.taken(by: drivers), spoken)
+    }
 
     /// `primary` and `stars` are board codes; `stars` nil: they have chosen nothing. `duty` and `home` are firehouses' ids.
     public init(_ choice: RigChoice, primary: String?, stars: Set<String>?, duty: String?, home: String?) {
+        kind = choice.drives.map { $0 ? .driver : .company } ?? .all
         let offered = Set(choice.rigs.map(\.name))
-        let primary = primary.flatMap { $0.isEmpty ? nil : $0 }
-        let chosen = stars ?? Set([primary].compactMap(\.self))
+        // (somebody who drives none of them: their company's main rig is the one large, whatever they starred)
+        let primary = kind == .company ? choice.rigs.first?.name : primary.flatMap { $0.isEmpty ? nil : $0 }
+        let chosen = (kind == .company ? nil : stars) ?? Set([primary].compactMap(\.self))
         var marked = chosen.intersection(offered)
         // (none of theirs can be had just now: their primary stands in. All stars taken off is their choice: none marked)
         if marked.isEmpty, !chosen.isEmpty, let primary, offered.contains(primary) { marked = [primary] }
@@ -62,6 +103,13 @@ public struct RigPage: Hashable, Sendable {
         let tiles = all.enumerated().flatMap { g, group in group.tiles.enumerated().map { (g, $0, $1) } }
         if let (g, t, _) = tiles.first(where: { $0.2.isPrimary }) ?? tiles.first(where: { $0.2.isHighlighted }) { all[g].tiles[t].isHuge = true }
         groups = all
+
+        let rest = kind == .all ? [] : choice.others
+        func plain(_ firehouse: Place?, _ rigs: [RigChoice.Rig]) -> Group? {
+            rigs.isEmpty ? nil : Group(firehouse: firehouse, tiles: rigs.map { Tile(rig: $0, isHighlighted: false, isPrimary: false) })
+        }
+        others = choice.firehouses.compactMap { place in plain(place, rest.filter { $0.place == place.id }) }
+            + [plain(nil, rest.filter { $0.place.map { !known.contains($0) } ?? true })].compactMap(\.self)
     }
 
     /// What one tap on a rig says. No firehouse for a rig that has none: nobody chose one.

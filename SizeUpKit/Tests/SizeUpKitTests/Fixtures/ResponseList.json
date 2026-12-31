@@ -35,6 +35,22 @@
   },
   {
    "person": {
+    "id": "9",
+    "name": "Robin Sample",
+    "callsign": ""
+   },
+   "status": "responding",
+   "to": "station",
+   "eta_at": null,
+   "rig": {
+    "id": "3",
+    "name": "E99"
+   },
+   "crew": true,
+   "updated_at": 1767225675.0
+  },
+  {
+   "person": {
     "id": "12",
     "name": "Casey Example",
     "callsign": ""
@@ -46,7 +62,7 @@
   }
  ],
  "counts": {
-  "to_station": 1,
+  "to_station": 2,
   "to_scene": 0,
   "arrived": 0,
   "not_coming": 1
@@ -87,6 +103,8 @@
   "updated_at": 1767225660.0
  },
  "rig_choice": {
+  "drives": true,
+  "from_list": true,
   "places": [
    {
     "id": "example-engine-1",
@@ -115,7 +133,9 @@
     "spare": false,
     "due": false,
     "place_id": "example-ladder-2"
-   },
+   }
+  ],
+  "others": [
    {
     "id": "8",
     "name": "U99",

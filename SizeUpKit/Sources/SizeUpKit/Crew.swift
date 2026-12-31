@@ -246,7 +246,7 @@ public final class Crew {
     private func pickedName(_ rig: String, _ call: String) -> String? {
         let choice = coming[call]?.rigChoice, mine = answers[call]
         // (one that has left since is no longer in the choice)
-        return (choice.map { $0.rigs + ($0.sceneRigs ?? []) })?.first { $0.id == rig }?.name ?? (mine?.rig?.id == rig ? mine?.rig?.name : nil)
+        return (choice.map { $0.rigs + $0.others + ($0.sceneRigs ?? []) + $0.sceneOthers })?.first { $0.id == rig }?.name ?? (mine?.rig?.id == rig ? mine?.rig?.name : nil)
     }
 
     /// The rig this person is on for a call, by its board code, for the notices on its way: the one they picked for this

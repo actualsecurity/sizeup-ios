@@ -127,6 +127,9 @@ public struct RigShare: Sendable {
     /// The person took a phone off the rig and the hub hasn't confirmed it: nothing is sent whatever it says.
     public private(set) var removing: RigRemoval?
     public private(set) var consent: RigConsent?
+    /// Whether "Responding with the rig" may bring iOS's question about location: only for somebody the hub asks about
+    /// sharing, or has the yes of. Anybody else just has the answer sent.
+    public var asksLocationWithRig: Bool { removing != .sharing && (consent == .unasked || consent == .on) }
     /// Of a tied rig: the hub has taken a place of this share, which it does only from a phone that stands for the rig.
     public private(set) var isCounted = false
     /// The rig this phone has just started to be shown as by the hub's own finding, for whoever tells the person.

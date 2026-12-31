@@ -15,7 +15,7 @@ struct MyAnswer: View {
     /// A driver or an officer going to the station says which rig too.
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
     /// The page of rigs has something on it: with none to be had it doesn't open.
-    private var hasRigs: Bool { crew.coming[call]?.rigChoice?.rigs.isEmpty == false }
+    private var hasRigs: Bool { crew.coming[call]?.rigChoice.map { !$0.rigs.isEmpty || !$0.others.isEmpty } ?? false }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
     /// Short of room: the four in one row.
@@ -25,6 +25,7 @@ struct MyAnswer: View {
     let settle: () -> Void
     let touch: (Bool) -> Void
     @State private var isPickingRig = false
+    @State private var isPickingOther = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -43,10 +44,10 @@ struct MyAnswer: View {
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     if isShort {
                         GridRow { choice(.toStation); choice(.toScene); choice(.arrived); choice(.notComing) }
-                        if !sceneRigs.isEmpty { GridRow { withRig.gridCellColumns(4) } }
+                        if offersRig { GridRow { withRig.gridCellColumns(4) } }
                     } else {
                         GridRow { choice(.toStation); choice(.toScene) }
-                        if !sceneRigs.isEmpty { GridRow { withRig.gridCellColumns(2) } }
+                        if offersRig { GridRow { withRig.gridCellColumns(2) } }
                         GridRow { choice(.arrived); choice(.notComing) }
                     }
                 }
@@ -94,6 +95,8 @@ struct MyAnswer: View {
     }
 
     private var sceneRigs: [RigChoice.Rig] { crew.coming[call]?.rigChoice?.sceneRigs ?? [] }
+    private var sceneOthers: [RigChoice.Rig] { crew.coming[call]?.rigChoice?.sceneOthers ?? [] }
+    private var offersRig: Bool { !sceneRigs.isEmpty || !sceneOthers.isEmpty }
 
     /// The rig of "Responding with the rig", when that is their answer.
     private var myRigName: String? { crew.mine(call) == .toScene ? crew.gettingRig(call) : nil }
@@ -102,7 +105,7 @@ struct MyAnswer: View {
 
     /// One tap with one rig to name, else the short list.
     private var withRig: some View {
-        let one = sceneRigs.count == 1 ? sceneRigs.first : nil
+        let one = sceneRigs.count == 1 && sceneOthers.isEmpty ? sceneRigs.first : nil
         let isMine = myRigName != nil
         return Button {
             guard !isSettling else { return }
@@ -125,8 +128,22 @@ struct MyAnswer: View {
         .accessibilityLabel(one.map { "Responding with \(RigPage.offered($0.name, others($0)))" } ?? "Responding with the rig")
         .accessibilityAddTraits(isMine ? .isSelected : [])
         .confirmationDialog("Which rig are you in?", isPresented: $isPickingRig, titleVisibility: .visible) {
-            ForEach(sceneRigs) { rig in Button(RigPage.offered(rig.name, others(rig))) { respond(with: rig) } }
+            // (none of their own: the rest at once)
+            rigButtons(sceneRigs.isEmpty ? sceneOthers : sceneRigs)
+            if !sceneRigs.isEmpty, !sceneOthers.isEmpty {
+                // (the first list has to be gone before the next can come)
+                Button("Other rigs") { Task { isPickingOther = true } }
+            }
+        } message: {
+            if crew.coming[call]?.rigChoice?.isSceneCrewOnly == true { Text("You'll ride as crew") }
         }
+        .background {
+            Color.clear.confirmationDialog("Other rigs", isPresented: $isPickingOther, titleVisibility: .visible) { rigButtons(sceneOthers) }
+        }
+    }
+
+    private func rigButtons(_ rigs: [RigChoice.Rig]) -> some View {
+        ForEach(rigs) { rig in Button(RigPage.offered(rig.name, others(rig))) { respond(with: rig) } }
     }
 
     private func respond(with rig: RigChoice.Rig) {

@@ -136,6 +136,17 @@ final class StubHub: @unchecked Sendable {
     /// From now on every request is cut off, as when the phone loses the hub.
     func goDown() { queue.sync { isDown = true } }
 
+    /// The spec's answers to a call as a hub from before driver lists sends them: every rig in one group, nobody said to
+    /// be crew, and the two people the screens here are written around.
+    static func responses() throws -> JSON {
+        var list = try example("ResponseList")
+        guard var choice = list["rig_choice"] as? JSON, let items = list["items"] as? [JSON] else { throw CocoaError(.fileReadCorruptFile) }
+        choice["rigs"] = (choice["rigs"] as? [JSON] ?? []) + (choice["others"] as? [JSON] ?? [])
+        (choice["drives"], choice["from_list"], choice["others"]) = (nil, nil, nil)
+        (list["rig_choice"], list["items"]) = (choice, items.filter { $0["crew"] == nil })
+        return list
+    }
+
     /// One of the spec's examples, as vendored for SizeUpKit's tests.
     static func example(_ name: String) throws -> JSON {
         let file = URL(filePath: #filePath).appending(path: "../../SizeUpKit/Tests/SizeUpKitTests/Fixtures/\(name).json").standardized
