@@ -222,7 +222,7 @@ private let still = Presence.Fix(latitude: 10, longitude: 20, accuracy: 100, spe
     #expect((watch.report()?.ageSeconds ?? 99) < 5)
 }
 
-// The crossing of the look before "left" with the list of recent checks.
+// The crossing of the look before "left" with the checks.
 
 /// At the firehouse, the hub having taken it, with what wakes the app noted and what is sent counted.
 @MainActor private func sentAtHouse(_ phone: Phone, _ sky: Sky) async -> (RegionWatch, CheckLog) {

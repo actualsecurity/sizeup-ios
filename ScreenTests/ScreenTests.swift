@@ -3573,16 +3573,8 @@ final class ScreenTests: XCTestCase {
         let sent = try XCTUnwrap(hub.sent("/me/area").first)
         XCTAssertEqual(sent["at"] as? String, "example-engine-1")
         XCTAssertEqual(Set(sent.keys), ["inside", "at", "for_s", "seq", "age_s"])
-        // What was found and sent is on the phone to look back at.
-        let recent = app.buttons["Recent checks"]
-        for _ in 0..<6 where !recent.isHittable { app.swipeUp() }
-        recent.tap()
-        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Opened' AND label CONTAINS 'At ' AND label ENDSWITH 'Sent'")).firstMatch.waitForExistence(timeout: 5))
-        try audit()
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        (shot.name, shot.lifetime) = ("checks", .keepAlways)
-        add(shot)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // (the list of checks is the admins', not the phone's)
+        XCTAssertFalse(app.buttons["Recent checks"].exists)
         app.buttons["Turn off"].tap()
         XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
         start = Date.now

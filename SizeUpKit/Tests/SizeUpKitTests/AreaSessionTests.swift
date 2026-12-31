@@ -329,6 +329,19 @@ private final class Waits: Sendable {
     #expect(!session.isOn && !session.isUnsent && !watch.isWatching && told.notices == [.signedOut])
 }
 
+@Test @MainActor func pausingAndResumingAreToldOnceEach() async {
+    let (hub, watch) = (Hub(), Watch())
+    let session = await session(hub, watch)
+    var said: [Bool] = []
+    session.paused = { said.append($0) }
+    await session.turnOn()
+    await session.location(isLacking: true, isAllowed: true)
+    await session.location(isLacking: true, isAllowed: true)
+    await session.location(isLacking: false, isAllowed: true)
+    await session.location(isLacking: false, isAllowed: true)
+    #expect(said == [true, false])
+}
+
 @Test @MainActor func pausedNothingIsWatchedAndAfterwardsNothingOldIsSaid() async {
     let (hub, watch) = (Hub(), Watch())
     let session = await session(hub, watch)

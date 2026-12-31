@@ -135,11 +135,11 @@ private func temporary() -> URL { FileManager.default.temporaryDirectory.appendi
     #expect(!mover.isOn)
 }
 
-@Test @MainActor func theLastThirtyChecksAreKeptWithoutAPlaceAndGoWithSigningOut() throws {
+@Test @MainActor func theLastChecksAreKeptWithoutAPlaceAndGoWithSigningOut() throws {
     let file = temporary()
     let log = CheckLog(file: file)
-    for _ in 0..<35 { log.add(.circle, found: .inArea) }
-    #expect(log.items.count == 30 && log.items.first?.id == 35 && log.items.last?.id == 6)
+    for _ in 0..<(CheckLog.kept + 5) { log.add(.circle, found: .inArea) }
+    #expect(log.items.count == CheckLog.kept && log.items[0].id - log.items[CheckLog.kept - 1].id == CheckLog.kept - 1)
     #expect(CheckLog(file: file).items == log.items)
     let kept = String(decoding: try Data(contentsOf: file), as: UTF8.self)
     #expect(!kept.contains("latitude") && !kept.contains("longitude"))

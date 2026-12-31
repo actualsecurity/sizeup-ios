@@ -24,6 +24,8 @@ final class AutoDuty {
     @ObservationIgnored var wake: () -> Void = {}
     /// What waited when last looked: the wake is asked for when something starts to wait, not at every try.
     @ObservationIgnored private var waited = false
+    /// What location lacks, on or off: for the checks.
+    @ObservationIgnored private var lacking: LocationNeed?
 
     init(client: HubClient?) {
         let folder = URL.applicationSupportDirectory
@@ -40,6 +42,14 @@ final class AutoDuty {
         self.checks = checks
         session = AreaSession(hub: client.map { CheckedHub($0, log: checks) }, watch: self.watch, store: KeptFile(folder.appending(path: "autoduty.json")), tell: Self.tell)
         waited = session.isUnsent
+        // (location first: without it nothing else matters)
+        checks.missing = { [weak self] in
+            self?.lacking?.word ?? (UIApplication.shared.backgroundRefreshStatus != .available ? "refresh"
+                : ProcessInfo.processInfo.isLowPowerModeEnabled ? "low_power" : nil)
+        }
+        let info = Bundle.main.infoDictionary
+        if let version = info?["CFBundleShortVersionString"] as? String { checks.version = "\(version) (\(info?["CFBundleVersion"] as? String ?? ""))" }
+        session.paused = { checks.note($0 ? .paused : .resumed) }
         real?.news = { [weak self] in await self?.inTime { await self?.session.send() } }
         real?.checks = checks
         real?.awake = { [weak self] work in await self?.inTime(work) }
@@ -73,6 +83,7 @@ final class AutoDuty {
         await look()
         await checked(.opened) { await session.refresh() }
         noteWaiting()
+        await sendChecks()
         // (whatever was looked at or not, a phone with nothing to say looks further while the app is in front)
         session.startSearch()
     }
@@ -117,6 +128,8 @@ final class AutoDuty {
 
     func turnOff() async {
         await inTime { await session.turnOff() }
+        // (off for good: none of them is to go any more)
+        checks.clear()
         await look()
     }
 
@@ -153,6 +166,7 @@ final class AutoDuty {
         // ("not asked" again after it was allowed: "Allow Once" has run out)
         let lacks = LocationNeed(isAsked: status != .notDetermined || session.kept.hadLocation, isAllowed: isAllowed,
                                  isAlways: status == .authorizedAlways, isPrecise: manager.accuracyAuthorization == .fullAccuracy)
+        lacking = lacks
         // (not while "Turn on" waits for the person's answer to iOS)
         need = session.isOn && !session.isBusy ? lacks : nil
         mayAsk = status == .notDetermined || need == .always && !AlwaysLocation.isAsked
@@ -188,7 +202,15 @@ final class AutoDuty {
         background = UIApplication.shared.beginBackgroundTask { end() }
         await work()
         noteWaiting()
+        await sendChecks()
         end()
+    }
+
+    /// After the area report, never before it or instead of it: with that unsent, the checks wait too. A phone that has
+    /// just paused sends at once, as its area reports stop then.
+    private func sendChecks() async {
+        guard session.isOn, !session.isUnsent else { return }
+        await checks.upload()
     }
 
     private func noteWaiting() {

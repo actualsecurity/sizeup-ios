@@ -7,6 +7,15 @@ public enum LocationNeed: Equatable, Sendable {
     /// Only the neighbourhood is given: no use among firehouses.
     case precise
 
+    /// As a check says it to the hub.
+    public var word: String {
+        switch self {
+        case .allowed: "off"
+        case .always: "always"
+        case .precise: "precise"
+        }
+    }
+
     /// Nil also while iOS hasn't asked yet: there is nothing for the person to do about that.
     public init?(isAsked: Bool, isAllowed: Bool, isAlways: Bool, isPrecise: Bool) {
         guard isAsked else { return nil }

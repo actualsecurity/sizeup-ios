@@ -84,6 +84,8 @@ public final class AreaSession {
     /// The phone has nothing to say yet: it is looking, or a minute of looking gave nothing.
     public enum Search: Sendable { case looking, failed }
 
+    /// Told when it pauses for want of location (true) and when it goes on (false).
+    @ObservationIgnored public var paused: (Bool) -> Void = { _ in }
     public private(set) var kept = Kept()
     public private(set) var search: Search?
     @ObservationIgnored private var searching: Task<Void, Never>?
@@ -360,6 +362,7 @@ public final class AreaSession {
                 ($0.seq, $0.stop) = ($0.seq + 1, Stop(sharing: .paused, tap: .now))
             }
             tell(.location)
+            paused(true)
             stopSearch()
             // (nothing is watched while paused, and where the phone was before it is forgotten)
             await watch?.stop()
@@ -376,6 +379,7 @@ public final class AreaSession {
                 // ("Turn off" tapped meanwhile keeps its waiting "off")
                 guard choice == chosen, kept.isOn else { return }
                 keep { ($0.isPaused, $0.stop) = (false, nil) }
+                paused(false)
                 regions = area.regions
                 // (from nothing: only what is found from now on is said)
                 await watch?.start(area.regions, home: kept.home)

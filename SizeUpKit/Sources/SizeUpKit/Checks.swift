@@ -1,11 +1,15 @@
 import Foundation
 import Observation
 
-/// One time the phone checked where it was for automatic duty. No coordinates.
+/// One time the phone checked where it was for automatic duty, or automatic duty paused or resumed. No coordinates.
 public struct Check: Codable, Equatable, Sendable, Identifiable {
     /// What had the app running.
     /// `circle`: an event of one. `record`: iOS's record of one, read where no event came.
     public enum Cause: String, Codable, Sendable { case circle, record, moved, alert, refresh, opened }
+    /// Not a finding: automatic duty stopping for want of location (`missing`), or going on.
+    public enum Event: String, Codable, Sendable { case paused, resumed }
+    /// What came back where the finding was told to the hub.
+    public enum Reply: String, Codable, Sendable { case taken, refused, failed }
 
     public enum Found: Codable, Equatable, Sendable {
         case inArea, outOfArea
@@ -25,12 +29,56 @@ public struct Check: Codable, Equatable, Sendable, Identifiable {
     public internal(set) var found: Found?
     /// The hub took it.
     public internal(set) var isSent = false
+    public internal(set) var event: Event?
+    /// Nil: it was not told.
+    public internal(set) var reply: Reply?
+    /// The hub's word for why it was not taken, or "offline".
+    public internal(set) var answer: String?
+    /// What was missing then, in the hub's words: "always", "precise", "off", "refresh", "low_power". Kept as a word, so
+    /// that the app can note more than the hub knows yet.
+    public internal(set) var missing: String?
+    /// The app's version.
+    public internal(set) var version: String?
+    /// The hub has this check as it stands.
+    var isUploaded: Bool?
 }
 
-/// The last checks, newest first, on this phone only: to see on a real one what woke the app and what came of it.
+/// A check as `PUT /me/area/checks` takes it: these keys and no other.
+public struct CheckWire: Encodable, Equatable, Sendable {
+    public let id: Int
+    public let ageS: Double
+    public let woke: String
+    public let found: String
+    public let at: String?
+    public let told: String
+    public let answer: String?
+    public let missing: String?
+    public let event: String?
+    public let app: String
+
+    enum CodingKeys: String, CodingKey { case id, ageS = "age_s", woke, found, at, told, answer, missing, event, app }
+
+    /// The hub stores nothing older.
+    static let oldest: TimeInterval = 7 * 86400
+    static let most = 50
+    /// What `missing` may say. Anything else would have the whole batch refused.
+    static let known: Set<String> = ["always", "precise", "off", "refresh", "low_power"]
+}
+
+/// What the hub did with a batch. Thrown instead: it did not get there, and stays.
+public enum CheckUpload: Sendable {
+    case stored
+    /// Refused for good (sharing off, another phone's turn, a body it won't read): not to be sent again.
+    case dropped
+    /// A hub from before (404): dropped, and not asked again until the next launch.
+    case notServed
+}
+
+/// The last checks, newest first: a small queue for the hub, where an admin finds out why automatic duty didn't work.
+/// Not shown in the app.
 @Observable @MainActor
 public final class CheckLog {
-    public static let kept = 30
+    public static let kept = 200
     public private(set) var items: [Check] = []
     @ObservationIgnored private let file: KeptFile<[Check]>
     @ObservationIgnored private var isLoaded = false
@@ -39,6 +87,14 @@ public final class CheckLog {
     @ObservationIgnored var taken: @MainActor (Presence.Report) -> Void = { _ in }
     /// The row of the wake under way: what is read of the records meanwhile is part of it.
     @ObservationIgnored private var open: Int?
+
+    /// What is missing now, and the app's version: noted in each check.
+    @ObservationIgnored public var missing: @MainActor () -> String? = { nil }
+    @ObservationIgnored public var version = "0"
+    /// Takes up to 50 checks to the hub, oldest first. Nil until the app can speak that route: they wait.
+    @ObservationIgnored public var toHub: (@MainActor ([CheckWire]) async throws(HubFailure) -> CheckUpload)?
+    @ObservationIgnored private var isUploading = false
+    @ObservationIgnored private var isNotServed = false
 
     public init(file: URL, now: @escaping () -> Date = { .now }) {
         (self.file, self.now) = (KeptFile(file), now)
@@ -59,28 +115,40 @@ public final class CheckLog {
     @discardableResult public func add(_ cause: Check.Cause, found: Check.Found? = nil) -> Int? {
         guard load() else { return nil }
         if cause == .record, let index = items.firstIndex(where: { $0.id == open }) {
-            if !items[index].isSent { items[index].found = found }
+            if !items[index].isSent { (items[index].found, items[index].isUploaded) = (found, nil) }
             save()
             return open
         }
         // A record and the wake or event that goes with it, moments apart, are one row.
-        if let newest = items.first, newest.found == found, now().timeIntervalSince(newest.date) < 10 {
+        if let newest = items.first, newest.event == nil, newest.found == found, now().timeIntervalSince(newest.date) < 10 {
             if cause == .record && (newest.cause == .circle || newest.cause == .moved) { return newest.id }
             if newest.cause == .record && (cause == .circle || cause == .moved) {
                 rename(cause)
                 return newest.id
             }
         }
-        let id = (items.first?.id ?? 0) + 1
-        items = Array(([Check(id: id, date: now(), cause: cause, found: found)] + items).prefix(Self.kept))
+        return insert(cause, found: found)
+    }
+
+    @discardableResult private func insert(_ cause: Check.Cause, found: Check.Found?, event: Check.Event? = nil) -> Int {
+        // (the hub replaces a check by its id: the count does not start over after the list was emptied)
+        let id = items.first.map { $0.id + 1 } ?? max(1, Int(now().timeIntervalSince1970))
+        let check = Check(id: id, date: now(), cause: cause, found: found, event: event, missing: missing(), version: version)
+        items = Array(([check] + items).prefix(Self.kept))
         save()
         return id
+    }
+
+    /// Automatic duty paused or went on: noted with the wake under way, else as the app being opened.
+    public func note(_ event: Check.Event) {
+        guard load() else { return }
+        insert(items.first { $0.id == open }?.cause ?? .opened, found: nil, event: event)
     }
 
     /// What a check under way came to, when it is known only at its end.
     public func found(_ found: Check.Found?, in id: Int?) {
         guard let found, let index = items.firstIndex(where: { $0.id == id }), !items[index].isSent else { return }
-        items[index].found = found
+        (items[index].found, items[index].isUploaded) = (found, nil)
         save()
     }
 
@@ -91,18 +159,67 @@ public final class CheckLog {
 
     private func rename(_ cause: Check.Cause) {
         let old = items[0]
-        items[0] = Check(id: old.id, date: old.date, cause: cause, found: old.found, isSent: old.isSent)
+        items[0] = Check(id: old.id, date: old.date, cause: cause, found: old.found, isSent: old.isSent, event: old.event,
+                         reply: old.reply, answer: old.answer, missing: old.missing, version: old.version)
         save()
     }
 
     /// The hub took this: said of the newest check, where it is the one that found it.
     public func sent(_ report: Presence.Report) {
         taken(report)
-        guard load(), let newest = items.first else { return }
-        let found = Check.Found(report)
-        guard newest.found == found || newest.found == nil && now().timeIntervalSince(newest.date) < 120 else { return }
-        (items[0].found, items[0].isSent) = (found, true)
+        replied(.taken, to: report)
+    }
+
+    /// What came of telling the hub.
+    func replied(_ reply: Check.Reply, answer: String? = nil, to report: Presence.Report) {
+        guard load(), let index = items.firstIndex(where: { $0.event == nil }) else { return }
+        let found = Check.Found(report), check = items[index]
+        // (a later try that failed takes nothing back)
+        guard !check.isSent, check.found == found || check.found == nil && now().timeIntervalSince(check.date) < 120 else { return }
+        (items[index].found, items[index].isSent) = (found, reply == .taken)
+        (items[index].reply, items[index].answer, items[index].isUploaded) = (reply, answer, nil)
         save()
+    }
+
+    /// Every check the hub doesn't have as it stands, also those made without signal. One try: what doesn't get there
+    /// stays for the next time this is asked. To be asked after the area report, never before it.
+    public func upload() async {
+        guard load(), !isUploading, !isNotServed, let toHub else { return }
+        isUploading = true
+        defer { isUploading = false }
+        while true {
+            let time = now()
+            // (not the row of a wake still under way)
+            let batch = Array(items.filter { $0.isUploaded != true && $0.id != open }.reversed().prefix(CheckWire.most))
+            guard !batch.isEmpty else { return }
+            let young = batch.filter { time.timeIntervalSince($0.date) <= CheckWire.oldest }
+            var outcome = CheckUpload.stored
+            if !young.isEmpty {
+                do { outcome = try await toHub(young.map { wire($0, at: time) }) } catch { return }
+            }
+            if outcome == .notServed { isNotServed = true }
+            // (only as they went: one changed meanwhile goes again, and an emptied list is another)
+            for check in batch {
+                if let index = items.firstIndex(where: { $0 == check }) { items[index].isUploaded = true }
+            }
+            save()
+            guard outcome == .stored else { return }
+        }
+    }
+
+    private func wire(_ check: Check, at time: Date) -> CheckWire {
+        var house: String?
+        let found: String
+        switch check.found {
+        case .at(let id): (found, house) = ("firehouse", id)
+        case .inArea: found = "area"
+        case .outOfArea: found = "outside"
+        case nil: found = "unknown"
+        }
+        let told = check.reply?.rawValue ?? (isNoChange(check) ? "unchanged" : "not_sent")
+        return CheckWire(id: check.id, ageS: max(0, time.timeIntervalSince(check.date)), woke: check.cause.rawValue, found: found, at: house,
+                         told: told, answer: check.answer, missing: check.missing.flatMap { CheckWire.known.contains($0) ? $0 : nil },
+                         event: check.event?.rawValue, app: String(check.version.map { $0.isEmpty ? "0" : $0 }?.prefix(32) ?? "0"))
     }
 
     /// A wake that has its own row begins and ends.
@@ -129,7 +246,7 @@ public final class CheckLog {
         !check.isSent && check.found != nil && items.first { $0.id < check.id && $0.isSent }?.found == check.found
     }
 
-    /// Signed out.
+    /// Signed out, or automatic duty turned off.
     public func clear() {
         items = []
         isLoaded = true
@@ -162,11 +279,34 @@ public struct CheckedHub: AreaHub {
     }
     public func reportArea(_ report: Presence.Report, seq: Int) async throws(HubFailure) -> AreaAnswer {
         let answer: AreaAnswer
-        do throws(HubFailure) { answer = try await hub.reportArea(report, seq: seq) } catch { throw await ended(error) }
-        if case .taken = answer { await log.sent(report) }
+        do throws(HubFailure) { answer = try await hub.reportArea(report, seq: seq) } catch {
+            await log.replied(.failed, answer: error.word, to: report)
+            throw await ended(error)
+        }
+        switch answer {
+        case .taken: await log.sent(report)
+        case .stopped: await log.replied(.refused, answer: "stopped", to: report)
+        case .countUsed: await log.replied(.refused, answer: "count_used", to: report)
+        case .refused: await log.replied(.refused, answer: "bad_request", to: report)
+        }
         return answer
     }
     public func homeFirehouse() async throws(HubFailure) -> String? {
         do throws(HubFailure) { return try await hub.homeFirehouse() } catch { throw await ended(error) }
+    }
+}
+
+private extension HubFailure {
+    /// As a check says it.
+    var word: String {
+        switch self {
+        case .unreachable: "offline"
+        case .busy: "busy"
+        case .signInNeeded: "unauthorized"
+        case .accountInactive: "account_inactive"
+        case .notAllowed: "forbidden"
+        case .notServed: "not_found"
+        default: "unexpected"
+        }
     }
 }
