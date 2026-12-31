@@ -1,5 +1,5 @@
-# sizeup 4538fdc31c0a9e77c655f92e65fbbb87bf141905 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
-# A local merge: sizeup main 9eea8bf0 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
+# sizeup fc9f71cbdbf6c79fe3d76fa953d717bfe0cd0575 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# A local merge: sizeup main f3fa8908 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -4783,10 +4783,19 @@ components:
           - 'null'
         clear_by:
           type: string
+          description: Who gave the all clear; on an alarm the hub ended itself, why.
         clear_at:
           type:
           - number
           - 'null'
+        unconfirmed:
+          type: boolean
+          description: 'A mayday heard by one speech model with no second one agreeing (#1664): show it as not confirmed,
+            and as critical as any mayday. Left out once it is confirmed or a person has given the all clear, otherwise,
+            and by an older hub. It may be confirmed later with no second alert, or be ended, with the reason in
+            `clear_by`.
+
+            '
         rev:
           $ref: '#/components/schemas/Rev'
     AlarmList:
@@ -5657,6 +5666,13 @@ components:
           description: 'The rig is on the call only by the full department rule and nothing says it went: draw it
             lighter. Left out otherwise, and never on a cleared row. Not to be worked out from the times or the
             status.
+
+            '
+        unconfirmed:
+          type: boolean
+          description: 'The status (Responding or On scene) was worked out, not said (#1672): show it as not confirmed,
+            never as a firm one. Left out once something confirms it, otherwise, and by an older hub. Not to be
+            worked out from the times or the status.
 
             '
     Boundary:
@@ -9048,6 +9064,8 @@ components:
         stale:
           type: boolean
           description: A place over 60 s old.
+        spot:
+          $ref: '#/components/schemas/RigSpot'
     RigPhoneResult:
       type: object
       required:
@@ -9114,6 +9132,14 @@ components:
           - number
           - 'null'
           description: Degrees true; only a live place.
+        run:
+          type: boolean
+          description: 'A live rig responding or returning (#1661): solid fire engine red with a white outline.
+            Left out otherwise, and by an older hub.
+
+            '
+        spot:
+          $ref: '#/components/schemas/RigSpot'
     RigPlaces:
       type: object
       description: 'Every unit the console''s map draws, where it draws it. A unit it doesn''t draw (no known place)
@@ -9182,6 +9208,46 @@ components:
             none of my phones may; sharing ends at once.
 
             '
+    RigSpot:
+      type: object
+      description: 'Where to draw a live place when not where it was reported (#1661): on the street, not in the
+        building its phone is in. For drawing only: everything that decides from a place uses the `lat` and `lon`
+        beside it. The hub works it out; the app draws it as given.
+
+        '
+      required:
+      - ll
+      - heading
+      - 'on'
+      properties:
+        ll:
+          type: array
+          description: '[lon, lat].'
+          items:
+            type: number
+          minItems: 2
+          maxItems: 2
+        heading:
+          type: number
+          description: Degrees true, along the street.
+        'on':
+          type: string
+          description: street_centre (moving) | street_edge (standing) | stopped. Read an unknown value as other.
+        off_m:
+          type: number
+          description: Metres from the reported place.
+        held:
+          type: boolean
+          description: The phone has walked off; the rig stays where it stopped. Left out otherwise.
+        ahead:
+          type: array
+          description: 'Moving: the street on from `ll`, [lon, lat] points, to glide along between places.'
+          items:
+            type: array
+            items:
+              type: number
+            minItems: 2
+            maxItems: 2
     RouteNotice:
       type: object
       description: 'A street notice (a road closed) that lies on the likely route of a rig going to this event (docs/mobile-api.md,

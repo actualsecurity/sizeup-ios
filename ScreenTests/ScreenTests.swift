@@ -1783,6 +1783,33 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    func testARigOnItsWayIsRedAndDrawnWhereTheHubSays() throws {
+        let now = Date.now.timeIntervalSince1970
+        // (E60 responding with a place to draw it at; E61 live and not running: as before)
+        let spot: StubHub.JSON = ["ll": [-73.4962, 41.5032], "heading": 90, "on": "street_centre"]
+        hub.answer("/rigs", ["items": [
+            ["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225, "run": true, "spot": spot],
+            ["unit_id": "8", "name": "E61", "lat": 41.4994, "lon": -73.4975, "live": true, "at": now, "stale": false, "heading": NSNull()]],
+            "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        var call = try StubHub.example("IncidentDetail")
+        (call["units"], call["server_time"]) = ([["unit_id": "7", "name": "E60", "status": "ER"], ["unit_id": "8", "name": "E61", "status": "ER"]], now)
+        hub.answer("/incidents/1042", call)
+        defer { XCUIDevice.shared.appearance = .light }
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reach("Map of the call"))
+        let says = NSPredicate(format: "value CONTAINS %@", "E60, live, responding or returning")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
+        XCTAssert(String(describing: map.value).contains("E61, live, "))
+        for (appearance, name) in [(XCUIDevice.Appearance.dark, "run-dark"), (.light, "run-light")] {
+            XCUIDevice.shared.appearance = appearance
+            // (the tiles may take a moment, or not come at all: the marks are the app's own)
+            sleep(6)
+            keep(name)
+        }
+    }
+
     func testAPhoneIsSetForARigAndSaysWhenItIsNotInIt() throws {
         let now = Date.now.timeIntervalSince1970
         // (the board has the rig on a call: the list asks about being in it only then)

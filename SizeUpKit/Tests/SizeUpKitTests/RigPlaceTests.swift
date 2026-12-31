@@ -49,3 +49,29 @@ private func place(_ id: String, north: Double, live: Bool = true, age: TimeInte
         try await FakeHub(404, Data(#"{"error": {"code": "not_found", "message": "x"}}"#.utf8)).client().rigs(since: nil)
     }
 }
+
+/// The hub's `spot` is for drawing only: distances and everything else stay with the reported place.
+@Test func aRigIsDrawnAtItsSpotAndMeasuredFromItsPlace() throws {
+    var rig = place("1", north: 0.02)
+    rig.isRun = true
+    rig.spot = DrawnSpot(point: Point(latitude: 10.021, longitude: 20.001), heading: 45)
+    let mark = try #require(RigMark.marks(of: [rig], on: try call(), now: now).first)
+    #expect(mark.drawn == rig.spot?.point && mark.point == rig.point && abs(mark.away - 2226) < 5)
+    #expect(mark.isRun && mark.heading == 45)
+    let plain = try #require(RigMark.marks(of: [place("1", north: 0.02)], on: try call(), now: now).first)
+    #expect(plain.drawn == plain.point && !plain.isRun && plain.heading == 90)
+}
+
+@Test func anOldPlaceIsNeverRedAndAnEstimateNeither() throws {
+    var old = place("1", north: 0.02, age: 200), guess = place("2", north: 0.01, live: false)
+    (old.isRun, guess.isRun) = (true, true)
+    #expect(RigMark.marks(of: [old, guess], on: try call(), now: now).map(\.isRun) == [false, false])
+}
+
+@Test func runAndSpotAreReadFromTheHubAndAnOlderHubHasNeither() async throws {
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPlaces")))
+    let read = try #require(try await fake.client().rigs(since: nil))
+    #expect(read.places[0].isRun && read.places[0].spot == DrawnSpot(point: Point(latitude: 0.0011, longitude: 0.0031), heading: 90))
+    #expect(read.places[0].point == Point(latitude: 0.001, longitude: 0.003))
+    #expect(!read.places[1].isRun && read.places[1].spot == nil)
+}
