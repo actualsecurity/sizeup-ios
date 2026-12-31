@@ -71,6 +71,8 @@ struct MapScene {
     /// A mark's id, or nil for a tap on nothing.
     var onPick: (String?) -> Void = { _ in }
     var onMoved: () -> Void = {}
+    /// What is in view, once it has stopped moving: for what is asked for by area.
+    var onSettled: (MapArea, Double) -> Void = { _, _ in }
     /// A tap says what a mark is, on the map itself.
     var saysWhatIsTapped = true
     /// The person moved the map: leave it where they put it.
@@ -93,6 +95,8 @@ struct MapScene {
     private var building: (call: Point, ring: [Point]?)?
     /// The top of the lit building.
     private var litTop: Double?
+    /// The building's sides have their letters. (The streets that say which is A may come after the building.)
+    private var hasSides = false
     /// Where rigs are drawn when moved clear of the call or of each other.
     private var moved: [String: Point] = [:]
     /// Beats the rings under the rigs that are responding.
@@ -146,7 +150,31 @@ struct MapScene {
         writeCredit()
         watchForStreets()
         adoptStyle()
+        // (taken off by itself when this canvas goes)
+        NotificationCenter.default.addObserver(self, selector: #selector(filesChanged), name: .mapDataChanged, object: nil)
+        takeUpNewFiles()
         return map
+    }
+
+    /// Told off the main thread, by whoever fetched.
+    @objc private nonisolated func filesChanged() {
+        Task { @MainActor [weak self] in self?.takeUpNewFiles() }
+    }
+
+    /// A new base map is drawn where the view stands (a new style keeps the camera).
+    private func takeUpNewFiles() {
+        Task { [weak self] in
+            await MapBaseStore.refresh()
+            guard let self, let map else { return }
+            show(scene, isDark: isDark, reduceMotion: reduceMotion, on: map)
+            settled()
+        }
+    }
+
+    private func settled() {
+        guard let map, !map.bounds.isEmpty else { return }
+        let box = map.visibleCoordinateBounds
+        onSettled(MapArea(south: box.sw.latitude, west: box.sw.longitude, north: box.ne.latitude, east: box.ne.longitude), map.zoomLevel)
     }
 
     private static func style(_ isDark: Bool, _ base: MapBase) -> String {
@@ -319,6 +347,12 @@ struct MapScene {
             if band.rank == .call { layer.iconAnchor = Self.constant("bottom") }
             style.addLayer(layer)
         }
+        // (the rigs' codes where they aren't on a roof, over every mark)
+        let tags = MLNSymbolStyleLayer(identifier: Self.tagSource, source: source(Self.tagSource, style))
+        tags.iconImageName = NSExpression(forKeyPath: "image")
+        tags.iconAllowsOverlap = Self.constant(true)
+        tags.iconIgnoresPlacement = Self.constant(true)
+        style.addLayer(tags)
         draw()
     }
 
@@ -344,10 +378,11 @@ struct MapScene {
         guard let map, let style = map.style else { return }
         var closed: [MLNShape & MLNFeature] = []
         for closure in scene.closures {
-            guard case .line(let points) = closure.shape, points.count > 1 else { continue }
-            let line = Self.polyline(points)
-            line.attributes = ["full": closure.isFull ? 1 : 0]
-            closed.append(line)
+            for points in closure.lines {
+                let line = Self.polyline(points)
+                line.attributes = ["full": closure.isFull ? 1 : 0]
+                closed.append(line)
+            }
         }
         set(Self.closureSource, closed, style)
         set(Self.laySource, scene.lay.count > 1 ? [Self.polyline(scene.lay)] : [], style)
@@ -386,13 +421,13 @@ struct MapScene {
             guard let polygon = Self.polygon(shape.rings), let ring = shape.rings.first else { continue }
             polygon.attributes = ["wall": 0]
             shapes.append(polygon)
-            if !shape.number.isEmpty {
+            // (inside the outline, where the hub doesn't say: the middle of its corners)
+            let middle = Point(latitude: ring.map(\.latitude).reduce(0, +) / Double(ring.count),
+                               longitude: ring.map(\.longitude).reduce(0, +) / Double(ring.count))
+            for number in shape.numbers {
                 let point = MLNPointFeature()
-                // (inside the outline: the middle of its corners)
-                let middle = Point(latitude: ring.map(\.latitude).reduce(0, +) / Double(ring.count),
-                                   longitude: ring.map(\.longitude).reduce(0, +) / Double(ring.count))
-                point.coordinate = (shape.numberAt ?? middle).coordinate
-                point.attributes = ["number": shape.number]
+                point.coordinate = (number.at ?? middle).coordinate
+                point.attributes = ["number": number.label]
                 numbers.append(point)
             }
         }
@@ -467,12 +502,7 @@ struct MapScene {
     /// The scene's marks, and one for each closure drawn: at its point, or on the middle of its line.
     private var marks: [MapMark] {
         scene.marks + scene.closures.compactMap { closure in
-            let point: Point? = switch closure.shape {
-            case .point(let point): point
-            case .line(let points): points.isEmpty ? nil : points[points.count / 2]
-            case .unplaced: nil
-            }
-            guard let point else { return nil }
+            guard let point = closure.signAt else { return nil }
             var mark = MapMark(id: "closure:\(closure.id)", rank: .closure, look: .closure, point: point)
             (mark.title, mark.detail, mark.spoken) = (closure.street, closure.words, "\(closure.street), \(closure.words)")
             return mark
@@ -487,6 +517,7 @@ struct MapScene {
             (building, litTop) = (nil, nil)
             set(Self.buildingSource, [], style)
             set(Self.sideSource, [], style)
+            hasSides = false
             return
         }
         let rings: [[[Point]]]
@@ -509,6 +540,7 @@ struct MapScene {
 
     private func drawSides(_ ring: [Point], _ style: MLNStyle) {
         let letters = ring.isEmpty ? [] : MapSides.letters(around: ring, address: scene.address, streets: tileStreets(style))
+        hasSides = !letters.isEmpty
         set(Self.sideSource, letters.map { letter in
             let point = MLNPointFeature()
             point.coordinate = letter.point.coordinate
@@ -542,8 +574,11 @@ struct MapScene {
         }
     }
 
+    /// The tiles can come after the first drawing: the building found in them, and the street for its sides.
+    private var isBuildingUnfinished: Bool { scene.ofCall != nil && (scene.outlines == nil ? building?.ring == nil || !hasSides : !hasSides) }
+
     func mapViewDidFinishRenderingMap(_: MLNMapView, fullyRendered: Bool) {
-        if fullyRendered, isStyled, scene.outlines == nil, building?.ring == nil, scene.ofCall != nil { drawBuilding() }
+        if fullyRendered, isStyled, isBuildingUnfinished { drawBuilding() }
     }
 
     // MARK: No streets
@@ -617,7 +652,8 @@ struct MapScene {
 
     func mapView(_: MLNMapView, regionDidChangeAnimated _: Bool) {
         keepClear()
-        if scene.outlines == nil, building?.ring == nil, scene.ofCall != nil, isStyled { drawBuilding() }
+        settled()
+        if isBuildingUnfinished, isStyled { drawBuilding() }
     }
 
     /// A near hydrant falls under the call's pin: the pin stays on its point, and the hydrant's mark is drawn just clear

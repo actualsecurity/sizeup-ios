@@ -18,6 +18,8 @@ enum MarkLook: Hashable {
     /// With the rigs in quarters under it.
     case firehouse(codes: String)
     case closure
+    /// A building with site information.
+    case siteInfo
     case person(isStale: Bool)
     case point(PreplanKind, isNearby: Bool)
     case photo(heading: Double?)
@@ -58,6 +60,18 @@ enum MarkLook: Hashable {
             let icon = MapIcon.firehouse.image(theme)
             return codes.isEmpty ? icon : Self.labelled(icon, codes, size: 15, ink: ink, halo: halo)
         case .closure: return MapIcon.closure.image(theme)
+        case .siteInfo:
+            return Self.draw(CGSize(width: 22, height: 22)) {
+                let circle = UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 20, height: 20))
+                UIColor(hex: isDark ? "#3A4453" : "#1F2937").setFill()
+                circle.fill()
+                UIColor.white.setStroke()
+                circle.lineWidth = 1.5
+                circle.stroke()
+                let paper = UIImage(systemName: "doc.text.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))?
+                    .withTintColor(.white, renderingMode: .alwaysOriginal)
+                if let paper { paper.draw(at: CGPoint(x: 11 - paper.size.width / 2, y: 11 - paper.size.height / 2)) }
+            }
         case .person(let isStale):
             return Self.draw(CGSize(width: 22, height: 22)) {
                 let circle = UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 20, height: 20))

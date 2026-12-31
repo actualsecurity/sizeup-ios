@@ -208,4 +208,6 @@ public enum MapPick: Hashable, Sendable {
     case layer(MapLayers.Mark)
     case closure(String)
     case person(String)
+    /// A building with site information, by its id.
+    case site(String)
 }

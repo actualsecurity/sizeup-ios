@@ -10,6 +10,8 @@ struct MapView: UIViewRepresentable {
     var nearest: Hydrant.ID? = nil
     var layers: [MapLayers.Mark] = []
     var closures: [MapClosure] = []
+    /// Buildings with site information.
+    var sites: [MapSite] = []
     /// From the hub; without them the streets' own buildings are drawn.
     var outlines: MapOutlines? = nil
     /// The camera moves only when its `turn` changes.
@@ -20,6 +22,8 @@ struct MapView: UIViewRepresentable {
     var covered = EdgeInsets()
     var onPick: (MapPick?) -> Void = { _ in }
     var onMoved: () -> Void = {}
+    /// The area in view and its zoom, each time it comes to rest.
+    var onSettled: (MapArea, Double) -> Void = { _, _ in }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -79,12 +83,17 @@ struct MapView: UIViewRepresentable {
             add(.layer(mark), .layer, .layer(mark.kind, label: mark.label), mark.point, id: "layer:\(order)", title: mark.title,
                 order: Double(mark.rank * 10_000 + order), from: mark.fromZoom)
         }
+        for site in sites {
+            add(.site(site.id), .sitePoint, .siteInfo, site.point, id: "site:\(site.id)", title: site.name, order: 1,
+                from: MapLookFile.shared.zooms.sitePoints)
+        }
         scene.closures = closures
         for closure in closures { picks["closure:\(closure.id)"] = .closure(closure.id) }
         scene.outlines = outlines
         scene.said = scene.marks.map(\.spoken).joined(separator: ". ")
         last.canvas.onPick = { [onPick] id in onPick(id.flatMap { picks[$0] }) }
         last.canvas.onMoved = onMoved
+        last.canvas.onSettled = onSettled
         if map.showsUserLocation != showsUser { map.showsUserLocation = showsUser }
         map.margin = UIEdgeInsets(top: covered.top + 28, left: covered.leading + 28, bottom: covered.bottom + 42, right: covered.trailing + 28)
         last.canvas.show(scene, isDark: scheme == .dark, reduceMotion: reduceMotion, on: map)

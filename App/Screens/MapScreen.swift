@@ -147,7 +147,7 @@ struct MapScreen: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-        case .hydrant, .layer, .closure:
+        case .hydrant, .layer, .closure, .site:
             EmptyView()
         }
     }

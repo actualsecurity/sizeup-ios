@@ -3,11 +3,21 @@ import SizeUpKit
 
 /// Where the maps' streets come from: the file on the phone when a whole one is there, else today's tiles.
 @MainActor enum MapBaseStore {
+    /// What fetches and keeps the map files; whoever makes it sets it here. Nil: only today's tiles.
+    static var files: MapFiles?
+    /// Its base map, as last asked.
+    private static var kept: URL?
+
+    /// To be asked at the start and when the files say they changed.
+    static func refresh() async { kept = await files?.baseMap() }
+
     private static var folder: URL { URL.cachesDirectory.appending(path: "basemap") }
     private static var last: (stamp: String, base: MapBase)?
 
     /// Asked again each time a map is drawn: a new file is taken up then.
     static func current() -> MapBase {
+        // (the kept file is whole, and has a new name for each version)
+        if let kept { return .file(kept) }
         var file = folder.appending(path: "base.pmtiles")
         #if DEBUG
         // (the proof with no network reads a file made for it, outside the app)

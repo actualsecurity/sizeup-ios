@@ -116,3 +116,17 @@ struct MapBesideTests {
         #expect(MapSpread.beside(rig, width: 40, height: 20, clearOf: [right]) == .init(x: -40))
     }
 }
+
+struct MapClosureTests {
+    private let a = Point(latitude: 10, longitude: 20), b = Point(latitude: 10, longitude: 20.002), c = Point(latitude: 10.001, longitude: 20.002)
+
+    private func closure(_ shape: MapClosure.Shape) -> MapClosure { MapClosure(id: "x", street: "Example Street", words: "Closed", isFull: true, shape: shape) }
+
+    @Test func anAreaIsItsOutlineAndALineOfSeveralPartsKeepsThem() throws {
+        #expect(closure(.area([[[a, b, c]]])).lines == [[a, b, c, a]])
+        #expect(closure(.lines([[a, b], [c]])).lines == [[a, b]])
+        #expect(closure(.point(a)).lines.isEmpty && closure(.point(a)).signAt == a)
+        #expect(closure(.unplaced).signAt == nil)
+        #expect(try #require(closure(.lines([[c, b], [a, b]])).signAt).metres(to: Point(latitude: 10, longitude: 20.001)) < 0.1)
+    }
+}
