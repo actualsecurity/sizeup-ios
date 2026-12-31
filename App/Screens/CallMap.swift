@@ -72,7 +72,7 @@ struct CallMap: UIViewRepresentable {
         map.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken) + photos.map { String(localized: "Photo \($0.facts)") }).joined(separator: ". ")
         // (framed anew when other rigs are coming or one has driven out of sight, not at every move)
         let coming = rigs.filter { $0.isComing && $0.away <= Self.farthestFramed }
-        let isOutOfSight = !map.bounds.isEmpty && coming.contains { !MLNCoordinateInCoordinateBounds($0.point.coordinate, map.visibleCoordinateBounds) }
+        let isOutOfSight = !map.bounds.isEmpty && coming.contains { !MLNCoordinateInCoordinateBounds($0.drawn.coordinate, map.visibleCoordinateBounds) }
         let isNews = Set(coming.map(\.id)) != last.coming || isOutOfSight
         let isDrawn = pins != last.pins || lay != last.lay
         guard isDrawn || isNews || isButtonNews else { return }    // (nothing moved: the person may be looking around)
@@ -92,8 +92,8 @@ struct CallMap: UIViewRepresentable {
             let east = max(shown.map { abs($0.longitude - point.longitude) }.max() ?? 0, 0.0004) * 1.35
             var (south, west, top, right) = (point.latitude - north, point.longitude - east, point.latitude + north, point.longitude + east)
             for rig in coming {
-                (south, top) = (min(south, rig.point.latitude), max(top, rig.point.latitude))
-                (west, right) = (min(west, rig.point.longitude), max(right, rig.point.longitude))
+                (south, top) = (min(south, rig.drawn.latitude), max(top, rig.drawn.latitude))
+                (west, right) = (min(west, rig.drawn.longitude), max(right, rig.drawn.longitude))
             }
             // (a mark stands around its place, a hydrant's words under it, a rig's name to both sides: none cut off at the edge)
             // (nor a hydrant under the Layers button)
@@ -120,16 +120,16 @@ struct CallMap: UIViewRepresentable {
                 continue
             }
             guard shown.mark != rig else { continue }
-            let isMoved = shown.mark.point != rig.point
+            let isMoved = shown.mark.drawn != rig.drawn
             shown.show(rig)
             (map.view(for: shown) as? RigView)?.show(rig)
             guard isMoved else { continue }
             if reduceMotion {
-                shown.coordinate = rig.point.coordinate
+                shown.coordinate = rig.drawn.coordinate
             } else {
                 // (as long as it is until the next place comes)
                 UIView.animate(withDuration: 5, delay: 0, options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
-                    shown.coordinate = rig.point.coordinate
+                    shown.coordinate = rig.drawn.coordinate
                 }
             }
         }
@@ -324,7 +324,7 @@ final class PersonAnnotation: MLNPointAnnotation {
     init(_ person: RigPerson) {
         self.person = person
         super.init()
-        coordinate = person.point.coordinate
+        coordinate = person.drawn.coordinate
         title = person.written
         subtitle = String(localized: "On the way for \(person.rig)")
     }
@@ -362,7 +362,7 @@ final class RigAnnotation: MLNPointAnnotation {
     init(_ mark: RigMark) {
         self.mark = mark
         super.init()
-        coordinate = mark.point.coordinate
+        coordinate = mark.drawn.coordinate
         show(mark)
     }
 
@@ -375,7 +375,7 @@ final class RigAnnotation: MLNPointAnnotation {
     }
 }
 
-/// Live is filled and solid; old is grey and says how old; estimated is white with a dashed edge and says "est.".
+/// Live is filled and solid, and fire engine red with a beacon while it responds or returns; old is grey and says how old; estimated is white with a dashed edge and says "est.".
 /// The words differ as well as the looks.
 private final class RigView: MLNAnnotationView {
     private let label = UILabel()
@@ -396,12 +396,19 @@ private final class RigView: MLNAnnotationView {
     func show(_ mark: RigMark) {
         let names = mark.names.count > 3 ? "\(mark.names[0]) +\(mark.names.count - 1)" : mark.names.joined(separator: " ")
         let (text, fill, ink, line): (String, UIColor, UIColor, UIColor) = switch mark.sureness {
-        case .live: ((mark.heading == nil ? "" : "\(Self.arrow(mark.heading!)) ") + names, .systemIndigo, .white, .white)
+        case .live: ((mark.heading == nil ? "" : "\(Self.arrow(mark.heading!)) ") + names, mark.isRun ? Self.engineRed : .systemIndigo, .white, .white)
         case .stale(let minutes): ("\(names) · \(minutes) min", .darkGray, .white, .white)
         case .estimated: ("\(names) est.", .white, .black, .systemIndigo)
         }
-        label.text = text
         label.textColor = ink
+        // (the beacon tells it apart without colour)
+        if mark.isRun, let beacon = UIImage(systemName: "light.beacon.max.fill", withConfiguration: UIImage.SymbolConfiguration(font: label.font))?.withTintColor(ink) {
+            let said = NSMutableAttributedString(attachment: NSTextAttachment(image: beacon))
+            said.append(NSAttributedString(string: " " + text))
+            label.attributedText = said
+        } else {
+            label.text = text
+        }
         label.sizeToFit()
         bounds = CGRect(x: 0, y: 0, width: label.bounds.width + 14, height: 26)
         label.frame = bounds
@@ -415,6 +422,9 @@ private final class RigView: MLNAnnotationView {
         layer.zPosition = mark.sureness == .estimated ? 1.2 : 1.5
     }
 
+    /// #E8101C, the website's, in light and dark.
+    private static let engineRed = UIColor(red: 0xE8 / 255, green: 0x10 / 255, blue: 0x1C / 255, alpha: 1)
+
     private static func arrow(_ heading: Double) -> String {
         ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][Int((heading / 45).rounded()) % 8]
     }
@@ -425,7 +435,7 @@ private extension RigMark {
 
     var detail: String {
         let how = switch sureness {
-        case .live: String(localized: "Live")
+        case .live: isRun ? String(localized: "Live, responding or returning") : String(localized: "Live")
         case .stale(let minutes): String(localized: "Last heard \(minutes) min ago")
         case .estimated: String(localized: "Estimated, not from the rig")
         }
@@ -435,7 +445,7 @@ private extension RigMark {
     /// For VoiceOver, to which the map is one thing.
     var spoken: String {
         let how = switch sureness {
-        case .live: String(localized: "live")
+        case .live: isRun ? String(localized: "live, responding or returning") : String(localized: "live")
         case .stale(let minutes): String(localized: "last heard \(minutes) minutes ago")
         case .estimated: String(localized: "estimated")
         }
