@@ -23,6 +23,8 @@ struct RigChoiceScreen: View {
     @State private var moves = 0
     /// A finger is on a button: it stays deaf until that is lifted.
     @State private var isTouching = false
+    /// Closed at every opening of the page.
+    @State private var isOthersOpen = false
     /// What the buttons' places are measured in: scrolling moves nothing there.
     private static let content = "rigs"
 
@@ -42,7 +44,14 @@ struct RigChoiceScreen: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if let page {
                             if page.isEmpty { Text("None of your rigs is free").font(.headline) }
-                            ForEach(page.groups) { group(of: $0, on: page, picked: picked) }
+                            if page.kind == .company { Text("You'll ride as crew").font(.subheadline).foregroundStyle(.quiet) }
+                            ForEach(page.groups) { group(of: $0, title: page.heading($0), on: page, picked: picked) }
+                            if !page.others.isEmpty {
+                                if !page.isOthersOnly { othersRow(page) }
+                                if isOthersOpen || page.isOthersOnly {
+                                    ForEach(page.others) { group(of: $0, title: $0.firehouse?.name ?? String(localized: "No station set"), on: page, picked: picked) }
+                                }
+                            }
                         }
                         if picked != nil {
                             Button { say(nil) } label: { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
@@ -68,7 +77,9 @@ struct RigChoiceScreen: View {
             settle()
         }
         // (one went out of service or came back; where the others stay put, too)
-        .onChange(of: page?.groups.map { $0.tiles.map(\.id) }) { old, _ in if old != nil { settle() } }
+        .onChange(of: page.map { ($0.groups + $0.others).map { $0.tiles.map(\.id) } }) { old, _ in if old != nil { settle() } }
+        // (the picked one is in there, or nothing is on top)
+        .onChange(of: page?.opensOthers(picked: picked) == true) { _, opens in if opens { isOthersOpen = true } }
         .task(id: moves) {
             try? await Task.sleep(for: SizeUpScreen.settling)
             while isTouching, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
@@ -80,7 +91,7 @@ struct RigChoiceScreen: View {
 
     private var isOver: Bool {
         guard let choice, crew.mine(call) == .toStation else { return true }
-        return choice.rigs.isEmpty && crew.getting(call)?.rig == nil
+        return choice.rigs.isEmpty && choice.others.isEmpty && crew.getting(call)?.rig == nil
     }
 
     private func settle() { (isSettling, moves) = (true, moves + 1) }
@@ -94,9 +105,31 @@ struct RigChoiceScreen: View {
         dismiss()
     }
 
-    @ViewBuilder private func group(of group: RigPage.Group, on page: RigPage, picked: String?) -> some View {
+    /// Opens in place: nothing over it moves.
+    private func othersRow(_ page: RigPage) -> some View {
+        Button {
+            guard !isSettling else { return }
+            isOthersOpen.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text("Other rigs").font(.headline)
+                if page.kind == .driver { Text("as crew").font(.subheadline).foregroundStyle(.quiet) }
+                Spacer()
+                Image(systemName: isOthersOpen ? "chevron.down" : "chevron.right").accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
+            .contentShape(.rect)
+        }
+        .buttonStyle(Touched(touch: touch))
+        .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
+        .accessibilityValue(isOthersOpen ? "open" : "closed")
+    }
+
+    @ViewBuilder private func group(of group: RigPage.Group, title: String, on page: RigPage, picked: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(group.firehouse?.name ?? String(localized: "No station set")).font(.headline).foregroundStyle(.quiet)
+            Text(title).font(.headline).foregroundStyle(.quiet)
                 .accessibilityAddTraits(.isHeader)
             ForEach(group.tiles.filter(\.isHighlighted)) { tile($0, in: group, on: page, picked: picked) }
             Columns(spacing: 8) {
@@ -108,12 +141,13 @@ struct RigChoiceScreen: View {
     private func tile(_ tile: RigPage.Tile, in group: RigPage.Group, on page: RigPage, picked: String?) -> some View {
         let rig = tile.rig, isPicked = picked == rig.id, isLarge = tile.isHighlighted
         // (still to be had: a driver and an officer ride together)
-        let others = crew.coming[call]?.getting(rig.id) ?? []
+        let holding = crew.coming[call].map { page.holding(rig.id, in: $0) }
         // (who has it first: the end is what a narrow tile cuts)
-        let words = [RigPage.taken(by: others), rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil].compactMap(\.self)
-        let spoken = [rig.name, rig.title, tile.isPrimary ? String(localized: "Your rig") : "", isLarge ? String(localized: "highlighted") : ""]
+        let words = [holding?.words, rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil].compactMap(\.self)
+        let mainly = page.kind == .company ? String(localized: "Main rig") : String(localized: "Your rig")
+        let spoken = [rig.name, rig.title, tile.isPrimary ? mainly : "", isLarge ? String(localized: "highlighted") : ""]
             + [rig.isDue ? String(localized: "Dispatched") : "", rig.isSpare ? String(localized: "Spare") : ""]
-            + others.map { String(localized: "\([$0.name, $0.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ")) has it") }
+            + (holding?.spoken ?? [])
         let shape = RoundedRectangle(cornerRadius: tile.isHuge ? 18 : 14)
         let check = Image(systemName: "checkmark.circle.fill"), star = Image(systemName: "star.fill")
         return Button { say(page.getting(tile, in: group)) } label: {
@@ -121,7 +155,7 @@ struct RigChoiceScreen: View {
                 if tile.isHuge {
                     HStack(spacing: 6) {
                         star
-                        if tile.isPrimary { Text("Your rig") }
+                        if tile.isPrimary { Text(mainly) }
                     }
                     .font(.title3.bold())
                     Text(rig.name).font(.system(size: hugeCode, weight: .heavy)).lineLimit(1)
@@ -135,7 +169,8 @@ struct RigChoiceScreen: View {
                 // what is learned while the page is open changes no tile's size.
                 Text("Dispatched").lineLimit(1).hidden()
                     .frame(maxWidth: .infinity)
-                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).truncationMode(.tail) }
+                    // (a little smaller before any of it is cut: "Casey is driving" on a tile three across)
+                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail) }
                     .font(tile.isHuge ? .title3.bold() : .footnote.bold())
             }
             .padding(.horizontal, 6).padding(.vertical, 6)

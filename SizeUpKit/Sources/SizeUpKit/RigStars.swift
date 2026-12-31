@@ -83,7 +83,7 @@ public final class RigStars {
         guard list.isOpen else { return }
         change { kept in
             guard let choice = list.rigChoice else { return kept.isAsked = false }
-            let now = Set((choice.rigs + (choice.sceneRigs ?? [])).map(\.name))
+            let now = Set((choice.rigs + choice.others + (choice.sceneRigs ?? []) + choice.sceneOthers).map(\.name))
             let states = Dictionary(board.filter(\.isOurs).map { ($0.name, $0.state) }) { one, _ in one }
             kept.offered = now.union(kept.offered.filter { states.isEmpty || states[$0].map { $0 != .available } == true })
             (kept.isAsked, kept.isOwnList) = (true, choice.isOwnList)

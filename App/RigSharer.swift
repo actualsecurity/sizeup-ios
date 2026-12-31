@@ -89,7 +89,8 @@ final class RigSharer: NSObject, CLLocationManagerDelegate {
     /// Their answer "Responding with the rig", just said.
     func respondedWith(_ unit: String, call: String) async {
         hubFollows()
-        ask()
+        // (never a question to somebody the hub doesn't ask about sharing)
+        if share.asksLocationWithRig { ask() }
         await session.saidWithRig(unit, call: call)
     }
 
