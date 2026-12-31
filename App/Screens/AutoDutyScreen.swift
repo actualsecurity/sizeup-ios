@@ -1,5 +1,6 @@
 import SizeUpKit
 import SwiftUI
+import UIKit
 
 /// What automatic duty does, what is sent of the person, and how to turn it off: read before iOS asks.
 struct AutoDutyScreen: View {
