@@ -141,7 +141,8 @@ private struct Paint {
 
     func hydrant(_ h: MapHydrant) -> UIImage {
         let across: CGFloat = h.isNearest ? 36 : 28, badge: CGFloat = h.isNearest ? 20 : 17
-        let size = across + 10, middle = size / 2
+        // (room around the disc, so that the letter sits on its shoulder and the hydrant still shows)
+        let size = across + 20, middle = size / 2
         let blue = Self.rgb(h.isNearest ? (isNight ? 0x2F8BEA : 0x0A62C4) : (isNight ? 0x4C8FDB : 0x2A7DD1))
         return render(CGSize(width: size, height: size)) {
             let ground = h.isOut ? Self.rgb(0x6B7280) : blue
@@ -155,9 +156,9 @@ private struct Paint {
                     Self.stroke("M\(low) \(low)L\(high) \(high)M\(high) \(low)L\(low) \(high)", color, width: width)
                 }
             } else if h.rating != nil || h.isAssumed {
-                Self.tag((h.rating ?? "") + (h.isAssumed ? "?" : ""), right: size, top: 0, height: badge, fill: .white, ink: Self.ink)
+                Self.tag((h.rating ?? "") + (h.isAssumed ? "?" : ""), left: size - max(Self.tagWidth((h.rating ?? "") + (h.isAssumed ? "?" : ""), height: badge), badge + 4), top: 0, height: badge, fill: .white, ink: Self.ink)
             }
-            if h.isRestricted, !h.isOut { Self.tag("!", left: 0, top: size - badge, height: badge, fill: Self.amber, ink: Self.ink) }
+            if h.isRestricted, !h.isOut { Self.tag("!", left: 1, top: size - badge - 1, height: badge, fill: Self.amber, ink: Self.ink) }
         }
     }
 
