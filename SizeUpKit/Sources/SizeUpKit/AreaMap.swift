@@ -31,11 +31,6 @@ public struct AreaMap: Hashable, Sendable {
         public var name: String { place.name }
         public var point: Point { place.point }
         public var heading: Double? { sureness == .live ? place.heading : nil }
-
-        /// The same as a call map's mark, for the view that draws those.
-        public var mark: RigMark {
-            RigMark(id: id, names: [name], point: point, sureness: sureness, heading: heading, isComing: isGoing, away: 0)
-        }
     }
 
     /// A rig that is in quarters, as its firehouse lists it.
