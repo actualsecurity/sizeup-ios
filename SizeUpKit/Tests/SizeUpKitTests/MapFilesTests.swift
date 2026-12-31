@@ -77,12 +77,15 @@ private final class Hub: MapFileSource, @unchecked Sendable {
     var asked: [String] = []
     var chunk = 1000
     var onPart: (() -> Void)?
+    var onTile: (() -> Void)?
+    var isAllDamaged = false, areTilesGone = false
+    var said: Int?
 
     func baseMapInfo() async throws(HubFailure) -> MapAnswer {
         asked.append("info")
         if let failure { throw failure }
         let hash = SHA256.hash(data: base).map { String(format: "%02x", $0) }.joined()
-        return .new(json(["version": version, "bytes": base.count, "sha256": sha ?? hash]), etag: nil)
+        return .new(json(["version": version, "bytes": said ?? base.count, "sha256": sha ?? hash]), etag: nil)
     }
 
     func outlineIndex(etag: String?) async throws(HubFailure) -> MapAnswer {
@@ -98,12 +101,14 @@ private final class Hub: MapFileSource, @unchecked Sendable {
 
     func outlineTile(x: Int, y: Int) async throws(HubFailure) -> MapAnswer {
         asked.append("tile \(x)")
-        guard let tile = tiles[x] else { throw .notServed }
+        onTile?()
+        guard !areTilesGone, let tile = tiles[x] else { throw .notServed }
         return .new(json(tile), etag: nil)
     }
 
     func part(of what: MapDownload, from start: Int, count: Int, ifRange: String?) async throws(HubFailure) -> MapPartAnswer {
-        let data = what == .allOutlines ? gzip(json(["z": 15, "format": "delta-1", "tiles": Array(tiles.values)])) : base
+        let data = what != .allOutlines ? base
+            : isAllDamaged ? Data("damaged".utf8) : gzip(json(["z": 15, "format": "delta-1", "tiles": Array(tiles.values)]))
         let etag = what == .allOutlines ? "all" : version
         asked.append((what == .allOutlines ? "all" : "base") + " \(start)")
         onPart?()
@@ -267,4 +272,160 @@ func nothingIsLeftWhenThePhoneIsRefused(failure: HubFailure) async {
     await kept.update(features: ["map_base": true])
     try? await Task.sleep(for: .milliseconds(100))
     #expect(await kept.baseMap() == nil)
+}
+
+/// A file that can't be written over, as on a full disk.
+private func lock(_ file: URL, _ isLocked: Bool = true) throws {
+    try FileManager.default.setAttributes([.immutable: isLocked], ofItemAtPath: file.path)
+}
+
+private func map(_ byte: UInt8) -> Data {
+    // (a PMTiles header with every part empty, at the start)
+    var data = Data("PMTiles".utf8) + [3]
+    data += Data(repeating: 0, count: 119)
+    return data + Data(repeating: byte, count: 2000)
+}
+
+@Test func aStateThatCantBeWrittenLosesNoMap() async throws {
+    let hub = Hub(), phone = Phone(), folder = room()
+    let state = folder.appending(path: "state.json")
+    defer {
+        try? lock(state, false)
+        try? FileManager.default.removeItem(at: folder)
+    }
+    hub.base = map(1)
+    let kept = files(hub, phone, at: folder)
+    await kept.update(features: ["map_base": true])
+    try lock(state)
+    hub.version = "00000000000000bb"
+    hub.base = map(2)
+    for _ in 0..<2 {
+        phone.now += 86_400
+        await kept.update(features: ["map_base": true])
+    }
+    let file = try #require(await files(hub, phone, at: folder).baseMap())
+    #expect(try Data(contentsOf: file) == map(1))
+}
+
+@Test(arguments: ["not json", "{}", "{\"base\": 7, \"tiles\": []}"])
+func aStateThatCantBeReadHidesNoGoodMap(written: String) async throws {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.base = map(1)
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    try Data(written.utf8).write(to: folder.appending(path: "state.json"))
+    let later = files(hub, phone, at: folder)
+    #expect(await later.baseMap() != nil)
+    await later.update(features: ["map_base": true])
+    #expect(await later.baseMap() != nil)
+}
+
+@Test func aBaseMapThatWasNoGoodWaitsADayWhateverIsStarted() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.base = bytes
+    hub.sha = String(repeating: "0", count: 64)
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    hub.asked = []
+    phone.now += 3600
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    #expect(hub.asked == ["info"])
+    hub.asked = []
+    phone.now += 86_400
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    #expect(hub.asked.contains("base 0"))
+}
+
+@Test func aPartOfAnOlderVersionIsRemoved() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.base = bytes
+    hub.onPart = { phone.call = phone.now }
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    let old = folder.appending(path: "base-\(hub.version).part")
+    #expect(FileManager.default.fileExists(atPath: old.path))
+    hub.onPart = nil
+    hub.version = "00000000000000bb"
+    phone.now += 60
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    #expect(!FileManager.default.fileExists(atPath: old.path))
+}
+
+@Test func aBaseMapFarOverItsSizeIsNeverAskedFor() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.said = 60_000_001
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    #expect(hub.asked == ["info"])
+}
+
+@Test func theOneFileIsNotTriedAgainAtEveryStart() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.tiles = [1: tile(x: 1)]
+    hub.isAllDamaged = true
+    hub.areTilesGone = true
+    await files(hub, phone, at: folder).update(features: ["map_outlines": true])
+    hub.asked = []
+    await files(hub, phone, at: folder).update(features: ["map_outlines": true])
+    #expect(hub.asked == ["index", "tile 1"])
+}
+
+private func many(_ count: Int, version: String) -> [Int: [String: Any]] {
+    Dictionary(uniqueKeysWithValues: (1...count).map { ($0, tile(x: $0, version: version)) })
+}
+
+@Test func tilesAreWrittenDownAsTheyCome() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.chunk = 1_000_000
+    hub.tiles = many(3, version: "v1")
+    await files(hub, phone, at: folder).update(features: ["map_outlines": true])
+    hub.tiles = many(3, version: "v2")
+    hub.onTile = { if hub.asked.last == "tile 2" { phone.call = phone.now } }
+    phone.now += 86_400
+    await files(hub, phone, at: folder).update(features: ["map_outlines": true])
+    hub.onTile = nil
+    hub.asked = []
+    phone.now += 60
+    await files(hub, phone, at: folder).update(features: ["map_outlines": true])
+    #expect(hub.asked == ["index", "tile 3"])                  // (the first two were written down before the call)
+}
+
+@Test(arguments: [(30, true), (31, false)])
+func manyChangedTilesWaitForWiFi(count: Int, overMobile: Bool) async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.chunk = 1_000_000
+    hub.tiles = many(count, version: "v1")
+    let kept = files(hub, phone, at: folder)
+    await kept.update(features: ["map_outlines": true])
+    hub.tiles = many(count, version: "v2")
+    hub.asked = []
+    phone.now += 86_400
+    phone.expensive = true
+    await kept.update(features: ["map_outlines": true])
+    #expect(hub.asked.count == (overMobile ? count + 1 : 1))
+    hub.asked = []
+    await kept.update(features: ["map_outlines": true])
+    #expect(hub.asked.isEmpty)
+    phone.expensive = false
+    await kept.update(features: ["map_outlines": true])
+    #expect(hub.asked.count == (overMobile ? 0 : count + 1))
+}
+
+@Test func aFullDiskOrAnAnswerThatCantBeReadIsNotTriedAtOnce() async throws {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.tiles = [1: tile(x: 1)]
+    hub.isAllDamaged = true
+    // (nothing can be written where the tile goes)
+    try FileManager.default.createDirectory(at: folder.appending(path: "tile-1-14525.z/x"), withIntermediateDirectories: true)
+    let kept = files(hub, phone, at: folder)
+    for (after, asks) in [(0.0, true), (599, false), (1, true), (1199, false), (1, true)] {
+        phone.now += after
+        hub.asked = []
+        await kept.update(features: ["map_outlines": true])
+        #expect(hub.asked.isEmpty != asks)
+    }
 }

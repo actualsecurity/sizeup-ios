@@ -54,12 +54,35 @@ public struct MapFetchConditions: Sendable {
 /// The map files kept on the phone: the base map (`map_base`) and the outlines (`map_outlines`). One folder, out of the
 /// backup and unreadable before the first unlock. Everything here runs off the main thread.
 public actor MapFiles {
+    /// Every field is read by itself, so a state of another version of the app never hides what is on disk.
     private struct State: Codable {
         var base: String?
         var tiles: [String: Tile] = [:]
         var indexETag: String?
         var credit = ""
         var partials: [String: Partial] = [:]
+        /// A base map that was no good, and the outlines' one file while it is tried: not again for a day, not even
+        /// after the app was ended in the middle of it.
+        var failedBase: Failed?
+        var allTried: Date?
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let said = try decoder.container(keyedBy: CodingKeys.self)
+            func read<Value: Decodable>(_ key: CodingKeys) -> Value? { try? said.decode(Value.self, forKey: key) }
+            base = read(.base)
+            tiles = read(.tiles) ?? [:]
+            indexETag = read(.indexETag)
+            credit = read(.credit) ?? ""
+            partials = read(.partials) ?? [:]
+            failedBase = read(.failedBase)
+            allTried = read(.allTried)
+        }
+    }
+    private struct Failed: Codable {
+        var version: String
+        var at: Date
     }
     private struct Tile: Codable {
         var version: String
@@ -77,9 +100,15 @@ public actor MapFiles {
         struct Entry: Decodable { let x, y: Int; let version: String; let bbox: [Double] }
     }
     private enum Stop: Error { case stop }
+    /// What came is not a file this could be.
+    private struct Broken: Error {}
 
     static let chunk = 512 * 1024
-    private static let baseMax = 500_000_000, allMax = 64_000_000, allUnpackedMax = 256_000_000, tileMax = 4_000_000
+    private static let allPart = "outlines-all.part"
+    /// Some times what they are now (7 to 10 MB the base map; 3.6 MB the outlines, 10 MB unpacked).
+    static let baseMax = 60_000_000, allMax = 16_000_000, allUnpackedMax = 48_000_000, tileMax = 4_000_000
+    /// More changed tiles than this wait for Wi-Fi.
+    static let tilesOverMobile = 30
     /// More tiles than this in view: too far out for outlines to be seen.
     static let viewMax = 64
 
@@ -89,6 +118,9 @@ public actor MapFiles {
     private let now: @Sendable () -> Date
     private var state: State?
     private var checked: [String: Date] = [:]
+    /// After a full disk or an answer that can't be read: 10 minutes, doubling to a day.
+    private var holdOff: [String: (until: Date, wait: TimeInterval)] = [:]
+    private var waitsForWiFi = false
     private var notBefore = Date.distantPast
     private var isRunning = false
     private var isChanged = false
@@ -159,6 +191,7 @@ public actor MapFiles {
         generation += 1
         try? FileManager.default.removeItem(at: folder)
         (state, checked, decoded, notBefore) = (nil, [:], [:], .distantPast)
+        (holdOff, waitsForWiFi) = ([:], false)
         isChanged = false
         changed()
     }
@@ -166,13 +199,29 @@ public actor MapFiles {
     /// One file's turn, once a day. `body` says whether it got to the end; a failure of its own leaves the other's turn.
     private func turn(_ name: String, _ started: Int, _ body: (Int) async throws -> Bool) async throws {
         if let at = checked[name], now().timeIntervalSince(at) < 86_400 { return }
+        if let held = holdOff[name], now() < held.until { return }
         do {
-            if try await body(started) { checked[name] = now() }
-        } catch let failure as HubFailure where failure == .signInNeeded || failure == .accountInactive {
-            throw failure
-        } catch HubFailure.notServed {
-            checked[name] = now()                              // (there is none: what is here stays)
-        } catch {}
+            if try await body(started) {
+                checked[name] = now()
+                holdOff[name] = nil
+            }
+        } catch let failure as HubFailure {
+            switch failure {
+            case .signInNeeded, .accountInactive: throw failure
+            case .notServed: checked[name] = now()             // (there is none: what is here stays)
+            case .unexpected: backOff(name)
+            default: break                                     // (no network, or busy: the next time)
+            }
+        } catch is Stop {
+        } catch is CancellationError {
+        } catch {
+            backOff(name)
+        }
+    }
+
+    private func backOff(_ name: String) {
+        let wait = min(86_400, holdOff[name].map { $0.wait * 2 } ?? 600)
+        holdOff[name] = (now().addingTimeInterval(wait), wait)
     }
 
     private func updateBase(_ started: Int) async throws -> Bool {
@@ -182,30 +231,46 @@ public actor MapFiles {
         guard case .new(let data, _) = answer else { return put(off: answer) }
         let info = try JSONDecoder().decode(BaseInfo.self, from: data)
         guard info.version.count == 16, info.version.allSatisfy(\.isHexDigit), info.bytes > 0, info.bytes <= Self.baseMax else { return true }
-        if info.version == state?.base, baseMap() != nil { return true }
+        let have = baseMap()
+        let isHere = info.version == state?.base && have != nil
         let partial = folder.appending(path: "base-\(info.version).part")
-        // (a 404 here: there is a newer one by now, so ask again next time)
-        do { guard try await download(.base(version: info.version), to: partial, limit: Self.baseMax, overMobile: baseMap() == nil, started)
-             else { return false } }
-        catch HubFailure.notServed {
+        // (parts of versions no longer wanted)
+        for name in names() where name.hasPrefix("base-") && name.hasSuffix(".part") && (isHere || name != partial.lastPathComponent) {
+            discard(folder.appending(path: name))
+        }
+        if isHere { return true }
+        if let failed = state?.failedBase, failed.version == info.version, now().timeIntervalSince(failed.at) < 86_400 { return true }
+        let failed = Failed(version: info.version, at: now())
+        do {
+            guard try await download(.base(version: info.version), to: partial, limit: Self.baseMax, overMobile: have == nil, started)
+            else { return false }
+        } catch HubFailure.notServed {                         // (there is a newer one by now: ask again next time)
             discard(partial)
             return false
+        } catch is Broken {
+            try commit { $0.failedBase = failed }
+            return true
         }
+        try commit { $0.failedBase = failed }                  // (tried, before it is read)
         guard Self.size(partial) == info.bytes, Self.sha256(partial) == info.sha256 else {
             discard(partial)
-            return true                                        // (tried again tomorrow, not at once)
+            return true
         }
         let file = baseFile(info.version)
         try? FileManager.default.removeItem(at: file)
         try FileManager.default.moveItem(at: partial, to: file)    // a rename: whole, or not there
-        state?.base = info.version
-        state?.partials[partial.lastPathComponent] = nil
-        save()
+        // (not written down, not moved on: the map there was stays the one)
+        try commit {
+            $0.base = info.version
+            $0.partials[partial.lastPathComponent] = nil
+            $0.failedBase = nil
+        }
         isChanged = true
         return true
     }
 
     private func updateOutlines(_ started: Int) async throws -> Bool {
+        if waitsForWiFi, await conditions().isExpensive { return false }
         try await allowed(started, overMobile: true)
         let answer = try await source.outlineIndex(etag: state?.indexETag)
         try still(started)
@@ -216,13 +281,22 @@ public actor MapFiles {
         guard index.z == 15, index.format == OutlineReader.format, !index.tiles.isEmpty, index.tiles.count <= 20_000 else { return true }
         let listed = Dictionary(index.tiles.filter { (0..<32_768).contains($0.x) && (0..<32_768).contains($0.y) }
             .map { ("\($0.x)-\($0.y)", $0) }) { first, _ in first }
-        state?.credit = index.credit
-        if state?.tiles.isEmpty == true {
+        try commit { $0.credit = index.credit }
+        let isAllDue = state?.tiles.isEmpty == true && state?.allTried.map { now().timeIntervalSince($0) >= 86_400 } != false
+        if isAllDue {
             guard try await takeAll(listed, started) else { return false }
+        } else {
+            discard(folder.appending(path: Self.allPart))
         }
+        let stale = listed.sorted { $0.key < $1.key }.filter { state?.tiles[$0.key]?.version != $0.value.version }
+        let isMany = stale.count > Self.tilesOverMobile
+        waitsForWiFi = false
         var isWhole = true
-        for (key, entry) in listed.sorted(by: { $0.key < $1.key }) where state?.tiles[key]?.version != entry.version {
-            try await allowed(started, overMobile: true)       // (only what changed: small)
+        for (key, entry) in stale {
+            do { try await allowed(started, overMobile: !isMany) } catch {
+                waitsForWiFi = isMany
+                throw error
+            }
             let reply: MapAnswer
             do { reply = try await source.outlineTile(x: entry.x, y: entry.y) } catch HubFailure.notServed {
                 isWhole = false
@@ -230,23 +304,29 @@ public actor MapFiles {
             }
             try still(started)
             guard case .new(let tile, _) = reply else { return put(off: reply) }
-            guard let object = try? JSONSerialization.jsonObject(with: tile) as? [String: Any],
-                  let version = object["version"] as? String, OutlineReader.shapes(object: object) != nil,
-                  keep(tile, key: key, version: version, box: entry.bbox) else {
+            guard tile.count <= Self.tileMax, let object = try? JSONSerialization.jsonObject(with: tile) as? [String: Any],
+                  let version = object["version"] as? String, OutlineReader.shapes(object: object) != nil else {
                 isWhole = false
                 continue
             }
+            try keep(tile, key: key, version: version, box: entry.bbox)
+            try commit { _ in }                                // (as it goes: an app ended here asks for the rest only)
         }
         for key in state?.tiles.keys.filter({ listed[$0] == nil }) ?? [] { drop(tile: key) }
-        state?.indexETag = isWhole ? etag : nil
-        save()
+        try commit { $0.indexETag = isWhole ? etag : nil }
         return true
     }
 
     /// The first copy: every tile in one gzip file.
     private func takeAll(_ listed: [String: Index.Entry], _ started: Int) async throws -> Bool {
-        let partial = folder.appending(path: "outlines-all.part")
-        guard try await download(.allOutlines, to: partial, limit: Self.allMax, overMobile: true, started) else { return false }
+        let partial = folder.appending(path: Self.allPart)
+        do {
+            guard try await download(.allOutlines, to: partial, limit: Self.allMax, overMobile: true, started) else { return false }
+        } catch is Broken {
+            try commit { $0.allTried = now() }
+            return true
+        }
+        try commit { $0.allTried = now() }                     // (tried, before it is read)
         defer { discard(partial) }
         guard let packed = try? Data(contentsOf: partial), let plain = inflated(packed, window: 31, limit: Self.allUnpackedMax),
               let whole = try? JSONSerialization.jsonObject(with: plain) as? [String: Any], let tiles = whole["tiles"] as? [[String: Any]]
@@ -254,10 +334,10 @@ public actor MapFiles {
         for tile in tiles {
             guard let x = tile["x"] as? Int, let y = tile["y"] as? Int, let version = tile["version"] as? String,
                   let entry = listed["\(x)-\(y)"], OutlineReader.shapes(object: tile) != nil,
-                  let alone = try? JSONSerialization.data(withJSONObject: tile) else { continue }
-            _ = keep(alone, key: "\(x)-\(y)", version: version, box: entry.bbox)
+                  let alone = try? JSONSerialization.data(withJSONObject: tile), alone.count <= Self.tileMax else { continue }
+            try keep(alone, key: "\(x)-\(y)", version: version, box: entry.bbox)
         }
-        save()
+        try commit { $0.allTried = nil }
         return true
     }
 
@@ -286,11 +366,10 @@ public actor MapFiles {
             }
             guard part.start == have, !part.data.isEmpty, part.total <= limit, part.data.count <= part.total - have else {
                 discard(file)
-                return false
+                throw Broken()
             }
             try append(part.data, to: file)
-            state?.partials[name] = Partial(etag: part.etag, total: part.total)
-            save()
+            try commit { $0.partials[name] = Partial(etag: part.etag, total: part.total) }
             if have + part.data.count >= part.total { return true }
         }
     }
@@ -322,12 +401,50 @@ public actor MapFiles {
     /// Nil while it can't be read (before the first unlock): then nothing is done, so nothing is written over.
     private func load() -> State? {
         if let state { return state }
-        do { state = try stateFile.read() ?? State() } catch { return nil }
+        var read: State
+        do { read = try stateFile.read() ?? State() } catch { return nil }
+        // A state that is lost or says nothing must not hide a good map: the one that is there is taken up.
+        if read.base.map({ !FileManager.default.fileExists(atPath: baseFile($0).path) }) != false, let found = wholeMapOnDisk() {
+            read.base = found
+            try? stateFile.write(read)
+        }
+        state = read
         return state
     }
 
-    private func save() {
-        if let state { try? stateFile.write(state) }
+    private func wholeMapOnDisk() -> String? {
+        names().filter { $0.hasPrefix("base-") && $0.hasSuffix(".pmtiles") }
+            .filter { Self.isWholeMap(folder.appending(path: $0)) }
+            .max { Self.date(folder.appending(path: $0)) < Self.date(folder.appending(path: $1)) }
+            .map { String($0.dropFirst("base-".count).dropLast(".pmtiles".count)) }
+    }
+
+    /// A PMTiles file with its header, and every part the header names inside it.
+    private static func isWholeMap(_ file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 127), header.count == 127, let size = try? handle.seekToEnd() else { return false }
+        let bytes = [UInt8](header)
+        guard bytes[0..<7].elementsEqual("PMTiles".utf8), bytes[7] == 3 else { return false }
+        func number(_ at: Int) -> UInt64 { (0..<8).reduce(0) { $0 | UInt64(bytes[at + $1]) << (8 * $1) } }
+        return [8, 24, 40, 56].allSatisfy { at in
+            let (end, isTooFar) = number(at).addingReportingOverflow(number(at + 8))
+            return !isTooFar && end <= size
+        }
+    }
+
+    private static func date(_ file: URL) -> Date {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date ?? .distantPast
+    }
+
+    private func names() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] }
+
+    /// The state moves on only once it is written.
+    private func commit(_ change: (inout State) -> Void) throws {
+        guard var next = state else { throw Stop.stop }
+        change(&next)
+        try stateFile.write(next)
+        state = next
     }
 
     private func prepare() {
@@ -343,35 +460,36 @@ public actor MapFiles {
 
     /// Older base maps go on the next round, not under the map's feet.
     private func sweep() {
-        guard let current = state?.base else { return }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        // (never while the current one isn't there: then another may be all there is)
+        guard let current = state?.base, FileManager.default.fileExists(atPath: baseFile(current).path) else { return }
+        for name in names()
         where name.hasPrefix("base-") && name.hasSuffix(".pmtiles") && name != baseFile(current).lastPathComponent {
             try? FileManager.default.removeItem(at: folder.appending(path: name))
         }
     }
 
-    private func keep(_ tile: Data, key: String, version: String, box: [Double]) -> Bool {
-        guard tile.count <= Self.tileMax, let packed = try? (tile as NSData).compressed(using: .zlib) as Data else { return false }
+    /// The file only; `commit` writes it down. Throws on a full disk.
+    private func keep(_ tile: Data, key: String, version: String, box: [Double]) throws {
+        let packed = try (tile as NSData).compressed(using: .zlib) as Data
         var options: Data.WritingOptions = [.atomic]
         #if os(iOS)
         options.insert(.completeFileProtectionUntilFirstUserAuthentication)
         #endif
-        guard (try? packed.write(to: tileFile(key), options: options)) != nil else { return false }
+        try packed.write(to: tileFile(key), options: options)
         state?.tiles[key] = Tile(version: version, box: box)
         decoded[key] = nil
         isChanged = true
-        return true
     }
 
     /// Gone, and asked for again the next time.
     private func drop(tile key: String) {
         try? FileManager.default.removeItem(at: tileFile(key))
-        state?.tiles[key] = nil
+        state?.tiles[key] = nil                                // (gone from disk, whether or not that can be written)
         state?.indexETag = nil
         decoded[key] = nil
         checked["outlines"] = nil
         isChanged = true
-        save()
+        try? commit { _ in }
     }
 
     private func append(_ data: Data, to file: URL) throws {
@@ -392,8 +510,7 @@ public actor MapFiles {
 
     private func discard(_ file: URL) {
         try? FileManager.default.removeItem(at: file)
-        state?.partials[file.lastPathComponent] = nil
-        save()
+        if state?.partials[file.lastPathComponent] != nil { try? commit { $0.partials[file.lastPathComponent] = nil } }
     }
 
     private func changed() {
@@ -409,7 +526,12 @@ public actor MapFiles {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         var hash = SHA256()
-        while let data = try? handle.read(upToCount: 1 << 20), !data.isEmpty { hash.update(data: data) }
+        // (a pool each piece, so that the file is never all in memory)
+        while autoreleasepool(invoking: {
+            guard let data = try? handle.read(upToCount: 1 << 20), !data.isEmpty else { return false }
+            hash.update(data: data)
+            return true
+        }) {}
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
