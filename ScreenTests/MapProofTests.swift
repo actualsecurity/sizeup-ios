@@ -31,7 +31,7 @@ import XCTest
 
     private func picture(_ name: String) {
         // (the tiles and the letters are drawn a moment after the map is there)
-        Thread.sleep(forTimeInterval: 4)
+        Thread.sleep(forTimeInterval: 7)
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         picture.name = name
         picture.lifetime = .keepAlways

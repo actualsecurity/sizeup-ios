@@ -116,6 +116,7 @@ struct MapScene {
         NSLayoutConstraint.activate([missing.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 6),
                                      missing.bottomAnchor.constraint(equalTo: credit.topAnchor, constant: -6)])
         writeCredit()
+        watchForStreets()
         return map
     }
 
@@ -133,7 +134,7 @@ struct MapScene {
         if isDark != self.isDark || base != streets {
             (self.isDark, streets) = (isDark, base)
             (isStyled, missing.isHidden) = (false, true)
-            streetCheck?.cancel()
+            watchForStreets()
             map.styleJSON = Self.style(isDark, base)
         } else if isDrawn, isStyled {
             draw()
@@ -185,7 +186,6 @@ struct MapScene {
     func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
         isStyled = true
         images = [:]
-        watchForStreets()
         let look = isDark ? MapLook.night : MapLook.day
         let file = MapLookFile.shared, widths = file.widths
         let red = UIColor(hex: file.colors.call)
@@ -472,10 +472,11 @@ struct MapScene {
         streetCheck?.cancel()
         streetCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self, let style = map?.style else { return }
-            let isMissing = !["transportation", "water", "landcover", "place"].contains { !self.tileFeatures($0, style).isEmpty }
-            missing.isHidden = !isMissing
-            if isMissing { watchForStreets(after: 3) }
+            guard !Task.isCancelled, let self, let map else { return }
+            // (a style that never finished loading has none either)
+            let hasStreets = map.style.map { style in ["transportation", "water", "landcover", "place"].contains { !tileFeatures($0, style).isEmpty } } ?? false
+            missing.isHidden = hasStreets
+            if !hasStreets { watchForStreets(after: 3) }
         }
     }
 
