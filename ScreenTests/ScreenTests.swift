@@ -1803,6 +1803,7 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Use this phone"].waitForExistence(timeout: 10))
         XCTAssertTrue(hub.sent("/me/rig/position").isEmpty)
         try audit()
+        attach("rig-row-on-call")
         app.buttons["Use this phone"].tap()
         XCTAssert(text("Sharing E60's location").waitForExistence(timeout: 15))
         XCTAssertEqual(hub.sent("/me/rig/phone").last?["in_rig"] as? Bool, true)
@@ -3669,7 +3670,7 @@ final class ScreenTests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = ("checks", .keepAlways)
         add(shot)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars["Recent checks"].buttons.element(boundBy: 0).tap()   // (Settings has a bar under this sheet)
         app.buttons["Turn off"].tap()
         XCTAssert(app.buttons["Turn on"].waitForExistence(timeout: 5))
         start = Date.now

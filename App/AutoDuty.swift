@@ -191,7 +191,7 @@ final class AutoDuty {
         let content = UNMutableNotificationContent()
         switch notice {
         case .refresh:
-            content.title = "Automatic duty needs Background App Refresh"
+            content.title = "Turn on Background App Refresh"   // (a longer title is cut off on the banner)
             content.body = "With the app closed you won't go on or off duty. Open Sizeup to fix it."
         case .location:
             content.title = "Automatic duty is paused"

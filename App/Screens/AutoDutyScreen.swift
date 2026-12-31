@@ -195,10 +195,11 @@ struct DutySwitchSection: View {
                 if let held = auto.heldBack { Label(held, systemImage: "info.circle") }
                 if session.search == .failed { Label("Can't find your location. Go outside or try again.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.critical) }
                 if let trouble = session.trouble { Label(trouble, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(Color.critical) }
+                // (the sheet hangs on the button: on a section, each of its rows would present one)
                 Button("How automatic duty works") { isAboutShown = true }
                     .frame(minHeight: 44)
+                    .sheet(isPresented: $isAboutShown) { AutoDutyScreen() }
             }
-            .sheet(isPresented: $isAboutShown) { AutoDutyScreen() }
         }
     }
 }
