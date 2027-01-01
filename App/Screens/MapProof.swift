@@ -24,6 +24,7 @@ private struct MapProof: UIViewRepresentable {
     func updateUIView(_ map: FramedMap, context: Context) {
         var scene = MapScene(name: "Proof map", said: context.coordinator.base)
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_MARKS"] != nil { Self.mark(&scene, around: centre) }
+        if ProcessInfo.processInfo.environment["SIZEUP_MAP_STRIP"] != nil { Self.line(up: &scene, around: centre, zoom: zoom) }
         context.coordinator.show(scene, isDark: scheme == .dark, reduceMotion: true, on: map)
     }
 
@@ -63,7 +64,7 @@ private struct MapProof: UIViewRepresentable {
         rig("TL99", .tower, .run, 205, at(175, 165))
         rig("R99", .rescue, .other, 300, at(120, -230))
         rig("E98", .engine, .estimated, nil, at(4, 14))
-        rig("C99", .suv, .stale(minutes: 3), 220, at(-190, -120))
+        rig("9999", .suv, .stale(minutes: 3), 220, at(-190, -120))
         scene.hasRings = ProcessInfo.processInfo.environment["SIZEUP_MAP_RINGS"] != nil
         add("Nearest hydrant", .nearestHydrant, .hydrant(HydrantSign(rating: "AA", isLeast: true, words: "210 ft AA")), at(37, -41))
         scene.marks[scene.marks.count - 1].from = MapLookFile.shared.zooms.hose
@@ -75,6 +76,21 @@ private struct MapProof: UIViewRepresentable {
         scene.lay = [at(37, -41), at(-5, -14), call]
         scene.closures = [MapClosure(id: "x", street: "Example Street", words: "Closed", isFull: true, shape: .line([at(14, 42), at(47, 26)])),
                           MapClosure(id: "y", street: "Example Avenue", words: "Partly closed", isFull: false, shape: .line([at(-40, -101), at(-8, -117)]))]
+    }
+
+    /// One rig of each kind at the same places on the screen whatever the zoom, to compare their sizes.
+    private static func line(up scene: inout MapScene, around centre: CLLocationCoordinate2D, zoom: Double) {
+        let metres = 40_075_016.7 * cos(centre.latitude * .pi / 180) / (512 * pow(2, zoom))
+        let rigs: [(String, VehicleKind, MarkLook.RigState)] = [
+            ("L99", .ladder, .run), ("TL99", .tower, .run), ("AP99", .arff, .other), ("R99", .rescue, .other),
+            ("E99", .engine, .run), ("9999", .suv, .other), ("E98", .engine, .estimated), ("C99", .suv, .stale(minutes: 3))]
+        for (index, rig) in rigs.enumerated() {
+            let east = (index.isMultiple(of: 2) ? -55.0 : 55) * metres, north = (150 - Double(index / 2) * 100) * metres
+            let point = Point(latitude: centre.latitude + north / 111_320, longitude: centre.longitude + east / (111_320 * cos(centre.latitude * .pi / 180)))
+            scene.marks.append(MapMark(id: rig.0, rank: .rig, look: .closure(isFull: true), point: point, title: rig.0, spoken: rig.0))
+            scene.marks[index].rig = RigSign(kind: rig.1, code: rig.0, state: rig.2, heading: 0)
+            scene.marks[index].order = scene.marks[index].rig?.layer ?? 0
+        }
     }
 
     private struct Town: Decodable {

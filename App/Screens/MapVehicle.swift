@@ -11,9 +11,9 @@ import UIKit
         return CGSize(width: size.width, height: size.length)
     }
 
-    /// The `length` to pass: the page's or the call's, and the real one once the map's scale is bigger (105 at most).
-    static func engineLength(isInCall: Bool, metersPerPoint: Double?) -> CGFloat {
-        CGFloat(min(105, VehicleScale.shared.engineLength(isInCall: isInCall, metersPerPoint: metersPerPoint)))
+    /// The `length` to pass: one at every zoom, and the real one once the map's scale is bigger (105 at most).
+    static func engineLength(metersPerPoint: Double?) -> CGFloat {
+        CGFloat(min(105, VehicleScale.shared.engineLength(metersPerPoint: metersPerPoint)))
     }
 
     /// Centred on the vehicle's middle. `length` is an engine's, nose to tail in points; `heading` degrees from true north. With a
@@ -48,12 +48,15 @@ import UIKit
 
     private static let cache = NSCache<NSString, UIImage>()
 
-    private static func font(_ size: CGFloat) -> UIFont { .systemFont(ofSize: size, weight: .bold) }
+    /// A car's roof is short: narrow lettering there, so that a number of four digits fits at 11 points.
+    private static func font(_ size: CGFloat, _ kind: VehicleKind) -> UIFont {
+        .systemFont(ofSize: size, weight: .bold, width: kind == .suv || kind == .other ? .condensed : .standard)
+    }
 
     private static func fontSize(_ code: String, _ kind: VehicleKind, length: CGFloat) -> CGFloat? {
         let range = roof(kind), room = CGFloat(range.upperBound - range.lowerBound) * size(kind, length: length).height
         let least = kind == .suv || kind == .other ? 11 : 12
-        return stride(from: 15, through: least, by: -1).map { CGFloat($0) }.first { (code as NSString).size(withAttributes: [.font: font($0)]).width + 2 <= room }
+        return stride(from: 15, through: least, by: -1).map { CGFloat($0) }.first { (code as NSString).size(withAttributes: [.font: font($0, kind)]).width + 2 <= room }
     }
 
     private static func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> UIColor {
@@ -71,9 +74,7 @@ import UIKit
         case .outOfService: rgb(0x606060)
         case .idle, .stale, .estimated: slate
         }
-        // (close in, the aerial's rails and rungs; smaller, a thin line)
-        let isNear = length >= 2 * CGFloat(shape.leastLength)
-        let layers = shape.layers.filter { !$0.style.hasSuffix(isNear ? " lo" : " hi") }
+        let layers = shape.layers
         let scale = CGAffineTransform(scaleX: width / CGFloat(shape.width * 10), y: length / CGFloat(shape.length * 10))
         func outline(_ data: String) -> UIBezierPath {
             let path = bezier(data)
@@ -116,7 +117,7 @@ import UIKit
                 let path = outline(layer.path)
                 var fill: UIColor?, line: UIColor?, weight: CGFloat = 0.5
                 let dark = rgb(0x080A0C, 0.75)
-                switch layer.style.prefix(while: { $0 != " " }) {
+                switch layer.style {
                 case "b":
                     fill = switch state {
                     case .stale: rgb(isDark ? 0x111315 : 0xF4F5F7)          // hollow
@@ -156,10 +157,10 @@ import UIKit
             }
 
             guard let code, !code.isEmpty, let size = fontSize(code, kind, length: engine) else { return }
-            let attributes: [NSAttributedString.Key: Any] = [.font: font(size), .foregroundColor: UIColor.white]
+            let attributes: [NSAttributedString.Key: Any] = [.font: font(size, kind), .foregroundColor: UIColor.white]
             let words = (code as NSString).size(withAttributes: attributes), range = roof(kind)
             let long = min(words.width + 4, CGFloat(range.upperBound - range.lowerBound) * length)
-            let across = ceil(font(size).capHeight) + 2.5
+            let across = ceil(font(size, kind).capHeight) + 2.5
             context.translateBy(x: width / 2, y: CGFloat(range.lowerBound + range.upperBound) / 2 * length)
             // Along the rig, reading from tail to nose; turned end for end where that would be upside down.
             context.rotate(by: turn > 180 ? .pi / 2 : -.pi / 2)

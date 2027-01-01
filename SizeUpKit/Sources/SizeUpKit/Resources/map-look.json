@@ -152,10 +152,9 @@
   "town": 15
  },
  "vehicles": {
-  "engineLength": 44,
-  "inCall": 1.3,
-  "widthPerMeter": 7.2,
-  "carLength": 30
+  "engineLength": 50,
+  "widthPerMeter": 8.2,
+  "carLength": 34
  },
  "zooms": {
   "buildings": 15,
@@ -164,10 +163,9 @@
   "houseNumbers": 16.3,
   "townNamesUpTo": 15,
   "sitePoints": 15,
-  "rigTags": 17.5,
   "hose": 16.3,
-  "rigGrows": 16,
-  "rigGrown": 16.5,
+  "pinGrows": 16,
+  "pinGrown": 16.5,
   "hydrantClass": 16,
   "sides": 16.4,
   "exits": 13,

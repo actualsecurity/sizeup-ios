@@ -11,7 +11,7 @@ import XCTest
         return URL(filePath: path)
     }
 
-    private func open(_ file: URL, zoom: String, isNight: Bool = false, hasMarks: Bool = false, centre: String = MapProofTests.centre, hasRings: Bool = false) -> XCUIApplication {
+    private func open(_ file: URL, zoom: String, isNight: Bool = false, hasMarks: Bool = false, centre: String = MapProofTests.centre, hasRings: Bool = false, isStrip: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["SIZEUP_BASEMAP"] = file.path
         app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(centre),\(zoom)"
@@ -19,6 +19,7 @@ import XCTest
         if isNight { app.launchEnvironment["SIZEUP_MAP_NIGHT"] = "1" }
         if hasMarks { app.launchEnvironment["SIZEUP_MAP_MARKS"] = "1" }
         if hasRings { app.launchEnvironment["SIZEUP_MAP_RINGS"] = "1" }
+        if isStrip { app.launchEnvironment["SIZEUP_MAP_STRIP"] = "1" }
         app.launch()
         return app
     }
@@ -72,6 +73,17 @@ import XCTest
                 picture("marks-\(look)-\(rings ? "rings" : "plain")-\(zoom.replacingOccurrences(of: ".", with: "p"))")
                 app.terminate()
             }
+        }
+    }
+
+    /// The same rigs at the same places on the screen, farther out and closer in: one size until the real one is bigger.
+    func testTheRigsAtEveryZoom() throws {
+        let file = try town()
+        for zoom in ["14", "15.6", "17", "18.5"] {
+            let app = open(file, zoom: zoom, isStrip: true)
+            XCTAssert(app.descendants(matching: .any)["9999"].firstMatch.waitForExistence(timeout: 30))
+            picture("strip-\(zoom.replacingOccurrences(of: ".", with: "p"))")
+            app.terminate()
         }
     }
 

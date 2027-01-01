@@ -46,13 +46,14 @@ function path(d) {
   }
   return out;
 }
-const layers = (art) => (art.match(/<[^>]*>/g) || []).map((e) => {
+// (one drawing at every zoom: the detailed one. The website's simplified layers ("lo") are left out.)
+const layers = (art) => (art.match(/<[^>]*>/g) || []).filter((e) => !/class="[^"]* lo"/.test(e)).map((e) => {
   const tag = e.match(/^<(\w+)/)[1], a = {};
   for (const m of e.matchAll(/([\w-]+)="([^"]*)"/g)) a[m[1]] = m[2];
   const d = tag === "rect" ? rect(+a.x, +a.y, +a.width, +a.height, +(a.rx || 0))
     : tag === "circle" ? circle(+a.cx, +a.cy, +a.r) : tag === "path" ? path(a.d) : null;
   if (d === null) throw new Error("an element this can't bring over: " + tag);
-  return [a.class, d];
+  return [a.class.replace(/ hi$/, ""), d];
 });
 let swift = "// Made by Tools/map-vehicles.sh from the website's drawings (cadmap.js `V`). Do not edit.\n\n"
   + "extension VehicleShape {\n    /// In decimetres, the front at the top. Sizes in metres; the least in points.\n"
