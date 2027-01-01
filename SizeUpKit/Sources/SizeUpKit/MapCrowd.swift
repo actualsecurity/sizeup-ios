@@ -9,7 +9,11 @@ public enum MapStacks {
         public let id: String
         public let priority: Int
         public let x, y: Double
-        public init(id: String, priority: Int, x: Double, y: Double) { (self.id, self.priority, self.x, self.y) = (id, priority, x, y) }
+        /// Only spots of one group make a stack: hydrants with hydrants, never with a hazard or another point.
+        public let group: Int
+        public init(id: String, priority: Int, x: Double, y: Double, group: Int = 0) {
+            (self.id, self.priority, self.x, self.y, self.group) = (id, priority, x, y, group)
+        }
     }
 
     /// Whose sign a stack shows, the lowest first: a hazard, the least hose, a site point, a hydrant, a firehouse,
@@ -29,13 +33,27 @@ public enum MapStacks {
     public static func of(_ spots: [Spot]) -> [[String]] {
         var stacks: [(head: Spot, ids: [String])] = []
         for spot in spots.sorted(by: { ($0.priority, $0.id) < ($1.priority, $1.id) }) {
-            if let at = stacks.firstIndex(where: { hypot($0.head.x - spot.x, $0.head.y - spot.y) < near }) {
+            if let at = stacks.firstIndex(where: { hypot($0.head.x - spot.x, $0.head.y - spot.y) < near && $0.head.group == spot.group }) {
                 stacks[at].ids.append(spot.id)
             } else {
                 stacks.append((spot, [spot.id]))
             }
         }
         return stacks.map(\.ids)
+    }
+
+    /// How far a sign moves from its place to stand beside the hydrant it lies on, clear of `taken`; not at all where
+    /// it lies on none. The hydrant stays, with its length.
+    public static func aside(_ sign: MapTap.Box, from hydrants: [MapTap.Box], clearOf taken: [MapTap.Box]) -> MapLabel.Move {
+        guard let under = hydrants.first(where: { abs($0.x - sign.x) < ($0.width + sign.width) / 2 && abs($0.y - sign.y) < ($0.height + sign.height) / 2 })
+        else { return .init() }
+        let move = MapLabel.beside(under, width: sign.width, height: sign.height, clearOf: taken + hydrants)
+        return .init(x: under.x + move.x - sign.x, y: under.y + move.y - sign.y)
+    }
+
+    /// What is written beside rigs only estimated to one spot: "E98 · L98", from three on "E98 +2".
+    public static func codes(_ codes: [String]) -> String {
+        codes.count > 2 ? "\(codes[0]) +\(codes.count - 1)" : codes.joined(separator: " · ")
     }
 }
 
@@ -55,12 +73,18 @@ public enum PinSide: String, CaseIterable, Sendable {
     }
 
     /// The first side on which the head covers none of `taken` (rigs, hydrants, hazards): above, else left, right,
-    /// below; else above. `tip` is where the tip stands for each side.
+    /// below; with none free, the side where it covers the least. `tip` is where the tip stands for each side.
     public static func free(tip: (PinSide) -> (x: Double, y: Double), wide: Double, long: Double, clearOf taken: [MapTap.Box]) -> PinSide {
-        allCases.first { side in
+        func covered(_ side: PinSide) -> Double {
             let at = tip(side)
             let box = side.box(x: at.x, y: at.y, wide: wide, long: long)
-            return !taken.contains { abs(box.x - $0.x) < (box.width + $0.width) / 2 && abs(box.y - $0.y) < (box.height + $0.height) / 2 }
-        } ?? .above
+            return taken.reduce(0) { sum, other in
+                let across = min(box.x + box.width / 2, other.x + other.width / 2) - max(box.x - box.width / 2, other.x - other.width / 2)
+                let down = min(box.y + box.height / 2, other.y + other.height / 2) - max(box.y - box.height / 2, other.y - other.height / 2)
+                return sum + max(0, across) * max(0, down)
+            }
+        }
+        // (of sides that cover the same, the first)
+        return allCases.map { ($0, covered($0)) }.min { $0.1 < $1.1 }?.0 ?? .above
     }
 }

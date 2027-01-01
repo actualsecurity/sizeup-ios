@@ -42,7 +42,11 @@ struct CallMap: UIViewRepresentable {
         let lay = known?.best?.lay?.path ?? []
         last.onPick = { [onPhoto] id in if let id, id.hasPrefix("photo:") { onPhoto(String(id.dropFirst(6))) } }
         var scene = MapScene(name: String(localized: name))
-        scene.marks = pins.enumerated().flatMap { $1.marks($0, call: call) } + rigs.map { $0.onMap(units) } + people.map(\.onMap) + photos.compactMap(\.onMap)
+        scene.marks = pins.enumerated().flatMap { $1.marks($0, call: call) } + rigs.map { $0.onMap(units) } + people.map(\.onMap) + photos.compactMap(\.onMap).map { photo in
+            var photo = photo
+            photo.from = MapLookFile.shared.zooms.callPoints
+            return photo
+        }
         scene.lay = lay
         scene.ofCall = call.point
         scene.address = call.street
@@ -142,7 +146,8 @@ struct CallMap: UIViewRepresentable {
             case .call: mark = MapMark(id: "call", rank: .call, look: .call(MapCallKind(kind: call.kind, detail: call.detail), isQuiet: false), point: point)
             case .preplan(let kind):
                 mark = MapMark(id: "point:\(order)", rank: .sitePoint, look: .point(kind, isNearby: isNearby), point: point)
-                mark.from = MapLookFile.shared.zooms.sitePoints
+                // (farther out they all lie under the pin; their words are on the call's page)
+                mark.from = MapLookFile.shared.zooms.callPoints
             case .hydrant(let sign):
                 let id = "hydrant:\(hydrant?.id ?? title)"
                 let rank: MapRank = sign.isLeast ? .nearestHydrant : .hydrant
@@ -215,7 +220,7 @@ private extension RigMark {
         var mark = MapMark(id: "rig:\(id)", rank: .rig, look: .closure(isFull: true), point: drawn)
         (mark.title, mark.detail, mark.spoken, mark.glides) = (names.joined(separator: ", "), detail, spoken, true)
         mark.ahead = ahead
-        mark.rig = RigSign(kind: kind, code: MarkLook.code(names), count: names.count, state: state, heading: heading, isOnScene: !isComing)
+        mark.rig = RigSign(kind: kind, code: names.first ?? "", codes: names, state: state, heading: heading, isOnScene: !isComing)
         mark.order = mark.rig?.layer ?? 0
         return mark
     }

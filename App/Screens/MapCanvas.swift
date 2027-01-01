@@ -30,8 +30,9 @@ struct MapMark: Equatable {
 struct RigSign: Equatable {
     let kind: VehicleKind
     let code: String
-    /// Several estimated to one spot share a mark.
-    var count = 1
+    /// Several estimated to one spot share a mark: their codes.
+    var codes: [String] = []
+    var names: [String] { codes.isEmpty ? [code] : codes }
     let state: MarkLook.RigState
     /// Degrees true; nil when there is none: then it stands upright.
     let heading: Double?
@@ -119,6 +120,8 @@ struct MapScene {
     private var stacks: [String: [String]] = [:]
     private var hidden: Set<String> = []
     private var pinSides: [String: PinSide] = [:]
+    /// Points standing beside a hydrant they would lie on, in points of the screen.
+    private var aside: [String: CGVector] = [:]
     /// When each gliding mark was last heard of.
     private var heard: [String: CFTimeInterval] = [:]
     /// Rig pictures being drawn, and what each rig wore before.
@@ -131,7 +134,7 @@ struct MapScene {
     private var pulse: CADisplayLink?
     private var images: [MarkLook: String] = [:]
     private var imageCount = 0
-    private var bubble: UILabel?
+    private var bubble: UIStackView?
     private var bubbleAt: [String] = []
     private let credit = UILabel()
     /// Said when no streets have come: the marks are drawn all the same.
@@ -266,7 +269,7 @@ struct MapScene {
             let file = MapLookFile.shared.zooms
             let zooms: [(Double, Double)] = switch rank {
             case .layer: [(0, 24), (file.exits, 24), (file.mileposts, 24), (file.tracks, 24)]
-            case .sitePoint: [(0, 24), (file.sitePoints, 24)]
+            case .sitePoint: [(0, 24), (file.sitePoints, 24), (file.callPoints, 24)]
             case .hydrant: [(0, file.hydrantClass), (file.hydrantClass, file.hose), (file.hose, 24)]
             case .nearestHydrant: [(0, file.hose), (file.hose, 24)]
             default: [(0, 24)]
@@ -387,7 +390,8 @@ struct MapScene {
                 layer.iconScale = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
             }
             // (a hydrant's words stand to one side of the sign that is on the place)
-            if band.rank == .hydrant || band.rank == .nearestHydrant { layer.iconOffset = NSExpression(forKeyPath: "offset") }
+            // (and a point that would lie on a hydrant stands beside it)
+            if Self.isOffset(band.rank) { layer.iconOffset = NSExpression(forKeyPath: "offset") }
             if band.rank == .rig {
                 // (turned by the map, so that one picture serves every heading)
                 layer.iconRotation = NSExpression(forKeyPath: "heading")
@@ -403,6 +407,12 @@ struct MapScene {
         tags.iconAllowsOverlap = Self.constant(true)
         tags.iconIgnoresPlacement = Self.constant(true)
         style.addLayer(tags)
+        // (but the call's pin, which nothing lies over)
+        for band in Band.all where band.rank == .call {
+            guard let layer = style.layer(withIdentifier: band.name) else { continue }
+            style.removeLayer(layer)
+            style.addLayer(layer)
+        }
         draw()
     }
 
@@ -506,10 +516,17 @@ struct MapScene {
                 attributes["image"] = image(look(of: mark), style)
             }
             if band.rank == .call { attributes["anchor"] = Self.anchor(pinSides[mark.id] ?? .above) }
-            if band.rank == .hydrant || band.rank == .nearestHydrant { attributes["offset"] = [Double(shift(of: mark)), 0] }
+            if Self.isOffset(band.rank) {
+                let beside = aside[mark.id] ?? .zero
+                attributes["offset"] = [Double(shift(of: mark) + beside.dx), Double(beside.dy)]
+            }
             point.attributes = attributes
             return point
         }, style)
+    }
+
+    private static func isOffset(_ rank: MapRank) -> Bool {
+        rank == .hydrant || rank == .nearestHydrant || rank == .sitePoint || rank == .firehouse
     }
 
     private static func anchor(_ side: PinSide) -> String {
@@ -556,7 +573,7 @@ struct MapScene {
 
     /// Whether its code is read off the roof: at every zoom, where it fits there; else a label stands beside it.
     private func hasCodeOnRoof(_ rig: RigSign, id: String) -> Bool {
-        rig.count == 1 && stacks[id] == nil && MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(pictureLength))
+        rig.names.count == 1 && stacks[id] == nil && MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(pictureLength))
     }
 
     private func look(of mark: MapMark) -> MarkLook {
@@ -724,7 +741,9 @@ struct MapScene {
         streetCheck?.cancel()
         streetCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self, let map, !map.bounds.isEmpty else { return }
+            guard !Task.isCancelled, let self, let map else { return }
+            // (a map that isn't being looked at draws nothing, and that says nothing about its streets)
+            guard map.window != nil, !map.bounds.isEmpty, UIApplication.shared.applicationState == .active else { return watchForStreets(after: 3) }
             let hasStreets = map.style.map { style in
                 let ground = style.layers.filter { ($0 as? MLNVectorStyleLayer)?.sourceIdentifier == MapStyle.source }.map(\.identifier)
                 return !map.visibleFeatures(in: map.bounds, styleLayerIdentifiers: Set(ground)).isEmpty
@@ -821,13 +840,28 @@ struct MapScene {
             var isPhoto = false
             if case .photo = mark.look { isPhoto = true }
             let priority = mark.rig == nil ? MapStacks.priority(mark.rank, isHazard: mark.isHazard, isPhoto: isPhoto) : 0
-            return MapStacks.Spot(id: mark.id, priority: priority, x: at.x, y: at.y)
+            let isHydrant = mark.rank == .hydrant || mark.rank == .nearestHydrant
+            return MapStacks.Spot(id: mark.id, priority: priority, x: at.x, y: at.y, group: isHydrant ? 1 : 0)
         }
         let points: Set<MapRank> = [.nearestHydrant, .sitePoint, .hydrant, .firehouse]
         let all = MapStacks.of(shown.filter { $0.rig == nil && points.contains($0.rank) }.map(spot))
             + MapStacks.of(shown.filter { $0.rig?.state == .estimated }.map(spot))
         stacks = Dictionary(all.filter { $0.count > 1 }.map { ($0[0], $0) }) { first, _ in first }
         hidden = Set(all.flatMap { $0.dropFirst() })
+    }
+
+    /// Hydrants stay where they are, with their words: a point that would lie on one stands beside it.
+    private func stepAside(_ shown: [MapMark]) {
+        aside = [:]
+        let hydrants = shown.filter { $0.rank == .hydrant || $0.rank == .nearestHydrant }.map { box($0) }
+        var taken = shown.filter { $0.rank == .sitePoint || $0.rank == .firehouse }.map { box($0) }
+        for mark in shown where mark.rank == .sitePoint || mark.rank == .firehouse {
+            let sign = box(mark)
+            let move = MapStacks.aside(sign, from: hydrants, clearOf: taken.filter { $0.id != mark.id })
+            guard move != .init() else { continue }
+            aside[mark.id] = CGVector(dx: move.x, dy: move.y)
+            taken.append(box(mark))
+        }
     }
 
     /// The side of each call's pin that covers no rig, hydrant or hazard.
@@ -857,6 +891,7 @@ struct MapScene {
         let all = marks, shown = all.filter { isShownAtThisZoom($0) }
         stack(shown)
         let seen = shown.filter { !hidden.contains($0.id) }
+        stepAside(seen)
         turnPins(seen)
         drawLetters(style)
         // (one picture for a range of lengths: the map draws it as big as it should be)
@@ -887,13 +922,15 @@ struct MapScene {
             }
             // (an old place says how old, at every zoom; the code only where the roof has no room for it)
             let isOnRoof = hasCodeOnRoof(rig, id: mark.id)
+            // (several at one spot are written beside the one drawn)
+            let codes = (stacks[mark.id] ?? [mark.id]).flatMap { id in all.first { $0.id == id }?.rig?.names ?? [] }.sorted()
             let words: String
             switch rig.state {
             case .stale(let minutes): words = isOnRoof ? String(localized: "\(minutes) min") : String(localized: "\(rig.code) · \(minutes) min")
             // (an estimated one's dotted edge says so, and its card; several have their count)
             case .run, .other, .estimated:
-                if isOnRoof || rig.count > 1 || stacks[mark.id] != nil { continue }
-                words = rig.code
+                if isOnRoof { continue }
+                words = MapStacks.codes(codes)
             }
             let look = MarkLook.rigTag(words, isSmall: map.zoomLevel < VehicleScale.shared.fullFromZoom)
             let size = look.image(isDark: isDark).size, at = box(mark)
@@ -901,12 +938,11 @@ struct MapScene {
             tag(look, x: at.x + move.x, y: at.y + move.y)
             taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: at.x + move.x, y: at.y + move.y, width: size.width, height: size.height))
         }
-        // (how many lie there, on the upper right of the one shown)
-        for mark in seen {
-            let count = (stacks[mark.id] ?? [mark.id]).reduce(0) { sum, id in sum + (all.first { $0.id == id }?.rig?.count ?? 1) }
-            guard count > 1 else { continue }
-            let at = map.convert(place(of: mark).coordinate, toPointTo: map)
-            tag(.count(count), x: at.x + 13, y: at.y - 13)
+        // (how many points lie there, on the upper right of the one shown)
+        for mark in seen where mark.rig == nil {
+            guard let count = stacks[mark.id]?.count else { continue }
+            let around = frame(of: mark)
+            tag(.count(count), x: around.midX + 13, y: around.midY - 13)
         }
         for band in Band.all { drawMarks(band, style) }
         set(Self.tagSource, tags, style)
@@ -969,7 +1005,9 @@ struct MapScene {
                                                         long: isAcross ? extent.width : extent.height)
             return CGRect(x: box.x - box.width / 2, y: box.y - box.height / 2, width: box.width, height: box.height)
         }
-        return CGRect(x: point.x - extent.width / 2 + shift(of: mark), y: point.y - extent.height / 2, width: extent.width, height: extent.height)
+        let beside = aside[mark.id] ?? .zero
+        return CGRect(x: point.x - extent.width / 2 + shift(of: mark) + beside.dx, y: point.y - extent.height / 2 + beside.dy, width: extent.width,
+                      height: extent.height)
     }
 
     private func isShownAtThisZoom(_ mark: MapMark) -> Bool {
@@ -1003,9 +1041,11 @@ struct MapScene {
     private func pick(several ids: [String]) {
         bubbleAt = saysWhatIsTapped ? ids : []
         placeBubble()
-        if let onPickSeveral { onPickSeveral(ids) } else { onPick(ids.first) }
+        // (without a list of the page's own, the one here is what a row is tapped in: nothing opens before that)
+        onPickSeveral?(ids)
     }
 
+    /// What was tapped, said on the map: one mark's words, or of several a row for each, which a tap opens.
     private func placeBubble() {
         let said = bubbleAt.compactMap { id in marks.first { $0.id == id && !$0.title.isEmpty } }
         guard let map, let mark = said.first else {
@@ -1013,27 +1053,51 @@ struct MapScene {
             bubble = nil
             return
         }
-        let label = bubble ?? UILabel()
-        if bubble == nil {
-            label.numberOfLines = 0
-            label.textAlignment = .center
-            label.font = .preferredFont(forTextStyle: .subheadline)
-            label.backgroundColor = .secondarySystemBackground
-            label.layer.cornerRadius = 8
-            label.layer.masksToBounds = true
-            label.isAccessibilityElement = false
-            map.addSubview(label)
-            bubble = label
-        }
-        label.text = said.map { [$0.title, $0.detail].filter { !$0.isEmpty }.joined(separator: said.count > 1 ? " · " : "\n") }.joined(separator: "\n")
-        let size = label.sizeThatFits(CGSize(width: min(260, map.bounds.width - 24), height: 240))
+        let ids = said.map(\.id)
+        let list = bubble.flatMap { $0.accessibilityIdentifier == ids.joined(separator: " ") ? $0 : nil } ?? {
+            bubble?.removeFromSuperview()
+            let list = UIStackView(arrangedSubviews: said.map { row($0, isAlone: said.count == 1) })
+            list.axis = .vertical
+            list.accessibilityIdentifier = ids.joined(separator: " ")
+            list.backgroundColor = .secondarySystemBackground
+            list.layer.cornerRadius = 8
+            list.layer.masksToBounds = true
+            map.addSubview(list)
+            bubble = list
+            if said.count > 1 { UIAccessibility.post(notification: .layoutChanged, argument: list.arrangedSubviews.first) }
+            return list
+        }()
+        let size = list.systemLayoutSizeFitting(CGSize(width: min(260, map.bounds.width - 24), height: 0),
+                                                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let under = frame(of: mark)
-        label.frame = CGRect(x: min(max(8, under.midX - size.width / 2 - 8), max(8, map.bounds.width - size.width - 24)),
-                             y: max(8, under.minY - size.height - 16), width: size.width + 16, height: size.height + 8)
+        list.frame = CGRect(x: min(max(8, under.midX - size.width / 2), max(8, map.bounds.width - size.width - 8)),
+                            y: max(8, under.minY - size.height - 8), width: size.width, height: size.height)
+    }
+
+    private func row(_ mark: MapMark, isAlone: Bool) -> UIView {
+        var look = UIButton.Configuration.plain()
+        look.title = mark.title
+        look.subtitle = mark.detail.isEmpty ? nil : mark.detail
+        look.titleAlignment = .center
+        look.baseForegroundColor = .label
+        let row = UIButton(configuration: look)
+        row.isUserInteractionEnabled = !isAlone
+        row.isAccessibilityElement = !isAlone
+        row.accessibilityIdentifier = "row " + mark.id
+        if !isAlone {
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: MapTap.least).isActive = true
+            row.addAction(UIAction { [weak self] _ in self?.pick(mark.id) }, for: .touchUpInside)
+        }
+        return row
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // (a tap on a row of the list is the row's)
+        bubble.map { touch.view?.isDescendant(of: $0) != true } ?? true
     }
 
     /// The map as a whole first, then each mark in it, the most important first.
-    fileprivate func elements(in map: FramedMap) -> [UIAccessibilityElement] {
+    fileprivate func elements(in map: FramedMap) -> [NSObject] {
         // (the same objects as long as their marks are there: VoiceOver keeps its place)
         let whole = self.whole ?? UIAccessibilityElement(accessibilityContainer: map)
         self.whole = whole
@@ -1048,7 +1112,9 @@ struct MapScene {
         }
         let here = Set(marks.map(\.id))
         spoken = spoken.filter { here.contains($0.key) }
-        return [whole] + marks.filter { isShownAtThisZoom($0) }.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.compactMap { mark in
+        // (a list of what lies together first, while it is open)
+        let rows: [NSObject] = bubble.map { $0.arrangedSubviews.filter(\.isAccessibilityElement) } ?? []
+        return [whole] + rows + marks.filter { isShownAtThisZoom($0) }.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.compactMap { mark in
             let around = frame(of: mark)
             guard map.bounds.intersects(around) else { return nil }
             let element = spoken[mark.id] ?? MarkElement(accessibilityContainer: map)
@@ -1077,7 +1143,7 @@ final class FramedMap: MLNMapView {
     private var fitted: CGSize = .zero
     var margin = UIEdgeInsets.zero
     weak var canvas: MapCanvas?
-    private var said: [UIAccessibilityElement] = []
+    private var said: [NSObject] = []
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

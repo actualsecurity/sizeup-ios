@@ -28,7 +28,7 @@ public struct MapLookFile: Sendable, Decodable {
         public let water, town: Double
     }
     public struct Zooms: Sendable, Decodable {
-        public let buildings, buildingsFull, streetNames, houseNumbers, townNamesUpTo, sitePoints, hose, pinGrows, pinGrown, hydrantClass, sides, exits, mileposts, tracks: Double
+        public let buildings, buildingsFull, streetNames, houseNumbers, townNamesUpTo, sitePoints, callPoints, hose, pinGrows, pinGrown, hydrantClass, sides, exits, mileposts, tracks: Double
     }
 
     public let change: Change

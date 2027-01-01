@@ -21,6 +21,33 @@ struct MapCrowdTests {
         #expect(free([rig(200, 155), rig(160, 200), rig(240, 200), rig(200, 245)]) == .above)
     }
 
+    @Test func withNoSideFreeThePinTakesTheOneThatCoversLeast() {
+        func rig(_ x: Double, _ y: Double, _ size: Double) -> MapTap.Box { MapTap.Box(id: "rig", rank: .rig, x: x, y: y, width: size, height: size) }
+        let around = [rig(200, 160, 40), rig(160, 200, 40), rig(240, 200, 12), rig(200, 240, 40)]
+        #expect(PinSide.free(tip: { _ in (200, 200) }, wide: 46, long: 57, clearOf: around) == .right)
+    }
+
+    @Test func aBuildingsPointsComeWithTheHoseLine() {
+        #expect(MapLookFile.shared.zooms.callPoints == MapLookFile.shared.zooms.hose)
+    }
+
+    @Test func rigsAtOneSpotKeepTheirCodes() {
+        #expect(MapStacks.codes(["E98"]) == "E98")
+        #expect(MapStacks.codes(["E98", "L98"]) == "E98 · L98")
+        #expect(MapStacks.codes(["E98", "L98", "R98"]) == "E98 +2")
+    }
+
+    @Test func aHydrantNeverStacksWithAHazardAndTheHazardStandsBesideIt() {
+        let spots = [MapStacks.Spot(id: "gas", priority: 0, x: 100, y: 100, group: 0), MapStacks.Spot(id: "least", priority: 1, x: 100, y: 100, group: 1),
+                     MapStacks.Spot(id: "other", priority: 3, x: 102, y: 100, group: 1)]
+        #expect(MapStacks.of(spots) == [["gas"], ["least", "other"]])
+        let hydrant = MapTap.Box(id: "least", rank: .nearestHydrant, x: 120, y: 100, width: 80, height: 40)
+        let gas = MapTap.Box(id: "gas", rank: .sitePoint, x: 100, y: 100, width: 30, height: 30)
+        let move = MapStacks.aside(gas, from: [hydrant], clearOf: [])
+        #expect(abs(gas.x + move.x - hydrant.x) >= (gas.width + hydrant.width) / 2 - 0.01)
+        #expect(MapStacks.aside(gas, from: [], clearOf: []) == .init())
+    }
+
     @Test func aMarkGlidesOnlyOverAShortWayAfterAShortSilence() {
         let a = Point(latitude: 10, longitude: 20), near = Point(latitude: 10.002, longitude: 20), far = Point(latitude: 10.006, longitude: 20)
         #expect(Glide.isShown(from: a, to: near, after: 10, isEstimate: false))

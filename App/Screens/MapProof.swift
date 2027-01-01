@@ -35,8 +35,18 @@ private struct MapProof: UIViewRepresentable {
         var scene = MapScene(name: "Proof map", said: context.coordinator.base)
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_MARKS"] != nil { Self.mark(&scene, around: centre) }
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_STRIP"] != nil { Self.line(up: &scene, around: centre, zoom: zoom) }
+        // (a photo on the gas shutoff, and what a tap opened said by the map: for the list of a stack)
+        if ProcessInfo.processInfo.environment["SIZEUP_MAP_PHOTO"] != nil, let shutoff = scene.marks.first(where: { $0.id == "Gas shutoff" }) {
+            var photo = MapMark(id: "photo:1", rank: .sitePoint, look: .photo(heading: nil), point: shutoff.point, title: "Photo of the meter")
+            (photo.spoken, photo.from) = (photo.title, shutoff.from)
+            scene.marks.append(photo)
+        }
+        context.coordinator.onPick = { id in Self.picked = id ?? "" }
+        if !Self.picked.isEmpty { scene.said += ". picked " + Self.picked }
         context.coordinator.show(scene, isDark: scheme == .dark, reduceMotion: true, on: map)
     }
+
+    private static var picked = ""
 
     func makeCoordinator() -> MapCanvas { MapCanvas() }
 
@@ -75,11 +85,12 @@ private struct MapProof: UIViewRepresentable {
         rig("R99", .rescue, .other, 300, at(120, -230))
         rig("E98", .engine, .estimated, nil, at(4, 14))
         rig("9999", .suv, .stale(minutes: 3), 220, at(-190, -120))
-        rig("E97", .engine, .estimated, nil, at(4, 14))
+        rig("L98", .ladder, .estimated, nil, at(4, 14))
         // (two hazards on one wall)
         for (id, kind, point) in [("Gas shutoff", PreplanKind.gasShutoff, at(-16, -8)), ("Electric shutoff", .electricShutoff, at(-16, -5))] {
             add(id, .sitePoint, .point(kind, isNearby: false), point)
             scene.marks[scene.marks.count - 1].isHazard = true
+            scene.marks[scene.marks.count - 1].from = MapLookFile.shared.zooms.callPoints
         }
         scene.hasRings = ProcessInfo.processInfo.environment["SIZEUP_MAP_RINGS"] != nil
         add("Nearest hydrant", .nearestHydrant, .hydrant(HydrantSign(rating: "AA", isLeast: true, words: "210 ft AA")), at(37, -41))
