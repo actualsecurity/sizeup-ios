@@ -91,7 +91,8 @@ extension Hydrant {
     }
 
     var spoken: String {
-        let far = lay.map { "\($0.feet) feet of hose" } ?? "\(straightFeet) feet in a straight line, hose length not known"
+        // (on the map with no call there is no distance to say)
+        let far = lay.map { "\($0.feet) feet of hose" } ?? (straightFeet > 0 ? "\(straightFeet) feet in a straight line, hose length not known" : nil)
         let wrong = status == .outOfService ? "OUT OF SERVICE" : warning      // ("OOS" is for the eye)
         return "Hydrant \(number). " + [wrong, facts, far].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ". ")
     }

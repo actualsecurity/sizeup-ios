@@ -22,6 +22,8 @@ struct SizeupApp: App {
     @State private var layers: HubLayers
     @State private var own: OwnProfile
     @State private var stars: RigStars
+    @State private var mapData: MapData
+    private let mapUpkeep: MapUpkeep
     private let widget: HomeWidget
     private let actions: QuickActions
     private let timing: AlertTiming
@@ -125,6 +127,24 @@ struct SizeupApp: App {
         timing = AlertTiming(times: times, look: lookAtAlerts, tell: tellTimes)
         // (kept between runs only with a real sign-in: a local hub's made-up device keeps nothing)
         _layers = State(initialValue: HubLayers(hub: hub.client, folder: hub.outbox == nil ? nil : URL.applicationSupportDirectory.appending(path: "layers")))
+        // (a local hub's made-up device keeps nothing between runs)
+        let upkeep = MapUpkeep()
+        upkeep.callCameAt = { live.calls.map(\.created).max().map { Date.now.addingTimeInterval($0.timeIntervalSince(live.now())) } }
+        mapUpkeep = upkeep
+        let support = URL.applicationSupportDirectory, scratch = URL.temporaryDirectory.appending(path: "map-files")
+        if hub.outbox == nil { try? FileManager.default.removeItem(at: scratch) }
+        let source = hub.client?.map
+        let files = source.map { source in
+            MapFiles(folder: hub.outbox == nil ? scratch : support.appending(path: "map-files"), source: source,
+                     conditions: { await upkeep.conditions })
+        }
+        MapBaseStore.files = files
+        let client = hub.client
+        let objects = MapObjects(source: source, folder: hub.outbox == nil ? nil : support.appending(path: "map"))
+        _mapData = State(initialValue: MapData(objects: objects, files: files, features: {
+            guard let client else { throw HubFailure.signInNeeded }
+            return try await client.features()
+        }))
         _own = State(initialValue: OwnProfile(hub: hub.client))
         _stars = State(initialValue: RigStars(file: hub.outbox == nil ? nil : KeptFile(URL.applicationSupportDirectory.appending(path: "rig-stars.json"))))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))
@@ -143,7 +163,7 @@ struct SizeupApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MapProofGate(content: Root())
+            MapProofGate(content: Root(mapUpkeep: mapUpkeep))
                 .modifier(IconMenuPicks(actions: actions))
                 #if DEBUG
                 .modifier(ShortcutCheck())
@@ -166,6 +186,7 @@ struct SizeupApp: App {
                 .environment(additions)
                 .environment(site)
                 .environment(layers)
+                .environment(mapData)
                 .environment(\.homeWidget, widget)
                 .environment(\.alertTiming, timing)
                 .tint(.accentColor)
@@ -196,6 +217,8 @@ extension EnvironmentValues {
 }
 
 private struct Root: View {
+    let mapUpkeep: MapUpkeep
+    @Environment(MapData.self) private var mapData
     @Environment(Account.self) private var account
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
@@ -225,7 +248,7 @@ private struct Root: View {
             case .unknown: Waiting()
             case .noHub: ContentUnavailableView("Not set up", systemImage: "exclamationmark.triangle", description: Text("This version of the app can't connect."))
             case .signedOut: SignInScreen()
-            case .signedIn: Tabs().id(account.person)
+            case .signedIn: Tabs(mapUpkeep: mapUpkeep).id(account.person)
             }
         }
         .task(id: phase == .active) { if phase == .active { await account.read() } }
@@ -270,6 +293,7 @@ private struct Root: View {
         // (an alert may be of a possible call: that is read at once, not in its turn)
         .onAppear {
             alerts.onArrival = {
+                mapUpkeep.alertArrived()
                 radio.stop()
                 listener.makeWay()
                 incoming.hearNews()
@@ -322,6 +346,7 @@ private struct Root: View {
             widget?.clear()
             Task { await auto.forget(isForced: account.failure != nil) }
             layers.forget()
+            mapData.forget()
             route.linked = nil
             alerts.warn(before: nil)
             address.drop()
@@ -338,6 +363,7 @@ private struct Root: View {
         address.drop()
         lock.end()
         layers.forget()
+        mapData.forget()
         widget?.clear()
         sharer.forget()
         live.forget()
@@ -380,6 +406,8 @@ private struct Root: View {
 }
 
 private struct Tabs: View {
+    let mapUpkeep: MapUpkeep
+    @Environment(MapData.self) private var mapData
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(AutoDuty.self) private var auto
@@ -440,6 +468,7 @@ private struct Tabs: View {
         .task(id: phase == .active) { if phase == .active { await incoming.follow() } }
         .task { await incoming.deliver() }
         .task(id: phase == .active) { if phase == .active { await layers.follow() } }
+        .task(id: phase == .active) { if phase == .active { await mapUpkeep.keep(mapData) { live.boardReadAt != nil } } }
         // (a warning that ended may have ended in a call)
         .onChange(of: incoming.isWarned) { _, isWarned in if !isWarned { live.lookAtBoard() } }
         .task(id: phase == .active) {

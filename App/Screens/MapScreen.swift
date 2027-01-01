@@ -3,11 +3,15 @@ import MapLibre
 import SizeUpKit
 import SwiftUI
 
-/// The Map page: open calls, rigs, firehouses and who is on the way, over our area.
+/// The Map page: open calls, rigs, firehouses and who is on the way, over our area, with its hydrants, road closures
+/// and buildings that have site information.
 struct MapScreen: View {
     @Environment(LiveHub.self) private var live
     @Environment(Crew.self) private var crew
     @Environment(Route.self) private var route
+    @Environment(MapData.self) private var data
+    @Environment(HubLayers.self) private var hubLayers
+    @Environment(SiteSession.self) private var site
     @Environment(\.scenePhase) private var phase
     /// Kept while other tabs are in front: the view the person moved to stays.
     @State private var framing = MapFraming()
@@ -17,25 +21,130 @@ struct MapScreen: View {
     @State private var showsUser = [CLAuthorizationStatus.authorizedWhenInUse, .authorizedAlways].contains(CLLocationManager().authorizationStatus)
     @AppStorage("areaMap.rigs") private var isShowingRigs = true
     @AppStorage("areaMap.firehouses") private var isShowingFirehouses = true
+    @AppStorage("areaMap.hydrants") private var isShowingHydrants = true
+    @AppStorage("areaMap.closures") private var isShowingClosures = true
+    @AppStorage("areaMap.sites") private var isShowingSites = true
+    // (off until asked for: they matter on a call by the road or the tracks, which its own map shows)
+    @AppStorage("areaMap.highway") private var isShowingHighway = false
+    @AppStorage("areaMap.railroad") private var isShowingRailroad = false
+    /// The view the map last came to rest on.
+    @State private var view: (area: MapArea, zoom: Double)?
+    @State private var outlines: MapOutlines?
+    @State private var marks: [MapLayers.Mark] = []
+    @State private var filesChanged = 0
+    @State private var isListingRoads = false
 
     private var isInFront: Bool { phase == .active && route.place == .map && route.sheet == nil }
 
     var body: some View {
         // (by the clock too: a place grows old while nothing comes in)
         TimelineView(.periodic(from: .now, by: 10)) { time in
-            let map = AreaMap(calls: live.calls, units: live.units, places: live.places, firehouses: crew.roster?.firehouses ?? [],
+            let map = AreaMap(calls: live.calls, units: live.units, places: live.places,
+                              firehouses: data.objects.firehouses?.houses ?? crew.roster?.firehouses ?? [],
                               people: live.people.map { live.marked($0) }, now: live.now(time.date))
-            MapView(content: shown(map), frame: framing.frame, showsUser: showsUser, name: "Map",
-                      covered: EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 56),
-                      onPick: { picked = $0 }, onMoved: { framing.moved() })
+            let roads = isShowingClosures ? data.objects.roadsShown : nil
+            let hydrants = isShowingHydrants ? data.hydrants(in: view?.area, zoom: view?.zoom ?? 0) : []
+            let sites = isShowingSites ? data.sites : []
+            MapView(content: shown(map), hydrants: hydrants, layers: marks, closures: roads?.drawn.map(MapClosure.init) ?? [],
+                    sites: sites, outlines: outlines, frame: framing.frame, showsUser: showsUser, name: "Map",
+                    covered: EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 56),
+                    onPick: { picked = $0 }, onMoved: { framing.moved() },
+                    // (told while the map is being drawn too: kept a moment later)
+                    onSettled: { area, zoom in Task { view = (area, zoom) } })
                 .ignoresSafeArea(edges: .horizontal)
-                .overlay(alignment: .top) { if live.canLookUp { search } }
+                .overlay(alignment: .top) {
+                    VStack(spacing: 0) {
+                        if live.canLookUp { search }
+                        notes(roads, hydrants: hydrants)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) { buttons(map) }
                 .safeAreaInset(edge: .bottom, spacing: 0) { if let picked { card(picked, on: map) } }
                 .onChange(of: map, initial: true) { framing.see(map) }
         }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
         .followingRigs(live, while: isInFront)
+        .task(id: isInFront) { if isInFront { await data.follow() } }
+        .onReceive(NotificationCenter.default.publisher(for: .mapDataChanged).receive(on: DispatchQueue.main)) { _ in filesChanged += 1 }
+        .task(id: Looked(area: view?.area, zoom: view?.zoom, isOn: data.features?["map_outlines"], files: filesChanged)) {
+            let found = await data.outlines(in: view?.area, zoom: view?.zoom ?? 0)
+            if !Task.isCancelled { outlines = found }
+        }
+        .task(id: Marked(area: view?.area, zoom: view?.zoom, highway: isShowingHighway, railroad: isShowingRailroad,
+                         versions: hubLayers.layers.map(\.version))) { await mark() }
+        .sheet(isPresented: $isListingRoads) { MapRoadsList() }
+    }
+
+    private struct Looked: Equatable {
+        let area: MapArea?
+        let zoom: Double?
+        let isOn: Bool?
+        let files: Int
+    }
+
+    private struct Marked: Equatable {
+        let area: MapArea?
+        let zoom: Double?
+        let highway, railroad: Bool
+        let versions: [String]
+    }
+
+    /// The exits, mileposts and poles of the view, off the main thread.
+    private func mark() async {
+        var groups: Set<MapLayers.Group> = []
+        if isShowingHighway { groups.insert(.highway) }
+        if isShowingRailroad { groups.insert(.railroad) }
+        guard !groups.isEmpty, let view, let layers = await MapLayers.builtIn.value else {
+            marks = []
+            return
+        }
+        let theirs = hubLayers.layers
+        let found = await Task.detached(priority: .userInitiated) { 
+            layers.marks(in: view.area, groups: groups, hub: theirs) { view.zoom >= $0.fromZoom }
+        }.value
+        if !Task.isCancelled { marks = found }
+    }
+
+    /// What must be read with the map: that closures are missing or the list may be short, the closed streets with no
+    /// place to draw, and how old the hydrants on it are.
+    @ViewBuilder private func notes(_ roads: MapRoads.Shown?, hydrants: [Hydrant]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let roads {
+                Button { isListingRoads = true } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let warning = roads.warning { Label(warning, systemImage: "exclamationmark.triangle.fill") }
+                            if !roads.alsoClosed.isEmpty {
+                                Text("Also closed: \(roads.alsoClosed.map(\.road).joined(separator: ", "))").lineLimit(2)
+                            }
+                            if roads.warning == nil, roads.alsoClosed.isEmpty { Text("Road closures") }
+                        }
+                        .multilineTextAlignment(.leading)
+                        Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Lists them")
+                .modifier(MapNote())
+            } else if isShowingClosures, data.objects.isRoadsUnread {
+                Label("Road closures not available", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .modifier(MapNote())
+            }
+            if !hydrants.isEmpty, let since = data.objects.oldSince(.hydrants) {
+                Label(since == .distantPast ? String(localized: "Hydrants: saved copy") : String(localized: "Hydrants as of \(since.dayAndClock)"),
+                      systemImage: "clock")
+                    .font(.subheadline)
+                    .modifier(MapNote())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.top, live.canLookUp ? 0 : 8)
     }
 
     private func shown(_ map: AreaMap) -> AreaMap {
@@ -63,6 +172,15 @@ struct MapScreen: View {
             Menu {
                 Toggle("Rigs", isOn: $isShowingRigs)
                 Toggle("Firehouses", isOn: $isShowingFirehouses)
+                // (only what there is something of)
+                if let hydrants = data.objects.hydrants {
+                    // (the credit the data asks for, over what it is about)
+                    SwiftUI.Section(hydrants.credit) { Toggle("Hydrants", isOn: $isShowingHydrants) }
+                }
+                if data.objects.roads != nil { Toggle("Road closures", isOn: $isShowingClosures) }
+                if data.objects.sites != nil { Toggle("Site information", isOn: $isShowingSites) }
+                Toggle("Highway exits and mileposts", isOn: $isShowingHighway)
+                Toggle("Railroad mileposts and poles", isOn: $isShowingRailroad)
             } label: { MapButtonFace(sign: "square.3.layers.3d") }
                 .accessibilityLabel("Layers")
             Button {
@@ -163,8 +281,45 @@ struct MapScreen: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-        case .hydrant, .layer, .closure, .site:
-            EmptyView()
+        case .hydrant(let id):
+            if let hydrant = data.objects.hydrants?.hydrants.first(where: { $0.id == id }) {
+                MapCard(close: { self.picked = nil }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hydrant.number.isEmpty ? hydrant.name : String(localized: "Hydrant \(hydrant.number)")).font(.title3.weight(.semibold))
+                        if let warning = hydrant.warning {
+                            Text(warning).font(.headline).foregroundStyle(hydrant.status.hasNoWater ? Color.emergency : .primary)
+                        }
+                        if !hydrant.facts.isEmpty { Text(hydrant.facts) }
+                        if let since = data.objects.oldSince(.hydrants), since != .distantPast { Text("As of \(since.dayAndClock)").foregroundStyle(.quiet) }
+                        if let credit = data.objects.hydrants?.credit { Text(credit).font(.footnote).foregroundStyle(.quiet) }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        case .closure(let id):
+            if let road = data.objects.roadsShown?.drawn.first(where: { $0.id == id }) {
+                MapCard(close: { self.picked = nil }) { RoadLines(road: road) }
+            }
+        case .site(let id):
+            if let found = data.objects.sites?.sites.first(where: { $0.id == id }) {
+                MapCard(close: { self.picked = nil }) {
+                    Button {
+                        site.path = [.place(SitePlace(found.point))]
+                        route.sheet = .site
+                    } label: {
+                        HStack {
+                            Text("Site information").font(.title3.weight(.semibold))
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        case .layer(let mark):
+            MapCard(close: { self.picked = nil }) { Text(mark.title).font(.title3.weight(.semibold)) }
         }
     }
 }
@@ -179,6 +334,16 @@ private struct PlaceAge: View {
         case .stale(let minutes): Label("\(minutes) min old", systemImage: "clock").foregroundStyle(.quiet)
         case .estimated: Label("Estimated, not from the rig", systemImage: "questionmark.circle").foregroundStyle(.quiet)
         }
+    }
+}
+
+/// A strip read over any map.
+private struct MapNote: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 10))
     }
 }
 

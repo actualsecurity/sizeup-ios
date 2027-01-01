@@ -126,6 +126,8 @@ public final class MapObjects {
     public private(set) var hydrants: MapHydrants?
     public private(set) var firehouses: MapStations?
     public private(set) var sites: MapSites?
+    /// The last ask for the closures gave none that can be read, from a hub that has them.
+    public private(set) var isRoadsUnread = false
     /// When the hub last said that what is held is right, by the phone's clock.
     private(set) var confirmed: [MapRead: Date] = [:]
 
@@ -162,12 +164,15 @@ public final class MapObjects {
 
     /// For as long as the page is in front: the task is cancelled when it isn't. Everything is asked for as it opens.
     public func follow(features: [String: Bool]?) async {
-        due = [:]
+        askAll()
         while !Task.isCancelled {
             await readDue(features: features)
             try? await Task.sleep(for: .seconds(1))
         }
     }
+
+    /// Everything is asked for at the next turn: the page opens.
+    func askAll() { due = [:] }
 
     /// Without the feature nothing is asked and nothing is held: the page is as it was. Features not yet read (nil or
     /// empty) say nothing, and change nothing.
@@ -183,7 +188,9 @@ public final class MapObjects {
                 let reply = try await source.read(what, etag: copies[what]?.etag)
                 guard !Task.isCancelled else { return }
                 switch reply {
-                case .unchanged: if copies[what] != nil { said(what) }
+                case .unchanged:
+                    if copies[what] != nil { said(what) }
+                    if what == .roads { isRoadsUnread = roads == nil }
                 case .later(let after): wait = min(60, max(1, after ?? 10))
                 case .new(let data, let etag):
                     // (one that can't be read leaves the last good one, and is asked for whole again)
@@ -194,12 +201,13 @@ public final class MapObjects {
                         if let file = file(what), (try? file.write(copy)) != nil { written[what] = held[what] }
                         said(what)
                     }
+                    if what == .roads { isRoadsUnread = roads == nil }
                 }
             } catch {
                 if error == .signInNeeded || error == .accountInactive { return forget() }
                 // (the first build of an answer, or a handover: soon again. Not served: nothing of it is shown)
                 if error == .busy { wait = 10 }
-                if error == .notServed { drop(what) }
+                if error == .notServed { drop(what) } else if what == .roads { isRoadsUnread = roads == nil }
             }
             due[what] = now().addingTimeInterval(wait)
         }
@@ -233,7 +241,7 @@ public final class MapObjects {
         file(what)?.remove()
         stamp(what)?.remove()
         switch what {
-        case .roads: roads = nil
+        case .roads: (roads, isRoadsUnread) = (nil, false)
         case .hydrants: hydrants = nil
         case .firehouses: firehouses = nil
         case .sites: sites = nil
