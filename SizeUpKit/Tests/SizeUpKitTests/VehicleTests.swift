@@ -16,12 +16,13 @@ func theKindOfARigIsAsTheHubDrawsIt(kind: String, name: String, is expected: Veh
 
 @Test func theRigsAreSizedByTheirRealOnes() {
     let scale = VehicleScale.standard
-    #expect(VehicleScale.shared == scale)                        // (map-look.json, once it says, says the same)
-    let page = VehicleKind.allCases.map { scale.size($0, engine: 44) }
-    #expect(page.map(\.length) == [44, 62, 59, 48, 30, 51, 30] && page.map(\.width) == [18, 18, 18, 18, 15, 22, 14])
+    #expect(VehicleScale.shared == scale)                        // (map-look.json says the same)
+    let sizes = VehicleKind.allCases.map { scale.size($0, engine: 50) }
+    #expect(sizes.map(\.length) == [50, 71, 68, 55, 34, 58, 34])
+    #expect(sizes.map(\.width) == [21, 21, 21, 21, 17, 25, 16])
 }
 
-@Test(arguments: [44.0, 57.2, 80, 130, 300])
+@Test(arguments: [50.0, 80, 130, 300])
 func aLongerRigIsDrawnLongerAtEverySize(engine: Double) {
     let size = { (kind: VehicleKind) in VehicleScale.standard.size(kind, engine: engine) }
     let lengths = [VehicleKind.ladder, .tower, .arff, .rescue, .engine].map { size($0).length }
@@ -31,11 +32,10 @@ func aLongerRigIsDrawnLongerAtEverySize(engine: Double) {
     }
 }
 
-@Test func theRealSizeTakesOverOnceItIsTheBigger() {
+@Test func oneSizeUntilTheRealOneIsTheBigger() {
     let scale = VehicleScale.standard
-    #expect(scale.engineLength(isInCall: false, metersPerPoint: 1) == 44)
-    #expect(scale.engineLength(isInCall: true) == 44 * 1.3)
-    #expect(scale.engineLength(isInCall: true, metersPerPoint: 0.1) == 105)
+    #expect(scale.engineLength(metersPerPoint: nil) == 50 && scale.engineLength(metersPerPoint: 1) == 50)
+    #expect(scale.engineLength(metersPerPoint: 0.1) == 105)
     #expect(scale.size(.engine, engine: 300).width == 71)        // (2.5 m at the map's own scale: no longer widened)
 }
 

@@ -61,8 +61,6 @@ struct MapScene {
     var marks: [MapMark] = []
     /// The least hose, hydrant first.
     var lay: [Point] = []
-    /// A call's map: the rigs are bigger close in than on the Map page (`MapVehicle.engineLength`).
-    var isInCall = true
     /// Red rings that pulse under the rigs responding: a layer of their own. Off.
     var hasRings = MapScene.ringsAreOn
     static let ringsAreOn = false
@@ -352,7 +350,7 @@ struct MapScene {
             // (the call's pin stands on its place, smaller zoomed out)
             if band.rank == .call {
                 layer.iconAnchor = Self.constant("bottom")
-                let zooms = [file.zooms.rigGrows: widths.pinScale[0], file.zooms.rigGrown: widths.pinScale[1]]
+                let zooms = [file.zooms.pinGrows: widths.pinScale[0], file.zooms.pinGrown: widths.pinScale[1]]
                 layer.iconScale = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
             }
             // (a rig's picture is a square, mostly empty when it is turned: nothing gives way to its empty corners)
@@ -465,16 +463,12 @@ struct MapScene {
         return at[mark.id] ?? mark.point
     }
 
-    /// What every rig is drawn by: an engine's length on the screen, each kind to scale with it. Growing close in on
-    /// a call, and real size once the map's scale is bigger.
+    /// What every rig is drawn by: an engine's length on the screen, each kind to scale with it. The same at every
+    /// zoom, until the map's own scale makes a rig bigger.
     private var engineLength: Int {
-        let zooms = MapLookFile.shared.zooms
-        let part = min(1, max(0, ((map?.zoomLevel ?? 0) - zooms.rigGrows) / (zooms.rigGrown - zooms.rigGrows)))
         let metres = map.map { $0.metersPerPoint(atLatitude: $0.centerCoordinate.latitude) }
-        let far = MapVehicle.engineLength(isInCall: false, metersPerPoint: metres)
-        let near = MapVehicle.engineLength(isInCall: scene.isInCall, metersPerPoint: metres)
         // (in whole points: a drawing for every fraction would be a lot of drawings)
-        return Int((far + (near - far) * part).rounded())
+        return Int(MapVehicle.engineLength(metersPerPoint: metres).rounded())
     }
 
     private func heading(of mark: MapMark, _ rig: RigSign) -> Int {
@@ -487,11 +481,8 @@ struct MapScene {
         return (Int((degrees / 5).rounded()) * 5 % 360 + 360) % 360
     }
 
-    /// Whether its code is read off the roof: not close in, where a label stands beside it.
-    private func hasCodeOnRoof(_ rig: RigSign) -> Bool {
-        guard let map, map.zoomLevel < MapLookFile.shared.zooms.rigTags else { return false }
-        return MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(engineLength))
-    }
+    /// Whether its code is read off the roof: at every zoom, where it fits there; else a label stands beside it.
+    private func hasCodeOnRoof(_ rig: RigSign) -> Bool { MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(engineLength)) }
 
     private func look(of mark: MapMark) -> MarkLook {
         guard let rig = mark.rig else { return mark.look }
@@ -500,7 +491,7 @@ struct MapScene {
 
     private var pinScale: CGFloat {
         let zooms = MapLookFile.shared.zooms, scale = MapLookFile.shared.widths.pinScale
-        let part = ((map?.zoomLevel ?? 0) - zooms.rigGrows) / (zooms.rigGrown - zooms.rigGrows)
+        let part = ((map?.zoomLevel ?? 0) - zooms.pinGrows) / (zooms.pinGrown - zooms.pinGrows)
         return scale[0] + (scale[1] - scale[0]) * min(1, max(0, part))
     }
 
@@ -725,8 +716,8 @@ struct MapScene {
             guard !hasCodeOnRoof(rig) else { continue }
             let words = switch rig.state {
             case .stale(let minutes): String(localized: "\(rig.code) · \(minutes) min")
-            case .estimated: String(localized: "\(rig.code) est.")
-            case .run, .other: rig.code
+            // (an estimated one's dotted edge says so, and its card)
+            case .run, .other, .estimated: rig.code
             }
             let look = MarkLook.rigTag(words, isRun: rig.state == .run), size = look.image(isDark: isDark).size
             let at = box(mark)

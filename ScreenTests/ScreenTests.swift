@@ -46,6 +46,13 @@ final class ScreenTests: XCTestCase {
         return text(part).exists
     }
 
+    /// A call's map, brought well into view. Not by whether it can be hit: the map is a picture with its marks in it
+    /// for VoiceOver, and XCTest fails outright asking that of the whole of it.
+    private func reachMap(_ map: XCUIElement) -> Bool {
+        for _ in 0..<12 where !(map.exists && map.frame.midY < app.frame.height * 0.75) { app.swipeUp(velocity: .slow) }
+        return map.exists
+    }
+
     private var settingsEntry: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Settings'")).firstMatch }
     private var alertsRow: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch }
 
@@ -1816,7 +1823,7 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
-        XCTAssert(reach("Map of the call"))
+        XCTAssert(reachMap(map))
         let says = NSPredicate(format: "value CONTAINS %@", "E60, live")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
         // (the tiles may take a moment, or not come at all: the marks are the app's own)
@@ -1843,7 +1850,7 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
-        XCTAssert(reach("Map of the call"))
+        XCTAssert(reachMap(map))
         let says = NSPredicate(format: "value CONTAINS %@", "E60, live, responding or returning")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
         XCTAssert(String(describing: map.value).contains("E61, live, "))
@@ -1945,7 +1952,7 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
-        XCTAssert(reach("Map of the call"))
+        XCTAssert(reachMap(map))
         for _ in 0..<6 where map.frame.maxY > app.frame.maxY - 90 { app.swipeUp(velocity: .slow) }
         for said in ["Knox box", "Standpipe riser", "Least hose: Hydrant EX-1", "OUT OF SERVICE"] {
             let says = NSPredicate(format: "value CONTAINS %@", said)
