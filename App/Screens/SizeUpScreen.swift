@@ -118,9 +118,7 @@ struct SizeUpScreen: View {
         .onChange(of: call.map { $0.isOpen && !$0.isNotice } == true, initial: true) { _, isForCard in if isForCard { lock.open(id, crew: crew) } }
         .task(id: phase == .active) { if phase == .active { await live.follow(id) } }
         .task(id: phase == .active) { if phase == .active { await crew.follow(id) } }
-        .task(id: phase == .active && call?.isOpen == true && call?.point != nil) {
-            if phase == .active, call?.isOpen == true, call?.point != nil { await live.followRigs() }
-        }
+        .followingRigs(live, while: phase == .active && call?.isOpen == true && call?.point != nil)
         .task(id: Shown(isActive: phase == .active, place: call?.whereabouts)) {
             if phase == .active { await live.followSurroundings(id, at: call?.whereabouts) }
         }
@@ -285,8 +283,7 @@ struct SizeUpScreen: View {
             // (by the clock too: a place grows old while nothing comes in)
             TimelineView(.periodic(from: .now, by: 10)) { time in
                 LayeredMap(call: call, water: around?.water, rigs: call.isOpen ? RigMark.marks(of: live.places, on: call, now: live.now(time.date)) : [],
-                           firehouses: crew.roster?.firehouses ?? [],
-                           people: call.isOpen ? live.people.filter { $0.call == call.id } : [], photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: mapHeight)
+                           people: call.isOpen ? live.people.filter { $0.call == call.id } : [], buildings: around?.buildings ?? [], photos: photos, onPhoto: { id in photo = photos.first { $0.id == id } }, height: mapHeight)
             }
             // (on a short page, a strip beside it to scroll by)
             .padding(.trailing, !isLarge && room < 260 ? 44 : 0)

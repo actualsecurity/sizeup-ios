@@ -1,0 +1,179 @@
+{
+ "change": {
+  "from": 15.8,
+  "to": 16.4
+ },
+ "day": {
+  "far": {
+   "ground": "#F1EFEA",
+   "road": "#FFFFFF",
+   "casing": "#CFCAC0",
+   "mainRoad": "#FFFFFF",
+   "words": "#23262B",
+   "halo": "#FFFFFF",
+   "building": "#E0DBD1",
+   "buildingEdge": "#CDC7BB",
+   "water": "#AFD0E6",
+   "green": "#DAE6CD",
+   "rail": "#6B6F76",
+   "houseNumber": "#77736A"
+  },
+  "near": {
+   "ground": "#FFFFFF",
+   "road": "#D3D6DB",
+   "casing": "#A9AEB6",
+   "mainRoad": "#C5C9D0",
+   "words": "#000000",
+   "halo": "#FFFFFF",
+   "building": "#F6F7F8",
+   "buildingEdge": "#5E6671",
+   "water": "#BBDDF5",
+   "green": "#FFFFFF",
+   "rail": "#1B1E22",
+   "houseNumber": "#23262B"
+  }
+ },
+ "night": {
+  "far": {
+   "ground": "#15171B",
+   "road": "#3B414B",
+   "casing": "#15171B",
+   "mainRoad": "#565D69",
+   "words": "#F0F2F5",
+   "halo": "#15171B",
+   "building": "#23272E",
+   "buildingEdge": "#30353E",
+   "water": "#17324A",
+   "green": "#1A2420",
+   "rail": "#8A919C",
+   "houseNumber": "#8F96A1"
+  },
+  "near": {
+   "ground": "#000000",
+   "road": "#4A4F57",
+   "casing": "#000000",
+   "mainRoad": "#4A4F57",
+   "words": "#FFFFFF",
+   "halo": "#000000",
+   "building": "#15181C",
+   "buildingEdge": "#98A0AC",
+   "water": "#0B2B45",
+   "green": "#000000",
+   "rail": "#D0D4DA",
+   "houseNumber": "#D6DAE0"
+  }
+ },
+ "colors": {
+  "call": "#E8101C",
+  "hose": "#1277E1",
+  "closure": "#E07800",
+  "side": "#E8101C",
+  "quiet": "#1F2937",
+  "site": "#1F2937",
+  "rig": "#1F2937",
+  "rigResponding": "#E8101C",
+  "rigOnScene": "#B84A30",
+  "rigOutOfService": "#606060",
+  "firehouse": "#FFFFFF",
+  "firehouseMark": "#1F2937",
+  "hydrantAA": "#1277E1",
+  "hydrantA": "#12934A",
+  "hydrantB": "#E07800",
+  "hydrantC": "#8E0A1E",
+  "hydrantUnknown": "#6B7280",
+  "hydrantFar": "#5B9FE3",
+  "amber": "#F5B83D"
+ },
+ "nightColors": {
+  "quiet": "#3A4453",
+  "site": "#3A4453",
+  "rig": "#3A4453",
+  "firehouse": "#2B313A",
+  "firehouseMark": "#FFFFFF"
+ },
+ "widths": {
+  "roadCasing": [
+   2.5,
+   9,
+   25
+  ],
+  "road": [
+   1.5,
+   7,
+   22
+  ],
+  "mainRoad": [
+   3,
+   10,
+   28
+  ],
+  "nearFactor": 1.25,
+  "buildingLine": 1.4,
+  "outlineLine": 1.4,
+  "stream": 2,
+  "rail": 2,
+  "railTies": 8,
+  "hose": [
+   5,
+   6
+  ],
+  "hoseRim": [
+   9,
+   11
+  ],
+  "callBuildingLine": [
+   2,
+   5
+  ],
+  "closureRim": 11,
+  "closureFull": 8,
+  "closurePart": 6,
+  "pinScale": [
+   0.65,
+   1
+  ]
+ },
+ "callBuildingOpacity": [
+  0.9,
+  0.22
+ ],
+ "text": {
+  "houseNumber": [
+   11.5,
+   13
+  ],
+  "street": [
+   13,
+   14.8,
+   16,
+   17
+  ],
+  "water": 12,
+  "town": 15
+ },
+ "vehicles": {
+  "engineLength": 50,
+  "widthPerMeter": 8.2,
+  "carLength": 34,
+  "fullFromZoom": 15.5,
+  "leastEngine": 16,
+  "leastCar": 11
+ },
+ "zooms": {
+  "buildings": 15,
+  "buildingsFull": 15.3,
+  "streetNames": 13,
+  "houseNumbers": 16.3,
+  "townNamesUpTo": 15,
+  "sitePoints": 15,
+    "callPoints": 16.3,
+  "hose": 16.3,
+  "pinGrows": 16,
+  "pinGrown": 16.5,
+  "hydrantClass": 16,
+  "sides": 16.4,
+  "exits": 13,
+  "mileposts": 14,
+  "tracks": 15.5
+ }
+}

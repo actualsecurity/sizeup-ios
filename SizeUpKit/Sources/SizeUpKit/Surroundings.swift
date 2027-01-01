@@ -33,6 +33,9 @@ public struct Surroundings: Hashable, Sendable {
     public var outside: Known<Outside> = .notKnown
     /// The building's site documents. `notKnown` also when the hub hands none out: nothing is said of them then.
     public var documents: Known<[SiteDocument]> = .notKnown
+    /// The outlines of the building(s) the call is at, by the hub's own word: the map lights these and never another.
+    /// Empty: not sure. Nil: the hub doesn't know, or sends no outlines.
+    public var buildings: [String]?
     /// The hub's clock when it answered for the hydrants; nil until it has. One may have been put out of service since.
     public let waterAsOf: Date?
 
@@ -45,9 +48,11 @@ public struct Surroundings: Hashable, Sendable {
     /// This answer, with the last good one in place of what couldn't be read this time.
     public func keeping(_ last: Surroundings?) -> Surroundings {
         guard let last else { return self }
-        return Surroundings(
+        var next = Surroundings(
             water: water.keeping(last.water), building: building.keeping(last.building), history: history.keeping(last.history),
             outside: outside.keeping(last.outside), documents: documents.keeping(last.documents), waterAsOf: waterAsOf ?? last.waterAsOf)
+        next.buildings = buildings ?? last.buildings
+        return next
     }
 }
 
@@ -114,6 +119,7 @@ extension Surroundings {
                   serverTime: answer.serverTime, names: names)
         outside = Known(answer.around, "around", failed: answer.failed) { Outside($0) }
         documents = Known(answer.documents, "documents", failed: answer.failed) { SiteDocument.listed($0) }
+        buildings = answer.outlineIds
     }
 
     /// The parts a call's size-up and a looked-up place's share.

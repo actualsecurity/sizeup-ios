@@ -49,3 +49,48 @@ private func place(_ id: String, north: Double, live: Bool = true, age: TimeInte
         try await FakeHub(404, Data(#"{"error": {"code": "not_found", "message": "x"}}"#.utf8)).client().rigs(since: nil)
     }
 }
+
+/// The hub's `spot` is for drawing only: distances and everything else stay with the reported place.
+@Test func aRigIsDrawnAtItsSpotAndMeasuredFromItsPlace() throws {
+    var rig = place("1", north: 0.02)
+    rig.isRun = true
+    rig.spot = DrawnSpot(point: Point(latitude: 10.021, longitude: 20.001), heading: 45)
+    let mark = try #require(RigMark.marks(of: [rig], on: try call(), now: now).first)
+    #expect(mark.drawn == rig.spot?.point && mark.point == rig.point && abs(mark.away - 2226) < 5)
+    #expect(mark.isRun && mark.heading == 45)
+    let plain = try #require(RigMark.marks(of: [place("1", north: 0.02)], on: try call(), now: now).first)
+    #expect(plain.drawn == plain.point && !plain.isRun && plain.heading == 90)
+}
+
+@Test func aRigWithoutAHeadingStandsAlongTheStreetItIsDrawnOn() throws {
+    var rig = RigPlace(id: "1", name: "E91", point: Point(latitude: 10.02, longitude: 20), isLive: true, at: now, isStale: false, heading: nil)
+    #expect(try #require(RigMark.marks(of: [rig], on: try call(), now: now).first).heading == nil)
+    rig.spot = DrawnSpot(point: rig.point, heading: 45)
+    #expect(try #require(RigMark.marks(of: [rig], on: try call(), now: now).first).heading == 45)
+}
+
+@Test func anOldPlaceIsNeverRedAndAnEstimateNeither() throws {
+    var old = place("1", north: 0.02, age: 200), guess = place("2", north: 0.01, live: false)
+    (old.isRun, guess.isRun) = (true, true)
+    #expect(RigMark.marks(of: [old, guess], on: try call(), now: now).map(\.isRun) == [false, false])
+}
+
+@Test func runAndSpotAreReadFromTheHubAndAnOlderHubHasNeither() async throws {
+    let fake = FakeHub(200, try JSONSerialization.data(withJSONObject: fixture("RigPlaces")))
+    let read = try #require(try await fake.client().rigs(since: nil))
+    let spot = try #require(read.places[0].spot)
+    #expect(read.places[0].isRun && spot.point == Point(latitude: 0.0011, longitude: 0.0031) && spot.heading == 90)
+    #expect(spot.ahead.count > 1)
+    #expect(read.places[0].point == Point(latitude: 0.001, longitude: 0.003))
+    #expect(!read.places[1].isRun && read.places[1].spot == nil)
+}
+
+/// A rig's mark is where the rig is, however many rigs and whatever else are there with it.
+@Test func aRigIsDrawnWhereItIsWhateverIsNearIt() throws {
+    let call = try call()
+    let marks = RigMark.marks(of: ["1", "2", "3"].map { place($0, north: 0) }, on: call, now: now)
+    #expect(marks.count == 3 && marks.allSatisfy { $0.drawn == call.point })
+    let alone = RigMark.marks(of: [place("1", north: 0.001)], on: call, now: now)
+    let among = RigMark.marks(of: [place("1", north: 0.001), place("2", north: 0.001), place("3", north: 0.0010001)], on: call, now: now)
+    #expect(among.first { $0.id == "1" }?.drawn == alone.first?.drawn && alone.first?.drawn == Point(latitude: 10.001, longitude: 20))
+}
