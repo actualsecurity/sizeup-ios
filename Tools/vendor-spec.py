@@ -66,6 +66,15 @@ def dump(path: Path, obj) -> None:
     path.write_text(json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
 
 
+def invented(node):
+    """An example with invented words in place of the real data's credit: fixtures hold nothing of anywhere."""
+    if isinstance(node, dict):
+        return {k: invented(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [invented(v) for v in node]
+    return "Sample GIS" if node == "Westchester County GIS" else node
+
+
 def main() -> None:
     repo, commit = sys.argv[1:3]
     made_of = f"# A local merge: {' '.join(sys.argv[3:])}.\n" if sys.argv[3:] else ""
@@ -140,7 +149,7 @@ def main() -> None:
     names["statuses"] = {x["code"]: {"name": x["name"], "role": x.get("role", "")} for x in lists["unit_statuses"]}
     dump(NAMES, names)
     for f in git("ls-tree", "--name-only", sha, f"{ROOT}/examples/").split():
-        dump(EXAMPLES / f"{Path(f).stem}.json", load(f))
+        dump(EXAMPLES / f"{Path(f).stem}.json", invented(load(f)))
     print(f"{OUT.name}: {len(doc['paths'])} paths, {len(schemas)} schemas, sizeup {sha[:12]}")
 
 

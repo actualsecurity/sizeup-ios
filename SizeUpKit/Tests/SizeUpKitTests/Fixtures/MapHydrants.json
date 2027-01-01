@@ -1,7 +1,7 @@
 {
  "version": "0123456789abcdef",
  "date": "2027-01-15",
- "credit": "Westchester County GIS",
+ "credit": "Sample GIS",
  "hydrants": [
   {
    "id": "c1",

@@ -64,10 +64,15 @@ public struct MapRoads: Hashable, Sendable {
         public let sources: [Source]
         /// What the page says about the list itself; nil when it is whole.
         public let warning: String?
+        /// Since when no newer list has come, to be said with it; nil while it is current.
+        public let since: Date?
     }
 
-    /// `isOld`: the hub hasn't confirmed it lately. (The page asks `MapObjects.roadsShown`, which knows.)
-    func shown(at now: Date, isOld: Bool = false) -> Shown {
+    /// A closure not confirmed for this long is no longer drawn as closed: it is listed, with its time.
+    static let closedFor: TimeInterval = 3600
+
+    /// `oldSince`: when the hub last confirmed it, if not lately. (The page asks `MapObjects.roadsShown`, which knows.)
+    func shown(at now: Date, oldSince: Date? = nil) -> Shown {
         let isOn = { (until: Date?) in until.map { $0 > now } ?? true }
         let roads = (closures ?? []).filter { isOn($0.until) }, up = (notices ?? []).filter { isOn($0.until) }
         var said: [String] = []
@@ -75,14 +80,17 @@ public struct MapRoads: Hashable, Sendable {
             said = [notices == nil ? String(localized: "Road closures and notices not available") : String(localized: "Road closures not available")]
         } else {
             if notices == nil { said = [String(localized: "Notices not available")] }
-            if isPartial || isOld { said.append(String(localized: "List may not be complete")) }
+            if isPartial || oldSince != nil { said.append(String(localized: "List may not be complete")) }
         }
-        return Shown(drawn: roads.filter { $0.shape != .unplaced },
-                     alsoClosed: roads.filter { $0.shape == .unplaced && $0.isClosed },
+        let isTooOld = oldSince.map { now.timeIntervalSince($0) > Self.closedFor } ?? false
+        let isDrawn = { (road: Road) in road.shape != .unplaced && !(isTooOld && road.isClosed) }
+        return Shown(drawn: roads.filter(isDrawn),
+                     alsoClosed: roads.filter { !isDrawn($0) && $0.isClosed },
                      alsoAffected: roads.filter { $0.shape == .unplaced && !$0.isClosed },
                      notices: up.filter { $0.point != nil }, unplacedNotices: up.filter { $0.point == nil },
                      coverage: closures == nil ? nil : coverage, sources: sources,
-                     warning: said.isEmpty ? nil : said.joined(separator: ". "))
+                     warning: said.isEmpty ? nil : said.joined(separator: ". "),
+                     since: closures == nil ? nil : oldSince)
     }
 
     public init(json: Data) throws {

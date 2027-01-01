@@ -120,10 +120,15 @@ private let on = ["map_objects": true, "site_info": true]
     await MapObjects(source: source, folder: place) { clock.now }.readDue(features: on)
     clock.now += 3600
     let later = MapObjects(source: nil, folder: place) { clock.now }
+    // (megabytes: not read as the app starts, on the main thread, but when asked for)
+    #expect(later.hydrants == nil)
+    await later.loadKept()
     #expect(later.hydrants?.hydrants.first?.status == .outOfService)
     #expect(later.oldSince(.hydrants) == start)
     later.forget()
-    #expect(MapObjects(source: nil, folder: place) { clock.now }.hydrants == nil)
+    let after = MapObjects(source: nil, folder: place) { clock.now }
+    await after.loadKept()
+    #expect(after.hydrants == nil)
 }
 
 @MainActor @Test func aFailedAskKeepsWhatWasReadAndABusyHubIsAskedSoon() async {
@@ -187,6 +192,7 @@ func itAsksAgainWhenTheAnswerSaidTo(said: Double, waits: Double) async {
     await objects.readDue(features: on)
     #expect(objects.hydrants?.hydrants.first?.status == .outOfService && objects.oldSince(.hydrants) == nil)
     let later = MapObjects(source: nil, folder: place) { clock.now }
+    await later.loadKept()
     #expect(later.hydrants?.hydrants.first?.status == .inService)
     #expect(later.oldSince(.hydrants) != nil)
 }
@@ -201,7 +207,9 @@ func nothingIsKeptOnceThePhoneIsRefused(failure: HubFailure) async throws {
     source.replies[.roads] = .failure(failure)
     clock.now += 60
     await objects.readDue(features: on)
-    #expect(objects.hydrants == nil && MapObjects(source: nil, folder: place).hydrants == nil)
+    let after = MapObjects(source: nil, folder: place)
+    await after.loadKept()
+    #expect(objects.hydrants == nil && after.hydrants == nil)
 }
 
 @MainActor @Test func featuresNotYetReadChangeNothing() async {
@@ -249,4 +257,63 @@ func nothingIsKeptOnceThePhoneIsRefused(failure: HubFailure) async throws {
     clock.now += 151
     await objects.readDue(features: on)
     #expect(objects.roadsShown?.warning == "List may not be complete")
+}
+
+@MainActor @Test func theFolderForTheKeptCopiesIsMadeWhenItIsMissing() async throws {
+    let source = Source()
+    let place = FileManager.default.temporaryDirectory.appending(path: "map-\(UUID().uuidString)/map")
+    defer { try? FileManager.default.removeItem(at: place.deletingLastPathComponent()) }
+    source.replies[.hydrants] = .success(.new(hydrants("oos"), etag: nil))
+    await MapObjects(source: source, folder: place).readDue(features: on)
+    let later = MapObjects(source: nil, folder: place)
+    await later.loadKept()
+    #expect(later.hydrants?.hydrants.count == 1)
+}
+
+@MainActor @Test func withTheFeatureOffItIsClearedOnceAndNotAtEveryTurn() async throws {
+    let place = try folder()
+    defer { try? FileManager.default.removeItem(at: place) }
+    let file = place.appending(path: "map-hydrants.json")
+    try Data("old".utf8).write(to: file)
+    let objects = MapObjects(source: Source(), folder: place)
+    await objects.readDue(features: ["map_objects": false])
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    try Data("seen".utf8).write(to: file)                                          // (left alone from then on)
+    await objects.readDue(features: ["map_objects": false])
+    #expect(FileManager.default.fileExists(atPath: file.path))
+}
+
+@MainActor @Test func closuresNotConfirmedForAnHourAreListedWithTheirTimeAndNotDrawnAsClosed() async throws {
+    let source = Source(), clock = Ticks()
+    let answer = data(["closures": [road("full", until: 1_800_100_000), road("lanes", closure: "lanes", until: 1_800_100_000)],
+                       "notices": [Any](), "local_checked": true, "not_dated": 0])
+    source.replies[.roads] = .success(.new(answer, etag: nil))
+    let objects = MapObjects(source: source, folder: nil) { clock.now }
+    await objects.readDue(features: on)
+    #expect(objects.roadsShown?.since == nil)
+    source.replies[.roads] = .failure(.unreachable)
+    clock.now += 1800
+    await objects.readDue(features: on)
+    #expect(objects.roadsShown?.since == start && objects.roadsShown?.drawn.map(\.id) == ["full", "lanes"])
+    clock.now += 1801
+    let shown = try #require(objects.roadsShown)
+    #expect(shown.drawn.map(\.id) == ["lanes"] && shown.alsoClosed.map(\.id) == ["full"] && shown.since == start)
+}
+
+@MainActor @Test func hydrantsNeverReadAreSaidToBeMissing() async {
+    let source = Source(), clock = Ticks()
+    let objects = MapObjects(source: source, folder: nil) { clock.now }
+    await objects.readDue(features: on)
+    #expect(objects.isHydrantsUnread && objects.isRoadsUnread)
+    source.replies[.hydrants] = .failure(.notServed)                               // (none here: nothing to say)
+    clock.now += 61
+    await objects.readDue(features: on)
+    #expect(!objects.isHydrantsUnread)
+}
+
+@Test func theFixturesHoldNoRealCredit() throws {
+    let folder = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
+    for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "json" {
+        #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("County GIS"), "\(file.lastPathComponent)")
+    }
 }

@@ -10,7 +10,7 @@
  "scale": 1000000,
  "version": "0123456789abcdef",
  "date": "2026-01-02",
- "credit": "Westchester County GIS",
+ "credit": "Sample GIS",
  "buildings": [
   {
    "id": "buildings/1001",

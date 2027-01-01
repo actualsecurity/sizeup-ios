@@ -114,6 +114,7 @@ struct MapScreen: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             if let warning = roads.warning { Label(warning, systemImage: "exclamationmark.triangle.fill") }
+                            if let since = roads.since { Text("Closures as of \(since.dayAndClock)") }
                             if !roads.alsoClosed.isEmpty {
                                 Text("Also closed: \(roads.alsoClosed.map(\.road).joined(separator: ", "))").lineLimit(2)
                             }
@@ -130,8 +131,13 @@ struct MapScreen: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Lists them")
                 .modifier(MapNote())
-            } else if isShowingClosures, data.objects.isRoadsUnread {
+            } else if isShowingClosures, data.objects.isRoadsUnread || data.isUnanswered {
                 Label("Road closures not available", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .modifier(MapNote())
+            }
+            if isShowingHydrants, data.objects.isHydrantsUnread || data.isUnanswered && data.objects.hydrants == nil {
+                Label("Hydrants not available", systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline.weight(.semibold))
                     .modifier(MapNote())
             }
@@ -263,7 +269,7 @@ struct MapScreen: View {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(rig.name).font(.headline)
                                 Text(rig.isOutOfService ? String(localized: "OOS") : rig.status)
-                                if case .stale = rig.sureness { PlaceAge(sureness: rig.sureness) }
+                                if rig.sureness != .live { PlaceAge(sureness: rig.sureness) }
                             }
                             .accessibilityElement(children: .combine)
                         }
@@ -297,8 +303,8 @@ struct MapScreen: View {
                 }
             }
         case .closure(let id):
-            if let road = data.objects.roadsShown?.drawn.first(where: { $0.id == id }) {
-                MapCard(close: { self.picked = nil }) { RoadLines(road: road) }
+            if let roads = data.objects.roadsShown, let road = roads.drawn.first(where: { $0.id == id }) {
+                MapCard(close: { self.picked = nil }) { RoadLines(road: road, asOf: roads.since) }
             }
         case .site(let id):
             if let found = data.objects.sites?.sites.first(where: { $0.id == id }) {

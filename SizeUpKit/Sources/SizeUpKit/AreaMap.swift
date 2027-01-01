@@ -43,6 +43,11 @@ public struct AreaMap: Hashable, Sendable {
         public let id, name, status: String
         public let isOutOfService: Bool
         public let sureness: RigMark.Sureness
+
+        /// On the firehouse's sign: one only reckoned to be in is marked, like an assumed class.
+        public var code: String { sureness == .estimated ? "\(name)?" : name }
+        /// In words, on its card and to VoiceOver.
+        public var said: String { sureness == .estimated ? String(localized: "\(name), estimated") : name }
     }
 
     public struct Station: Hashable, Sendable, Identifiable {

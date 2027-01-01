@@ -144,7 +144,7 @@ struct SizeupApp: App {
         _mapData = State(initialValue: MapData(objects: objects, files: files, features: {
             guard let client else { throw HubFailure.signInNeeded }
             return try await client.features()
-        }))
+        }, folder: hub.outbox == nil ? nil : support.appending(path: "map")))
         _own = State(initialValue: OwnProfile(hub: hub.client))
         _stars = State(initialValue: RigStars(file: hub.outbox == nil ? nil : KeptFile(URL.applicationSupportDirectory.appending(path: "rig-stars.json"))))
         _radio = State(initialValue: RadioPlayer(hub: hub.client))

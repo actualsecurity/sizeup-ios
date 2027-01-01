@@ -9,6 +9,10 @@ public final class MapData {
     @ObservationIgnored public let files: MapFiles?
     /// As the hub last said; nil until it has.
     public private(set) var features: [String: Bool]?
+    /// The last ask got no answer and nothing is known: the page says what it therefore doesn't have.
+    public private(set) var isUnanswered = false
+    /// Where the last word of the switches is kept, so that a start with no network knows what to say.
+    @ObservationIgnored private let folder: URL?
     @ObservationIgnored private let ask: @Sendable () async throws -> [String: Bool]
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var askAfter = Date.distantPast
@@ -21,14 +25,19 @@ public final class MapData {
     static let mostHydrants = 150
 
     public init(objects: MapObjects, files: MapFiles?, features: @escaping @Sendable () async throws -> [String: Bool],
-                now: @escaping () -> Date = Date.init) {
-        (self.objects, self.files, self.ask, self.now) = (objects, files, features, now)
+                folder: URL? = nil, now: @escaping () -> Date = Date.init) {
+        (self.objects, self.files, self.ask, self.now, self.folder) = (objects, files, features, now, folder)
+        self.features = (try? kept?.read()) ?? nil
     }
+
+    private var kept: KeptFile<[String: Bool]>? { folder.map { KeptFile($0.appending(path: "map-features.json")) } }
 
     /// While the page is in front.
     public func follow() async {
         objects.askAll()
         askAfter = .distantPast
+        // (what is kept shows before the first answer, and with none)
+        await objects.loadKept()
         while !Task.isCancelled {
             await step()
             try? await Task.sleep(for: .seconds(1))
@@ -47,20 +56,45 @@ public final class MapData {
         await files?.update(features: features)
     }
 
+    /// The files' turns, until cancelled: once the calls have loaded, so that one that has just come is known of; then
+    /// when the network changes, and now and then (each is looked at once a day; what was put off goes on).
+    public func keepFiles(changed: Bell, pause: Duration = .seconds(1), isReady: () -> Bool) async {
+        while !isReady() {
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: pause)
+        }
+        while !Task.isCancelled {
+            let heard = changed.rings
+            await updateFiles()
+            _ = await changed.wait(since: heard, upTo: .seconds(120))
+        }
+    }
+
     /// Every five minutes; after a failure sooner, and what was last said stays.
     private func readFeatures() async {
         guard now() >= askAfter else { return }
         askAfter = now().addingTimeInterval(15)
         let asked = generation
-        guard let said = try? await ask(), asked == generation else { return }
+        let said = try? await ask()
+        guard asked == generation else { return }
+        guard let said else {
+            isUnanswered = features == nil
+            return
+        }
         askAfter = now().addingTimeInterval(300)
-        if said != features { features = said }
+        isUnanswered = false
+        guard said != features else { return }
+        features = said
+        folder?.makeKept()
+        try? kept?.write(said)
     }
 
     /// Signed out: nothing is left, on the screen or on the phone.
     public func forget() {
         generation += 1
         features = nil
+        isUnanswered = false
+        kept?.remove()
         askAfter = .distantPast
         objects.forget()
         if let files { Task { await files.forget() } }

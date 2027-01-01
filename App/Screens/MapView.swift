@@ -62,10 +62,10 @@ struct MapView: UIViewRepresentable {
             scene.marks[scene.marks.count - 1].order = scene.marks[scene.marks.count - 1].rig?.layer ?? 0
         }
         for house in content.firehouses {
-            let inside = house.rigs.map(\.name)
+            let inside = house.rigs.map(\.code), said = house.rigs.map(\.said)
             add(.firehouse(house.id), .firehouse, .firehouse(codes: inside.count > 4 ? String(localized: "\(inside.count) rigs") : inside.joined(separator: " ")),
                 house.point, id: "firehouse:\(house.id)", title: house.name,
-                detail: inside.isEmpty ? "" : String(localized: "In quarters: \(inside.joined(separator: ", "))"))
+                detail: said.isEmpty ? "" : String(localized: "In quarters: \(said.joined(separator: ", "))"))
         }
         for person in content.people {
             add(.person(person.id), .person, .person(isStale: person.isStale), person.drawn, id: "person:\(person.id)",

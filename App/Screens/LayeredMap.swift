@@ -16,18 +16,10 @@ struct LayeredMap: View {
     @Environment(LiveHub.self) private var live
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
-    @AppStorage("map.layers") private var stored = ""
-    // (as a version before the list kept them: 1 on, 2 off)
-    @AppStorage("map.railroad") private var oldRailroad = 0
-    @AppStorage("map.highway") private var oldHighway = 0
+    /// What was switched, for the call it was switched on: every new call starts at the defaults.
+    @AppStorage("map.callLayers") private var stored = ""
 
-    private var choices: MapLayerChoices {
-        var choices = MapLayerChoices(stored: stored)
-        for (id, old) in [("railroad", oldRailroad), ("highway", oldHighway)] where old != 0 && choices.chosen[id] == nil {
-            choices.set(id, old == 1)
-        }
-        return choices
-    }
+    private var choices: MapLayerChoices { MapLayerChoices(stored: stored, call: call.id) }
 
     /// Only what there is something of is in the list.
     private var offered: [MapLayerGroup] {
@@ -105,7 +97,7 @@ struct LayeredMap: View {
         let isShown = Binding<Bool>(get: { isOn(row) }, set: { on in
             var chosen = choices
             chosen.set(row.id, on)
-            stored = chosen.stored
+            stored = chosen.stored(in: stored, call: call.id)
         })
         return Toggle(name, isOn: isShown)
     }

@@ -57,4 +57,25 @@ public struct MapLayerChoices: Hashable, Sendable {
     }
 
     public mutating func set(_ id: String, _ isOn: Bool) { chosen[id] = isOn }
+
+    /// A call's own choices: every new call starts at the defaults.
+    private struct Call: Codable {
+        let id: String
+        let chosen: [String: Bool]
+    }
+
+    /// Of the calls switched last: more are not open at once.
+    private static let calls = 8
+
+    private static func read(_ stored: String) -> [Call] { (try? JSONDecoder().decode([Call].self, from: Data(stored.utf8))) ?? [] }
+
+    public init(stored: String, call: String) {
+        chosen = Self.read(stored).first { $0.id == call }?.chosen ?? [:]
+    }
+
+    /// `stored` with this call's choices in it.
+    public func stored(in stored: String, call: String) -> String {
+        let all = [Call(id: call, chosen: chosen)] + Self.read(stored).filter { $0.id != call }
+        return (try? JSONEncoder().encode(Array(all.prefix(Self.calls)))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
 }

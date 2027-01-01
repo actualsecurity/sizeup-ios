@@ -111,6 +111,11 @@ private actor Switches {
     }
 }
 
+private actor Count {
+    var count = 0
+    func add() { count += 1 }
+}
+
 private struct Given: MapSource {
     let hydrants: String
     func read(_ what: MapRead, etag _: String?) async throws(HubFailure) -> MapReply {
@@ -177,6 +182,53 @@ private struct Given: MapSource {
         #expect(data.features == ["map_objects": true])
     }
 
+    @Test func aStartWithNoNetworkKnowsWhatWasSwitchedOnUntilSignOut() async {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "map-data-\(UUID().uuidString)/map")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let switches = Switches()
+        let make = { MapData(objects: MapObjects(source: nil, folder: nil), files: nil, features: { try await switches.ask() }, folder: folder) }
+        await switches.set(["map_objects": true])
+        await make().step()
+        await switches.set(nil)
+        let later = make()
+        #expect(later.features == ["map_objects": true])
+        await later.step()
+        #expect(!later.isUnanswered)
+        later.forget()
+        let after = make()
+        #expect(after.features == nil)
+        await after.step()
+        #expect(after.isUnanswered)                                   // (nothing known and no answer: to be said)
+        await switches.set(["map_objects": false])
+        let told = make()
+        await told.step()
+        #expect(!told.isUnanswered)
+    }
+
+    @Test func theFilesWaitUntilTheCallsHaveLoaded() async {
+        let switches = Switches()
+        let asked = Count()
+        let data = MapData(objects: MapObjects(source: nil, folder: nil), files: nil, features: {
+            await asked.add()
+            return try await switches.ask()
+        })
+        var looks = 0
+        let keeping = Task {
+            await data.keepFiles(changed: Bell(), pause: .milliseconds(1)) {
+                looks += 1
+                return looks > 40
+            }
+        }
+        while looks <= 40 {
+            #expect(await asked.count == 0 || looks > 40)
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        for _ in 0..<1000 where await asked.count == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+        #expect(await asked.count == 1)
+        keeping.cancel()
+        await keeping.value
+    }
+
     @Test func aRoadBecomesAClosureOfItsShape() throws {
         let road = "{\"id\":\"1\",\"closure\":\"full\",\"text\":\"t\",\"road\":\"Example Ave\",\"on_map\":\"shape\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[20,10],[20.001,10]]}}"
         let roads = try MapRoads(json: Data("{\"closures\":[\(road)],\"notices\":[]}".utf8))
@@ -192,4 +244,24 @@ private struct Given: MapSource {
         #expect(layers.marks(in: area, groups: [.railroad], hub: [layer]) { _ in true }.isEmpty)
         #expect(layers.marks(in: area, groups: [.highway], hub: [layer]) { _ in false }.isEmpty)
     }
+}
+
+@Test func aRigOnlyReckonedToBeInItsFirehouseSaysSo() {
+    let house = Firehouse(id: "f", name: "Example", point: Point(latitude: 10, longitude: 20))
+    let place = RigPlace(id: "u", name: "E1", point: house.point, isLive: false, at: nil, isStale: false, heading: nil)
+    let unit = Rig(id: "u", name: "E1", title: "", kind: "engine", status: "In quarters", since: nil, state: .available, reason: "",
+                   isSpare: false, callIDs: [], isAssumed: false, isOurs: true)
+    let map = AreaMap(calls: [], units: [unit], places: [place], firehouses: [house], people: [], now: Date())
+    let rig = map.firehouses.first?.rigs.first
+    #expect(rig?.sureness == .estimated && rig?.code == "E1?" && rig?.said == "E1, estimated")
+}
+
+@Test func whatIsSwitchedOnACallsMapStaysWithThatCall() {
+    var choices = MapLayerChoices(stored: "", call: "1")
+    choices.set("hydrants", false)
+    let stored = choices.stored(in: "", call: "1")
+    #expect(MapLayerChoices(stored: stored, call: "1").chosen == ["hydrants": false])
+    #expect(MapLayerChoices(stored: stored, call: "2").chosen.isEmpty)
+    // (as an earlier version kept one list for every call: not taken up)
+    #expect(MapLayerChoices(stored: "{\"hydrants\":false}", call: "1").chosen.isEmpty)
 }

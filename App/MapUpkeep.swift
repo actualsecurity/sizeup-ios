@@ -31,14 +31,6 @@ import SizeUpKit
                            callCameAt: [callCameAt(), alertedAt].compactMap(\.self).max())
     }
 
-    /// Until cancelled. `isReady`: the calls are in, so that a call that has just come is known of.
-    func keep(_ data: MapData, isReady: () -> Bool) async {
-        for _ in 0..<15 where !isReady() { try? await Task.sleep(for: .seconds(1)) }
-        while !Task.isCancelled {
-            let heard = changed.rings
-            await data.updateFiles()
-            // (the files look at each once a day; what was put off goes on at the next turn)
-            _ = await changed.wait(since: heard, upTo: .seconds(120))
-        }
-    }
+    /// Until cancelled (`MapData.keepFiles`).
+    func keep(_ data: MapData, isReady: () -> Bool) async { await data.keepFiles(changed: changed, isReady: isReady) }
 }
