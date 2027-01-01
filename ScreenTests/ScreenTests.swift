@@ -2594,10 +2594,33 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
         XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place.minY + 8)
         app.buttons["To station"].tap()
+        // (it says so, on the button: #129)
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        attach("tap-not-sent")
         sleep(1)
         XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
         answer("To station")
         XCTAssert(text("Your answer: To station").waitForExistence(timeout: 5))
+    }
+
+    /// A finger already down when the buttons move sends nothing, and that is said too.
+    func testAHeldFingerThroughAMoveSendsNothingAndSaysSo() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "3"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        let mayday = try alarm("1", ["incident_id": "1042"])
+        let spot = app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // (the mayday comes while the finger is down)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [hub, call] in
+            hub.answer("/snapshot", ["incidents": [call], "units": [], "alarms": [mayday], "server_time": Date.now.timeIntervalSince1970,
+                                     "epoch": NSNull(), "rev": "1a2b3c4d5e6f7a8b"])
+        }
+        spot.press(forDuration: 25)
+        XCTAssert(text("Mayday · E60 P1").exists, "it came while the finger was down")
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
     }
 
     func testOneTapSaysImComing() throws {

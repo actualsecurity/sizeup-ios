@@ -69,7 +69,7 @@ struct SizeUpScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id, isPage: true) }
+        .safeAreaInset(edge: .top, spacing: 0) { Banners(call: id, isPage: true, isUpdatingElsewhere: true) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if call != nil || alerts.about[id] != nil {
                 VStack(spacing: 0) {
@@ -170,6 +170,8 @@ struct SizeUpScreen: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+            // (over the foot of the tab: it takes no room, so no answer moves when it comes or goes)
+            .overlay(alignment: .bottom) { StaleBanner(call: id, part: .updating).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
         }
     }
 
@@ -200,7 +202,7 @@ struct SizeUpScreen: View {
             if asks == .acknowledge {
                 AcknowledgeButton(call: id)
             } else if asks == .answers, mayAnswer {
-                MyAnswer(call: id, isChanging: $isChanging, isShort: squeeze > 1, isSettling: isSettling, settle: settle, touch: touch)
+                MyAnswer(call: id, isChanging: $isChanging, isShort: squeeze > 1, isSettling: isSettling, isTouching: isTouching, settle: settle, touch: touch)
             }
         }
     }

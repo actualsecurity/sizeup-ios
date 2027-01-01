@@ -22,10 +22,27 @@ struct MyAnswer: View {
     let isShort: Bool
     /// They have just moved, or a finger is on one: see `SizeUpScreen`.
     let isSettling: Bool
+    /// A button is not turned off under a finger: lifting it is then heard, and refused.
+    let isTouching: Bool
     let settle: () -> Void
     let touch: (Bool) -> Void
     @State private var isPickingRig = false
     @State private var isPickingOther = false
+    /// The button whose tap did nothing: it says so.
+    @State private var refused: String?
+
+    /// Deaf, for one no finger is on.
+    private var isOff: Bool { isSettling && !isTouching }
+
+    private func refusal(_ key: String, _ words: String = String(localized: "Not sent. Tap again")) -> Refusal {
+        Refusal(key: key, words: words, isOff: isOff, refused: $refused) { touch(false) }
+    }
+
+    /// Whether a tap may do what its button says; one that may not is answered on the button.
+    private func takes(_ key: String) -> Bool {
+        refused = isSettling ? key : nil
+        return !isSettling
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -36,8 +53,11 @@ struct MyAnswer: View {
                     HStack {
                         Text("Sent by a shortcut").font(.subheadline).foregroundStyle(.quiet)
                         Spacer()
-                        Button("Undo") { Task { await crew.undo(call) } }
+                        Button("Undo") { if takes("undo") { Task { await crew.undo(call) } } }
                             .font(.headline).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
+                            .buttonStyle(Touched(touch: touch))
+                            .disabled(isOff)
+                            .modifier(refusal("undo"))
                     }
                 }
             } else {
@@ -53,10 +73,12 @@ struct MyAnswer: View {
                 }
                 // (back to the one line, with nothing sent)
                 if isChanging, let mine = crew.mine(call) {
-                    Button { isChanging = false } label: {
+                    Button { if takes("keep") { isChanging = false } } label: {
                         Text("Keep \(mine.title)").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Touched(touch: touch))
+                    .disabled(isOff)
+                    .modifier(refusal("keep", String(localized: "Tap again")))
                 }
                 // (the banner says what to do about it)
                 if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
@@ -65,7 +87,6 @@ struct MyAnswer: View {
             // (for this call: they picked the rig here, or the board has it on it)
             if sharer.share.isShownOnTheWay, crew.getting(call)?.rig != nil || sharer.share.rig?.calls?.contains(call) == true { onTheWay }
         }
-        .disabled(isSettling)
         .onDisappear { touch(false) }
         // (made anew under a finger, a button never says it was lifted; and they have moved, whatever else has)
         .onChange(of: isShort) {
@@ -82,7 +103,7 @@ struct MyAnswer: View {
 
     /// Said quietly; the way to stop it is behind it.
     private var onTheWay: some View {
-        Button { route.sheet = .settings } label: {
+        Button { if takes("way") { route.sheet = .settings } } label: {
             HStack {
                 Image(systemName: "location.fill").accessibilityHidden(true)
                 Text("You're shown on your way")
@@ -91,7 +112,9 @@ struct MyAnswer: View {
             }
             .font(.subheadline).foregroundStyle(.quiet).frame(minHeight: 44).contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Touched(touch: touch))
+        .disabled(isOff)
+        .modifier(refusal("way", String(localized: "Tap again")))
     }
 
     private var sceneRigs: [RigChoice.Rig] { crew.coming[call]?.rigChoice?.sceneRigs ?? [] }
@@ -108,7 +131,7 @@ struct MyAnswer: View {
         let one = sceneRigs.count == 1 && sceneOthers.isEmpty ? sceneRigs.first : nil
         let isMine = myRigName != nil
         return Button {
-            guard !isSettling else { return }
+            guard takes("rig") else { return }
             if let one { respond(with: one) } else { isPickingRig = true }
         } label: {
             Label {
@@ -127,6 +150,8 @@ struct MyAnswer: View {
         .buttonStyle(Touched(touch: touch))
         .accessibilityLabel(one.map { "Responding with \(RigPage.offered($0.name, others($0)))" } ?? "Responding with the rig")
         .accessibilityAddTraits(isMine ? .isSelected : [])
+        .disabled(isOff)
+        .modifier(refusal("rig"))
         .confirmationDialog("Which rig are you in?", isPresented: $isPickingRig, titleVisibility: .visible) {
             // (none of their own: the rest at once)
             rigButtons(sceneRigs.isEmpty ? sceneOthers : sceneRigs)
@@ -178,19 +203,21 @@ struct MyAnswer: View {
                 .background(isSent ? answer.color : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) }
                 .accessibilityLabel(isSent ? "Your answer: \(spoken)" : "Your answer: \(spoken). \(sending)")
-            Button { isChanging = true } label: {
+            Button { if takes("change") { isChanging = true } } label: {
                 Text("Change").font(.headline).padding(.horizontal, 16).frame(minHeight: 52)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(Touched(touch: touch))
             .accessibilityHint("Shows the answers again")
+            .disabled(isOff)
+            .modifier(refusal("change", String(localized: "Tap again")))
         }
     }
 
     private var rigButton: some View {
         let name = crew.gettingName(call)
-        return Button { route.sheet = .rigs(call) } label: {
+        return Button { if takes("rigs") { route.sheet = .rigs(call) } } label: {
             HStack {
                 Label(name ?? "Choose a rig", systemImage: "truck.box.fill").multilineTextAlignment(.leading)
                 Spacer()
@@ -202,14 +229,17 @@ struct MyAnswer: View {
             .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Touched(touch: touch))
         .accessibilityLabel(crew.gettingName(call, inFull: true).map { "Your rig: \($0)" } ?? "Choose a rig")
+        .disabled(isOff)
+        .modifier(refusal("rigs", String(localized: "Tap again")))
     }
 
     private func choice(_ answer: Statement.Answer) -> some View {
         let isMine = crew.mine(call) == answer && !(answer == .toScene && myRigName != nil)
+        let key = "answer \(answer.title)"
         return Button {
-            guard !isSettling else { return }
+            guard takes(key) else { return }
             let asksRig = answer == .toStation && isAskedForRig && (hasRigs || crew.getting(call)?.rig != nil)
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
             // (the same answer from a shortcut is made the person's own)
@@ -232,6 +262,8 @@ struct MyAnswer: View {
         }
         .buttonStyle(Touched(touch: touch))
         .accessibilityAddTraits(isMine ? .isSelected : [])
+        .disabled(isOff)
+        .modifier(refusal(key))
     }
 }
 
@@ -252,6 +284,40 @@ struct Touched: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
             .onChange(of: configuration.isPressed) { _, isPressed in touch(isPressed) }
+    }
+}
+
+/// A button that has just moved takes no tap (so that nobody presses the wrong one), and says so on itself: a tap is
+/// never lost without a word (#129). Nothing is moved or resized by it.
+struct Refusal: ViewModifier {
+    let key: String
+    let words: String
+    /// Turned off: what is over it then hears the tap.
+    let isOff: Bool
+    @Binding var refused: String?
+    /// Made anew under a finger, a button never says it was lifted.
+    let gone: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { if isOff { Color.clear.contentShape(.rect).onTapGesture { refused = key }.accessibilityHidden(true) } }
+            .overlay {
+                if refused == key {
+                    Text(words).font(.subheadline.bold()).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(.black)
+                        .background(Color.stale, in: .rect(cornerRadius: 12))
+                        .allowsHitTesting(false)
+                        .task {
+                            AccessibilityNotification.Announcement(words).post()
+                            try? await Task.sleep(for: .seconds(4))
+                            if !Task.isCancelled { refused = nil }
+                        }
+                }
+            }
+            .sensoryFeedback(.error, trigger: refused == key) { !$0 && $1 }
+            .onDisappear(perform: gone)
     }
 }
 

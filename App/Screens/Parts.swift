@@ -34,6 +34,9 @@ extension Standing {
 struct StaleBanner: View {
     /// The call on screen; nil for the list.
     var call: SizeUp.ID?
+    /// `updating` comes and goes by itself: on a page with answers it is said where it moves none of them (#129).
+    enum Part { case all, failures, updating }
+    var part = Part.all
     @Environment(LiveHub.self) private var live
 
     var body: some View {
@@ -45,6 +48,9 @@ struct StaleBanner: View {
 
     private func words(at time: Date) -> [String] {
         var words: [String] = []
+        if part == .updating {
+            return live.boardFailure == nil && call.flatMap({ live.callFailure[$0] }) == nil ? updating(at: time) : []
+        }
         if let call, let failure = live.callFailure[call], let read = live.opened[call]?.asOf ?? live.boardAsOf {
             words.append("\(failure.title). Last update \(read.clock)")
         }
@@ -52,11 +58,16 @@ struct StaleBanner: View {
             // Read apart from the call, so said apart: with the call up to date, a mayday could still not show.
             if call != nil { words.append(live.boardAsOf.map { "No maydays or alarms since \($0.clock)" } ?? "Not getting maydays or alarms") }
             else if let read = live.boardAsOf { words.append("\(failure.title). Last update \(read.clock)") }
-        } else if words.isEmpty {
-            if let call, live.isCallOld(call, at: time), let read = live.opened[call]?.asOf { words.append("Updating. Last update \(read.clock)") }
-            else if live.isBoardOld(at: time), let read = live.boardAsOf { words.append("Updating. Last update \(read.clock)") }
+        } else if words.isEmpty, part == .all {
+            words = updating(at: time)
         }
         return words
+    }
+
+    private func updating(at time: Date) -> [String] {
+        if let call, live.isCallOld(call, at: time), let read = live.opened[call]?.asOf { return ["Updating. Last update \(read.clock)"] }
+        if live.isBoardOld(at: time), let read = live.boardAsOf { return ["Updating. Last update \(read.clock)"] }
+        return []
     }
 }
 
