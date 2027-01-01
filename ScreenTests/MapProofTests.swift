@@ -79,12 +79,28 @@ import XCTest
     /// The same rigs at the same places on the screen, farther out and closer in: one size until the real one is bigger.
     func testTheRigsAtEveryZoom() throws {
         let file = try town()
-        for zoom in ["14", "15.6", "17", "18.5"] {
-            let app = open(file, zoom: zoom, isStrip: true)
-            XCTAssert(app.descendants(matching: .any)["9999"].firstMatch.waitForExistence(timeout: 30))
-            picture("strip-\(zoom.replacingOccurrences(of: ".", with: "p"))")
-            app.terminate()
+        for (look, isNight) in [("day", false), ("night", true)] {
+            for zoom in ["13", "14", "15", "16", "17"] {
+                let app = open(file, zoom: zoom, isNight: isNight, isStrip: true)
+                XCTAssert(app.descendants(matching: .any)["E99"].firstMatch.waitForExistence(timeout: 30))
+                picture("strip-\(look)-\(zoom)")
+                app.terminate()
+            }
         }
+    }
+
+    /// Ten rigs turning while the map goes out and in: what the app holds in memory, for the log.
+    func testTheMemoryHeldWhileZoomingWithTenRigs() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SIZEUP_MAP_DRIVE"] = "1"
+        app.launchEnvironment["SIZEUP_BASEMAP"] = try town().path
+        app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(Self.centre),15"
+        app.launch()
+        let map = app.descendants(matching: .any)["Proof map"].firstMatch
+        XCTAssert(map.waitForExistence(timeout: 30))
+        let said = NSPredicate { _, _ in (map.value as? String)?.hasPrefix("memory") == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: map)], timeout: 240), .completed)
+        print("DRIVE", map.value as? String ?? "")
     }
 
     func testACutOffFileIsLeftAloneAndADamagedOneDoesNotCrash() throws {

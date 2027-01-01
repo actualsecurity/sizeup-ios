@@ -8,7 +8,7 @@ enum MarkLook: Hashable {
 
     case call(MapCallKind, isQuiet: Bool)
     /// A rig seen from above (`MapVehicle`), its code on the roof when given.
-    case vehicle(VehicleKind, MapVehicle.State, code: String?, heading: Int, length: Int)
+    case vehicle(VehicleKind, MapVehicle.State, code: String?, heading: Int, length: Int, isSmall: Bool)
     /// Its code in a small label beside it: close in, and where the roof has no room for it.
     case rigTag(String, isRun: Bool)
     /// Close in; the nearest with its hose length under it.
@@ -48,8 +48,8 @@ enum MarkLook: Hashable {
         let ink: UIColor = isDark ? .white : UIColor(white: 0.08, alpha: 1), halo: UIColor = isDark ? .black : .white
         switch self {
         case .call(let kind, let isQuiet): return MapIcon.call(kind, isQuiet: isQuiet).image(theme)
-        case .vehicle(let kind, let state, let code, let heading, let length):
-            return MapVehicle.image(kind, state, code: code, heading: heading, length: CGFloat(length), isDark: isDark)
+        case .vehicle(let kind, let state, let code, let heading, let length, let isSmall):
+            return MapVehicle.image(kind, state, code: code, heading: heading, length: CGFloat(length), isDark: isDark, isSmall: isSmall)
         case .rigTag(let words, let isRun): return Self.tag(words, edge: isRun ? UIColor(hex: MapLookFile.shared.colors.call) : UIColor(hex: "#64748B"))
         case .hydrant(let sign):
             let icon = MapIcon.hydrant(MapHydrant(sign)).image(theme)

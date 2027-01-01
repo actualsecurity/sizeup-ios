@@ -39,6 +39,21 @@ func aLongerRigIsDrawnLongerAtEverySize(engine: Double) {
     #expect(scale.size(.engine, engine: 300).width == 71)        // (2.5 m at the map's own scale: no longer widened)
 }
 
+/// Farther out than 15.5 a rig shrinks with the streets, to its least; closer in it is one size until the real one is bigger.
+@Test(arguments: [(12.0, 16.2), (13, 16.2), (14, 17.7), (14.5, 25), (15.5, 50), (17, 50), (18.5, 66.9)])
+func theSizeOfAnEngineOverTheZooms(zoom: Double, points: Double) {
+    let scale = VehicleScale.standard
+    let metersPerPoint = 40_075_016.7 * cos(42 * .pi / 180) / (512 * pow(2, zoom))
+    #expect(abs(scale.engineLength(metersPerPoint: metersPerPoint) * scale.screenScale(zoom: zoom) - points) < 0.1)
+}
+
+@Test func aCarIsNeverUnderElevenPoints() {
+    let scale = VehicleScale.standard
+    let car = scale.size(.suv, engine: 50).length * scale.screenScale(zoom: 3)
+    #expect(car >= 11 - 1e-9 && car < 11.1)
+    #expect(abs(scale.screenScale(zoom: scale.leastZoom) - scale.screenScale(zoom: 3)) < 1e-9)
+}
+
 /// The SVG and what the app draws are one. `Tools/map-vehicles.sh` writes both.
 @Test func theSvgOfTheVehiclesIsMadeFromWhatTheAppDraws() throws {
     let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../App/Resources/map-icons/map-vehicles.svg").standardized
