@@ -54,7 +54,8 @@ public struct HydrantSign: Hashable, Sendable {
         words = if isOut {
             hydrant.status == .dry ? "DRY" : "OOS"
         } else {
-            [hydrant.status.isDoubtful ? "⚠\u{FE0E}" : nil, hydrant.lay.map { "\($0.feet) ft" } ?? "no route",
+            [hydrant.status.isDoubtful ? "⚠\u{FE0E}" : nil, // (on the map with no call there is nothing to route to, and nothing to say of it)
+             hydrant.lay.map { "\($0.feet) ft" } ?? (hydrant.straightFeet > 0 ? "no route" : nil),
              rating.map { isAssumed ? "\($0)?" : $0 }].compactMap(\.self).joined(separator: " ")
         }
     }
