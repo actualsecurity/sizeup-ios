@@ -837,11 +837,12 @@ struct MapScene {
         guard let map else { return }
         func spot(_ mark: MapMark) -> MapStacks.Spot {
             let at = map.convert(place(of: mark).coordinate, toPointTo: map)
+            // (rigs only estimated are stacked among themselves)
+            guard mark.rig == nil else { return MapStacks.Spot(id: mark.id, priority: 0, x: at.x, y: at.y) }
             var isPhoto = false
             if case .photo = mark.look { isPhoto = true }
-            let priority = mark.rig == nil ? MapStacks.priority(mark.rank, isHazard: mark.isHazard, isPhoto: isPhoto) : 0
-            let isHydrant = mark.rank == .hydrant || mark.rank == .nearestHydrant
-            return MapStacks.Spot(id: mark.id, priority: priority, x: at.x, y: at.y, group: isHydrant ? 1 : 0)
+            return MapStacks.spot(mark.id, mark.rank, isHazard: mark.isHazard, isPhoto: isPhoto, isOut: Self.isOut(mark), order: mark.order,
+                                  x: at.x, y: at.y)
         }
         let points: Set<MapRank> = [.nearestHydrant, .sitePoint, .hydrant, .firehouse]
         let all = MapStacks.of(shown.filter { $0.rig == nil && points.contains($0.rank) }.map(spot))
@@ -850,18 +851,30 @@ struct MapScene {
         hidden = Set(all.flatMap { $0.dropFirst() })
     }
 
-    /// Hydrants stay where they are, with their words: a point that would lie on one stands beside it.
+    private static func isOut(_ mark: MapMark) -> Bool {
+        switch mark.look {
+        case .hydrant(let sign): sign.isOut
+        case .hydrantFar(let isOut, _): isOut
+        default: false
+        }
+    }
+
+    /// Usable hydrants stay where they are, with their words: one out of service, or a point, that would lie on one
+    /// stands beside it.
     private func stepAside(_ shown: [MapMark]) {
         aside = [:]
-        let hydrants = shown.filter { $0.rank == .hydrant || $0.rank == .nearestHydrant }.map { box($0) }
+        let isHydrant = { (mark: MapMark) in mark.rank == .hydrant || mark.rank == .nearestHydrant }
+        let usable = shown.filter { isHydrant($0) && !Self.isOut($0) }.map { box($0) }
         var taken = shown.filter { $0.rank == .sitePoint || $0.rank == .firehouse }.map { box($0) }
-        for mark in shown where mark.rank == .sitePoint || mark.rank == .firehouse {
-            let sign = box(mark)
-            let move = MapStacks.aside(sign, from: hydrants, clearOf: taken.filter { $0.id != mark.id })
-            guard move != .init() else { continue }
+        func step(_ mark: MapMark, from hydrants: [MapTap.Box]) {
+            let move = MapStacks.aside(box(mark), from: hydrants, clearOf: taken.filter { $0.id != mark.id })
+            guard move != .init() else { return }
             aside[mark.id] = CGVector(dx: move.x, dy: move.y)
             taken.append(box(mark))
         }
+        for mark in shown where isHydrant(mark) && Self.isOut(mark) { step(mark, from: usable) }
+        let hydrants = shown.filter(isHydrant).map { box($0) }
+        for mark in shown where mark.rank == .sitePoint || mark.rank == .firehouse { step(mark, from: hydrants) }
     }
 
     /// The side of each call's pin that covers no rig, hydrant or hazard.

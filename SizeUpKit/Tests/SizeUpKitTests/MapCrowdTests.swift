@@ -48,6 +48,27 @@ struct MapCrowdTests {
         #expect(MapStacks.aside(gas, from: [], clearOf: []) == .init())
     }
 
+    private func hydrant(_ id: String, _ feet: Double, isOut: Bool = false, isLeast: Bool = false) -> MapStacks.Spot {
+        MapStacks.spot(id, isLeast ? .nearestHydrant : .hydrant, isOut: isOut, order: feet, x: 100, y: 100)
+    }
+
+    @Test func aStackOfHydrantsShowsTheUsableOneWithTheLeastHose() {
+        // ("restricted" is usable: it is shown where its hose is the least, its warning on its own sign)
+        let stacks = MapStacks.of([hydrant("a-far", 450), hydrant("b-out", 100, isOut: true), hydrant("c-restricted", 210)])
+        #expect(stacks.contains(["c-restricted", "a-far"]))
+    }
+
+    @Test func hydrantsOutOfServiceNeverJoinUsableOnesOnlyEachOther() {
+        let stacks = MapStacks.of([hydrant("a", 210), hydrant("b-out", 100, isOut: true), hydrant("c-out", 300, isOut: true)])
+        #expect(stacks.count == 2 && stacks.contains(["a"]) && stacks.contains(["b-out", "c-out"]))
+    }
+
+    @Test func theHydrantWithTheLeastHoseIsNeverPutUnderAnotherSign() {
+        let stacks = MapStacks.of([hydrant("a", 100), hydrant("b-out", 50, isOut: true), hydrant("z-least", 210, isLeast: true),
+                                   MapStacks.spot("gas", .sitePoint, isHazard: true, x: 100, y: 100)])
+        #expect(stacks.contains(["z-least", "a"]))
+    }
+
     @Test func aMarkGlidesOnlyOverAShortWayAfterAShortSilence() {
         let a = Point(latitude: 10, longitude: 20), near = Point(latitude: 10.002, longitude: 20), far = Point(latitude: 10.006, longitude: 20)
         #expect(Glide.isShown(from: a, to: near, after: 10, isEstimate: false))

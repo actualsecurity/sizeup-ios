@@ -11,8 +11,10 @@ public enum MapStacks {
         public let x, y: Double
         /// Only spots of one group make a stack: hydrants with hydrants, never with a hazard or another point.
         public let group: Int
-        public init(id: String, priority: Int, x: Double, y: Double, group: Int = 0) {
-            (self.id, self.priority, self.x, self.y, self.group) = (id, priority, x, y, group)
+        /// Among those of one priority, the lowest is shown: of hydrants, the least hose.
+        public let order: Double
+        public init(id: String, priority: Int, x: Double, y: Double, group: Int = 0, order: Double = 0) {
+            (self.id, self.priority, self.x, self.y, self.group, self.order) = (id, priority, x, y, group, order)
         }
     }
 
@@ -29,10 +31,19 @@ public enum MapStacks {
         }
     }
 
+    /// A mark as it is stacked. Hydrants are in groups of their own, those out of service apart from the usable
+    /// (a restricted one is usable), so that no sign that gives no water stands for one that does.
+    public static func spot(_ id: String, _ rank: MapRank, isHazard: Bool = false, isPhoto: Bool = false, isOut: Bool = false,
+                            order: Double = 0, x: Double, y: Double) -> Spot {
+        let isHydrant = rank == .hydrant || rank == .nearestHydrant
+        return Spot(id: id, priority: priority(rank, isHazard: isHazard, isPhoto: isPhoto), x: x, y: y, group: isHydrant ? (isOut ? 2 : 1) : 0,
+                    order: order)
+    }
+
     /// Each stack's ids, the one shown first.
     public static func of(_ spots: [Spot]) -> [[String]] {
         var stacks: [(head: Spot, ids: [String])] = []
-        for spot in spots.sorted(by: { ($0.priority, $0.id) < ($1.priority, $1.id) }) {
+        for spot in spots.sorted(by: { ($0.priority, $0.order, $0.id) < ($1.priority, $1.order, $1.id) }) {
             if let at = stacks.firstIndex(where: { hypot($0.head.x - spot.x, $0.head.y - spot.y) < near && $0.head.group == spot.group }) {
                 stacks[at].ids.append(spot.id)
             } else {

@@ -170,12 +170,14 @@ struct CallMap: UIViewRepresentable {
                 // (exits before mileposts before track numbers, the nearest of each first)
                 (mark.from, mark.order) = (layer.fromZoom, Double(layer.rank * 10_000))
             }
+            // (of hydrants lying together the one with the least hose is shown)
+            if let hydrant { mark.order = Double(hydrant.lay?.feet ?? hydrant.straightFeet) * 1000 }
             mark.order += Double(order)
             far?.order = mark.order
             long?.order = mark.order
             return [mark, far, long].compactMap(\.self).map { mark in
                 var mark = mark
-                mark.isHazard = isHazard || hydrant?.status.hasNoWater == true
+                mark.isHazard = isHazard
                 (mark.title, mark.detail) = (title, detail)
                 mark.spoken = spoken ?? (detail.isEmpty ? title : "\(title), \(detail)")
                 return mark

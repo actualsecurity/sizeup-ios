@@ -83,9 +83,6 @@ struct MapView: UIViewRepresentable {
                 add(.hydrant(hydrant.id), rank, .hydrantFar(isOut: sign.isOut, isRestricted: sign.isRestricted), hydrant.point, id: id + "#far", title: hydrant.spoken, order: order)
                 scene.marks[scene.marks.count - 1].upTo = MapLookFile.shared.zooms.hose
             }
-            if sign.isOut {
-                for at in scene.marks.indices.suffix(1) { scene.marks[at].isHazard = true }
-            }
             if sign.isLeast { scene.lay = hydrant.lay?.path ?? [] }
         }
         for (order, mark) in layers.enumerated() {
