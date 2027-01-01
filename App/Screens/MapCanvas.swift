@@ -495,9 +495,9 @@ struct MapScene {
             if let rig = mark.rig {
                 attributes["heading"] = heading(rig)
                 // (until its picture is drawn it wears the one it had)
-                let look = look(of: mark)
-                if let name = image(look, style) {
-                    worn[mark.id] = look
+                let wears = look(of: mark)
+                if let name = image(wears, style) {
+                    worn[mark.id] = wears
                     attributes["image"] = name
                 } else if let name = worn[mark.id].flatMap({ images[$0] }) {
                     attributes["image"] = name
@@ -844,8 +844,8 @@ struct MapScene {
     }
 
     private func box(_ mark: MapMark) -> MapTap.Box {
-        let frame = frame(of: mark)
-        return MapTap.Box(id: mark.id, rank: mark.rank, x: frame.midX, y: frame.midY, width: frame.width, height: frame.height)
+        let around = frame(of: mark)
+        return MapTap.Box(id: mark.id, rank: mark.rank, x: around.midX, y: around.midY, width: around.width, height: around.height)
     }
 
     /// Everything that depends on the zoom and on where things lie on the screen: the stacks, the pin's side, the letters,
@@ -961,15 +961,15 @@ struct MapScene {
     private func frame(of mark: MapMark) -> CGRect {
         guard let map else { return .zero }
         let point = map.convert(place(of: mark).coordinate, toPointTo: map)
-        let size = size(of: mark)
+        let extent = size(of: mark)
         if mark.rank == .call {
             // (turned to a side, the pin's picture is as wide as it was long)
             let isAcross = pinSides[mark.id] == .left || pinSides[mark.id] == .right
-            let box = (pinSides[mark.id] ?? .above).box(x: point.x, y: point.y, wide: isAcross ? size.height : size.width,
-                                                        long: isAcross ? size.width : size.height)
+            let box = (pinSides[mark.id] ?? .above).box(x: point.x, y: point.y, wide: isAcross ? extent.height : extent.width,
+                                                        long: isAcross ? extent.width : extent.height)
             return CGRect(x: box.x - box.width / 2, y: box.y - box.height / 2, width: box.width, height: box.height)
         }
-        return CGRect(x: point.x - size.width / 2 + shift(of: mark), y: point.y - size.height / 2, width: size.width, height: size.height)
+        return CGRect(x: point.x - extent.width / 2 + shift(of: mark), y: point.y - extent.height / 2, width: extent.width, height: extent.height)
     }
 
     private func isShownAtThisZoom(_ mark: MapMark) -> Bool {
@@ -1049,14 +1049,14 @@ struct MapScene {
         let here = Set(marks.map(\.id))
         spoken = spoken.filter { here.contains($0.key) }
         return [whole] + marks.filter { isShownAtThisZoom($0) }.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.compactMap { mark in
-            let frame = frame(of: mark)
-            guard map.bounds.intersects(frame) else { return nil }
+            let around = frame(of: mark)
+            guard map.bounds.intersects(around) else { return nil }
             let element = spoken[mark.id] ?? MarkElement(accessibilityContainer: map)
             spoken[mark.id] = element
             element.accessibilityLabel = mark.spoken.isEmpty ? mark.title : mark.spoken
             element.accessibilityTraits = .button
-            element.accessibilityFrameInContainerSpace = frame.insetBy(dx: min(0, (frame.width - MapTap.least) / 2),
-                                                                       dy: min(0, (frame.height - MapTap.least) / 2))
+            element.accessibilityFrameInContainerSpace = around.insetBy(dx: min(0, (around.width - MapTap.least) / 2),
+                                                                       dy: min(0, (around.height - MapTap.least) / 2))
             element.activate = { [weak self] in self?.pick(mark.id) }
             return element
         }

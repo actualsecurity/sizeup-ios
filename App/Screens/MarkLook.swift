@@ -210,15 +210,15 @@ enum MarkLook: Hashable {
 
     /// 14 points close in; farther out 11, in a thin box.
     private static func tag(_ words: String, isSmall: Bool) -> UIImage {
-        var attributes = attributes(isSmall ? 11 : 14)
-        attributes[.foregroundColor] = UIColor.white
-        let text = (words as NSString).size(withAttributes: attributes)
+        var letters = attributes(isSmall ? 11 : 14)
+        letters[.foregroundColor] = UIColor.white
+        let text = (words as NSString).size(withAttributes: letters)
         let (across, down): (CGFloat, CGFloat) = isSmall ? (3, 1) : (6, 3)
         let size = CGSize(width: ceil(text.width) + 2 * across, height: ceil(text.height) + 2 * down)
         return draw(size) {
             UIColor(red: 21 / 255, green: 24 / 255, blue: 27 / 255, alpha: 0.92).setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: isSmall ? 3 : 5).fill()
-            (words as NSString).draw(at: CGPoint(x: across, y: down), withAttributes: attributes)
+            (words as NSString).draw(at: CGPoint(x: across, y: down), withAttributes: letters)
         }
     }
 }
