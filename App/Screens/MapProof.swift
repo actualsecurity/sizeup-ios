@@ -18,10 +18,12 @@ private struct MapProof: UIViewRepresentable {
         MLNOfflineStorage.shared.clearAmbientCache { _ in }
         let map = context.coordinator.make(isDark: scheme == .dark)
         map.setCenter(centre, zoomLevel: zoom, animated: false)
+        if ProcessInfo.processInfo.environment["SIZEUP_MAP_DRIVE"] != nil { Self.drive(context.coordinator, map, centre: centre, isDark: scheme == .dark) }
         return map
     }
 
     func updateUIView(_ map: FramedMap, context: Context) {
+        if ProcessInfo.processInfo.environment["SIZEUP_MAP_DRIVE"] != nil { return }
         var scene = MapScene(name: "Proof map", said: context.coordinator.base)
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_MARKS"] != nil { Self.mark(&scene, around: centre) }
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_STRIP"] != nil { Self.line(up: &scene, around: centre, zoom: zoom) }
@@ -82,15 +84,56 @@ private struct MapProof: UIViewRepresentable {
     private static func line(up scene: inout MapScene, around centre: CLLocationCoordinate2D, zoom: Double) {
         let metres = 40_075_016.7 * cos(centre.latitude * .pi / 180) / (512 * pow(2, zoom))
         let rigs: [(String, VehicleKind, MarkLook.RigState)] = [
-            ("L99", .ladder, .run), ("TL99", .tower, .run), ("AP99", .arff, .other), ("R99", .rescue, .other),
-            ("E99", .engine, .run), ("9999", .suv, .other), ("E98", .engine, .estimated), ("C99", .suv, .stale(minutes: 3))]
+            ("L99", .ladder, .run), ("TL99", .tower, .run), ("E99", .engine, .run), ("R99", .rescue, .other), ("C99", .suv, .stale(minutes: 12))]
         for (index, rig) in rigs.enumerated() {
-            let east = (index.isMultiple(of: 2) ? -55.0 : 55) * metres, north = (150 - Double(index / 2) * 100) * metres
+            let east = (index.isMultiple(of: 2) ? -55.0 : 55) * metres, north = (110 - Double(index / 2) * 110) * metres
             let point = Point(latitude: centre.latitude + north / 111_320, longitude: centre.longitude + east / (111_320 * cos(centre.latitude * .pi / 180)))
             scene.marks.append(MapMark(id: rig.0, rank: .rig, look: .closure(isFull: true), point: point, title: rig.0, spoken: rig.0))
-            scene.marks[index].rig = RigSign(kind: rig.1, code: rig.0, state: rig.2, heading: 0)
+            scene.marks[index].rig = RigSign(kind: rig.1, code: rig.0, state: rig.2, heading: 20)
             scene.marks[index].order = scene.marks[index].rig?.layer ?? 0
         }
+    }
+
+    /// Ten rigs turning as they drive while the map goes out and in, twice over, and what the app holds in memory
+    /// meanwhile: said as the map's value at the end.
+    private static func drive(_ canvas: MapCanvas, _ map: FramedMap, centre: CLLocationCoordinate2D, isDark: Bool) {
+        Task { @MainActor in
+            let kinds: [VehicleKind] = [.engine, .ladder, .tower, .rescue, .suv]
+            func scene(_ step: Int, said: String) -> MapScene {
+                var scene = MapScene(name: "Proof map", said: said)
+                for number in 0..<10 {
+                    let point = Point(latitude: centre.latitude + Double(number / 2 - 2) * 0.00012, longitude: centre.longitude + (number % 2 == 0 ? -0.0001 : 0.0001))
+                    scene.marks.append(MapMark(id: "\(number)", rank: .rig, look: .closure(isFull: true), point: point, title: "\(number)", spoken: "\(number)"))
+                    scene.marks[number].rig = RigSign(kind: kinds[number % 5], code: "E\(90 + number)", state: number % 2 == 0 ? .run : .other,
+                                                      heading: Double((step * 5 + number * 35) % 360))
+                }
+                return scene
+            }
+            try? await Task.sleep(for: .seconds(3))
+            let base = footprint()
+            var peak = base
+            // (0.25 of a zoom at a time, 13 to 19.5 and back, twice)
+            let up = stride(from: 13.0, through: 19.5, by: 0.25).map { $0 }
+            let zooms = up + up.reversed() + up + up.reversed()
+            for (step, zoom) in zooms.enumerated() {
+                map.setCenter(centre, zoomLevel: zoom, animated: false)
+                canvas.show(scene(step, said: "driving"), isDark: isDark, reduceMotion: true, on: map)
+                try? await Task.sleep(for: .milliseconds(250))
+                peak = max(peak, footprint())
+            }
+            try? await Task.sleep(for: .seconds(3))
+            canvas.show(scene(0, said: "memory start \(base) peak \(peak) end \(footprint()) MB"), isDark: isDark, reduceMotion: true, on: map)
+        }
+    }
+
+    /// What iOS counts against the app, in megabytes.
+    private static func footprint() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let said = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return said == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
     }
 
     private struct Town: Decodable {

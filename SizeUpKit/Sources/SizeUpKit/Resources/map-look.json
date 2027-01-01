@@ -154,7 +154,10 @@
  "vehicles": {
   "engineLength": 50,
   "widthPerMeter": 8.2,
-  "carLength": 34
+  "carLength": 34,
+  "fullFromZoom": 15.5,
+  "leastEngine": 16,
+  "leastCar": 11
  },
  "zooms": {
   "buildings": 15,

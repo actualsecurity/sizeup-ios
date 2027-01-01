@@ -18,11 +18,11 @@ import UIKit
 
     /// Centred on the vehicle's middle. `length` is an engine's, nose to tail in points; `heading` degrees from true north. With a
     /// `code` that fits, it is on the roof (`showsNumber`); it is never upside down.
-    static func image(_ kind: VehicleKind, _ state: State, code: String? = nil, heading: Int, length: CGFloat, isDark: Bool) -> UIImage {
+    static func image(_ kind: VehicleKind, _ state: State, code: String? = nil, heading: Int, length: CGFloat, isDark: Bool, isSmall: Bool = false) -> UIImage {
         let turn = ((heading % 360) + 360) % 360
-        let key = "\(kind.rawValue)/\(state.rawValue)/\(code ?? "")/\(turn)/\(length)/\(isDark)" as NSString
+        let key = "\(kind.rawValue)/\(state.rawValue)/\(code ?? "")/\(turn)/\(length)/\(isDark)/\(isSmall)" as NSString
         if let kept = cache.object(forKey: key) { return kept }
-        let image = draw(kind, state, code: code, turn: turn, length: length, isDark: isDark)
+        let image = draw(kind, state, code: code, turn: turn, length: length, isDark: isDark, isSmall: isSmall)
         cache.setObject(image, forKey: key)
         return image
     }
@@ -63,7 +63,7 @@ import UIKit
         UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
 
-    private static func draw(_ kind: VehicleKind, _ state: State, code: String?, turn: Int, length engine: CGFloat, isDark: Bool) -> UIImage {
+    private static func draw(_ kind: VehicleKind, _ state: State, code: String?, turn: Int, length engine: CGFloat, isDark: Bool, isSmall: Bool) -> UIImage {
         let shape = VehicleShape.of(kind), drawn = size(kind, length: engine)
         let width = drawn.width, length = drawn.height
         let side = ceil(hypot(width, length)) + 8
@@ -97,7 +97,8 @@ import UIKit
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             for body in bodies {
                 body.lineJoinStyle = .round
-                body.lineWidth = state == .responding ? 5 : 2.5
+                // (drawn smaller by the map far out: heavier there, so that the edge is still 1.5 points on the screen when responding)
+                body.lineWidth = state == .responding ? (isSmall ? 10 : 5) : (isSmall ? 5 : 2.5)
                 if state == .estimated {
                     (body.lineWidth, body.lineCapStyle) = (3, .round)
                     body.setLineDash([0.5, 4.5], count: 2, phase: 0)

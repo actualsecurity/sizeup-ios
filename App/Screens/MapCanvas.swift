@@ -353,8 +353,14 @@ struct MapScene {
                 let zooms = [file.zooms.pinGrows: widths.pinScale[0], file.zooms.pinGrown: widths.pinScale[1]]
                 layer.iconScale = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
             }
-            // (a rig's picture is a square, mostly empty when it is turned: nothing gives way to its empty corners)
-            if band.rank == .rig { layer.iconIgnoresPlacement = Self.constant(true) }
+            if band.rank == .rig {
+                // (a rig's picture is a square, mostly empty when it is turned: nothing gives way to its empty corners)
+                layer.iconIgnoresPlacement = Self.constant(true)
+                // (farther out it shrinks with the streets, to its least)
+                let scale = VehicleScale.shared
+                let zooms = [scale.leastZoom: scale.screenScale(zoom: scale.leastZoom), scale.fullFromZoom: 1]
+                layer.iconScale = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'exponential', 2, %@)", zooms)
+            }
             style.addLayer(layer)
         }
         // (the rigs' codes where they aren't on a roof, over every mark)
@@ -481,12 +487,16 @@ struct MapScene {
         return (Int((degrees / 5).rounded()) * 5 % 360 + 360) % 360
     }
 
+    /// How much of their pictures the rigs are drawn at, at this zoom (the rig layers' own icon size).
+    private var rigScale: CGFloat { VehicleScale.shared.screenScale(zoom: map?.zoomLevel ?? 99) }
+
     /// Whether its code is read off the roof: at every zoom, where it fits there; else a label stands beside it.
     private func hasCodeOnRoof(_ rig: RigSign) -> Bool { MapVehicle.showsNumber(rig.code, rig.kind, length: CGFloat(engineLength)) }
 
     private func look(of mark: MapMark) -> MarkLook {
         guard let rig = mark.rig else { return mark.look }
-        return .vehicle(rig.kind, rig.drawnAs, code: hasCodeOnRoof(rig) ? rig.code : nil, heading: heading(of: mark, rig), length: engineLength)
+        return .vehicle(rig.kind, rig.drawnAs, code: hasCodeOnRoof(rig) ? rig.code : nil, heading: heading(of: mark, rig), length: engineLength,
+                        isSmall: rigScale < 0.6)
     }
 
     private var pinScale: CGFloat {
@@ -502,7 +512,7 @@ struct MapScene {
             return CGSize(width: size.width * scale, height: size.height * scale)
         }
         let drawn = MapVehicle.size(rig.kind, length: CGFloat(engineLength))
-        let long = Double(drawn.height), wide = Double(drawn.width), turn = Double(heading(of: mark, rig)) * .pi / 180
+        let long = Double(drawn.height * rigScale), wide = Double(drawn.width * rigScale), turn = Double(heading(of: mark, rig)) * .pi / 180
         return CGSize(width: abs(long * sin(turn)) + abs(wide * cos(turn)), height: abs(long * cos(turn)) + abs(wide * sin(turn)))
     }
 
@@ -713,11 +723,15 @@ struct MapScene {
                 ring.coordinate = place(of: mark).coordinate
                 rings.append(ring)
             }
-            guard !hasCodeOnRoof(rig) else { continue }
-            let words = switch rig.state {
-            case .stale(let minutes): String(localized: "\(rig.code) · \(minutes) min")
+            // (an old place says how old, at every zoom; the code only where the roof has no room for it)
+            let isOnRoof = hasCodeOnRoof(rig)
+            let words: String
+            switch rig.state {
+            case .stale(let minutes): words = isOnRoof ? String(localized: "\(minutes) min") : String(localized: "\(rig.code) · \(minutes) min")
             // (an estimated one's dotted edge says so, and its card)
-            case .run, .other, .estimated: rig.code
+            case .run, .other, .estimated:
+                if isOnRoof { continue }
+                words = rig.code
             }
             let look = MarkLook.rigTag(words, isRun: rig.state == .run), size = look.image(isDark: isDark).size
             let at = box(mark)
@@ -774,7 +788,7 @@ struct MapScene {
         guard let style = map?.style, isStyled else { return }
         for (number, part) in parts.enumerated() {
             guard let layer = style.layer(withIdentifier: "rig-ring-\(number)") as? MLNCircleStyleLayer else { continue }
-            layer.circleRadius = Self.constant(Double(engineLength) * (0.5 + 0.5 * part))
+            layer.circleRadius = Self.constant(Double(engineLength) * rigScale * (0.5 + 0.5 * part))
             layer.circleStrokeOpacity = Self.constant(0.9 * (1 - part * 0.8))
         }
     }
