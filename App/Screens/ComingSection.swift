@@ -29,7 +29,7 @@ struct MyAnswer: View {
     @State private var isPickingRig = false
     @State private var isPickingOther = false
     /// The button whose tap did nothing: it says so.
-    @State private var refused: String?
+    @State private var refused = Refusals()
 
     /// Deaf, for one no finger is on.
     private var isOff: Bool { isSettling && !isTouching }
@@ -38,10 +38,16 @@ struct MyAnswer: View {
         Refusal(key: key, words: words, isOff: isOff, refused: $refused) { touch(false) }
     }
 
+    private func touched(_ key: String) -> Touched {
+        Touched { isDown in
+            refused.press(key, isDown: isDown)
+            touch(isDown)
+        }
+    }
+
     /// Whether a tap may do what its button says; one that may not is answered on the button.
     private func takes(_ key: String) -> Bool {
-        refused = isSettling ? key : nil
-        return !isSettling
+        refused.takes(key, isSettling: isSettling)
     }
 
     var body: some View {
@@ -54,8 +60,8 @@ struct MyAnswer: View {
                         Text("Sent by a shortcut").font(.subheadline).foregroundStyle(.quiet)
                         Spacer()
                         Button("Undo") { if takes("undo") { Task { await crew.undo(call) } } }
-                            .font(.headline).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
-                            .buttonStyle(Touched(touch: touch))
+                            .font(.headline).foregroundStyle(.tint).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
+                            .buttonStyle(touched("undo"))
                             .disabled(isOff)
                             .modifier(refusal("undo"))
                     }
@@ -76,7 +82,7 @@ struct MyAnswer: View {
                     Button { if takes("keep") { isChanging = false } } label: {
                         Text("Keep \(mine.title)").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
                     }
-                    .buttonStyle(Touched(touch: touch))
+                    .buttonStyle(touched("keep"))
                     .disabled(isOff)
                     .modifier(refusal("keep", String(localized: "Tap again")))
                 }
@@ -88,6 +94,7 @@ struct MyAnswer: View {
             if sharer.share.isShownOnTheWay, crew.getting(call)?.rig != nil || sharer.share.rig?.calls?.contains(call) == true { onTheWay }
         }
         .onDisappear { touch(false) }
+        .onChange(of: isSettling) { _, isSettling in if isSettling { refused.buttonsMoved() } }
         // (made anew under a finger, a button never says it was lifted; and they have moved, whatever else has)
         .onChange(of: isShort) {
             touch(false)
@@ -112,7 +119,7 @@ struct MyAnswer: View {
             }
             .font(.subheadline).foregroundStyle(.quiet).frame(minHeight: 44).contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched("way"))
         .disabled(isOff)
         .modifier(refusal("way", String(localized: "Tap again")))
     }
@@ -147,7 +154,7 @@ struct MyAnswer: View {
                 .background(isMine && !isUnsent ? Color.good : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                 .contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched("rig"))
         .accessibilityLabel(one.map { "Responding with \(RigPage.offered($0.name, others($0)))" } ?? "Responding with the rig")
         .accessibilityAddTraits(isMine ? .isSelected : [])
         .disabled(isOff)
@@ -208,7 +215,7 @@ struct MyAnswer: View {
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
                     .contentShape(.rect)
             }
-            .buttonStyle(Touched(touch: touch))
+            .buttonStyle(touched("change"))
             .accessibilityHint("Shows the answers again")
             .disabled(isOff)
             .modifier(refusal("change", String(localized: "Tap again")))
@@ -229,7 +236,7 @@ struct MyAnswer: View {
             .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched("rigs"))
         .accessibilityLabel(crew.gettingName(call, inFull: true).map { "Your rig: \($0)" } ?? "Choose a rig")
         .disabled(isOff)
         .modifier(refusal("rigs", String(localized: "Tap again")))
@@ -260,7 +267,7 @@ struct MyAnswer: View {
                 .overlay { if isMine { RoundedRectangle(cornerRadius: 12).strokeBorder(answer.color, lineWidth: 3) } }
                 .contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched(key))
         .accessibilityAddTraits(isMine ? .isSelected : [])
         .disabled(isOff)
         .modifier(refusal(key))
@@ -294,29 +301,38 @@ struct Refusal: ViewModifier {
     let words: String
     /// Turned off: what is over it then hears the tap.
     let isOff: Bool
-    @Binding var refused: String?
+    @Binding var refused: Refusals
     /// Made anew under a finger, a button never says it was lifted.
     let gone: () -> Void
+    /// A finger is on what hears the tap of a button that is off: that stays until the finger is lifted, also when the
+    /// button is on again under it.
+    @State private var isPressed = false
 
     func body(content: Content) -> some View {
         content
-            .overlay { if isOff { Color.clear.contentShape(.rect).onTapGesture { refused = key }.accessibilityHidden(true) } }
             .overlay {
-                if refused == key {
+                if isOff || isPressed {
+                    Button { refused.say(key) } label: { Color.clear.contentShape(.rect) }
+                        .buttonStyle(Touched { isPressed = $0 })
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if refused.key == key {
                     Text(words).font(.subheadline.bold()).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
                         .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .foregroundStyle(.black)
                         .background(Color.stale, in: .rect(cornerRadius: 12))
                         .allowsHitTesting(false)
-                        .task {
+                        .task(id: refused.count) {
                             AccessibilityNotification.Announcement(words).post()
                             try? await Task.sleep(for: .seconds(4))
-                            if !Task.isCancelled { refused = nil }
+                            if !Task.isCancelled { refused.quiet() }
                         }
                 }
             }
-            .sensoryFeedback(.error, trigger: refused == key) { !$0 && $1 }
+            .sensoryFeedback(.error, trigger: refused.key == key ? refused.count : 0) { _, new in new > 0 }
             .onDisappear(perform: gone)
     }
 }

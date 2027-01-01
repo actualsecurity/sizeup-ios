@@ -2623,6 +2623,57 @@ final class ScreenTests: XCTestCase {
         XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
     }
 
+    /// A finger put down while the buttons take no tap, and lifted once they do again: said, not lost.
+    func testAFingerPutDownWhileTheButtonsAreOffIsToldWhenLifted() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "6"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        try board([call], alarms: [alarm("1", ["incident_id": "1042"])])
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+        // (down now, up after they are on again)
+        app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 9)
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+    }
+
+    /// A finger on a button that moves away from under it is told, wherever it is lifted.
+    func testAFingerLeftBesideAButtonThatMovedAwayIsTold() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "3"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        let mayday = try alarm("1", ["incident_id": "1042"])
+        // (at its top edge: pushed down by the mayday, the button is no longer under the finger)
+        let spot = app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06))
+        let place = spot.screenPoint.y
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [hub, call] in
+            hub.answer("/snapshot", ["incidents": [call], "units": [], "alarms": [mayday], "server_time": Date.now.timeIntervalSince1970,
+                                     "epoch": NSNull(), "rev": "1a2b3c4d5e6f7a8b"])
+        }
+        spot.press(forDuration: 20)
+        XCTAssert(text("Mayday · E60 P1").exists, "it came while the finger was down")
+        XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place, "it left the finger")
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+    }
+
+    /// The "Updating" bar takes no tap, and the last rig can be scrolled clear of it.
+    func testTheUpdatingBarCoversNoRigTile() throws {
+        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99")
+        let bar = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Updating")).firstMatch
+        XCTAssert(bar.waitForExistence(timeout: 60))
+        for _ in 0..<4 { app.swipeUp(velocity: .fast) }
+        let last = rigTile("TL99")
+        XCTAssert(last.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssert(bar.waitForExistence(timeout: 60))
+        XCTAssertLessThanOrEqual(last.frame.maxY, bar.frame.minY + 1, "\(last.frame) under \(bar.frame)")
+        last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
+    }
+
     func testOneTapSaysImComing() throws {
         try openAnswering()
         XCTAssertFalse(app.buttons["To station"].isSelected)

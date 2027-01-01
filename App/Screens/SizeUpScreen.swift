@@ -42,6 +42,8 @@ struct SizeUpScreen: View {
     /// A finger is on an answer: the hazards over it stay as they were until it is lifted.
     @State private var held: [Fact]?
     @State private var isTouching = false
+    /// The tallest the "Updating" bar has been: so much room at the end of each tab. It only grows.
+    @State private var barRoom: CGFloat = 0
     /// The heights of the page, of what is on top of it, and of the tab under that.
     @State private var pageHeight: CGFloat = 0
     @State private var topHeight: CGFloat = 0
@@ -160,6 +162,7 @@ struct SizeUpScreen: View {
                         }
                         .padding(.horizontal)
                         .padding(.vertical, 10)
+                        .padding(.bottom, barRoom)
                     }
                     // (an alert starts the size-up at its top again)
                     .id(one == .sizeUp ? route.arrivals : 0)
@@ -171,7 +174,11 @@ struct SizeUpScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             // (over the foot of the tab: it takes no room, so no answer moves when it comes or goes)
-            .overlay(alignment: .bottom) { StaleBanner(call: id, part: .updating).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+            .overlay(alignment: .bottom) {
+                StaleBanner(call: id, part: .updating, measured: { barRoom = max(barRoom, $0) })
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .allowsHitTesting(false)
+            }
         }
     }
 

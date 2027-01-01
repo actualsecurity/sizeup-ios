@@ -37,12 +37,16 @@ struct StaleBanner: View {
     /// `updating` comes and goes by itself: on a page with answers it is said where it moves none of them (#129).
     enum Part { case all, failures, updating }
     var part = Part.all
+    /// Told how tall it is, when it says something.
+    var measured: (CGFloat) -> Void = { _ in }
     @Environment(LiveHub.self) private var live
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { tick in
             let words = words(at: tick.date)
-            if !words.isEmpty { StaleWords(words: words) }
+            if !words.isEmpty {
+                StaleWords(words: words).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured($0) }
+            }
         }
     }
 
