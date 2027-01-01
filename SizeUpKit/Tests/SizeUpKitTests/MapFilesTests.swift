@@ -336,6 +336,20 @@ func aStateThatCantBeReadHidesNoGoodMap(written: String) async throws {
     #expect(hub.asked.contains("base 0"))
 }
 
+@Test func aDroppedBaseMapIsGoneAndNotFetchedAgainForADay() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.base = bytes
+    let kept = files(hub, phone, at: folder)
+    await kept.update(features: ["map_base": true])
+    await kept.dropBase()
+    #expect(await kept.baseMap() == nil)
+    hub.asked = []
+    phone.now += 3600
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    #expect(await files(hub, phone, at: folder).baseMap() == nil && !hub.asked.contains { $0.hasPrefix("base ") })
+}
+
 @Test func aPartOfAnOlderVersionIsRemoved() async {
     let hub = Hub(), phone = Phone(), folder = room()
     defer { try? FileManager.default.removeItem(at: folder) }

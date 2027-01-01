@@ -13,13 +13,13 @@ private func square(east: Double, side: Double) -> [Point] {
 }
 
 struct MapDrawingTests {
-    @Test func theCallsBuildingIsTheOneItIsInElseTheNearestWithin15Metres() {
-        let around = square(east: 0, side: 20), big = square(east: 0, side: 100)
-        let beside = square(east: 20, side: 20), far = square(east: 40, side: 20)
-        #expect(MapOutline.ofCall(at: here, among: [big, beside, around]) == around)
-        #expect(MapOutline.ofCall(at: here, among: [far, beside]) == beside)
-        #expect(MapOutline.ofCall(at: here, among: [far]) == nil)
-        #expect(MapOutline.ofCall(at: here, among: [[here, here]]) == nil)
+    @Test func onlyTheHubsIdsLightABuilding() {
+        let around = square(east: 0, side: 20), beside = square(east: 20, side: 20)
+        let shapes = [OutlineShape(id: "a", kind: .building, rings: [around], number: ""), OutlineShape(id: "b", kind: .building, rings: [beside], number: "")]
+        #expect(MapOutline.lit(MapOutlines(shapes: shapes, callBuildings: ["b"], credit: "")) == [[beside]])
+        // (the point is in "a", and that is no reason to light it)
+        #expect(MapOutline.lit(MapOutlines(shapes: shapes, callBuildings: [], credit: "")).isEmpty)
+        #expect(MapOutline.lit(nil).isEmpty)
     }
 
     @Test func aTapTakesTheMostImportantMarkUnderItAndEveryMarkIsAtLeast44Points() {

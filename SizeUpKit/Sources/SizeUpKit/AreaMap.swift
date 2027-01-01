@@ -32,8 +32,8 @@ public struct AreaMap: Hashable, Sendable {
         public var id: String { place.id }
         public var name: String { place.name }
         public var point: Point { place.point }
-        /// Along the street where the hub drew it on one; none where the rig gave no heading.
-        public var heading: Double? { sureness == .live ? place.heading.map { place.spot?.heading ?? $0 } : nil }
+        /// Along the street where the hub drew it on one, else as the rig says; with neither it stands upright.
+        public var heading: Double? { sureness == .live ? place.spot?.heading ?? place.heading : nil }
         /// The street on from where it is drawn, while it moves.
         public var ahead: [Point] { place.spot?.ahead ?? [] }
     }

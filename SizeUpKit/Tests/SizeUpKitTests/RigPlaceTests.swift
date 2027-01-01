@@ -62,6 +62,13 @@ private func place(_ id: String, north: Double, live: Bool = true, age: TimeInte
     #expect(plain.drawn == plain.point && !plain.isRun && plain.heading == 90)
 }
 
+@Test func aRigWithoutAHeadingStandsAlongTheStreetItIsDrawnOn() throws {
+    var rig = RigPlace(id: "1", name: "E91", point: Point(latitude: 10.02, longitude: 20), isLive: true, at: now, isStale: false, heading: nil)
+    #expect(try #require(RigMark.marks(of: [rig], on: try call(), now: now).first).heading == nil)
+    rig.spot = DrawnSpot(point: rig.point, heading: 45)
+    #expect(try #require(RigMark.marks(of: [rig], on: try call(), now: now).first).heading == 45)
+}
+
 @Test func anOldPlaceIsNeverRedAndAnEstimateNeither() throws {
     var old = place("1", north: 0.02, age: 200), guess = place("2", north: 0.01, live: false)
     (old.isRun, guess.isRun) = (true, true)
