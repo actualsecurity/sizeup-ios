@@ -19,6 +19,14 @@ private struct MapProof: UIViewRepresentable {
         let map = context.coordinator.make(isDark: scheme == .dark)
         map.setCenter(centre, zoomLevel: zoom, animated: false)
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_DRIVE"] != nil { Self.drive(context.coordinator, map, centre: centre, isDark: scheme == .dark) }
+        // (away to a place the file has no streets for, once they have been seen)
+        let away = ProcessInfo.processInfo.environment["SIZEUP_MAP_MOVE"]?.split(separator: ",").compactMap { Double($0) } ?? []
+        if away.count == 2 {
+            Task { @MainActor [weak map] in
+                try? await Task.sleep(for: .seconds(9))
+                map?.setCenter(.init(latitude: away[0], longitude: away[1]), zoomLevel: zoom, animated: false)
+            }
+        }
         return map
     }
 

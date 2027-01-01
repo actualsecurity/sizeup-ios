@@ -30,9 +30,9 @@ struct MapDrawingTests {
         #expect(MapTap.hit(boxes, x: 100, y: 130) == nil)
     }
 
-    @Test func theCallAndTheRigsAreNeverLeftOut() {
+    @Test func theCallTheRigsAndThePointsAreNeverLeftOut() {
         #expect(MapRank.call < .rig && MapRank.rig < .nearestHydrant && MapRank.nearestHydrant < .closure)
-        #expect(MapRank.allCases.filter(\.isAlwaysShown) == [.call, .rig, .nearestHydrant])
+        #expect(MapRank.allCases.filter(\.isAlwaysShown) == [.call, .rig, .nearestHydrant, .sitePoint, .hydrant, .firehouse])
     }
 
     @Test(arguments: [MapLook.day, MapLook.night]) func theStyleHasStreetsAndBuildingsAndNoShopsOrHeights(look: MapLook) throws {

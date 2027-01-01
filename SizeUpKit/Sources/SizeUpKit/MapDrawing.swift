@@ -4,8 +4,9 @@ import Foundation
 public enum MapRank: Int, CaseIterable, Sendable, Comparable {
     case call, rig, nearestHydrant, closure, sitePoint, hydrant, firehouse, person, layer
     public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-    /// Never left out to make room.
-    public var isAlwaysShown: Bool { self == .call || self == .rig || self == .nearestHydrant }
+    /// Never left out to make room: a sign, a warning, a person's rig. Points lying on each other are one (`MapStacks`).
+    /// Closures' signs, people and the layers' labels give way.
+    public var isAlwaysShown: Bool { self != .closure && self != .person && self != .layer }
 }
 
 /// The call's building. Only the hub's own `outline_ids` say which it is: never a guess from what stands near.

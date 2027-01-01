@@ -121,6 +121,34 @@ import XCTest
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    func testStreetsMissingAfterAMoveAreSaidToo() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SIZEUP_BASEMAP"] = try town().path
+        app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(Self.centre),15"
+        app.launchEnvironment["SIZEUP_MAP_MOVE"] = "10.0,20.0"
+        app.launch()
+        XCTAssert(source(app).hasSuffix(".pmtiles"), source(app))
+        Thread.sleep(forTimeInterval: 7)
+        XCTAssertFalse(source(app).contains("Map not available"), source(app))
+        let map = app.descendants(matching: .any)["Proof map"].firstMatch
+        let said = NSPredicate { _, _ in (map.value as? String)?.contains("Map not available") == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: map)], timeout: 25), .completed, "\(String(describing: map.value))")
+        picture("moved-away")
+    }
+
+    func testAKeptFileThatDrawsNothingIsDropped() throws {
+        var damaged = try Data(contentsOf: town())
+        // (the header and the first directory as they were, everything after them spoilt)
+        damaged.replaceSubrange(16384..<damaged.count, with: Data(repeating: 0x5A, count: damaged.count - 16384))
+        let app = open(try copy(of: damaged, named: "spoilt.pmtiles"), zoom: "15")
+        _ = source(app)
+        let map = app.descendants(matching: .any)["Proof map"].firstMatch
+        // (no signal here: the internet's tiles can't come either, and that is said)
+        let said = NSPredicate { _, _ in (map.value as? String).map { $0.hasPrefix("internet") && $0.contains("Map not available") } == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: map)], timeout: 40), .completed, "\(String(describing: map.value))")
+        picture("spoilt")
+    }
+
     func testANewFileIsTakenUpWhileTheMapIsOpen() throws {
         let data = try Data(contentsOf: town())
         let file = try copy(of: data, named: "swapped.pmtiles")
