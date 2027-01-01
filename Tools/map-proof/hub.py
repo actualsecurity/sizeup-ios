@@ -124,6 +124,9 @@ def main() -> None:
     jordan = cad.store.one("SELECT id FROM operators WHERE email LIKE 'jordan%'")["id"]
     post(cad, "users", action="edit", id=jordan, active=False)
     cad.footprints.gaz = town.Gaz()
+    # a call in one of the town's buildings, so that the hub can say which outline is its
+    at = town.ll(0, 20)
+    cad.create({"type": "STRU", "address": "42 Example St", "lat": at[0], "lon": at[1], "operator": "Casey <casey@example.org>"})
     for i, status in ((2, "oos"), (3, "dry"), (4, "restricted")):
         cad.hydrants.edit(f"c{i}", {"status": status, "operator": "Casey"})
     cad.firehouses = [{"id": "f1", "name": "Example Firehouse", "short": "EX", "address": "100 Example Ave",

@@ -164,6 +164,35 @@ private func failure<T>(isolation: isolated (any Actor)? = #isolation, _ body: (
         #expect(after.contains { $0.id == "buildings/900003" } && !after.contains { $0.id == "buildings/900002" })
     }
 
+    /// A call's map: the hub's word on which building is the call's, and that outline fetched around the call.
+    @Test func theCallsBuilding() async throws {
+        try say(["features": all])
+        var found: (Point, [String])?
+        for id in 1...9 {
+            for _ in 0..<20 {
+                guard let call = try? await client().sizeUp("\(id)"), let point = call.point,
+                      let around = try? await client().surroundings("\(id)") else { break }
+                print("PROOF call \(id) buildings \(String(describing: around.buildings))")
+                if let buildings = around.buildings, !buildings.isEmpty { found = (point, buildings) }
+                if around.buildings != nil { break }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        let (point, buildings) = try #require(found)
+        let files = MapFiles(folder: folder, source: client().map,
+                             conditions: { MapFetchConditions(isExpensive: false, isLowPower: false, callCameAt: .now) })
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var shapes: [OutlineShape] = []
+        for _ in 0..<15 where shapes.isEmpty {
+            await files.fetch(around: MapArea(around: point))
+            shapes = await files.shapes(in: MapArea(around: point))
+            if shapes.isEmpty { try await Task.sleep(for: .seconds(1)) }
+        }
+        let lit = MapOutline.lit(MapOutlines(shapes: shapes, callBuildings: buildings, credit: ""))
+        print("PROOF lit \(lit.count) of \(shapes.filter { $0.kind == .building }.count) buildings for \(buildings)")
+        #expect(!lit.isEmpty)
+    }
+
     @Test func aRefusedPhoneASwitchOffAndNothingThere() async throws {
         try say(["features": all])
         // (a fixed token can't renew after a 401, so the app is not told why here; its own sign-in asks. A 403 says so.)
