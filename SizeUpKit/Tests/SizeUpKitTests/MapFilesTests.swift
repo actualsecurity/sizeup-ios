@@ -469,3 +469,40 @@ func manyChangedTilesWaitForWiFi(count: Int, overMobile: Bool) async {
         #expect(hub.asked.isEmpty != asks)
     }
 }
+
+private let call = Point(latitude: 19.9965, longitude: 10.0)
+
+@Test func aCallsOutlinesAreFetchedAtOnceAndOnlyWhatItNamesIsLit() async throws {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var two = tile()
+    let first = (two["buildings"] as! [[String: Any]])[0]
+    two["buildings"] = [first, first.merging(["id": "buildings/1002", "p": [[100, 100, 100, 0, 0, 100, -100, 0]]]) { $1 }]
+    hub.tiles = [17294: two]
+    phone.call = begin                                           // (a call has just come: the daily files wait, this doesn't)
+    let files = files(hub, phone, at: folder)
+    await files.update(features: both)
+    #expect(hub.asked.isEmpty)
+    await files.fetch(around: MapArea(around: call))
+    #expect(hub.asked.contains("tile 17294") && !hub.asked.contains { $0.hasPrefix("index") || $0.hasPrefix("base") || $0.hasPrefix("all") },
+            "\(hub.asked)")
+    let shapes = await files.shapes(in: MapArea(around: call))
+    let outlines = MapOutlines(shapes: shapes, callBuildings: ["buildings/1002"], credit: "")
+    let second = shapes.filter { $0.id == "buildings/1002" }.map(\.rings)
+    // (every part of that one, and no part of the building beside it)
+    #expect(!second.isEmpty && MapOutline.lit(outlines) == second)
+    #expect(MapOutline.lit(MapOutlines(shapes: shapes, callBuildings: [], credit: "")).isEmpty)
+    // (what is here isn't asked for again)
+    let asked = hub.asked.filter { $0 == "tile 17294" }.count
+    await files.fetch(around: MapArea(around: call))
+    #expect(asked > 0 && hub.asked.filter { $0 == "tile 17294" }.count == asked)
+}
+
+@Test func inLowDataModeACallsOutlinesAreNotFetched() async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    hub.tiles = [17294: tile()]
+    phone.constrained = true
+    await files(hub, phone, at: folder).fetch(around: MapArea(around: call))
+    #expect(hub.asked.isEmpty)
+}

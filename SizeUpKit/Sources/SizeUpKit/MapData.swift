@@ -114,16 +114,28 @@ public final class MapData {
         (objects.sites?.sites ?? []).map { MapSite(id: $0.id, name: String(localized: "Site information"), point: $0.point) }
     }
 
+    /// A call's map is open: its surroundings' outlines are asked for first.
+    public func fetchOutlines(around point: Point) async {
+        guard features?["map_outlines"] == true else { return }
+        await files?.fetch(around: MapArea(around: point))
+    }
+
     /// The outlines of this view, from the phone's own files. None from far out, or when the hub has them switched off.
-    public func outlines(in area: MapArea?, zoom: Double) async -> MapOutlines? {
+    /// `lit`: the call's buildings, on a call's map.
+    public func outlines(in area: MapArea?, zoom: Double, lit: [String] = []) async -> MapOutlines? {
         guard let area, let files, features?["map_outlines"] != false, zoom >= MapLookFile.shared.zooms.buildings - Self.early else { return nil }
         let shapes = await files.shapes(in: area)
         guard !shapes.isEmpty else { return nil }
-        return MapOutlines(shapes: shapes, callBuildings: [], credit: await files.outlineCredit())
+        return MapOutlines(shapes: shapes, callBuildings: lit, credit: await files.outlineCredit())
     }
 }
 
 extension MapArea {
+    /// The few streets around a call: what its building's outline is looked for in.
+    public init(around point: Point) {
+        self.init(south: point.latitude - 0.003, west: point.longitude - 0.004, north: point.latitude + 0.003, east: point.longitude + 0.004)
+    }
+
     func holds(_ point: Point) -> Bool { (south...north).contains(point.latitude) && (west...east).contains(point.longitude) }
 }
 

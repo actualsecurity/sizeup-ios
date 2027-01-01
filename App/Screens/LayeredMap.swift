@@ -8,12 +8,17 @@ struct LayeredMap: View {
     let rigs: [RigMark]
     var people: [RigPerson] = []
     var name: LocalizedStringResource = "Map of the call"
+    /// The outlines the hub says are the call's building: lit on the map. None: the pin alone.
+    var buildings: [String] = []
     var photos: [SiteRecord.Photo] = []
     var onPhoto: (String) -> Void = { _ in }
     /// Of the map with what is written over it.
     let height: CGFloat
     @Environment(HubLayers.self) private var hub
     @Environment(LiveHub.self) private var live
+    @Environment(MapData.self) private var data
+    @State private var outlines: MapOutlines?
+    @State private var filesChanged = 0
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
     /// What was switched, for the call it was switched on: every new call starts at the defaults.
@@ -55,17 +60,31 @@ struct LayeredMap: View {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            CallMap(call: call, water: water, rigs: rigs, units: live.units, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
+            CallMap(call: call, water: water, outlines: outlines, rigs: rigs, units: live.units, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
                     layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden, hasButton: !offered.isEmpty, name: name)
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { if !offered.isEmpty { button(offered) } }
         }
         .task(id: Looked(point: call.point, versions: hub.layers.map { $0.version + $0.credit })) { await look() }
+        .onReceive(NotificationCenter.default.publisher(for: .mapDataChanged).receive(on: DispatchQueue.main)) { _ in filesChanged += 1 }
+        .task(id: Outlined(point: call.point, lit: buildings, isOn: data.features?["map_outlines"], files: filesChanged)) {
+            let found = await data.outlines(in: call.point.map { MapArea(around: $0) }, zoom: 18, lit: buildings)
+            if !Task.isCancelled { outlines = found }
+            // (what isn't on the phone yet; it says so when it has come, and this runs again)
+            if let point = call.point { await data.fetchOutlines(around: point) }
+        }
     }
 
     private struct Looked: Equatable {
         let point: Point?
         let versions: [String]
+    }
+
+    private struct Outlined: Equatable {
+        let point: Point?
+        let lit: [String]
+        let isOn: Bool?
+        let files: Int
     }
 
     private func button(_ groups: [MapLayerGroup]) -> some View {

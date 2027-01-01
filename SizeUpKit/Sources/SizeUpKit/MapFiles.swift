@@ -181,6 +181,50 @@ public actor MapFiles {
 
     // MARK: - Fetching
 
+    /// A call's map is open: the outlines around it that aren't here yet, at once and tile by tile. They wait for no
+    /// other map file, nor for the quiet after a call. In Low Data Mode nothing is fetched.
+    public func fetch(around area: MapArea) async {
+        guard now() >= notBefore, load() != nil else { return }
+        let started = generation
+        prepare()
+        for (x, y) in Self.tiles(area) where state?.tiles["\(x)-\(y)"] == nil {
+            let current = await conditions()
+            guard generation == started, !Task.isCancelled, !current.isConstrained else { break }
+            let reply: MapAnswer
+            do { reply = try await source.outlineTile(x: x, y: y) } catch HubFailure.notServed { continue } catch { break }
+            guard generation == started else { return }
+            guard case .new(let tile, _) = reply else {
+                _ = put(off: reply)
+                break
+            }
+            guard tile.count <= Self.tileMax, let object = try? JSONSerialization.jsonObject(with: tile) as? [String: Any],
+                  let version = object["version"] as? String, OutlineReader.shapes(object: object) != nil else { continue }
+            do {
+                try keep(tile, key: "\(x)-\(y)", version: version, box: Self.box(x: x, y: y))
+                try commit { _ in }
+            } catch { break }
+        }
+        if isChanged, generation == started { changed() }
+    }
+
+    /// The zoom 15 tiles this area touches; none when it is far too wide to be a call's surroundings.
+    private static func tiles(_ area: MapArea) -> [(Int, Int)] {
+        func column(_ longitude: Double) -> Int { min(32_767, max(0, Int((longitude + 180) / 360 * 32_768))) }
+        func row(_ latitude: Double) -> Int {
+            min(32_767, max(0, Int((1 - asinh(tan(latitude * .pi / 180)) / .pi) / 2 * 32_768)))
+        }
+        let columns = column(area.west)...column(area.east), rows = row(area.north)...row(area.south)
+        guard columns.count * rows.count <= 9 else { return [] }
+        return columns.flatMap { x in rows.map { (x, $0) } }
+    }
+
+    /// West, south, east, north, as the index has them.
+    private static func box(x: Int, y: Int) -> [Double] {
+        func longitude(_ x: Int) -> Double { Double(x) / 32_768 * 360 - 180 }
+        func latitude(_ y: Int) -> Double { atan(sinh(.pi * (1 - 2 * Double(y) / 32_768))) * 180 / .pi }
+        return [longitude(x), latitude(y + 1), longitude(x + 1), latitude(y)]
+    }
+
     /// Ask at app start and now and then (and when the network changes): each file is looked at once a day, and what was
     /// put off goes on where it was.
     public func update(features: [String: Bool]) async {

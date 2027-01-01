@@ -1877,6 +1877,30 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    /// The call's building is the one the hub names among the outlines around it, asked for as the call opens.
+    func testACallsBuildingIsLitFromItsOutlines() throws {
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_outlines": true],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+        var around = try StubHub.example("SizeUp")
+        around["outline_ids"] = ["buildings/1001"]
+        hub.answer("/incidents/1042/size-up", around)
+        // (the tile the call's point is in, with two invented buildings around it)
+        let (x, y) = (9693, Int((1 - asinh(tan(41.5 * Double.pi / 180)) / .pi) / 2 * 32_768))
+        func building(_ id: String, _ east: Int) -> StubHub.JSON { ["id": id, "p": [[east - 150, -120, 300, 0, 0, 240, -300, 0]]] }
+        hub.answer("/map/outlines/15/\(x)/\(y)", ["z": 15, "x": x, "y": y, "format": "delta-1", "origin": [-73.5, 41.5], "scale": 1_000_000,
+                                                  "version": "v1", "buildings": [building("buildings/1001", 0), building("buildings/1002", 420)],
+                                                  "driveways": [Any](), "parking": [Any](), "walls": [Any]()])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reachMap(map))
+        let start = Date.now
+        while hub.asked("/map/outlines/15/\(x)/\(y)").isEmpty, Date.now.timeIntervalSince(start) < 20 { usleep(200_000) }
+        XCTAssertFalse(hub.asked("/map/outlines/15/\(x)/\(y)").isEmpty)
+        sleep(4)                                                 // (drawn)
+        attach("call-map-outlines")
+    }
+
     func testARigOnItsWayIsRedAndDrawnWhereTheHubSays() throws {
         let now = Date.now.timeIntervalSince1970
         // (E60 responding with a place to draw it at; E61 live and not running: as before)
