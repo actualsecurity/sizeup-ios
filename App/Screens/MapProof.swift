@@ -35,8 +35,18 @@ private struct MapProof: UIViewRepresentable {
         var scene = MapScene(name: "Proof map", said: context.coordinator.base)
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_MARKS"] != nil { Self.mark(&scene, around: centre) }
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_STRIP"] != nil { Self.line(up: &scene, around: centre, zoom: zoom) }
+        // (a photo on the gas shutoff, and what a tap opened said by the map: for the list of a stack)
+        if ProcessInfo.processInfo.environment["SIZEUP_MAP_PHOTO"] != nil, let shutoff = scene.marks.first(where: { $0.id == "Gas shutoff" }) {
+            var photo = MapMark(id: "photo:1", rank: .sitePoint, look: .photo(heading: nil), point: shutoff.point, title: "Photo of the meter")
+            (photo.spoken, photo.from) = (photo.title, shutoff.from)
+            scene.marks.append(photo)
+        }
+        context.coordinator.onPick = { id in Self.picked = id ?? "" }
+        if !Self.picked.isEmpty { scene.said += ". picked " + Self.picked }
         context.coordinator.show(scene, isDark: scheme == .dark, reduceMotion: true, on: map)
     }
+
+    private static var picked = ""
 
     func makeCoordinator() -> MapCanvas { MapCanvas() }
 

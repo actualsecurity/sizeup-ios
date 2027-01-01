@@ -76,6 +76,29 @@ import XCTest
         }
     }
 
+    /// A photo lying with other points: the list of them opens it.
+    func testARowOfAStacksListOpensIt() throws {
+        let file = try town()
+        let app = XCUIApplication()
+        app.launchEnvironment["SIZEUP_BASEMAP"] = file.path
+        app.launchEnvironment["SIZEUP_MAP_PROOF"] = "\(Self.centre),17"
+        app.launchEnvironment["SIZEUP_MAP_MARKS"] = "1"
+        app.launchEnvironment["SIZEUP_MAP_PHOTO"] = "1"
+        app.launch()
+        let shutoff = app.descendants(matching: .any)["Gas shutoff"].firstMatch
+        XCTAssert(shutoff.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 5)
+        shutoff.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let row = app.buttons["row photo:1"]
+        XCTAssert(row.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(source(app).contains("picked photo:1"), "nothing opens before a row is tapped")
+        picture("stack-list")
+        row.tap()
+        let map = app.descendants(matching: .any)["Proof map"].firstMatch
+        let said = NSPredicate { _, _ in (map.value as? String)?.contains("picked photo:1") == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
+    }
+
     /// The same rigs at the same places on the screen, farther out and closer in: one size until the real one is bigger.
     func testTheRigsAtEveryZoom() throws {
         let file = try town()

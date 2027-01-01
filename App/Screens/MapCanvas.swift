@@ -134,7 +134,7 @@ struct MapScene {
     private var pulse: CADisplayLink?
     private var images: [MarkLook: String] = [:]
     private var imageCount = 0
-    private var bubble: UILabel?
+    private var bubble: UIStackView?
     private var bubbleAt: [String] = []
     private let credit = UILabel()
     /// Said when no streets have come: the marks are drawn all the same.
@@ -741,7 +741,9 @@ struct MapScene {
         streetCheck?.cancel()
         streetCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self, let map, !map.bounds.isEmpty else { return }
+            guard !Task.isCancelled, let self, let map else { return }
+            // (a map that isn't being looked at draws nothing, and that says nothing about its streets)
+            guard map.window != nil, !map.bounds.isEmpty, UIApplication.shared.applicationState == .active else { return watchForStreets(after: 3) }
             let hasStreets = map.style.map { style in
                 let ground = style.layers.filter { ($0 as? MLNVectorStyleLayer)?.sourceIdentifier == MapStyle.source }.map(\.identifier)
                 return !map.visibleFeatures(in: map.bounds, styleLayerIdentifiers: Set(ground)).isEmpty
@@ -1039,9 +1041,11 @@ struct MapScene {
     private func pick(several ids: [String]) {
         bubbleAt = saysWhatIsTapped ? ids : []
         placeBubble()
-        if let onPickSeveral { onPickSeveral(ids) } else { onPick(ids.first) }
+        // (without a list of the page's own, the one here is what a row is tapped in: nothing opens before that)
+        onPickSeveral?(ids)
     }
 
+    /// What was tapped, said on the map: one mark's words, or of several a row for each, which a tap opens.
     private func placeBubble() {
         let said = bubbleAt.compactMap { id in marks.first { $0.id == id && !$0.title.isEmpty } }
         guard let map, let mark = said.first else {
@@ -1049,27 +1053,51 @@ struct MapScene {
             bubble = nil
             return
         }
-        let label = bubble ?? UILabel()
-        if bubble == nil {
-            label.numberOfLines = 0
-            label.textAlignment = .center
-            label.font = .preferredFont(forTextStyle: .subheadline)
-            label.backgroundColor = .secondarySystemBackground
-            label.layer.cornerRadius = 8
-            label.layer.masksToBounds = true
-            label.isAccessibilityElement = false
-            map.addSubview(label)
-            bubble = label
-        }
-        label.text = said.map { [$0.title, $0.detail].filter { !$0.isEmpty }.joined(separator: said.count > 1 ? " · " : "\n") }.joined(separator: "\n")
-        let size = label.sizeThatFits(CGSize(width: min(260, map.bounds.width - 24), height: 240))
+        let ids = said.map(\.id)
+        let list = bubble.flatMap { $0.accessibilityIdentifier == ids.joined(separator: " ") ? $0 : nil } ?? {
+            bubble?.removeFromSuperview()
+            let list = UIStackView(arrangedSubviews: said.map { row($0, isAlone: said.count == 1) })
+            list.axis = .vertical
+            list.accessibilityIdentifier = ids.joined(separator: " ")
+            list.backgroundColor = .secondarySystemBackground
+            list.layer.cornerRadius = 8
+            list.layer.masksToBounds = true
+            map.addSubview(list)
+            bubble = list
+            if said.count > 1 { UIAccessibility.post(notification: .layoutChanged, argument: list.arrangedSubviews.first) }
+            return list
+        }()
+        let size = list.systemLayoutSizeFitting(CGSize(width: min(260, map.bounds.width - 24), height: 0),
+                                                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let under = frame(of: mark)
-        label.frame = CGRect(x: min(max(8, under.midX - size.width / 2 - 8), max(8, map.bounds.width - size.width - 24)),
-                             y: max(8, under.minY - size.height - 16), width: size.width + 16, height: size.height + 8)
+        list.frame = CGRect(x: min(max(8, under.midX - size.width / 2), max(8, map.bounds.width - size.width - 8)),
+                            y: max(8, under.minY - size.height - 8), width: size.width, height: size.height)
+    }
+
+    private func row(_ mark: MapMark, isAlone: Bool) -> UIView {
+        var look = UIButton.Configuration.plain()
+        look.title = mark.title
+        look.subtitle = mark.detail.isEmpty ? nil : mark.detail
+        look.titleAlignment = .center
+        look.baseForegroundColor = .label
+        let row = UIButton(configuration: look)
+        row.isUserInteractionEnabled = !isAlone
+        row.isAccessibilityElement = !isAlone
+        row.accessibilityIdentifier = "row " + mark.id
+        if !isAlone {
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: MapTap.least).isActive = true
+            row.addAction(UIAction { [weak self] _ in self?.pick(mark.id) }, for: .touchUpInside)
+        }
+        return row
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // (a tap on a row of the list is the row's)
+        bubble.map { touch.view?.isDescendant(of: $0) != true } ?? true
     }
 
     /// The map as a whole first, then each mark in it, the most important first.
-    fileprivate func elements(in map: FramedMap) -> [UIAccessibilityElement] {
+    fileprivate func elements(in map: FramedMap) -> [NSObject] {
         // (the same objects as long as their marks are there: VoiceOver keeps its place)
         let whole = self.whole ?? UIAccessibilityElement(accessibilityContainer: map)
         self.whole = whole
@@ -1084,7 +1112,9 @@ struct MapScene {
         }
         let here = Set(marks.map(\.id))
         spoken = spoken.filter { here.contains($0.key) }
-        return [whole] + marks.filter { isShownAtThisZoom($0) }.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.compactMap { mark in
+        // (a list of what lies together first, while it is open)
+        let rows: [NSObject] = bubble.map { $0.arrangedSubviews.filter(\.isAccessibilityElement) } ?? []
+        return [whole] + rows + marks.filter { isShownAtThisZoom($0) }.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.compactMap { mark in
             let around = frame(of: mark)
             guard map.bounds.intersects(around) else { return nil }
             let element = spoken[mark.id] ?? MarkElement(accessibilityContainer: map)
@@ -1113,7 +1143,7 @@ final class FramedMap: MLNMapView {
     private var fitted: CGSize = .zero
     var margin = UIEdgeInsets.zero
     weak var canvas: MapCanvas?
-    private var said: [UIAccessibilityElement] = []
+    private var said: [NSObject] = []
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
