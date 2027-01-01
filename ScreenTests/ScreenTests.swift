@@ -46,6 +46,13 @@ final class ScreenTests: XCTestCase {
         return text(part).exists
     }
 
+    /// A call's map, brought well into view. Not by whether it can be hit: the map is a picture with its marks in it
+    /// for VoiceOver, and XCTest fails outright asking that of the whole of it.
+    private func reachMap(_ map: XCUIElement) -> Bool {
+        for _ in 0..<12 where !(map.exists && map.frame.midY < app.frame.height * 0.75) { app.swipeUp(velocity: .slow) }
+        return map.exists
+    }
+
     private var settingsEntry: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Settings'")).firstMatch }
     private var alertsRow: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alerts'")).firstMatch }
 
@@ -151,7 +158,8 @@ final class ScreenTests: XCTestCase {
             let tabBar = self.app.tabBars.firstMatch
             if issue.auditType == .contrast, tabBar.exists, element.frame.maxY > tabBar.frame.minY, !["Calls", "Units"].contains(element.label) { return true }
             // (scrolled away under the title bar's blur)
-            if issue.auditType == .contrast, element.frame.minY < self.app.navigationBars.firstMatch.frame.maxY { return true }
+            let bar = self.app.navigationBars.firstMatch              // (the map's page has none)
+            if issue.auditType == .contrast, bar.exists, element.frame.minY < bar.frame.maxY { return true }
             // (scrolled away under a button held at the bottom)
             let held = self.app.buttons["Turn on"]
             if issue.auditType == .contrast, held.exists, element.frame.maxY > held.frame.minY - 20 { return true }
@@ -378,7 +386,13 @@ final class ScreenTests: XCTestCase {
         app.buttons["Listen live"].tap()
         XCTAssert(app.buttons["Stop listening"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(hub.listens, 1)
-        app.buttons["Stop listening"].firstMatch.tap()
+        // Its radio is over: what was added from here can still be stopped from here, by its name (#99).
+        hub.answer("/prealerts/*", try heardDetail(["dispatched": false, "radio_open": false, "following": NSNull(), "moved": NSNull()]))
+        let stop = app.buttons["Stop 60 Control"]
+        XCTAssert(stop.waitForExistence(timeout: 15))
+        keep("heard-stop-by-name")
+        stop.tap()
+        XCTAssert(stop.waitForNonExistence(timeout: 5))
         // Closed, it is still there; with its call on the list, that is.
         app.buttons["Done"].tap()
         XCTAssert(row.waitForExistence(timeout: 5))
@@ -1764,6 +1778,92 @@ final class ScreenTests: XCTestCase {
         try audit(textSizes: true)
     }
 
+    func testTheMapTabShowsTheCallItsRigsAndTheFirehouse() throws {
+        let now = Date.now.timeIntervalSince1970
+        let going = { (id: String, name: String) -> StubHub.JSON in
+            ["unit_id": id, "name": name, "status": "ET", "dispatched_at": now - 200, "enroute_at": now - 120, "onscene_at": NSNull(), "cleared_at": NSNull()]
+        }
+        let call = try StubHub.example("Incident").merging(["address": "100 Example Ave", "source": "CAD feed", "emergency": false,
+                                                             "units": [going("1", "E60"), going("3", "L31")]]) { $1 }
+        try board([call], units: [unit("1", "E60", "Engine 60", "RS", ["incident_ids": ["1042"]]), unit("2", "E61", "Engine 61", "AV"),
+                                  unit("3", "L31", "Ladder 31", "RS", ["incident_ids": ["1042"]])])
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["places"] = [["id": "example-engine-1", "name": "Example Engine Co. 1", "lat": 41.501, "lon": -73.5018]]
+        hub.answer("/duty", roster)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["lookup": true], "server_time": now, "epoch": NSNull()])
+        // (one rig each side of the call, so that the view's middle is the call)
+        let place = { (id: String, name: String, lat: Double, live: Bool, heading: Any) -> StubHub.JSON in
+            ["unit_id": id, "name": name, "lat": lat, "lon": -73.5, "live": live, "at": live ? now as Any : NSNull(), "stale": false, "heading": heading]
+        }
+        var quarters = place("2", "E61", 41.501, false, NSNull())
+        quarters["lon"] = -73.5018
+        hub.answer("/rigs", ["items": [place("1", "E60", 41.5025, true, 180), place("3", "L31", 41.4975, true, 0), quarters],
+                             "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        open()
+        XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Map"].tap()
+        let says = NSPredicate(format: "label == 'Map' AND value CONTAINS %@ AND value CONTAINS %@ AND value CONTAINS %@",
+                               "100 Example Ave", "E60", "Example Engine Co. 1")
+        let map = app.descendants(matching: .any).matching(says).firstMatch
+        XCTAssert(map.waitForExistence(timeout: 20))
+        // (the tiles may take a moment, or not come at all: the marks are the app's own)
+        sleep(8)
+        attachScreen("map")
+        XCTAssert(app.buttons["Address or place"].exists)
+        // The call is in the middle of what is left clear: a tap on its sign brings its card, and that opens it.
+        sleep(3)
+        settled(map).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -14, dy: -5)).tap()
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "100 Example Ave")).firstMatch
+        XCTAssert(card.waitForExistence(timeout: 10))
+        attachScreen("map-card")
+        try audit()
+        card.tap()
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    /// An alert that brings a call: the list of closures doesn't stay over it.
+    func testAnAlertClosesTheListOfClosures() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roads = try StubHub.example("MapRoads")
+        var closure = (roads["closures"] as! [StubHub.JSON])[0]
+        closure["until"] = now + 3600
+        (roads["closures"], roads["server_time"]) = ([closure], now)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_objects": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/map/roads", roads)
+        let notification = try alertOnScreen(["incident": "1042", "category": "call", "silent": true], first: {
+            self.app.tabBars.buttons["Map"].tap()
+            let strip = self.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "List may not be complete")).firstMatch
+            XCTAssert(strip.waitForExistence(timeout: 15))
+            self.attachScreen("map-closures-strip")
+            strip.tap()
+            XCTAssert(self.app.navigationBars["Road closures"].waitForExistence(timeout: 5))
+            self.attachScreen("map-closures")
+        })
+        notification.tap()
+        XCTAssert(app.navigationBars["Road closures"].waitForNonExistence(timeout: 10))
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
+    /// "More calls" on the lock screen's card: a link with no call. The list of closures doesn't stay over the calls.
+    func testALinkToTheCallsClosesTheListOfClosures() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roads = try StubHub.example("MapRoads")
+        roads["server_time"] = now
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_objects": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/map/roads", roads)
+        open()
+        XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Map"].tap()
+        let strip = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "List may not be complete")).firstMatch
+        XCTAssert(strip.waitForExistence(timeout: 15))
+        strip.tap()
+        XCTAssert(app.navigationBars["Road closures"].waitForExistence(timeout: 5))
+        app.open(try XCTUnwrap(URL(string: "sizeup-call:")))
+        XCTAssert(app.navigationBars["Road closures"].waitForNonExistence(timeout: 10))
+        XCTAssert(app.tabBars.buttons["Calls"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+    }
+
     func testTheCallsRigsAreOnItsMap() throws {
         let now = Date.now.timeIntervalSince1970
         hub.answer("/rigs", ["items": [["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225]],
@@ -1771,7 +1871,7 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
-        XCTAssert(reach("Map of the call"))
+        XCTAssert(reachMap(map))
         let says = NSPredicate(format: "value CONTAINS %@", "E60, live")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
         // (the tiles may take a moment, or not come at all: the marks are the app's own)
@@ -1781,6 +1881,57 @@ final class ScreenTests: XCTestCase {
         picture.lifetime = .keepAlways
         add(picture)
         try audit()
+    }
+
+    /// The call's building is the one the hub names among the outlines around it, asked for as the call opens.
+    func testACallsBuildingIsLitFromItsOutlines() throws {
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_outlines": true],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+        var around = try StubHub.example("SizeUp")
+        around["outline_ids"] = ["buildings/1001"]
+        hub.answer("/incidents/1042/size-up", around)
+        // (the tile the call's point is in, with two invented buildings around it)
+        let (x, y) = (9693, Int((1 - asinh(tan(41.5 * Double.pi / 180)) / .pi) / 2 * 32_768))
+        func building(_ id: String, _ east: Int) -> StubHub.JSON { ["id": id, "p": [[east - 150, -120, 300, 0, 0, 240, -300, 0]]] }
+        hub.answer("/map/outlines/15/\(x)/\(y)", ["z": 15, "x": x, "y": y, "format": "delta-1", "origin": [-73.5, 41.5], "scale": 1_000_000,
+                                                  "version": "v1", "buildings": [building("buildings/1001", 0), building("buildings/1002", 420)],
+                                                  "driveways": [Any](), "parking": [Any](), "walls": [Any]()])
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reachMap(map))
+        let start = Date.now
+        while hub.asked("/map/outlines/15/\(x)/\(y)").isEmpty, Date.now.timeIntervalSince(start) < 20 { usleep(200_000) }
+        XCTAssertFalse(hub.asked("/map/outlines/15/\(x)/\(y)").isEmpty)
+        sleep(4)                                                 // (drawn)
+        attach("call-map-outlines")
+    }
+
+    func testARigOnItsWayIsRedAndDrawnWhereTheHubSays() throws {
+        let now = Date.now.timeIntervalSince1970
+        // (E60 responding with a place to draw it at; E61 live and not running: as before)
+        let spot: StubHub.JSON = ["ll": [-73.4962, 41.5032], "heading": 90, "on": "street_centre"]
+        hub.answer("/rigs", ["items": [
+            ["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225, "run": true, "spot": spot],
+            ["unit_id": "8", "name": "E61", "lat": 41.4994, "lon": -73.4975, "live": true, "at": now, "stale": false, "heading": NSNull()]],
+            "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        var call = try StubHub.example("IncidentDetail")
+        (call["units"], call["server_time"]) = ([["unit_id": "7", "name": "E60", "status": "ER"], ["unit_id": "8", "name": "E61", "status": "ER"]], now)
+        hub.answer("/incidents/1042", call)
+        defer { XCUIDevice.shared.appearance = .light }
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reachMap(map))
+        let says = NSPredicate(format: "value CONTAINS %@", "E60, live, responding or returning")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
+        XCTAssert(String(describing: map.value).contains("E61, live, "))
+        for (appearance, name) in [(XCUIDevice.Appearance.dark, "run-dark"), (.light, "run-light")] {
+            XCUIDevice.shared.appearance = appearance
+            // (the tiles may take a moment, or not come at all: the marks are the app's own)
+            sleep(6)
+            keep(name)
+        }
     }
 
     func testAPhoneIsSetForARigAndSaysWhenItIsNotInIt() throws {
@@ -1873,12 +2024,14 @@ final class ScreenTests: XCTestCase {
         open("1042")
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
         let map = app.descendants(matching: .any)["Map of the call"].firstMatch
-        XCTAssert(reach("Map of the call"))
+        XCTAssert(reachMap(map))
         for _ in 0..<6 where map.frame.maxY > app.frame.maxY - 90 { app.swipeUp(velocity: .slow) }
-        for said in ["Knox box", "Standpipe riser", "Least hose: Hydrant EX-1", "OUT OF SERVICE", "Example Engine Co. 1"] {
+        for said in ["Knox box", "Standpipe riser", "Least hose: Hydrant EX-1", "OUT OF SERVICE"] {
             let says = NSPredicate(format: "value CONTAINS %@", said)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 10), .completed, "\(String(describing: map.value))")
         }
+        // (a call's map has no firehouses)
+        XCTAssertFalse(String(describing: map.value).contains("Example Engine Co. 1"))
         // (the tiles may take a moment, or not come at all: the marks are the app's own)
         sleep(3)
         let picture = XCTAttachment(screenshot: map.screenshot())
@@ -2830,7 +2983,7 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The page with driver lists (#1678): Casey has `taken` as its driver, and `crewOnly` has nobody but crew.
-    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil) throws {
+    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil, driver: String = "Casey Example") throws {
         try openAnsweringSetUp(asksRig: true)
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
                              "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
@@ -2852,7 +3005,7 @@ final class ScreenTests: XCTestCase {
             item["crew"] = crew ? true : nil
             return item
         }
-        var items = [try answered("77", "Casey Example", taken, crew: false)]
+        var items = [try answered("77", driver, taken, crew: false)]
         if let crewOnly { items.append(try answered("78", "Robin Sample", crewOnly, crew: true)) }
         (list["rig_choice"], list["items"], list["mine"]) = (choice, items, NSNull())
         hub.answer("/incidents/1042/responders", list)
@@ -2900,11 +3053,12 @@ final class ScreenTests: XCTestCase {
     }
 
     func testWithNoRigsAndNoCompanyEveryRigIsShownAtOnce() throws {
-        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99")
+        // (a long name, which once cut the rig's state off its tile: #132)
+        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99", driver: "Christopherson Example")
         XCTAssert(text("You'll ride as crew").exists)
         XCTAssertFalse(otherRigs.exists)
         XCTAssert(rigTile("R99").exists && rigTile("TL99").exists)
-        XCTAssert(rigTile("E99").label.contains("Casey Example is driving"), rigTile("E99").label)
+        XCTAssert(rigTile("E99").label.contains("Christopherson Example is driving"), rigTile("E99").label)
         try audit()
         attach("rig-page-crew-no-company")
     }

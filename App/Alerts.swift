@@ -154,14 +154,14 @@ final class Alerts: NSObject {
         ], after: seconds)
     }
 
-    private func send(title: String, body: String, facts: [String: Any], after seconds: TimeInterval) async {
+    private func send(title: String, body: String, facts: [String: Any], after seconds: TimeInterval, isSilent: Bool = false) async {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         // (`aps.category` as a push has it: the app knows a notice's alert by it)
         content.userInfo = ["sizeup": facts, "aps": ["category": facts["category"] as? String ?? ""]]
         content.categoryIdentifier = facts["category"] as? String ?? ""
-        content.sound = Self.mayBeCritical ? .defaultCriticalSound(withAudioVolume: 1) : .default
+        content.sound = isSilent ? nil : Self.mayBeCritical ? .defaultCriticalSound(withAudioVolume: 1) : .default
         content.interruptionLevel = Self.mayBeCritical ? .critical : .timeSensitive
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
         try? await center.add(UNNotificationRequest(identifier: facts["id"] as? String ?? "", content: content, trigger: trigger))
@@ -180,7 +180,8 @@ final class Alerts: NSObject {
         // (a task of its own: the wait outlasts whatever covers the screen that asked)
         Task {
             while let cue, !FileManager.default.fileExists(atPath: cue) { try? await Task.sleep(for: .milliseconds(200)) }
-            await send(title: "Structure fire", body: "12 Example St", facts: facts, after: facts["after"] as? Double ?? 1)
+            // (`silent`: the Simulator plays through the Mac it runs on)
+            await send(title: "Structure fire", body: "12 Example St", facts: facts, after: facts["after"] as? Double ?? 1, isSilent: facts["silent"] != nil)
         }
     }
     #endif

@@ -18,6 +18,14 @@ public enum PreplanKind: String, CaseIterable, Sendable {
          hazmatStorage = "hazmat_storage", solarDisconnect = "solar_disconnect", other
 
     public init(code: String) { self = Self(rawValue: code) ?? .other }
+
+    /// What can hurt, or what is reached for to stop it: never put under another mark's sign.
+    public var isHazard: Bool {
+        switch self {
+        case .hazmatStorage, .gasShutoff, .electricShutoff, .waterShutoff, .solarDisconnect, .fdc, .knoxBox: true
+        default: false
+        }
+    }
 }
 
 /// A hydrant's mark: the hydrant in its class's color, what marks it out, and the words under it.
@@ -33,7 +41,18 @@ public struct HydrantSign: Hashable, Sendable {
     /// The one to drive to: drawn larger, its words reversed.
     public let isLeast: Bool
     /// "210 ft A", "⚠ 330 ft C?", "OOS", "DRY".
-    public let words: String
+    public private(set) var words: String
+    /// The class alone, without the hose's length.
+    public var withoutWords: HydrantSign {
+        var sign = self
+        sign.words = ""
+        return sign
+    }
+
+    /// A sign made of what it says: for the proof map's invented hydrants.
+    public init(rating: String?, isLeast: Bool, isOut: Bool = false, words: String = "") {
+        (self.rating, self.isAssumed, self.isRestricted, self.isOut, self.isLeast, self.words) = (rating, false, false, isOut, isLeast, words)
+    }
 
     public init(_ hydrant: Hydrant, isLeast: Bool) {
         isOut = hydrant.status.hasNoWater
@@ -49,7 +68,8 @@ public struct HydrantSign: Hashable, Sendable {
         words = if isOut {
             hydrant.status == .dry ? "DRY" : "OOS"
         } else {
-            [hydrant.status.isDoubtful ? "⚠\u{FE0E}" : nil, hydrant.lay.map { "\($0.feet) ft" } ?? "no route",
+            [hydrant.status.isDoubtful ? "⚠\u{FE0E}" : nil, // (on the map with no call there is nothing to route to, and nothing to say of it)
+             hydrant.lay.map { "\($0.feet) ft" } ?? (hydrant.straightFeet > 0 ? "no route" : nil),
              rating.map { isAssumed ? "\($0)?" : $0 }].compactMap(\.self).joined(separator: " ")
         }
     }

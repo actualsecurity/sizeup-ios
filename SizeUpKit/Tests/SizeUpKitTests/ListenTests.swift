@@ -1259,7 +1259,8 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
 }
 
 /// A recording of five seconds, two of them heard when a phone call comes; and the listen after the call.
-@MainActor private func cutOff(_ at: Date) async -> (Listener, Line, Silent) {
+/// `isGone`: the recording can't be had any more after the call.
+@MainActor private func cutOff(_ at: Date, isGone: Bool = false) async -> (Listener, Line, Silent) {
     let (listener, line, speaker) = await listening()
     speaker.isPrompt = false
     line.clips = ["r1": numbered(5)]
@@ -1268,6 +1269,7 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
     for _ in 0..<8 { speaker.finishOne() }
     speaker.onInterrupted?()
     (speaker.unheard, speaker.numbers) = ([], [])
+    if isGone { line.clips = [:] }
     speaker.onResumable?()
     await until { line.asked.count == 2 }
     line.open("two")
@@ -1289,7 +1291,8 @@ private func named(_ id: String, _ at: Date, _ length: Double, from: Double = 0,
 
 @Test @MainActor func whatWasCutOffOfARecordingIsHeardShouldItComeLive() async {
     let at = Date().addingTimeInterval(-20)
-    let (_, line, speaker) = await cutOff(at)
+    let (_, line, speaker) = await cutOff(at, isGone: true)
+    await until { line.fetched == ["r1", "r1"] }
     line.say(begun("s-1", at))
     line.sayAll(pieces("s-1", at, 0..<10, seq: 0))
     line.sayAll(pieces("s-1", at, 30..<35, seq: 10))
@@ -1549,4 +1552,71 @@ private func quiet(_ sid: String, _ at: Date, _ seconds: Double) -> ListenLine {
     await until { speaker.numbers == Array(6..<20) }
     try? await Task.sleep(for: .milliseconds(100))
     #expect(speaker.numbers == Array(6..<20))
+}
+
+/// A call longer than the minute the hub names a recording for (#95): nothing is named again here.
+@Test @MainActor func whatAPhoneCallCutOffIsPlayedAfterwards() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["r1": numbered(5), "r2": wav(902)]
+    line.say(recorded("r1", ago: 200, length: 5), recorded("r2", ago: 100))
+    await until { speaker.numbers == Array(0...19) && line.fetched == ["r1", "r2"] }
+    for _ in 0..<8 { speaker.finishOne() }                       // (two seconds are heard)
+    speaker.onInterrupted?()
+    (speaker.unheard, speaker.numbers) = ([], [])
+    listener.resume()
+    // (the first one from a little before where it stopped, then the one that waited)
+    await until { speaker.numbers == Array(6...19) }
+    while !speaker.unheard.isEmpty { speaker.finishOne() }
+    await until { speaker.played.contains(902) }
+}
+
+@Test @MainActor func afterACallOnlyTheRecentIsPlayedAnEmergencysForLongerAndNothingOfAChannelTakenOff() async {
+    let (listener, line, speaker) = await listening()
+    speaker.isPrompt = false
+    line.clips = ["now": wav(901), "old": wav(902), "help": wav(903), "gone": wav(904), "stale": wav(905)]
+    line.slow = ["old", "help", "gone", "now", "stale"]                   // (none has arrived when the call comes)
+    line.say(recorded("old", ago: 400), recorded("help", ago: 1700, emergency: true), recorded("stale", ago: 1900, emergency: true), recorded("gone", "a"), recorded("now"))
+    line.say(.status(isLive: true, waiting: ["x"]))
+    await until { listener.waiting == ["x"] }
+    speaker.onInterrupted?()
+    listener.pick("a", false)
+    line.slow = []
+    line.fetched = []
+    listener.resume()
+    await until { line.fetched.contains("now") }
+    try? await Task.sleep(for: .milliseconds(100))
+    // (an emergency's up to half an hour old; past that it is in the list, and doesn't sound as a new one)
+    #expect(line.fetched.contains("help") && !["old", "gone", "stale"].contains(where: line.fetched.contains), "\(line.fetched)")
+}
+
+@Test @MainActor func nothingCutOffComesBackAfterStop() async {
+    let (listener, line, _) = await listening()
+    line.slow = ["r1"]
+    line.say(recorded("r1"))
+    await until { line.fetched == ["r1"] }
+    listener.stop()
+    line.fetched = []
+    listener.start()
+    await until { line.asked.count == 2 }
+    #expect(line.fetched.isEmpty)
+}
+
+@Test @MainActor func whatAnAlertAddedCanBeStoppedByNameUntilItIs() async {
+    let (listener, line, _) = await listening(["a"])
+    await listener.look()
+    listener.listen(to: "b", from: "radio:1")
+    #expect(listener.added(from: "radio:1").map(\.name) == ["Example Police"] && listener.added(from: "radio:2").isEmpty)
+    listener.leave("b")
+    #expect(listener.added(from: "radio:1").isEmpty)
+    listener.listen(to: "b", from: "radio:1")
+    listener.pick("b", true)                                     // (their own now)
+    #expect(listener.added(from: "radio:1").isEmpty)
+    listener.leave("b")
+    listener.listen(to: "a", from: "radio:1")                   // (listened to already: nothing was added)
+    #expect(listener.added(from: "radio:1").isEmpty)
+    listener.listen(to: "b", from: "radio:1")
+    listener.stop()
+    #expect(listener.added(from: "radio:1").isEmpty)
+    _ = line
 }

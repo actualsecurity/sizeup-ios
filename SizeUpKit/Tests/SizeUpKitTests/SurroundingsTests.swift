@@ -1,3 +1,4 @@
+import SizeUpAPI
 import Foundation
 import Testing
 @testable import SizeUpKit
@@ -47,4 +48,18 @@ private func part(_ name: String, _ changes: [String: Any]) throws -> Surroundin
     #expect(good.waterAsOf != nil && Surroundings.unread.waterAsOf == nil)
     #expect(bad.keeping(good).history == .notKnown)                  // (answered: it isn't known any more)
     #expect(Surroundings.unread.keeping(good) == good && Surroundings.unread.keeping(nil) == .unread)
+}
+
+/// The call map lights a building only by the hub's word, so the word must reach it: none is a guess.
+@Test func theCallsBuildingsAreTheHubsOwnAndAreKeptThroughAFailedRead() throws {
+    func read(_ ids: Any) throws -> Surroundings {
+        var answer = try fixture("SizeUp")
+        answer["outline_ids"] = ids
+        let data = try JSONSerialization.data(withJSONObject: answer)
+        return Surroundings(try JSONDecoder().decode(Components.Schemas.SizeUp.self, from: data))
+    }
+    let known = try read(["buildings/1", "buildings/2"])
+    #expect(known.buildings == ["buildings/1", "buildings/2"])
+    #expect(try read(NSNull()).keeping(known).buildings == known.buildings)
+    #expect(try read([String]()).keeping(known).buildings == [])
 }

@@ -1,5 +1,5 @@
-# sizeup 34fe5e3d2ee01da43db84a9aba2698a291807d16 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
-# A local merge: sizeup main f3fa8908 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
+# sizeup 8cc2e09faf436f811727dcfebb2cae0fd80f7920 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# A local merge: sizeup main 0a7aded3 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -1081,6 +1081,588 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/map/outlines:
+    get:
+      operationId: listOutlines
+      summary: The map tiles that have outlines
+      description: 'Every tile (Web Mercator, zoom 15) that has outlines, with its version. The app keeps a copy
+        of each tile it wants and reads one only when its version differs from its copy''s. A shape is in one tile
+        only (by the middle of its box), so a view needs every tile whose `bbox` touches it. Takes no parameters.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list; empty when the hub has no such data.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutlineIndex'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Not made yet since the hub started, a deploy handover or busy (unavailable, updating, busy),
+            with Retry-After: keep the copy you have and ask again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/outlines/all:
+    get:
+      operationId: getAllOutlines
+      summary: Every tile's outlines, in one file
+      description: 'A gzip file of {z, format, date, credit, tiles: [OutlineTile, ...]}, for the first copy, taken
+        in the background. Afterwards read the list and only the tiles whose version differs. Sent in pieces with
+        Range as a document is; the ETag is the file''s own, so a resumed download (Range with If-Range) is of the
+        very same bytes or starts over. The body is the gzip file itself (no Content-Encoding): the app unpacks
+        it.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      - name: Range
+        in: header
+        required: false
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The whole file; with no tiles when the hub has no such data.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+          content:
+            application/gzip:
+              schema:
+                type: string
+                contentMediaType: application/gzip
+        '206':
+          description: The bytes asked for (Content-Range).
+          content:
+            application/gzip:
+              schema:
+                type: string
+                contentMediaType: application/gzip
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+        '416':
+          description: The Range is past the end. No body.
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Not made yet, or too many of these downloads at once (unavailable, busy), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/outlines/{z}/{x}/{y}:
+    get:
+      operationId: getOutlineTile
+      summary: One tile's outlines
+      description: 'Building outlines with their house numbers, driveways, parking lots and walls of one tile, encoded
+        as `delta-1` (see the OutlineTile schema). Sent gzipped when accepted. The ETag is the tile''s version,
+        quoted.
+
+        '
+      parameters:
+      - name: z
+        in: path
+        required: true
+        schema:
+          type: integer
+          enum:
+          - 15
+      - name: x
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+      - name: y
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The tile.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutlineTile'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No outlines in this tile, or mobile or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'Not made yet since the hub started, a deploy handover or busy (unavailable, updating, busy),
+            with Retry-After: keep the copy you have and ask again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/roads:
+    get:
+      operationId: getMapRoads
+      summary: Road closures and notices in force now
+      description: 'For the map with no call open. Feature `map_objects`. Read again after its max-age; If-None-Match
+        makes an unchanged one a 304.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The answer.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapRoads'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile, `reads` or `map_objects` is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/hydrants:
+    get:
+      operationId: getMapHydrants
+      summary: Every hydrant
+      description: 'Whole, to keep on the phone, and cheap to ask often: send If-None-Match and an unchanged one
+        is a 304. Feature `map_objects`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The answer.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapHydrants'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No hydrant data here, or the feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The county's layer is not loaded yet, or a deploy handover, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/firehouses:
+    get:
+      operationId: getMapFirehouses
+      summary: The firehouses
+      description: 'Feature `map_objects`.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The answer.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapFirehouses'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile, `reads` or `map_objects` is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/sites:
+    get:
+      operationId: getMapSites
+      summary: Buildings that have site information
+      description: 'Where this person has something to read, by their rights. Needs both features `map_objects`
+        and `site_info`: 404 means off, 503 with Retry-After means not built yet (try again; it is never an empty
+        or partial first list).
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The answer.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapSites'
+        '304':
+          description: Not modified. No body.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile, `reads`, `map_objects` or `site_info` is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Not built yet after a start (unavailable), a deploy handover or busy, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/channels:
     get:
       operationId: listChannels
@@ -1831,6 +2413,183 @@ paths:
                 $ref: '#/components/schemas/Error'
         '403':
           description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/base:
+    get:
+      operationId: getBaseMap
+      summary: The app's own base map file, what there is
+      description: 'The base map the app keeps on the phone and draws with no signal (docs/mobile-api.md section
+        5.7). The app asks now and then and fetches the file only when `version` differs from its copy''s. Takes
+        no parameters.
+
+        '
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The file the hub has.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BaseMap'
+        '304':
+          description: Not modified. No body.
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 'not_found: the hub has no file yet, or mobile or the feature is off. Keep the copy there
+            is.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: rate_limited, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: updating, busy or unavailable, with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/map/base/{version}:
+    get:
+      operationId: getBaseMapFile
+      summary: The base map file
+      description: 'A PMTiles version 3 file: gzipped Mapbox vector tiles in the OpenMapTiles schema, zoom 0 to
+        14 (draw higher zooms from 14), without the `poi` layer; `building` (in the zoom 14 tiles only, no attributes;
+        draw it from zoom 15, as the outlines) has only the buildings the hub serves no outline of. A version''s
+        bytes never change. A download that broke is taken up with Range and If-Range.
+
+        '
+      parameters:
+      - name: version
+        in: path
+        required: true
+        description: '`version` of GET /api/v1/map/base.'
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+      - name: Range
+        in: header
+        required: false
+        description: One byte range, to resume a download.
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        required: false
+        description: The ETag the first part came with.
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        required: false
+        description: The `ETag` (the rev) of the copy the app has. If it is still current the answer is 304 with
+          no body.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The file, with Content-Length.
+          headers:
+            ETag:
+              description: The rev of what this answers, quoted (`"0123456789abcdef"`). Send it back as If-None-Match.
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+            Cache-Control:
+              schema:
+                type: string
+                const: private, max-age=31536000, immutable
+          content:
+            application/vnd.pmtiles:
+              schema:
+                type: string
+                contentMediaType: application/vnd.pmtiles
+        '206':
+          description: The bytes asked for, with Content-Range.
+          content:
+            application/vnd.pmtiles:
+              schema:
+                type: string
+                contentMediaType: application/vnd.pmtiles
+        '304':
+          description: Not modified. No body.
+        '416':
+          description: The range is past the end. No body; Content-Range says the size.
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 'not_found: not the version the hub has now. Ask GET /api/v1/map/base again.'
           content:
             application/json:
               schema:
@@ -3254,10 +4013,9 @@ paths:
       description: 'Sent by the phone when it crosses the edge of a region, and again whenever it gets to run and
         can check, so that others see it was heard from lately. The value does not expire: it stands until the phone
         says otherwise, or sharing is off or paused. A report of being inside that was found 12 h ago or more changes
-        nothing (superseded); one of being outside counts however late. The hub keeps no history of it; the app''s
-        own checks (PUT /me/area/checks) are kept 7 days, for admins. With `at`, the hub also sets automatic duty
-        (on after 2 minutes there, off 2 minutes after leaving, 30 minutes after the close of a department call);
-        duty set by hand is not touched.
+        nothing (superseded); one of being outside counts however late. No history of it is kept. With `at`, the
+        hub also sets automatic duty (on after 2 minutes there, off 2 minutes after leaving, 30 minutes after the
+        close of a department call); duty set by hand is not touched.
 
         '
       requestBody:
@@ -5675,6 +6433,39 @@ components:
             worked out from the times or the status.
 
             '
+    BaseMap:
+      type: object
+      required:
+      - version
+      - date
+      - bytes
+      - sha256
+      - credit
+      - min_zoom
+      - max_zoom
+      properties:
+        version:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+          description: Names the file; another one is another version.
+        date:
+          type: string
+          description: The day of the map data (YYYY-MM-DD), how old the copy is. Empty if the source did not say.
+        bytes:
+          type: integer
+          minimum: 1
+          description: The file's size.
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: Of the whole file, to check a download.
+        credit:
+          type: string
+          description: Show it with the map.
+        min_zoom:
+          type: integer
+        max_zoom:
+          type: integer
     Boundary:
       type: object
       description: The one circle around the district the phone watches, set by an admin.
@@ -7436,6 +8227,416 @@ components:
             own firehouse, wherever its driver is. Left out when none.
 
             '
+    MapClosure:
+      type: object
+      description: A road closure or road work in effect now. The fields of an `around.roads` item on a call say
+        the same here.
+      required:
+      - id
+      - kind
+      - closure
+      - text
+      - road
+      - from
+      - until
+      - updated
+      - source
+      - on_map
+      - geometry
+      - lat
+      - lon
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: roadwork | closure | detour | event; tolerate others.
+        closure:
+          type: string
+          description: 'full | lanes | ramp | alternating | detour, or empty when the source does not say; tolerate
+            others. Only `full` is a closed road: nothing else may be drawn or worded as one. Shoulder work is not
+            sent, as a call leaves it out.
+
+            '
+        text:
+          type: string
+          description: The console's line, as on a call.
+        road:
+          type: string
+          description: As the source names it; may be empty.
+        cross_from:
+          type: string
+          description: Between cross_from and cross_to; left out when not said.
+        cross_to:
+          type: string
+          description: Left out when not said.
+        from:
+          type:
+          - number
+          - 'null'
+          description: 'Unix seconds: the start of the span in effect; null when not said.'
+        until:
+          type:
+          - number
+          - 'null'
+          description: Unix seconds; null when the source gives no end.
+        updated:
+          type:
+          - number
+          - 'null'
+          description: When the source last changed it; null when it does not say.
+        source:
+          type: string
+        on_map:
+          type: string
+          enum:
+          - shape
+          - point
+          - none
+          description: 'none: there is no place for it, so name `road` in a list and draw nothing.'
+        geometry:
+          type:
+          - object
+          - 'null'
+          description: 'GeoJSON, [lon, lat], six decimals. `type` is one of Point, LineString, MultiLineString,
+            Polygon or MultiPolygon. Simplified to about 3 m, and at most 500 points in one object. Null with on_map
+            none. A polygon''s holes may be ignored.
+
+            '
+          required:
+          - type
+          - coordinates
+          properties:
+            type:
+              type: string
+            coordinates:
+              type: array
+        lat:
+          type:
+          - number
+          - 'null'
+          description: 'Where its sign goes: on the line itself, half-way along (a polygon: on its outline). Null
+            with on_map none.'
+        lon:
+          type:
+          - number
+          - 'null'
+    MapFirehouses:
+      type: object
+      required:
+      - version
+      - firehouses
+      properties:
+        version:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+        firehouses:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - name
+            - short
+            - address
+            - lat
+            - lon
+            properties:
+              id:
+                type: string
+                description: As DutyPlace's id.
+              name:
+                type: string
+              short:
+                type: string
+              address:
+                type: string
+              lat:
+                type: number
+              lon:
+                type: number
+              units:
+                type: array
+                description: The snapshot's unit ids of the units whose home it is; left out when none.
+                items:
+                  type: string
+    MapHydrant:
+      type: object
+      description: A hydrant, with the fields one near a call has (Hydrant) apart from those that are of the call.
+      required:
+      - id
+      - number
+      - status
+      - tested_class
+      - assumed_class
+      - flow_gpm
+      - lat
+      - lon
+      properties:
+        id:
+          type: string
+        number:
+          type: string
+        status:
+          type: string
+          description: in_service | oos | restricted | dry | unknown; tolerate others.
+        tested_class:
+          type:
+          - string
+          - 'null'
+        assumed_class:
+          type:
+          - string
+          - 'null'
+        flow_gpm:
+          type:
+          - integer
+          - 'null'
+        lat:
+          type: number
+        lon:
+          type: number
+    MapHydrants:
+      type: object
+      required:
+      - version
+      - date
+      - credit
+      - hydrants
+      properties:
+        version:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+          description: 'Of the hydrants alone: it changes with any of them, a status too.'
+        date:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: The day the hub read the county's layer; null without it.
+        credit:
+          type: string
+          description: The line to show with them.
+        hydrants:
+          type: array
+          description: Every one the hub has. Where there is none, that is not proof there is no hydrant.
+          items:
+            $ref: '#/components/schemas/MapHydrant'
+    MapNotice:
+      type: object
+      description: A notice that is up now. Its words are those a call is told it with (PlaceNotice).
+      required:
+      - incident_id
+      - what
+      - kind
+      - title
+      - from
+      - until
+      - open_ended
+      - address
+      - on_map
+      - lat
+      - lon
+      properties:
+        incident_id:
+          type: string
+          description: 'The incident''s id, as in the snapshot and lists: GET /api/v1/incidents/{incident_id}.'
+        what:
+          type: string
+          description: Road closure.
+        kind:
+          type: string
+          description: The department's code of the kind; empty when none. Tolerate any value.
+        title:
+          type: string
+          description: Road closure until 18:00, Example Ave.
+        from:
+          type: number
+          description: Unix seconds.
+        until:
+          type:
+          - number
+          - 'null'
+          description: Unix seconds; null when open-ended.
+        open_ended:
+          type: boolean
+        place:
+          type: string
+          description: 'For a notice about a street: where on it. Left out when not known.'
+        address:
+          type: string
+          description: The notice's own address or street, as on its card.
+        on_map:
+          type: string
+          enum:
+          - point
+          - none
+          description: 'none: there is no confirmed spot (not confirmed, or the words name only a street or a block
+            of it), so list it by `address` and draw nothing.
+
+            '
+        lat:
+          type:
+          - number
+          - 'null'
+        lon:
+          type:
+          - number
+          - 'null'
+    MapRoads:
+      type: object
+      required:
+      - closures
+      - checked_at
+      - local_checked
+      - not_dated
+      - sources
+      - coverage
+      - notices
+      - truncated
+      - failed
+      - rev
+      - server_time
+      properties:
+        closures:
+          type:
+          - array
+          - 'null'
+          description: 'In the order full, ramp, detour, lanes, others. Null ("Not available"): not known, because
+            no source that can list a closure was read lately, or `failed` names it. Never "none". A list, an empty
+            one too: at least one such source was read lately. It may still be incomplete ("List may not be complete")
+            when any of `sources` has current false, local_checked is false, not_dated is above 0, or `truncated`
+            names closures.
+
+            '
+          items:
+            $ref: '#/components/schemas/MapClosure'
+        checked_at:
+          type:
+          - number
+          - 'null'
+          description: The oldest read among the current sources that can list a closure, to a quarter hour; null
+            when closures is.
+        not_dated:
+          type:
+          - integer
+          - 'null'
+          description: 'Road items of the sources read that are left out because their dates are only in their words
+            (some may be over): above 0 the list is not complete. Null when closures is.
+
+            '
+        sources:
+          type: array
+          description: Each source road closures come from, so that "not read" is told from "none".
+          items:
+            type: object
+            required:
+            - id
+            - name
+            - checked_at
+            - current
+            - closures
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              checked_at:
+                type:
+                - number
+                - 'null'
+                description: 'When last read, to a quarter hour; null: not read yet.'
+              current:
+                type: boolean
+                description: Read lately enough that its items are in this answer.
+              closures:
+                type: boolean
+                description: 'It can list a closure (a village''s notices cannot: their dates are only in words).'
+        local_checked:
+          type: boolean
+          description: 'True only when 511NY''s events and every work-zone feed that is on were read lately. False:
+            no item is no proof for a local street.
+
+            '
+        coverage:
+          type:
+          - string
+          - 'null'
+          description: 'One sentence saying which roads were checked, to show with the list, an empty one too: an
+            app says "none" only as "none listed", with this. Null when closures is.
+
+            '
+        notices:
+          type:
+          - array
+          - 'null'
+          description: Null only when they could not be read.
+          items:
+            $ref: '#/components/schemas/MapNotice'
+        truncated:
+          type: array
+          items:
+            type: string
+            enum:
+            - closures
+            - notices
+          description: There were more than are sent.
+        failed:
+          type: array
+          items:
+            type: string
+            enum:
+            - closures
+            - notices
+          description: A part that could not be read.
+        rev:
+          $ref: '#/components/schemas/Rev'
+        server_time:
+          type: number
+    MapSites:
+      type: object
+      required:
+      - sites
+      - truncated
+      - rev
+      - server_time
+      properties:
+        sites:
+          type: array
+          description: 'Buildings where this person has a note, point, document or photo to read. Only that there
+            is some: open one with GET /api/v1/site?lat=&lon=.
+
+            '
+          items:
+            type: object
+            required:
+            - id
+            - building
+            - lat
+            - lon
+            properties:
+              id:
+                type: string
+                description: 'Opaque: only to tell entries apart.'
+              building:
+                type:
+                - string
+                - 'null'
+                description: 'The hub''s id of the building''s outline (buildings/<id>); null when no outline is
+                  found.
+
+                  '
+              lat:
+                type: number
+                description: 'Inside the outline, where one is found: what is opened there is this building.'
+              lon:
+                type: number
+        truncated:
+          type: boolean
+        rev:
+          $ref: '#/components/schemas/Rev'
+        server_time:
+          type: number
     Me:
       type: object
       required:
@@ -7535,8 +8736,8 @@ components:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
             rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
-            dispatching, area, listen_clips, alert_times), all false while the hub's mobile switch is off. A flag
-            the app does not know is ignored.
+            dispatching, area, listen_clips, alert_times, map_objects), all false while the hub's mobile switch
+            is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -7726,6 +8927,193 @@ components:
         open_ended:
           type: boolean
           description: 'No end time was given: it stays up until it is closed.'
+    OutlineIndex:
+      type: object
+      required:
+      - z
+      - format
+      - date
+      - credit
+      - tiles
+      properties:
+        z:
+          type: integer
+          description: The tiles' zoom.
+        format:
+          type: string
+          enum:
+          - delta-1
+          description: How the tiles' shapes are encoded.
+        date:
+          type: string
+          description: The day (UTC) the hub read the county's data, the oldest of the four layers; empty with no
+            tiles.
+        credit:
+          type: string
+        tiles:
+          type: array
+          items:
+            type: object
+            required:
+            - x
+            - y
+            - version
+            - bytes
+            - bbox
+            properties:
+              x:
+                type: integer
+              y:
+                type: integer
+              version:
+                type: string
+                pattern: ^[0-9a-f]{16}$
+                description: Of the tile's content alone.
+              bytes:
+                type: integer
+                description: The tile's size gzipped.
+              bbox:
+                type: array
+                items:
+                  type: number
+                minItems: 4
+                maxItems: 4
+                description: '[west, south, east, north] of what the tile holds, which may reach outside the tile.'
+    OutlinePath:
+      description: 'An area (building, driveway, parking lot): a list of rings, the FIRST the outside and the others
+        holes in it, each a flat list [x0, y0, dx1, dy1, ...] with the closing point left out. A wall: one such
+        flat list, an open line. lon = origin[0] + x / scale, lat = origin[1] + y / scale.
+
+        '
+      oneOf:
+      - type: array
+        items:
+          type: array
+          items:
+            type: integer
+          minItems: 6
+        minItems: 1
+      - type: array
+        items:
+          type: integer
+        minItems: 4
+    OutlineShape:
+      type: object
+      required:
+      - id
+      - p
+      properties:
+        id:
+          type: string
+          description: 'A building: the hub''s ref for it (buildings/<id>, with ~ and a mark of its shape where
+            two buildings share a ref), the same name a size-up''s `outline_ids` gives. Anything else: made from
+            its geometry, so a changed shape has a new one.
+
+            '
+        p:
+          $ref: '#/components/schemas/OutlinePath'
+        more:
+          type: array
+          description: 'The further parts of a shape made of several, each like `p` (a building of several pieces,
+            or two county features under one ref). Left out for a shape of one part. Draw and highlight them all
+            under the one id.
+
+            '
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OutlinePath'
+        n:
+          type: array
+          description: 'A building''s house numbers, by street, then number; only on buildings that have any. Each
+            is [label, x, y] when the number''s address point is this building''s (x, y in the tile''s steps from
+            `origin`, not from the point before; it may lie just outside the outline or the tile), else [label]:
+            the app places those itself.
+
+            '
+          maxItems: 24
+          items:
+            oneOf:
+            - type: array
+              prefixItems:
+              - type: string
+              minItems: 1
+              maxItems: 1
+            - type: array
+              prefixItems:
+              - type: string
+              - type: integer
+              - type: integer
+              minItems: 3
+              maxItems: 3
+    OutlineTile:
+      type: object
+      required:
+      - z
+      - x
+      - y
+      - format
+      - origin
+      - scale
+      - version
+      - date
+      - credit
+      - buildings
+      - driveways
+      - parking
+      - walls
+      properties:
+        z:
+          type: integer
+        x:
+          type: integer
+        y:
+          type: integer
+        format:
+          type: string
+          enum:
+          - delta-1
+        origin:
+          type: array
+          items:
+            type: number
+          minItems: 2
+          maxItems: 2
+          description: '[lon, lat] of the tile''s south-west corner.'
+        scale:
+          type: integer
+          description: Steps a degree. Read it; never assume it.
+        version:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+        date:
+          type: string
+        credit:
+          type: string
+        buildings:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutlineShape'
+        driveways:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutlineShape'
+        parking:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutlineShape'
+        walls:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutlineShape'
+        left_out:
+          type: array
+          description: Kinds left out of an over-large tile (their lists are empty).
+          items:
+            type: string
+            enum:
+            - walls
+            - parking
+            - driveways
     PastCall:
       type: object
       description: An earlier call at the same building. No caller, remarks or address are sent.
@@ -7942,6 +9330,19 @@ components:
             $ref: '#/components/schemas/PlaceNotice'
         around:
           $ref: '#/components/schemas/Around'
+        outline_ids:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+          description: 'The building(s) the place is at, as ids of the map''s outlines (GET /api/v1/map/outlines:
+            `buildings/<id>`), from the same match that lights them on the website; several for a campus or a range.
+            Empty: not sure, so highlight nothing (never a guess from a pin''s place). Null: the hub does not know
+            (no outlines data, or in `failed`). Absent: the hub does not send outlines (the `map_outlines` feature
+            is off). The rev covers it.
+
+            '
         documents:
           type:
           - array
@@ -9961,6 +11362,19 @@ components:
             type: string
             description: hydrants | building | history | around | documents; clients must tolerate a value they
               do not know.
+        outline_ids:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+          description: 'The building(s) the call is at, as ids of the map''s outlines (GET /api/v1/map/outlines:
+            `buildings/<id>`), from the same match that lights them on the website; several for a campus or a range.
+            Empty: not sure, so highlight nothing (never a guess from a pin''s place). Null: the hub does not know
+            (no outlines data, or in `failed`). Absent: the hub does not send outlines (the `map_outlines` feature
+            is off). The rev covers it.
+
+            '
         documents:
           type:
           - array

@@ -261,12 +261,15 @@ private func coming(_ answers: [(String, String, Bool?)], mine: Int? = nil) asyn
     #expect(riding.holding("id-E60", in: list).words == "Casey is driving")
     #expect(riding.holding("id-E60", in: list).spoken == ["Alex Sample is crew", "Casey Example is driving"])
     #expect(driving.holding("id-E60", in: list).words == "Casey has it")
+    // (a narrow tile has the name alone, by a mark for a person: #132)
+    #expect(riding.holding("id-E60", in: list).name == "Casey" && driving.holding("id-E60", in: list).name == "Casey")
     #expect(list.answers.filter(list.isCrew).map(\.member.name) == ["Alex Sample"])
 }
 
 @Test func aRigOnlyCrewHaveHasNoDriverYet() async throws {
     let riding = try grouped(drives: false, ["E60@a"], others: [])
     #expect(riding.holding("id-E60", in: try await coming([("1", "Alex Sample", true)])).words == "No driver yet")
+    #expect(riding.holding("id-E60", in: try await coming([("1", "Alex Sample", true)])).name == nil)
     // (the person's own counts for having one, and is not said on the tile)
     #expect(riding.holding("id-E60", in: try await coming([("1", "Alex Sample", nil), ("2", "Casey Example", true)], mine: 0)).words == nil)
     #expect(riding.holding("id-E60", in: try await coming([])).words == nil)

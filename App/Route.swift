@@ -4,7 +4,7 @@ import SwiftUI
 /// Where the app is. In one place, so a tapped alert gets there whatever is open.
 @Observable @MainActor
 final class Route {
-    enum Place { case calls, units, duty }
+    enum Place { case calls, map, units, duty }
     enum Sheet: Hashable, Identifiable {
         case alertSettings, emergencies, incoming, lookUp, listen, past, settings, site
         /// Who there is for a unit.
@@ -64,7 +64,11 @@ final class Route {
 
     /// To the list of calls.
     func goToCalls() {
-        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
+        out { [self] in
+            (sheet, place, calls) = (nil, .calls, [])
+            // (a sheet of another tab's page would stay over them)
+            arrivals += 1
+        }
     }
 
     func go(toCall id: SizeUp.ID) {
