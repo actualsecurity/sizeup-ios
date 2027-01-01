@@ -80,8 +80,11 @@ struct MapView: UIViewRepresentable {
                 from: sign.isLeast ? MapLookFile.shared.zooms.hose : MapLookFile.shared.zooms.hydrantClass)
             // (the least hose is on the map farther out too, as a plain hydrant)
             if sign.isLeast {
-                add(.hydrant(hydrant.id), rank, .hydrantFar(isOut: sign.isOut), hydrant.point, id: id + "#far", title: hydrant.spoken, order: order)
+                add(.hydrant(hydrant.id), rank, .hydrantFar(isOut: sign.isOut, isRestricted: sign.isRestricted), hydrant.point, id: id + "#far", title: hydrant.spoken, order: order)
                 scene.marks[scene.marks.count - 1].upTo = MapLookFile.shared.zooms.hose
+            }
+            if sign.isOut {
+                for at in scene.marks.indices.suffix(1) { scene.marks[at].isHazard = true }
             }
             if sign.isLeast { scene.lay = hydrant.lay?.path ?? [] }
         }
@@ -98,8 +101,10 @@ struct MapView: UIViewRepresentable {
         scene.outlines = outlines
         scene.said = scene.marks.filter { !$0.id.hasSuffix("#far") }.map(\.spoken).joined(separator: ". ")
         last.canvas.onPick = { [onPick] id in onPick(id.flatMap { picks[$0] }) }
+        let lines = Dictionary(scene.marks.map { ($0.id, [$0.title, $0.detail].filter { !$0.isEmpty }.joined(separator: " · ")) }) { first, _ in first }
         last.canvas.onPickSeveral = { [onPick] ids in
-            onPick(.rigs(ids.compactMap { if case .rig(let id) = picks[$0] { id } else { nil } }))
+            let rigs = ids.compactMap { if case .rig(let id) = picks[$0] { id } else { String?.none } }
+            onPick(rigs.count == ids.count ? .rigs(rigs) : .several(ids.compactMap { lines[$0] }))
         }
         last.canvas.onMoved = onMoved
         last.canvas.onSettled = onSettled

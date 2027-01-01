@@ -6,6 +6,8 @@ import SwiftUI
 struct CallMap: UIViewRepresentable {
     let call: SizeUp
     let water: Known<Water>?
+    /// What stands on the ground, from the hub; its ids say which building is the call's.
+    var outlines: MapOutlines? = nil
     var rigs: [RigMark] = []
     /// The list of units: what kind of vehicle each rig is.
     var units: [SizeUpKit.Rig] = []
@@ -44,6 +46,7 @@ struct CallMap: UIViewRepresentable {
         scene.lay = lay
         scene.ofCall = call.point
         scene.address = call.street
+        scene.outlines = outlines
         scene.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken) + photos.map { String(localized: "Photo \($0.facts)") }).joined(separator: ". ")
         scene.actions = photos.map { (String(localized: "Open photo \($0.facts)"), "photo:\($0.id)") }
         last.canvas.show(scene, isDark: scheme == .dark, reduceMotion: reduceMotion, on: map)
@@ -94,16 +97,20 @@ struct CallMap: UIViewRepresentable {
     struct Pin: Hashable {
         let title: String, detail: String, point: Point, sign: MapSign
         var hydrant: Hydrant?
+        /// A hazard, a shutoff, a connection or a key box.
+        var isHazard = false
         /// Matched to the call by where it is, not by its address.
         var isNearby = false
 
         static func all(on call: SizeUp, water: Water?, layers: [MapLayers.Mark]) -> [Pin] {
             let here = call.point.map { Pin(title: call.address, detail: call.crossStreets, point: $0, sign: .call) }
-            let known = SizeUp.Topic.allCases.flatMap { call.facts[$0, default: []] }
-                .compactMap { fact in fact.point.map {
-                    Pin(title: fact.title, detail: [fact.atAddress.map { "At \($0)" } ?? "", fact.text].filter { !$0.isEmpty }.joined(separator: ". "),
-                        point: $0, sign: .preplan(PreplanKind(code: fact.kind)), isNearby: fact.nearby != nil)
+            let known = SizeUp.Topic.allCases.flatMap { topic in
+                call.facts[topic, default: []].compactMap { fact in fact.point.map {
+                    let kind = PreplanKind(code: fact.kind)
+                    return Pin(title: fact.title, detail: [fact.atAddress.map { "At \($0)" } ?? "", fact.text].filter { !$0.isEmpty }.joined(separator: ". "),
+                               point: $0, sign: .preplan(kind), isHazard: topic == .hazards || kind.isHazard, isNearby: fact.nearby != nil)
                 } }
+            }
             let hydrants = ((water?.usable ?? []) + (water?.unusable ?? [])).map { hydrant in
                 Pin(title: hydrant.name, detail: [hydrant.warning ?? "", hydrant.facts].filter { !$0.isEmpty }.joined(separator: " · "),
                     point: hydrant.point, sign: .hydrant(HydrantSign(hydrant, isLeast: hydrant.id == water?.best?.id)), hydrant: hydrant)
@@ -130,6 +137,7 @@ struct CallMap: UIViewRepresentable {
         func marks(_ order: Int, call: SizeUp) -> [MapMark] {
             var mark: MapMark
             var far: MapMark?
+            var long: MapMark?
             switch sign {
             case .call: mark = MapMark(id: "call", rank: .call, look: .call(MapCallKind(kind: call.kind, detail: call.detail), isQuiet: false), point: point)
             case .preplan(let kind):
@@ -138,12 +146,18 @@ struct CallMap: UIViewRepresentable {
             case .hydrant(let sign):
                 let id = "hydrant:\(hydrant?.id ?? title)"
                 let rank: MapRank = sign.isLeast ? .nearestHydrant : .hydrant
-                // (the least hose says its class and length once its line is drawn; the others their class a little before)
-                let close = sign.isLeast ? MapLookFile.shared.zooms.hose : MapLookFile.shared.zooms.hydrantClass
+                // (every hydrant says its hose length once the line is drawn; the others their class a little before)
+                let zooms = MapLookFile.shared.zooms, close = sign.isLeast ? zooms.hose : zooms.hydrantClass
                 mark = MapMark(id: id, rank: rank, look: .hydrant(sign), point: point)
                 mark.from = close
-                far = MapMark(id: id + "#far", rank: rank, look: .hydrantFar(isOut: sign.isOut), point: point)
+                far = MapMark(id: id + "#far", rank: rank, look: .hydrantFar(isOut: sign.isOut, isRestricted: sign.isRestricted), point: point)
                 far?.upTo = close
+                if !sign.isLeast, !sign.words.isEmpty {
+                    mark = MapMark(id: id, rank: rank, look: .hydrant(sign.withoutWords), point: point)
+                    (mark.from, mark.upTo) = (close, zooms.hose)
+                    long = MapMark(id: id + "#long", rank: rank, look: .hydrant(sign), point: point)
+                    long?.from = zooms.hose
+                }
             // (no firehouses on a call's map)
             case .firehouse: return []
             case .layer(let layer):
@@ -152,8 +166,11 @@ struct CallMap: UIViewRepresentable {
                 (mark.from, mark.order) = (layer.fromZoom, Double(layer.rank * 10_000))
             }
             mark.order += Double(order)
-            return [mark, far].compactMap(\.self).map { mark in
+            far?.order = mark.order
+            long?.order = mark.order
+            return [mark, far, long].compactMap(\.self).map { mark in
                 var mark = mark
+                mark.isHazard = isHazard || hydrant?.status.hasNoWater == true
                 (mark.title, mark.detail) = (title, detail)
                 mark.spoken = spoken ?? (detail.isEmpty ? title : "\(title), \(detail)")
                 return mark
@@ -194,11 +211,11 @@ private extension RigMark {
         case .estimated: .estimated
         }
         // (several estimated to the same place share a mark: drawn as the first of them)
-        let kind = VehicleKind(kind: units.first { id.hasPrefix($0.id) }?.kind ?? "", name: names.first ?? "")
+        let kind = VehicleKind(kind: unit(among: units)?.kind ?? "", name: names.first ?? "")
         var mark = MapMark(id: "rig:\(id)", rank: .rig, look: .closure(isFull: true), point: drawn)
         (mark.title, mark.detail, mark.spoken, mark.glides) = (names.joined(separator: ", "), detail, spoken, true)
         mark.ahead = ahead
-        mark.rig = RigSign(kind: kind, code: MarkLook.code(names), state: state, heading: heading, isOnScene: !isComing)
+        mark.rig = RigSign(kind: kind, code: MarkLook.code(names), count: names.count, state: state, heading: heading, isOnScene: !isComing)
         mark.order = mark.rig?.layer ?? 0
         return mark
     }

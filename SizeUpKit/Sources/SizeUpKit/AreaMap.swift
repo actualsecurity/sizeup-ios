@@ -205,6 +205,8 @@ public enum MapPick: Hashable, Sendable {
     case rig(String)
     /// Rigs lying together where they were tapped.
     case rigs([String])
+    /// Other marks lying on each other, each written out.
+    case several([String])
     case firehouse(String)
     case hydrant(Hydrant.ID)
     case layer(MapLayers.Mark)

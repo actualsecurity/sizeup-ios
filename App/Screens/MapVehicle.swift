@@ -2,7 +2,7 @@ import SizeUpKit
 import UIKit
 
 /// A rig seen from above, as the website draws it, turned to its heading, its number on the roof.
-@MainActor enum MapVehicle {
+enum MapVehicle {
     enum State: String, CaseIterable { case responding, idle, onScene, outOfService, stale, estimated }
 
     /// Nose to tail and across, in points, when an engine is `length` long (`VehicleScale`).
@@ -16,15 +16,12 @@ import UIKit
         CGFloat(min(105, VehicleScale.shared.engineLength(metersPerPoint: metersPerPoint)))
     }
 
-    /// Centred on the vehicle's middle. `length` is an engine's, nose to tail in points; `heading` degrees from true north. With a
-    /// `code` that fits, it is on the roof (`showsNumber`); it is never upside down.
-    static func image(_ kind: VehicleKind, _ state: State, code: String? = nil, heading: Int, length: CGFloat, isDark: Bool, isSmall: Bool = false) -> UIImage {
-        let turn = ((heading % 360) + 360) % 360
-        let key = "\(kind.rawValue)/\(state.rawValue)/\(code ?? "")/\(turn)/\(length)/\(isDark)/\(isSmall)" as NSString
-        if let kept = cache.object(forKey: key) { return kept }
-        let image = draw(kind, state, code: code, turn: turn, length: length, isDark: isDark, isSmall: isSmall)
-        cache.setObject(image, forKey: key)
-        return image
+    /// Centred on the vehicle's middle, its nose up: the map turns it. `length` is an engine's, nose to tail in points.
+    /// With a `code` that fits, it is on the roof (`showsNumber`), read from tail to nose; `isOver` turns it end for end,
+    /// for a rig heading where that would be upside down. Safe off the main thread.
+    static func image(_ kind: VehicleKind, _ state: State, code: String? = nil, length: CGFloat, isDark: Bool, isSmall: Bool = false,
+                      isOver: Bool = false) -> UIImage {
+        draw(kind, state, code: code, length: length, isDark: isDark, isSmall: isSmall, isOver: isOver)
     }
 
     /// False: no room for it at 12 points or more, so it goes in a label beside the rig.
@@ -46,8 +43,6 @@ import UIKit
         }
     }
 
-    private static let cache = NSCache<NSString, UIImage>()
-
     /// A car's roof is short: narrow lettering there, so that a number of four digits fits at 11 points.
     private static func font(_ size: CGFloat, _ kind: VehicleKind) -> UIFont {
         .systemFont(ofSize: size, weight: .bold, width: kind == .suv || kind == .other ? .condensed : .standard)
@@ -63,10 +58,11 @@ import UIKit
         UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
 
-    private static func draw(_ kind: VehicleKind, _ state: State, code: String?, turn: Int, length engine: CGFloat, isDark: Bool, isSmall: Bool) -> UIImage {
+    private static func draw(_ kind: VehicleKind, _ state: State, code: String?, length engine: CGFloat, isDark: Bool, isSmall: Bool,
+                             isOver: Bool) -> UIImage {
         let shape = VehicleShape.of(kind), drawn = size(kind, length: engine)
         let width = drawn.width, length = drawn.height
-        let side = ceil(hypot(width, length)) + 8
+        let picture = CGSize(width: width + 10, height: length + 10)
         let slate = rgb(isDark ? 0x3A4453 : 0x1F2937)
         let status: UIColor = switch state {
         case .responding: rgb(0xE8101C)
@@ -84,11 +80,9 @@ import UIKit
 
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = 3
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { renderer in
+        return UIGraphicsImageRenderer(size: picture, format: format).image { renderer in
             let context = renderer.cgContext
-            context.translateBy(x: side / 2, y: side / 2)
-            context.rotate(by: CGFloat(turn) * .pi / 180)
-            context.translateBy(x: -width / 2, y: -length / 2)
+            context.translateBy(x: (picture.width - width) / 2, y: (picture.height - length) / 2)
 
             // The white edge, outside the body, with a little shade so that it shows on a pale map.
             let bodies = layers.filter { $0.style == "b" }.map { outline($0.path) }
@@ -164,7 +158,7 @@ import UIKit
             let across = ceil(font(size, kind).capHeight) + 2.5
             context.translateBy(x: width / 2, y: CGFloat(range.lowerBound + range.upperBound) / 2 * length)
             // Along the rig, reading from tail to nose; turned end for end where that would be upside down.
-            context.rotate(by: turn > 180 ? .pi / 2 : -.pi / 2)
+            context.rotate(by: isOver ? .pi / 2 : -.pi / 2)
             // The plate is the status's own colour, a shade darker; a hollow or guessed rig's is plain dark.
             let plate = UIBezierPath(roundedRect: CGRect(x: -long / 2, y: -across / 2, width: long, height: across), cornerRadius: 2.5)
             (state == .stale || state == .estimated ? rgb(0x111318) : status.mixed(with: .black, 0.18)).setFill()

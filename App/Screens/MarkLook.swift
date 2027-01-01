@@ -6,15 +6,17 @@ import SwiftUI
 enum MarkLook: Hashable {
     enum RigState: Hashable { case run, other, stale(minutes: Int), estimated }
 
-    case call(MapCallKind, isQuiet: Bool)
+    case call(MapCallKind, isQuiet: Bool, side: PinSide = .above)
     /// A rig seen from above (`MapVehicle`), its code on the roof when given.
-    case vehicle(VehicleKind, MapVehicle.State, code: String?, heading: Int, length: Int, isSmall: Bool)
-    /// Its code in a small label beside it: close in, and where the roof has no room for it.
-    case rigTag(String, isRun: Bool)
+    case vehicle(VehicleKind, MapVehicle.State, code: String?, length: Int, isSmall: Bool, isOver: Bool)
+    /// A small label beside a rig: how old its place is, and its code where the roof has no room for it.
+    case rigTag(String, isSmall: Bool)
+    /// How many marks lie where one is shown.
+    case count(Int)
     /// Close in; the nearest with its hose length under it.
     case hydrant(HydrantSign)
     /// Farther out: one light blue, whatever its class.
-    case hydrantFar(isOut: Bool)
+    case hydrantFar(isOut: Bool, isRestricted: Bool = false)
     /// With the rigs in quarters under it.
     case firehouse(codes: String)
     /// Closed, or (a warning, not a stop) partly closed.
@@ -29,34 +31,71 @@ enum MarkLook: Hashable {
 
     static func code(_ names: [String]) -> String { names.count > 3 ? "\(names[0]) +\(names.count - 1)" : names.joined(separator: " ") }
 
-    @MainActor private static var drawn: [Drawn: UIImage] = [:]
+    /// One store of pictures for every map, with an end to it.
+    @MainActor private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 200
+        return cache
+    }()
 
-    private struct Drawn: Hashable {
-        let look: MarkLook
-        let isDark: Bool
-    }
+    private func key(_ isDark: Bool) -> NSString { "\(self)/\(isDark)" as NSString }
 
     @MainActor func image(isDark: Bool) -> UIImage {
-        let key = Drawn(look: self, isDark: isDark)
-        if let image = Self.drawn[key] { return image }
-        let image = make(isDark ? .night : .day, isDark: isDark)
-        Self.drawn[key] = image
+        if let image = Self.cache.object(forKey: key(isDark)) { return image }
+        let image = vehiclePicture(isDark: isDark) ?? make(isDark ? .night : .day, isDark: isDark)
+        keep(image, isDark: isDark)
         return image
+    }
+
+    @MainActor func isReady(isDark: Bool) -> Bool { Self.cache.object(forKey: key(isDark)) != nil }
+    @MainActor func keep(_ image: UIImage, isDark: Bool) { Self.cache.setObject(image, forKey: key(isDark)) }
+
+    /// A rig's picture, which can be drawn off the main thread; nil for any other look.
+    func vehiclePicture(isDark: Bool) -> UIImage? {
+        guard case .vehicle(let kind, let state, let code, let length, let isSmall, let isOver) = self else { return nil }
+        return MapVehicle.image(kind, state, code: code, length: CGFloat(length), isDark: isDark, isSmall: isSmall, isOver: isOver)
     }
 
     @MainActor private func make(_ theme: MapTheme, isDark: Bool) -> UIImage {
         let ink: UIColor = isDark ? .white : UIColor(white: 0.08, alpha: 1), halo: UIColor = isDark ? .black : .white
         switch self {
-        case .call(let kind, let isQuiet): return MapIcon.call(kind, isQuiet: isQuiet).image(theme)
-        case .vehicle(let kind, let state, let code, let heading, let length, let isSmall):
-            return MapVehicle.image(kind, state, code: code, heading: heading, length: CGFloat(length), isDark: isDark, isSmall: isSmall)
-        case .rigTag(let words, let isRun): return Self.tag(words, edge: isRun ? UIColor(hex: MapLookFile.shared.colors.call) : UIColor(hex: "#64748B"))
+        case .call(let kind, let isQuiet, let side): return MapIcon.call(kind, isQuiet: isQuiet, side: side).image(theme)
+        case .vehicle: return vehiclePicture(isDark: isDark) ?? UIImage()
+        case .rigTag(let words, let isSmall): return Self.tag(words, isSmall: isSmall)
+        case .count(let count):
+            return Self.draw(CGSize(width: 20, height: 20)) {
+                let circle = UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 18, height: 18))
+                UIColor(white: 0.08, alpha: 1).setFill()
+                circle.fill()
+                UIColor.white.setStroke()
+                circle.lineWidth = 1.5
+                circle.stroke()
+                let words = String(count) as NSString
+                let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .heavy), .foregroundColor: UIColor.white]
+                let size = words.size(withAttributes: attributes)
+                words.draw(at: CGPoint(x: 10 - size.width / 2, y: 10 - size.height / 2), withAttributes: attributes)
+            }
         case .hydrant(let sign):
             let icon = MapIcon.hydrant(MapHydrant(sign)).image(theme)
             // (the class is on the sign already: under it only the length, and any warning)
             let length = sign.words.split(separator: " ").filter { word in sign.rating.map { word != $0 && word != "\($0)?" } ?? true }.joined(separator: " ")
-            return sign.isLeast ? Self.beside(icon, length, size: 18, ink: ink, halo: halo) : icon
-        case .hydrantFar(let isOut): return MapIcon.hydrantFar(isOut: isOut).image(theme)
+            // (the least hose the strongest)
+            return length.isEmpty ? icon : Self.beside(icon, length, size: sign.isLeast ? 18 : 14, ink: ink, halo: halo)
+        case .hydrantFar(let isOut, let isRestricted):
+            let icon = MapIcon.hydrantFar(isOut: isOut).image(theme)
+            guard isRestricted, !isOut else { return icon }
+            // (its warning at every zoom, the sign still in the middle)
+            return Self.draw(CGSize(width: icon.size.width + 12, height: icon.size.height + 12)) {
+                icon.draw(at: CGPoint(x: 6, y: 6))
+                let dot = UIBezierPath(ovalIn: CGRect(x: 0.75, y: icon.size.height - 2, width: 13, height: 13))
+                UIColor(hex: "#F5B83D").setFill()
+                dot.fill()
+                UIColor(white: 0.08, alpha: 1).setStroke()
+                dot.lineWidth = 1.5
+                dot.stroke()
+                ("!" as NSString).draw(at: CGPoint(x: 5.25, y: icon.size.height - 2.5),
+                                       withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .black), .foregroundColor: UIColor(white: 0.08, alpha: 1)])
+            }
         case .firehouse(let codes):
             let icon = MapIcon.firehouse.image(theme)
             return codes.isEmpty ? icon : Self.labelled(icon, codes, size: 15, ink: ink, halo: halo)
@@ -101,7 +140,7 @@ enum MarkLook: Hashable {
 
     /// How far the picture's middle is from its sign, where words stand to one side of it.
     @MainActor func shift(isDark: Bool) -> CGFloat {
-        guard case .hydrant(let sign) = self, sign.isLeast else { return 0 }
+        guard case .hydrant(let sign) = self, !sign.words.isEmpty else { return 0 }
         return (image(isDark: isDark).size.width - MapIcon.hydrant(MapHydrant(sign)).image(isDark ? .night : .day).size.width) / 2
     }
 
@@ -169,17 +208,17 @@ enum MarkLook: Hashable {
         }
     }
 
-    private static func tag(_ words: String, edge: UIColor) -> UIImage {
-        var attributes = attributes(14)
+    /// 14 points close in; farther out 11, in a thin box.
+    private static func tag(_ words: String, isSmall: Bool) -> UIImage {
+        var attributes = attributes(isSmall ? 11 : 14)
         attributes[.foregroundColor] = UIColor.white
         let text = (words as NSString).size(withAttributes: attributes)
-        let size = CGSize(width: ceil(text.width) + 14, height: ceil(text.height) + 6)
+        let (across, down): (CGFloat, CGFloat) = isSmall ? (3, 1) : (6, 3)
+        let size = CGSize(width: ceil(text.width) + 2 * across, height: ceil(text.height) + 2 * down)
         return draw(size) {
             UIColor(red: 21 / 255, green: 24 / 255, blue: 27 / 255, alpha: 0.92).setFill()
-            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 5).fill()
-            edge.setFill()
-            UIRectFill(CGRect(x: 0, y: 3, width: 3, height: size.height - 6))
-            (words as NSString).draw(at: CGPoint(x: 8, y: 3), withAttributes: attributes)
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: isSmall ? 3 : 5).fill()
+            (words as NSString).draw(at: CGPoint(x: across, y: down), withAttributes: attributes)
         }
     }
 }

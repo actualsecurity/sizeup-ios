@@ -55,6 +55,8 @@ public struct MapBase: Hashable, Sendable {
     public static let internet = MapBase(url: "https://tiles.openfreemap.org/planet")
     /// A file on the phone, read with no signal.
     public static func file(_ file: URL) -> MapBase { MapBase(url: "pmtiles://" + file.absoluteString) }
+    /// The file it is read from; nil when it comes from the internet.
+    public var file: URL? { url.hasPrefix("pmtiles://") ? URL(string: String(url.dropFirst(10))) : nil }
 }
 
 /// The app's own style: streets, names, buildings, water and rail. No shops or other points of
