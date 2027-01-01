@@ -252,7 +252,12 @@ struct MapScene {
         let from, upTo: Double
         var name: String { "marks-\(rank.rawValue)-\(Int(from * 10))" }
 
-        func has(_ mark: MapMark) -> Bool { mark.rank == rank && Self.of(mark)?.from == from }
+        func has(_ mark: MapMark) -> Bool {
+            guard mark.rank == rank else { return false }
+            // (a hydrant's bands cut the zooms into pieces: a mark is in each piece it shows in)
+            if rank == .hydrant || rank == .nearestHydrant { return mark.from <= from && from < mark.upTo }
+            return Self.of(mark)?.from == from
+        }
 
         static func of(_ mark: MapMark) -> Band? { all.last { $0.rank == mark.rank && $0.from <= mark.from } }
 
