@@ -241,6 +241,15 @@ public final class Listener {
     public private(set) var channels: [LiveChannel] = []
     /// What is listened to, or will be.
     public private(set) var picked: Set<String>
+    /// The channels each alert's "Listen live" added, until they are stopped or all of it is.
+    private var addedFrom: [String: Set<String>] = [:]
+    /// What was playing or waiting when the phone took the sound: asked for again once it is back (#95). The hub names
+    /// a recording for a minute only, so after a longer call it wouldn't.
+    @ObservationIgnored private var cutOff: [ListenLine.Recording] = []
+    /// Those fetched, by id: one that is playing is nowhere else.
+    @ObservationIgnored private var fetchedClips: [String: ListenLine.Recording] = [:]
+    /// Older than this after a call it is left to the recordings' list; an emergency's never is.
+    private static let resumable: TimeInterval = 300
     /// The person's own picks, while a channel was added to them or left out: they are back when it all stops.
     @ObservationIgnored private var usual: Set<String>?
     /// Picked, and not streaming now: dispatch needs the capacity.
@@ -435,6 +444,7 @@ public final class Listener {
             guard listened.count < Self.most else { return }
             picked.insert(channel)
             usual?.insert(channel)
+            isNoLongerAdded(channel)                             // (theirs now)
         } else {
             picked.remove(channel)
             usual?.remove(channel)
@@ -464,7 +474,7 @@ public final class Listener {
 
     /// That channel too: beside what is listened to, or alone when nothing is. Until it is left or all is stopped;
     /// what the person has picked stays theirs.
-    public func listen(to channel: String) {
+    public func listen(to channel: String, from alert: String? = nil) {
         guard canHear(channel), !isOn || !picked.contains(channel) && listened.count < Self.most else { return }
         if usual == nil { usual = picked }
         if isOn {
@@ -473,13 +483,24 @@ public final class Listener {
         } else {
             picked = [channel]
             start()
-            if !isOn { backToUsual() }                           // (the phone gave no sound)
+            if !isOn { return backToUsual() }                    // (the phone gave no sound)
         }
+        if let alert { addedFrom[alert, default: []].insert(channel) }
+    }
+
+    /// What that alert added and is still listened to: it can be stopped from there, wherever its radio has gone (#99).
+    public func added(from alert: String) -> [LiveChannel] {
+        listened.filter { isOn && addedFrom[alert]?.contains($0.id) == true }
+    }
+
+    private func isNoLongerAdded(_ channel: String) {
+        for alert in addedFrom.keys { addedFrom[alert]?.remove(channel) }
     }
 
     /// That channel no more, and the others as they were; with none left, it stops.
     public func leave(_ channel: String) {
         guard isOn, picked.contains(channel) else { return }
+        isNoLongerAdded(channel)
         if usual == nil { usual = picked }
         picked.remove(channel)
         if listened.isEmpty { return stop() }
@@ -506,6 +527,7 @@ public final class Listener {
         forgetSound()
         (spans, heardClips, playedClips, lastLine, talkers) = ([:], [:], [:], nil, [:])
         (saidPages, pageChanged) = ([], [:])
+        (addedFrom, cutOff, fetchedClips) = ([:], [], [:])
         speaker.setLow(false)
         if let because {
             speaker.tell("Live radio stopped", because.words, after: 0)
@@ -587,6 +609,7 @@ public final class Listener {
     private func interrupted() {
         guard isOn else { return }
         disconnect(ending: true)
+        keepCutOff()
         forgetSound()
         state = .interrupted
         show()
@@ -602,6 +625,21 @@ public final class Listener {
         isBack = true
         speaker.untell()
         connect()
+        playCutOff()
+    }
+
+    private func keepCutOff() {
+        let under = (Array(lines.keys) + queue.map(\.transmission.sid)).filter { $0.hasPrefix(Self.clipLine) }
+        let playing = under.compactMap { fetchedClips[String($0.dropFirst(Self.clipLine.count))] }
+        for one in playing + recordings.map(\.info) where !cutOff.contains(where: { $0.id == one.id }) { cutOff.append(one) }
+    }
+
+    /// In the order they were said; what of one was already heard is not played again.
+    private func playCutOff() {
+        let old = Date().addingTimeInterval(offset - Self.resumable)
+        let kept = cutOff.filter { $0.isEmergency || $0.at.addingTimeInterval($0.length) > old }.sorted { $0.at < $1.at }
+        cutOff = []
+        kept.forEach { add($0) }                                 // (not one of a channel no longer picked)
     }
 
     private func hush() {
@@ -770,6 +808,7 @@ public final class Listener {
         spans = spans.filter { $0.value.began.addingTimeInterval($0.value.sent) > old }
         playedClips = playedClips.filter { $0.value.began.addingTimeInterval($0.value.sent) > old }
         talkers = talkers.filter { spans[$0.key] != nil || lines[$0.key] != nil }
+        fetchedClips = fetchedClips.filter { $0.value.isEmergency || $0.value.at.addingTimeInterval($0.value.length) > old }
     }
 
     /// A recording to play, unless it was heard or already waits.
@@ -836,7 +875,12 @@ public final class Listener {
     private func fetched(_ id: String, _ sound: [ListenLine.Sound]?) {
         forgetFetch(id)
         if let at = recordings.firstIndex(where: { $0.info.id == id }) {
-            if let sound { recordings[at].sound = sound } else { recordings.remove(at: at) }
+            if let sound {
+                recordings[at].sound = sound
+                fetchedClips[id] = recordings[at].info
+            } else {
+                recordings.remove(at: at)
+            }
         }
         if isOn { goOn() }
         fetch()

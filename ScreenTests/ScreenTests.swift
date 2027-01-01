@@ -378,7 +378,13 @@ final class ScreenTests: XCTestCase {
         app.buttons["Listen live"].tap()
         XCTAssert(app.buttons["Stop listening"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(hub.listens, 1)
-        app.buttons["Stop listening"].firstMatch.tap()
+        // Its radio is over: what was added from here can still be stopped from here, by its name (#99).
+        hub.answer("/prealerts/*", try heardDetail(["dispatched": false, "radio_open": false, "following": NSNull(), "moved": NSNull()]))
+        let stop = app.buttons["Stop 60 Control"]
+        XCTAssert(stop.waitForExistence(timeout: 15))
+        keep("heard-stop-by-name")
+        stop.tap()
+        XCTAssert(stop.waitForNonExistence(timeout: 5))
         // Closed, it is still there; with its call on the list, that is.
         app.buttons["Done"].tap()
         XCTAssert(row.waitForExistence(timeout: 5))
@@ -2756,7 +2762,7 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The page with driver lists (#1678): Casey has `taken` as its driver, and `crewOnly` has nobody but crew.
-    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil) throws {
+    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil, driver: String = "Casey Example") throws {
         try openAnsweringSetUp(asksRig: true)
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
                              "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
@@ -2778,7 +2784,7 @@ final class ScreenTests: XCTestCase {
             item["crew"] = crew ? true : nil
             return item
         }
-        var items = [try answered("77", "Casey Example", taken, crew: false)]
+        var items = [try answered("77", driver, taken, crew: false)]
         if let crewOnly { items.append(try answered("78", "Robin Sample", crewOnly, crew: true)) }
         (list["rig_choice"], list["items"], list["mine"]) = (choice, items, NSNull())
         hub.answer("/incidents/1042/responders", list)
@@ -2826,11 +2832,12 @@ final class ScreenTests: XCTestCase {
     }
 
     func testWithNoRigsAndNoCompanyEveryRigIsShownAtOnce() throws {
-        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99")
+        // (a long name, which once cut the rig's state off its tile: #132)
+        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99", driver: "Christopherson Example")
         XCTAssert(text("You'll ride as crew").exists)
         XCTAssertFalse(otherRigs.exists)
         XCTAssert(rigTile("R99").exists && rigTile("TL99").exists)
-        XCTAssert(rigTile("E99").label.contains("Casey Example is driving"), rigTile("E99").label)
+        XCTAssert(rigTile("E99").label.contains("Christopherson Example is driving"), rigTile("E99").label)
         try audit()
         attach("rig-page-crew-no-company")
     }

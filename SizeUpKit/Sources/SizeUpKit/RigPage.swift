@@ -51,18 +51,21 @@ public struct RigPage: Hashable, Sendable {
 
     /// Who has a rig, on its tile and as it is read out. A hub that says who drives: the driver by name, "is driving"
     /// to somebody who would ride and "has it" to another driver; "No driver yet" where only crew have it.
-    public func holding(_ rig: String, in coming: Coming) -> (words: String?, spoken: [String]) {
+    /// `name`: the same by first name alone, for a tile too narrow for the words (a mark for a person is put by it).
+    public func holding(_ rig: String, in coming: Coming) -> (words: String?, name: String?, spoken: [String]) {
         let having = coming.getting(rig), drivers = coming.drivers(of: rig)
         func said(_ member: Member, _ what: String) -> String {
             "\([member.name, member.after(isChief: false).unit].filter { !$0.isEmpty }.joined(separator: " ")) \(what)"
         }
-        guard kind != .all else { return (Self.taken(by: having), having.map { said($0, "has it") }) }
+        func short(_ members: [Member]) -> String? {
+            members.first.map { members.count == 1 ? Self.first($0) : "\(Self.first($0)) +\(members.count - 1)" }
+        }
+        guard kind != .all else { return (Self.taken(by: having), short(having), having.map { said($0, "has it") }) }
         let drives = kind == .company ? "is driving" : "has it"
         let spoken = having.map { said($0, drivers.contains($0) ? drives : "is crew") }
-        if !having.isEmpty, !coming.hasDriver(rig) { return ("No driver yet", ["No driver yet"] + spoken) }
-        guard let one = drivers.first else { return (nil, spoken) }
-        let name = drivers.count == 1 ? Self.first(one) : "\(Self.first(one)) +\(drivers.count - 1)"
-        return (kind == .company ? "\(name) is driving" : Self.taken(by: drivers), spoken)
+        if !having.isEmpty, !coming.hasDriver(rig) { return ("No driver yet", nil, ["No driver yet"] + spoken) }
+        guard let name = short(drivers) else { return (nil, nil, spoken) }
+        return (kind == .company ? "\(name) is driving" : Self.taken(by: drivers), name, spoken)
     }
 
     /// `primary` and `stars` are board codes; `stars` nil: they have chosen nothing. `duty` and `home` are firehouses' ids.
