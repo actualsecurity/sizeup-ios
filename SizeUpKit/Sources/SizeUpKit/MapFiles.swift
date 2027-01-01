@@ -107,6 +107,8 @@ public actor MapFiles {
     private static let allPart = "outlines-all.part"
     /// Some times what they are now (7 to 10 MB the base map; 3.6 MB the outlines, 10 MB unpacked).
     static let baseMax = 60_000_000, allMax = 16_000_000, allUnpackedMax = 48_000_000, tileMax = 4_000_000
+    /// A first base map larger than this waits for Wi-Fi; a newer one of any size does.
+    static let baseOverMobile = 15_000_000
     /// More changed tiles than this wait for Wi-Fi.
     static let tilesOverMobile = 30
     /// More tiles than this in view: too far out for outlines to be seen.
@@ -242,7 +244,7 @@ public actor MapFiles {
         if let failed = state?.failedBase, failed.version == info.version, now().timeIntervalSince(failed.at) < 86_400 { return true }
         let failed = Failed(version: info.version, at: now())
         do {
-            guard try await download(.base(version: info.version), to: partial, limit: Self.baseMax, overMobile: have == nil, started)
+            guard try await download(.base(version: info.version), to: partial, limit: Self.baseMax, overMobile: have == nil && info.bytes <= Self.baseOverMobile, started)
             else { return false }
         } catch HubFailure.notServed {                         // (there is a newer one by now: ask again next time)
             discard(partial)

@@ -1,9 +1,40 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import SizeUpKit
 
 private struct NoCredential: Credential {
     func token(insteadOf _: RefusedToken?) async throws(HubFailure) -> String { "t" }
+}
+
+/// A base map as the hub sends it; the line breaks at the second piece, once.
+private actor Server {
+    let map: Data
+    var ranges: [String] = []
+    var isCut = false
+
+    init(_ map: Data) { self.map = map }
+
+    func take(_ request: URLRequest) throws -> (Data, URLResponse) {
+        func answer(_ status: Int, _ headers: [String: String], _ data: Data) -> (Data, URLResponse) {
+            (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!)
+        }
+        guard request.url!.path != "/api/v1/map/base" else {
+            let sum = SHA256.hash(data: map).map { String(format: "%02x", $0) }.joined()
+            return answer(200, [:], try JSONSerialization.data(withJSONObject: ["version": "0123456789abcdef", "bytes": map.count, "sha256": sum]))
+        }
+        let range = request.value(forHTTPHeaderField: "Range") ?? ""
+        ranges.append(range)
+        if ranges.count == 2, !isCut {
+            isCut = true
+            throw URLError(.networkConnectionLost)
+        }
+        guard let found = range.wholeMatch(of: /bytes=(\d+)-(\d+)/), let from = Int(found.1), let to = Int(found.2) else {
+            return answer(416, [:], Data())
+        }
+        let last = min(to, map.count - 1)
+        return answer(206, ["ETag": "\"0123456789abcdef\"", "Content-Range": "bytes \(from)-\(last)/\(map.count)"], map.subdata(in: from..<last + 1))
+    }
 }
 
 private actor Hub {
@@ -78,12 +109,39 @@ struct HubMapSourceTests {
         #expect(past == .unexpected)
     }
 
-    @Test func theBaseMapIsNotAskedForYet() async {
+    @Test func theBaseMapAndItsPartsAreAskedAsTheSpecSays() async throws {
         let hub = Hub()
-        let info = await failure { try await hub.source.baseMapInfo() }
-        let part = await failure { try await hub.source.part(of: .base(version: "v"), from: 0, count: 1, ifRange: nil) }
+        await hub.answer(200, [:], "{}")
+        guard case .new = try await hub.source.baseMapInfo() else { Issue.record("not new"); return }
+        await hub.answer(206, ["ETag": "\"0123456789abcdef\"", "Content-Range": "bytes 10-11/20"], "ab")
+        guard case .part(let part) = try await hub.source.part(of: .base(version: "0123456789abcdef"), from: 10, count: 5,
+                                                              ifRange: "\"0123456789abcdef\"") else { Issue.record("no part"); return }
+        #expect(part.start == 10 && part.total == 20 && part.etag == "\"0123456789abcdef\"")
         let asked = await hub.asked
-        #expect(info == .notServed && part == .notServed && asked.isEmpty)
+        #expect(asked.compactMap(\.url?.path) == ["/api/v1/map/base", "/api/v1/map/base/0123456789abcdef"])
+        #expect(asked.last?.value(forHTTPHeaderField: "Range") == "bytes=10-14")
+        #expect(asked.last?.value(forHTTPHeaderField: "If-Range") == "\"0123456789abcdef\"")
+        #expect(asked.last?.value(forHTTPHeaderField: "Accept-Encoding") == "identity")
+        await hub.answer(404)
+        let none = await failure { try await hub.source.baseMapInfo() }
+        #expect(none == .notServed)
+    }
+
+    /// The whole way, as the hub answers it: the size and the checksum, a connection cut after the first piece.
+    @Test func theBaseMapResumesAfterACut() async throws {
+        let map = Data((0..<1_500_000).map { UInt8($0 % 251) }), server = Server(map)
+        let folder = URL.temporaryDirectory.appending(path: "base-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = HubMapSource(hub: URL(string: "http://example.test")!, credential: NoCredential()) { try await server.take($0) }
+        let files = MapFiles(folder: folder, source: source,
+                             conditions: { MapFetchConditions(isExpensive: false, isLowPower: false, callCameAt: nil) })
+        await files.update(features: ["map_base": true])
+        #expect(await files.baseMap() == nil)
+        await files.update(features: ["map_base": true])
+        let file = try #require(await files.baseMap())
+        #expect(try Data(contentsOf: file) == map)
+        let ranges = await server.ranges
+        #expect(ranges == ["bytes=0-524287", "bytes=524288-1048575", "bytes=524288-1048575", "bytes=1048576-1572863"])
     }
 
     /// The vendored answers read as the app reads them.

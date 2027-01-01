@@ -29,8 +29,10 @@ public struct HubMapSource: MapSource, MapFileSource {
         }
     }
 
-    // The base map is not on the hub yet: none served, and the map draws what it drew before.
-    public func baseMapInfo() async throws(HubFailure) -> MapAnswer { throw .notServed }
+    // (a 404: the hub has none, or it is switched off; what is on the phone stays)
+    public func baseMapInfo() async throws(HubFailure) -> MapAnswer {
+        try Self.file(try await get("/api/v1/map/base", etag: nil))
+    }
 
     public func outlineIndex(etag: String?) async throws(HubFailure) -> MapAnswer {
         try Self.file(try await get("/api/v1/map/outlines", etag: etag))
@@ -41,13 +43,16 @@ public struct HubMapSource: MapSource, MapFileSource {
     }
 
     public func part(of what: MapDownload, from start: Int, count: Int, ifRange: String?) async throws(HubFailure) -> MapPartAnswer {
-        guard case .allOutlines = what else { throw .notServed }
+        let path = switch what {
+        case .base(let version): "/api/v1/map/base/\(version)"
+        case .allOutlines: "/api/v1/map/outlines/all"
+        }
         var fields = HTTPFields()
         fields[.range] = "bytes=\(start)-\(start + count - 1)"
         if let ifRange { fields[.ifRange] = ifRange }
         // (the file's own bytes: a range of a squeezed answer would be of another file)
         fields[.acceptEncoding] = "identity"
-        let answer = try await get("/api/v1/map/outlines/all", etag: nil, with: fields)
+        let answer = try await get(path, etag: nil, with: fields)
         let tag = answer.headers[.eTag]
         switch answer.status {
         case 200: return .part(MapPart(data: answer.data, start: 0, total: answer.data.count, etag: tag))

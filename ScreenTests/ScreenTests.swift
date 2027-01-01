@@ -1816,6 +1816,29 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    /// An alert that brings a call: the list of closures doesn't stay over it.
+    func testAnAlertClosesTheListOfClosures() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roads = try StubHub.example("MapRoads")
+        var closure = (roads["closures"] as! [StubHub.JSON])[0]
+        closure["until"] = now + 3600
+        (roads["closures"], roads["server_time"]) = ([closure], now)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_objects": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/map/roads", roads)
+        let notification = try alertOnScreen(["incident": "1042", "category": "call", "silent": true], first: {
+            self.app.tabBars.buttons["Map"].tap()
+            let strip = self.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "List may not be complete")).firstMatch
+            XCTAssert(strip.waitForExistence(timeout: 15))
+            self.attachScreen("map-closures-strip")
+            strip.tap()
+            XCTAssert(self.app.navigationBars["Road closures"].waitForExistence(timeout: 5))
+            self.attachScreen("map-closures")
+        })
+        notification.tap()
+        XCTAssert(app.navigationBars["Road closures"].waitForNonExistence(timeout: 10))
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+    }
+
     func testTheCallsRigsAreOnItsMap() throws {
         let now = Date.now.timeIntervalSince1970
         hub.answer("/rigs", ["items": [["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225]],

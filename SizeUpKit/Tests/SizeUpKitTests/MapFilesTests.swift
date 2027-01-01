@@ -191,6 +191,15 @@ private let bytes = Data((0..<3500).map { UInt8($0 % 251) })
     #expect(await later.baseMap() == good)
 }
 
+@Test(arguments: [(15_000_000, true), (15_000_001, false)])
+func aLargeFirstBaseMapWaitsForWiFi(size: Int, overMobile: Bool) async {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    (hub.base, hub.said, phone.expensive) = (bytes, size, true)
+    await files(hub, phone, at: folder).update(features: ["map_base": true])
+    #expect(hub.asked.contains("base 0") == overMobile)
+}
+
 @Test func nothingIsFetchedInLowPowerAndAMissingFileKeepsTheCopy() async {
     let hub = Hub(), phone = Phone(), folder = room()
     defer { try? FileManager.default.removeItem(at: folder) }
