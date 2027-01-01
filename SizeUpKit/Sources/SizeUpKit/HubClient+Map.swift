@@ -89,6 +89,8 @@ public struct HubMapSource: MapSource, MapFileSource {
                 guard let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + (request.path ?? ""))
                 else { throw HubFailure.unexpected }
                 var out = URLRequest(url: url)
+                // (the map's files, not its reads: never in Low Data Mode, whatever the phone said a moment ago)
+                out.allowsConstrainedNetworkAccess = !(path.hasPrefix("/api/v1/map/base") || path.hasPrefix("/api/v1/map/outlines"))
                 for field in request.headerFields { out.setValue(field.value, forHTTPHeaderField: field.name.rawName) }
                 let (data, response) = try await send(out)
                 guard let response = response as? HTTPURLResponse else { throw HubFailure.unexpected }

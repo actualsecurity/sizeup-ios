@@ -44,10 +44,13 @@ public protocol MapFileSource: Sendable {
 public struct MapFetchConditions: Sendable {
     /// Mobile data, or another the phone calls expensive.
     public var isExpensive, isLowPower: Bool
+    /// Low Data Mode: no file at all.
+    public var isConstrained: Bool
     /// When the newest call came in.
     public var callCameAt: Date?
-    public init(isExpensive: Bool, isLowPower: Bool, callCameAt: Date?) {
+    public init(isExpensive: Bool, isLowPower: Bool, callCameAt: Date?, isConstrained: Bool = false) {
         (self.isExpensive, self.isLowPower, self.callCameAt) = (isExpensive, isLowPower, callCameAt)
+        self.isConstrained = isConstrained
     }
 }
 
@@ -379,7 +382,7 @@ public actor MapFiles {
     private func allowed(_ started: Int, overMobile: Bool) async throws {
         let now = now(), current = await conditions()
         try still(started)
-        if current.isLowPower || (current.isExpensive && !overMobile) { throw Stop.stop }
+        if current.isLowPower || current.isConstrained || (current.isExpensive && !overMobile) { throw Stop.stop }
         if let call = current.callCameAt, now.timeIntervalSince(call) < 60 { throw Stop.stop }
     }
 

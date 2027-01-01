@@ -1839,6 +1839,25 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    /// "More calls" on the lock screen's card: a link with no call. The list of closures doesn't stay over the calls.
+    func testALinkToTheCallsClosesTheListOfClosures() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roads = try StubHub.example("MapRoads")
+        roads["server_time"] = now
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_objects": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/map/roads", roads)
+        open()
+        XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Map"].tap()
+        let strip = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "List may not be complete")).firstMatch
+        XCTAssert(strip.waitForExistence(timeout: 15))
+        strip.tap()
+        XCTAssert(app.navigationBars["Road closures"].waitForExistence(timeout: 5))
+        app.open(try XCTUnwrap(URL(string: "sizeup-call:")))
+        XCTAssert(app.navigationBars["Road closures"].waitForNonExistence(timeout: 10))
+        XCTAssert(app.tabBars.buttons["Calls"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+    }
+
     func testTheCallsRigsAreOnItsMap() throws {
         let now = Date.now.timeIntervalSince1970
         hub.answer("/rigs", ["items": [["unit_id": "7", "name": "E60", "lat": 41.503, "lon": -73.497, "live": true, "at": now, "stale": false, "heading": 225]],

@@ -317,3 +317,11 @@ func nothingIsKeptOnceThePhoneIsRefused(failure: HubFailure) async throws {
         #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("County GIS"), "\(file.lastPathComponent)")
     }
 }
+
+@Test func aListWithNoWordOfWhenItWasConfirmedIsASavedCopyAndOld() throws {
+    let clock = Date(timeIntervalSince1970: 1_800_000_000)
+    let answer = data(["closures": [road("full", until: 1_800_100_000)], "notices": [Any](), "local_checked": true, "not_dated": 0])
+    let shown = try MapRoads(json: answer).shown(at: clock, oldSince: .distantPast)
+    #expect(shown.since == nil && shown.isSavedCopy && shown.drawn.isEmpty && shown.alsoClosed.map(\.id) == ["full"])
+    #expect(try !MapRoads(json: answer).shown(at: clock, oldSince: clock).isSavedCopy)
+}

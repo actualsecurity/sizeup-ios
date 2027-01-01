@@ -17,12 +17,12 @@ struct MapRoadsList: View {
                             if let warning = roads.warning { Label(warning, systemImage: "exclamationmark.triangle.fill").font(.headline) }
                             // (never "none": only what is listed, beside what was checked)
                             if roads.drawn.isEmpty, roads.alsoClosed.isEmpty, roads.alsoAffected.isEmpty { Text("None listed") }
-                            if let since = roads.since { Text("As of \(since.dayAndClock)") }
+                            if let age = roads.age { Text(age) }
                             if let coverage = roads.coverage { Text(coverage) }
                         }
-                        list("On the map", roads.drawn, asOf: roads.since)
-                        list("Also closed", roads.alsoClosed, asOf: roads.since)
-                        list("Also affected", roads.alsoAffected, asOf: roads.since)
+                        list("On the map", roads.drawn, age: roads.age)
+                        list("Also closed", roads.alsoClosed, age: roads.age)
+                        list("Also affected", roads.alsoAffected, age: roads.age)
                         notices(roads.notices + roads.unplacedNotices)
                         sources(roads.sources)
                     } else {
@@ -38,9 +38,9 @@ struct MapRoadsList: View {
         .onChange(of: route.arrivals) { dismiss() }
     }
 
-    @ViewBuilder private func list(_ title: LocalizedStringKey, _ roads: [MapRoads.Road], asOf: Date?) -> some View {
+    @ViewBuilder private func list(_ title: LocalizedStringKey, _ roads: [MapRoads.Road], age: String?) -> some View {
         if !roads.isEmpty {
-            SwiftUI.Section(title) { ForEach(roads) { RoadLines(road: $0, asOf: asOf) } }
+            SwiftUI.Section(title) { ForEach(roads) { RoadLines(road: $0, age: age) } }
         }
     }
 
@@ -78,8 +78,8 @@ struct MapRoadsList: View {
 /// One street, on its card and in the list. Only a full closure is worded as closed.
 struct RoadLines: View {
     let road: MapRoads.Road
-    /// When it was last confirmed, if not lately.
-    var asOf: Date? = nil
+    /// How old the list is, if it isn't current.
+    var age: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -89,7 +89,7 @@ struct RoadLines: View {
             let cross = [road.crossFrom, road.crossTo].filter { !$0.isEmpty }.joined(separator: " – ")
             if !cross.isEmpty { Text(cross).foregroundStyle(.quiet) }
             if let until = road.until { Text("Until \(until.dayAndClock)").foregroundStyle(.quiet) }
-            if let asOf { Text("As of \(asOf.dayAndClock)").foregroundStyle(.quiet) }
+            if let age { Text(age).foregroundStyle(.quiet) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -99,5 +99,12 @@ extension Date {
     /// "15:16" today, "Jan 3, 15:16" another day.
     var dayAndClock: String {
         Calendar.current.isDateInToday(self) ? clock : "\(formatted(.dateTime.month(.abbreviated).day())), \(clock)"
+    }
+}
+
+extension MapRoads.Shown {
+    /// "As of 14:05", or that it is a saved copy; nil while it is current.
+    var age: String? {
+        isSavedCopy ? String(localized: "Saved copy") : since.map { String(localized: "As of \($0.dayAndClock)") }
     }
 }

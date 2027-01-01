@@ -114,6 +114,7 @@ struct MapScreen: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             if let warning = roads.warning { Label(warning, systemImage: "exclamationmark.triangle.fill") }
+                            if roads.isSavedCopy { Text("Closures: saved copy") }
                             if let since = roads.since { Text("Closures as of \(since.dayAndClock)") }
                             if !roads.alsoClosed.isEmpty {
                                 Text("Also closed: \(roads.alsoClosed.map(\.road).joined(separator: ", "))").lineLimit(2)
@@ -304,7 +305,7 @@ struct MapScreen: View {
             }
         case .closure(let id):
             if let roads = data.objects.roadsShown, let road = roads.drawn.first(where: { $0.id == id }) {
-                MapCard(close: { self.picked = nil }) { RoadLines(road: road, asOf: roads.since) }
+                MapCard(close: { self.picked = nil }) { RoadLines(road: road, age: roads.age) }
             }
         case .site(let id):
             if let found = data.objects.sites?.sites.first(where: { $0.id == id }) {

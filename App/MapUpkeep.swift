@@ -8,16 +8,18 @@ import SizeUpKit
     private let changed = Bell()
     /// Until iOS has said, the network is taken to be one that costs.
     private var isExpensive = true
+    /// Low Data Mode; taken to be on until iOS has said.
+    private var isConstrained = true
     private var alertedAt: Date?
     /// When the newest call came in, by this phone's clock.
     var callCameAt: () -> Date? = { nil }
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
-            let isExpensive = path.status != .satisfied || path.isExpensive || path.isConstrained
+            let isExpensive = path.status != .satisfied || path.isExpensive, isConstrained = path.isConstrained
             Task { @MainActor in
-                guard let self, self.isExpensive != isExpensive else { return }
-                self.isExpensive = isExpensive
+                guard let self, (self.isExpensive, self.isConstrained) != (isExpensive, isConstrained) else { return }
+                (self.isExpensive, self.isConstrained) = (isExpensive, isConstrained)
                 self.changed.ring()
             }
         }
@@ -28,7 +30,7 @@ import SizeUpKit
 
     var conditions: MapFetchConditions {
         MapFetchConditions(isExpensive: isExpensive, isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                           callCameAt: [callCameAt(), alertedAt].compactMap(\.self).max())
+                           callCameAt: [callCameAt(), alertedAt].compactMap(\.self).max(), isConstrained: isConstrained)
     }
 
     /// Until cancelled (`MapData.keepFiles`).

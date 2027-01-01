@@ -121,12 +121,12 @@ private final class Hub: MapFileSource, @unchecked Sendable {
 private extension [UInt8] { var data: Data { Data(self) } }
 
 private final class Phone: @unchecked Sendable {
-    var now = begin, expensive = false, lowPower = false
+    var now = begin, expensive = false, lowPower = false, constrained = false
     var call: Date?
 }
 
 private func files(_ hub: Hub, _ phone: Phone, at folder: URL) -> MapFiles {
-    MapFiles(folder: folder, source: hub, conditions: { MapFetchConditions(isExpensive: phone.expensive, isLowPower: phone.lowPower, callCameAt: phone.call) },
+    MapFiles(folder: folder, source: hub, conditions: { MapFetchConditions(isExpensive: phone.expensive, isLowPower: phone.lowPower, callCameAt: phone.call, isConstrained: phone.constrained) },
              now: { phone.now })
 }
 
@@ -198,6 +198,23 @@ func aLargeFirstBaseMapWaitsForWiFi(size: Int, overMobile: Bool) async {
     (hub.base, hub.said, phone.expensive) = (bytes, size, true)
     await files(hub, phone, at: folder).update(features: ["map_base": true])
     #expect(hub.asked.contains("base 0") == overMobile)
+}
+
+@Test func inLowDataModeNoFileIsFetchedAndWhatIsHereStays() async throws {
+    let hub = Hub(), phone = Phone(), folder = room()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    (hub.base, phone.constrained) = (bytes, true)
+    let kept = files(hub, phone, at: folder)
+    await kept.update(features: both)
+    #expect(hub.asked.isEmpty)                                                  // (the first ones too)
+    phone.constrained = false
+    await kept.update(features: ["map_base": true])
+    let first = try #require(await kept.baseMap())
+    (hub.version, phone.constrained, hub.asked) = ("00000000000000bb", true, [])
+    phone.now += 86_400
+    await kept.update(features: both)
+    let still = await kept.baseMap()
+    #expect(hub.asked.isEmpty && still == first)
 }
 
 @Test func nothingIsFetchedInLowPowerAndAMissingFileKeepsTheCopy() async {

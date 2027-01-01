@@ -64,8 +64,10 @@ public struct MapRoads: Hashable, Sendable {
         public let sources: [Source]
         /// What the page says about the list itself; nil when it is whole.
         public let warning: String?
-        /// Since when no newer list has come, to be said with it; nil while it is current.
+        /// Since when no newer list has come, to be said with it; nil while it is current, and when that isn't known.
         public let since: Date?
+        /// A copy kept on the phone, with nothing to say when it was last confirmed: older than anything.
+        public let isSavedCopy: Bool
     }
 
     /// A closure not confirmed for this long is no longer drawn as closed: it is listed, with its time.
@@ -90,7 +92,8 @@ public struct MapRoads: Hashable, Sendable {
                      notices: up.filter { $0.point != nil }, unplacedNotices: up.filter { $0.point == nil },
                      coverage: closures == nil ? nil : coverage, sources: sources,
                      warning: said.isEmpty ? nil : said.joined(separator: ". "),
-                     since: closures == nil ? nil : oldSince)
+                     since: closures == nil || oldSince == .distantPast ? nil : oldSince,
+                     isSavedCopy: closures != nil && oldSince == .distantPast)
     }
 
     public init(json: Data) throws {

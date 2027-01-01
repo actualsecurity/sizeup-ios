@@ -64,7 +64,11 @@ final class Route {
 
     /// To the list of calls.
     func goToCalls() {
-        out { [self] in (sheet, place, calls) = (nil, .calls, []) }
+        out { [self] in
+            (sheet, place, calls) = (nil, .calls, [])
+            // (a sheet of another tab's page would stay over them)
+            arrivals += 1
+        }
     }
 
     func go(toCall id: SizeUp.ID) {
