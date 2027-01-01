@@ -1571,12 +1571,12 @@ private func quiet(_ sid: String, _ at: Date, _ seconds: Double) -> ListenLine {
     await until { speaker.played.contains(902) }
 }
 
-@Test @MainActor func afterACallNothingOldIsPlayedButAnEmergencysAndNothingOfAChannelTakenOff() async {
+@Test @MainActor func afterACallOnlyTheRecentIsPlayedAnEmergencysForLongerAndNothingOfAChannelTakenOff() async {
     let (listener, line, speaker) = await listening()
     speaker.isPrompt = false
-    line.clips = ["now": wav(901), "old": wav(902), "help": wav(903), "gone": wav(904)]
-    line.slow = ["old", "help", "gone", "now"]                   // (none has arrived when the call comes)
-    line.say(recorded("old", ago: 400), recorded("help", ago: 400, emergency: true), recorded("gone", "a"), recorded("now"))
+    line.clips = ["now": wav(901), "old": wav(902), "help": wav(903), "gone": wav(904), "stale": wav(905)]
+    line.slow = ["old", "help", "gone", "now", "stale"]                   // (none has arrived when the call comes)
+    line.say(recorded("old", ago: 400), recorded("help", ago: 1700, emergency: true), recorded("stale", ago: 1900, emergency: true), recorded("gone", "a"), recorded("now"))
     line.say(.status(isLive: true, waiting: ["x"]))
     await until { listener.waiting == ["x"] }
     speaker.onInterrupted?()
@@ -1585,7 +1585,9 @@ private func quiet(_ sid: String, _ at: Date, _ seconds: Double) -> ListenLine {
     line.fetched = []
     listener.resume()
     await until { line.fetched.contains("now") }
-    #expect(line.fetched.contains("help") && !line.fetched.contains("old") && !line.fetched.contains("gone"), "\(line.fetched)")
+    try? await Task.sleep(for: .milliseconds(100))
+    // (an emergency's up to half an hour old; past that it is in the list, and doesn't sound as a new one)
+    #expect(line.fetched.contains("help") && !["old", "gone", "stale"].contains(where: line.fetched.contains), "\(line.fetched)")
 }
 
 @Test @MainActor func nothingCutOffComesBackAfterStop() async {

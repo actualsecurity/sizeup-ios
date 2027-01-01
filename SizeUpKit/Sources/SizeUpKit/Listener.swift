@@ -248,8 +248,9 @@ public final class Listener {
     @ObservationIgnored private var cutOff: [ListenLine.Recording] = []
     /// Those fetched, by id: one that is playing is nowhere else.
     @ObservationIgnored private var fetchedClips: [String: ListenLine.Recording] = [:]
-    /// Older than this after a call it is left to the recordings' list; an emergency's never is.
-    private static let resumable: TimeInterval = 300
+    /// Older than this after a call it is left to the recordings' list. An emergency's has longer, but an old mayday
+    /// must not sound like a new one.
+    private static let resumable: TimeInterval = 300, resumableEmergency: TimeInterval = 1800
     /// The person's own picks, while a channel was added to them or left out: they are back when it all stops.
     @ObservationIgnored private var usual: Set<String>?
     /// Picked, and not streaming now: dispatch needs the capacity.
@@ -636,8 +637,10 @@ public final class Listener {
 
     /// In the order they were said; what of one was already heard is not played again.
     private func playCutOff() {
-        let old = Date().addingTimeInterval(offset - Self.resumable)
-        let kept = cutOff.filter { $0.isEmergency || $0.at.addingTimeInterval($0.length) > old }.sorted { $0.at < $1.at }
+        let now = Date().addingTimeInterval(offset)
+        let kept = cutOff.filter {
+            now.timeIntervalSince($0.at.addingTimeInterval($0.length)) < ($0.isEmergency ? Self.resumableEmergency : Self.resumable)
+        }.sorted { $0.at < $1.at }
         cutOff = []
         kept.forEach { add($0) }                                 // (not one of a channel no longer picked)
     }
