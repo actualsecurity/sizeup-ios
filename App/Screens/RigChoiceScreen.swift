@@ -142,8 +142,8 @@ struct RigChoiceScreen: View {
         let rig = tile.rig, isPicked = picked == rig.id, isLarge = tile.isHighlighted
         // (still to be had: a driver and an officer ride together)
         let holding = crew.coming[call].map { page.holding(rig.id, in: $0) }
-        // (who has it first: the end is what a narrow tile cuts)
-        let words = [holding?.words, rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil].compactMap(\.self)
+        // (who has it on a line of its own, by first name: a long one cuts nothing of the rig's state, #132)
+        let state = [rig.isDue ? String(localized: "Dispatched") : nil, rig.isSpare ? String(localized: "Spare") : nil].compactMap(\.self)
         let mainly = page.kind == .company ? String(localized: "Main rig") : String(localized: "Your rig")
         let spoken = [rig.name, rig.title, tile.isPrimary ? mainly : "", isLarge ? String(localized: "highlighted") : ""]
             + [rig.isDue ? String(localized: "Dispatched") : "", rig.isSpare ? String(localized: "Spare") : ""]
@@ -165,13 +165,19 @@ struct RigChoiceScreen: View {
                         Text(rig.name).font(isLarge ? .largeTitle.weight(.heavy) : .title.bold()).lineLimit(1)
                     }
                 }
-                // The line for its state and who has it always has its room, as wide as "Dispatched" at the least:
-                // what is learned while the page is open changes no tile's size.
-                Text("Dispatched").lineLimit(1).hidden()
-                    .frame(maxWidth: .infinity)
-                    // (a little smaller before any of it is cut: "Casey is driving" on a tile three across)
-                    .overlay { Text(words.joined(separator: " · ")).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail) }
-                    .font(tile.isHuge ? .title3.bold() : .footnote.bold())
+                // Both lines always have their room, as wide as "Dispatched" at the least: what is learned while the page
+                // is open changes no tile's size.
+                Group {
+                    line {
+                        if let name = holding?.name {
+                            Label(name, systemImage: "person.fill").labelStyle(Marked())
+                        } else {
+                            Text(holding?.words ?? "")
+                        }
+                    }
+                    line { Text(state.joined(separator: " · ")) }
+                }
+                .font(tile.isHuge ? .title3.bold() : .footnote.bold())
             }
             .padding(.horizontal, 6).padding(.vertical, 6)
             // (a tile in a row is as tall as its tallest neighbour)
@@ -187,6 +193,24 @@ struct RigChoiceScreen: View {
         .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
         .accessibilityLabel(spoken.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
+    }
+}
+
+/// One line of a tile, there whether or not it has words.
+private func line(@ViewBuilder _ words: () -> some View) -> some View {
+    Text("Dispatched").lineLimit(1).hidden()
+        .frame(maxWidth: .infinity)
+        // (a little smaller before any of it is cut)
+        .overlay { words().lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail) }
+}
+
+/// A person's mark close by their name.
+private struct Marked: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon
+            configuration.title
+        }
     }
 }
 

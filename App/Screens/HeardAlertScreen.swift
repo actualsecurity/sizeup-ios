@@ -114,10 +114,11 @@ struct HeardAlertScreen: View {
                     if let alert, detail?.saysHowSure != true { AlertCard(alert: alert) }
                     if let detail {
                         HeardFacts(detail: detail)
-                        HeardRadio(detail: detail)
+                        HeardRadio(detail: detail, alert: id)
                     } else if known != nil, live.heardFailure[id] == nil {
                         ProgressView().frame(maxWidth: .infinity)
                     }
+                    AddedChannels(alert: id, detail: detail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
@@ -232,6 +233,7 @@ private struct HeardFacts: View {
 /// Where its radio is now, what came after, and what raised it: each the latest first, with the call page's own lines.
 private struct HeardRadio: View {
     let detail: HeardDetail
+    let alert: String
     @Environment(Listener.self) private var listener
 
     var body: some View {
@@ -263,13 +265,31 @@ private struct HeardRadio: View {
         let isOn = listener.isOn && listener.picked.contains(channel)
         // (what else is listened to goes on, and the button says so)
         let isAlone = listener.listened.count < 2
-        return Button { if isOn { listener.leave(channel) } else { listener.listen(to: channel) } } label: {
+        return Button { if isOn { listener.leave(channel) } else { listener.listen(to: channel, from: alert) } } label: {
             Label(isOn ? isAlone ? "Stop listening" : "Stop this channel" : "Listen live", systemImage: isOn ? "stop.fill" : "dot.radiowaves.left.and.right")
                 .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered).tint(.primary)
         .disabled(!isOn && listener.isOn && listener.listened.count >= Listener.most)
         .accessibilityAddTraits(.startsMediaSession)
+    }
+}
+
+/// What was added from this alert and has no button above: its radio has moved on, or it is over (#99).
+private struct AddedChannels: View {
+    let alert: String
+    let detail: HeardDetail?
+    @Environment(Listener.self) private var listener
+
+    var body: some View {
+        // (the one the button above is for, when it is there)
+        let besides = detail.flatMap { $0.following != nil || $0.moved != nil ? $0.liveKey : nil }.flatMap { listener.canHear($0) ? $0 : nil }
+        ForEach(listener.added(from: alert).filter { $0.id != besides }) { channel in
+            Button { listener.leave(channel.id) } label: {
+                Label("Stop \(channel.name)", systemImage: "stop.fill").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered).tint(.primary)
+        }
     }
 }
 
