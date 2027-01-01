@@ -2815,12 +2815,12 @@ final class ScreenTests: XCTestCase {
         XCTAssert(rigPage.waitForExistence(timeout: 5))
         waitForSaid(1)
         XCTAssertNil(lastSaid?["rig"])                                      // (said before anything is picked)
-        // One page: every rig, its firehouse over it, and no button for going without.
+        // One page: every rig, its firehouse over it, and one button for going without.
         XCTAssert(rigTile("E99").wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssert(rigTile("L99").exists && rigTile("U99").exists)
         XCTAssert(text("Example Engine Co. 1").exists && text("No station set").exists)
         XCTAssertFalse(app.buttons["No rig"].exists)
-        XCTAssertFalse(app.buttons["Not taking a rig"].exists)
+        XCTAssert(app.buttons["Not taking a rig"].exists)
         try audit()
         attach("rig-page-no-primary")
         // Closed: "To station" stands, and nothing more is sent.
@@ -2849,7 +2849,46 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(lastSaid?["rig"])
         XCTAssertNil(lastSaid?["place"])
         XCTAssertEqual(lastSaid?["to"] as? String, "station")
+        // The same page asks which station; closed, "To station" stands without one.
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
         XCTAssert(app.buttons["Choose a rig"].waitForExistence(timeout: 5))
+        XCTAssertEqual(hub.sent("/me/incidents/1042/response").count, 3)
+    }
+
+    /// With no rig to offer, "To station" opens on the stations: the company's on top, one tap.
+    func testSomebodyTakingNoRigSaysWhichStation() throws {
+        var offer = manyRigs
+        offer["rigs"] = [StubHub.JSON]()
+        offer["places"] = [["id": "s1", "name": "Example Station 1"], ["id": "example-engine-1", "name": "Example Engine Co. 1"],
+                           ["id": "s3", "name": "Example Station 3"], ["id": "s4", "name": "Example Station 4"]]
+        try openAnsweringSetUp(asksRig: true)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
+                             "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
+        hub.answer("/me/profile", try StubHub.example("MyProfile"))
+        var list = try StubHub.responses()
+        (list["rig_choice"], list["mine"]) = (offer, NSNull())
+        hub.answer("/incidents/1042/responders", list)
+        try said([:], choice: offer)
+        open("1042")
+        answer("To station")
+        XCTAssert(app.navigationBars["Which station?"].waitForExistence(timeout: 10))
+        let own = app.buttons["Example Engine Co. 1, your company's station"], other = app.buttons["Example Station 1"]
+        XCTAssert(own.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertLessThan(own.frame.maxY, other.frame.minY)
+        XCTAssertGreaterThan(own.frame.width, other.frame.width * 1.8)
+        XCTAssertFalse(app.buttons["Not taking a rig"].exists)
+        try audit()
+        attach("station-page")
+        try said(["place": ["id": "example-engine-1", "name": "Example Engine Co. 1"]], choice: offer)
+        own.tap()
+        XCTAssert(app.navigationBars["Which station?"].waitForNonExistence(timeout: 5))
+        waitForSaid(2)
+        XCTAssertEqual(lastSaid?["to"] as? String, "station")
+        XCTAssertEqual(lastSaid?["place"] as? String, "example-engine-1")
+        XCTAssertNil(lastSaid?["rig"])
+        XCTAssert(app.buttons["Your station: Example Engine Co. 1"].waitForExistence(timeout: 5))
+        attach("station-picked")
     }
 
     func testWithNoRigOnOfferThePageStaysShut() throws {

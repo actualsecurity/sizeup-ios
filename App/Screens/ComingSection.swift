@@ -14,8 +14,9 @@ struct MyAnswer: View {
     @Environment(RigSharer.self) private var sharer
     /// A driver or an officer going to the station says which rig too.
     private var isAskedForRig: Bool { crew.coming[call]?.rigChoice != nil }
-    /// The page of rigs has something on it: with none to be had it doesn't open.
     private var hasRigs: Bool { crew.coming[call]?.rigChoice.map { !$0.rigs.isEmpty || !$0.others.isEmpty } ?? false }
+    /// The page has something on it, rigs or stations: with neither it doesn't open.
+    private var hasPage: Bool { hasRigs || crew.coming[call]?.rigChoice?.firehouses.isEmpty == false }
     private var isUnsent: Bool { crew.unsent(.call(call)) != nil }
 
     /// Short of room: the four in one row.
@@ -61,7 +62,7 @@ struct MyAnswer: View {
                 // (the banner says what to do about it)
                 if isUnsent { Text(sending).font(.headline).foregroundStyle(crew.isStuck ? Color.primary : .quiet) }
             }
-            if isAskedForRig, hasRigs || crew.getting(call)?.rig != nil, crew.mine(call) == .toStation { rigButton }
+            if isAskedForRig, hasPage || crew.getting(call)?.rig != nil, crew.mine(call) == .toStation { rigButton }
             // (for this call: they picked the rig here, or the board has it on it)
             if sharer.share.isShownOnTheWay, crew.getting(call)?.rig != nil || sharer.share.rig?.calls?.contains(call) == true { onTheWay }
         }
@@ -189,10 +190,13 @@ struct MyAnswer: View {
     }
 
     private var rigButton: some View {
-        let name = crew.gettingName(call)
+        let name = crew.gettingName(call), getting = crew.getting(call)
+        // (a station with no rig, or nothing but stations to pick from)
+        let isStation = getting?.rig == nil && (getting?.place != nil || !hasRigs)
+        let none = isStation ? String(localized: "Choose a station") : String(localized: "Choose a rig")
         return Button { route.sheet = .rigs(call) } label: {
             HStack {
-                Label(name ?? "Choose a rig", systemImage: "truck.box.fill").multilineTextAlignment(.leading)
+                Label(name ?? none, systemImage: isStation ? "house.fill" : "truck.box.fill").multilineTextAlignment(.leading)
                 Spacer()
                 Image(systemName: "chevron.right").accessibilityHidden(true)
             }
@@ -203,14 +207,14 @@ struct MyAnswer: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(crew.gettingName(call, inFull: true).map { "Your rig: \($0)" } ?? "Choose a rig")
+        .accessibilityLabel(crew.gettingName(call, inFull: true).map { isStation ? "Your station: \($0)" : "Your rig: \($0)" } ?? none)
     }
 
     private func choice(_ answer: Statement.Answer) -> some View {
         let isMine = crew.mine(call) == answer && !(answer == .toScene && myRigName != nil)
         return Button {
             guard !isSettling else { return }
-            let asksRig = answer == .toStation && isAskedForRig && (hasRigs || crew.getting(call)?.rig != nil)
+            let asksRig = answer == .toStation && isAskedForRig && (hasPage || crew.getting(call)?.rig != nil)
             // (said at once: closing the question, or a phone put away, never costs the answer. Said again, it would lose the rig)
             // (the same answer from a shortcut is made the person's own)
             if !(asksRig && isMine && !crew.isAutomatic(call)) {

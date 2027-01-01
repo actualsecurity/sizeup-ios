@@ -3,6 +3,9 @@ import SwiftUI
 
 /// Which rig, for a driver or an officer: one page, one tap. "To station" is said already: a rig adds to it, and its
 /// firehouse goes with it. Closing leaves "To station" as it is.
+///
+/// Taking none, the same page asks which station (#126): the company's on top, one tap. With no rig to offer, it opens
+/// on the stations.
 struct RigChoiceScreen: View {
     let call: SizeUp.ID
     @Environment(Crew.self) private var crew
@@ -25,6 +28,8 @@ struct RigChoiceScreen: View {
     @State private var isTouching = false
     /// Closed at every opening of the page.
     @State private var isOthersOpen = false
+    /// Taking no rig: the page shows the stations.
+    @State private var isStations = false
     /// What the buttons' places are measured in: scrolling moves nothing there.
     private static let content = "rigs"
 
@@ -42,7 +47,9 @@ struct RigChoiceScreen: View {
                 Banners(call: call)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if let page {
+                        if isStations {
+                            stations
+                        } else if let page {
                             if page.isEmpty { Text("None of your rigs is free").font(.headline) }
                             if page.kind == .company { Text("You'll ride as crew").font(.subheadline).foregroundStyle(.quiet) }
                             ForEach(page.groups) { group(of: $0, title: page.heading($0), on: page, picked: picked) }
@@ -53,8 +60,8 @@ struct RigChoiceScreen: View {
                                 }
                             }
                         }
-                        if picked != nil {
-                            Button { say(nil) } label: { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
+                        if !isStations, picked != nil || choice?.firehouses.isEmpty == false {
+                            Button(action: takeNone) { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
                                 .buttonStyle(Touched(touch: touch))
                                 .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
                         }
@@ -63,10 +70,12 @@ struct RigChoiceScreen: View {
                     .coordinateSpace(.named(Self.content))
                     .disabled(isSettling)
                 }
+                // (the stations start at the top, however far down the rigs were left)
+                .id(isStations)
                 // (a banner over them, or the phone turned: they all move together)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in if differ(old, new) { settle() } }
             }
-            .navigationTitle("Which rig?")
+            .navigationTitle(isStations ? "Which station?" : "Which rig?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
@@ -74,10 +83,12 @@ struct RigChoiceScreen: View {
             guard opened == nil else { return }
             let profile = own.profile
             opened = Opened(primary: profile?.member.unit, duty: crew.knownDuty?.place?.id, home: profile?.homeFirehouse, stars: stars.stars)
+            isStations = choice.map { $0.rigs.isEmpty && $0.others.isEmpty && !$0.firehouses.isEmpty } == true && crew.getting(call)?.rig == nil
             settle()
         }
         // (one went out of service or came back; where the others stay put, too)
         .onChange(of: page.map { ($0.groups + $0.others).map { $0.tiles.map(\.id) } }) { old, _ in if old != nil { settle() } }
+        .onChange(of: choice?.firehouses.map(\.id)) { old, _ in if old != nil, isStations { settle() } }
         // (the picked one is in there, or nothing is on top)
         .onChange(of: page?.opensOthers(picked: picked) == true) { _, opens in if opens { isOthersOpen = true } }
         .task(id: moves) {
@@ -91,7 +102,7 @@ struct RigChoiceScreen: View {
 
     private var isOver: Bool {
         guard let choice, crew.mine(call) == .toStation else { return true }
-        return choice.rigs.isEmpty && choice.others.isEmpty && crew.getting(call)?.rig == nil
+        return choice.rigs.isEmpty && choice.others.isEmpty && choice.firehouses.isEmpty && crew.getting(call)?.rig == nil
     }
 
     private func settle() { (isSettling, moves) = (true, moves + 1) }
@@ -103,6 +114,61 @@ struct RigChoiceScreen: View {
         guard !isSettling else { return }
         if crew.getting(call) != getting { crew.say(.answer(.toStation, call: call, getting: getting)) }
         dismiss()
+    }
+
+    /// A rig picked before is dropped at once: closing the stations can't keep it. With no station to ask about, that
+    /// is all, and the page closes.
+    private func takeNone() {
+        guard !isSettling else { return }
+        guard choice?.firehouses.isEmpty == false else { return say(nil) }
+        if crew.getting(call)?.rig != nil { crew.say(.answer(.toStation, call: call)) }
+        isStations = true
+        settle()                                                  // (a second tap of a double one lands on nothing)
+    }
+
+    @ViewBuilder private var stations: some View {
+        if let choice, let opened {
+            let (own, others) = choice.stations(home: opened.home)
+            let picked = crew.getting(call).flatMap { $0.rig == nil ? $0.place : nil }
+            if let own { station(own, isOwn: true, isPicked: picked == own.id) }
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(Array(stride(from: 0, to: others.count, by: 2)), id: \.self) { first in
+                    GridRow {
+                        station(others[first], isOwn: false, isPicked: picked == others[first].id)
+                        if first + 1 < others.count {
+                            station(others[first + 1], isOwn: false, isPicked: picked == others[first + 1].id)
+                        } else {
+                            Color.clear.gridCellUnsizedAxes(.vertical)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One tap says it and closes the page.
+    private func station(_ place: Place, isOwn: Bool, isPicked: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14)
+        return Button {
+            guard !isSettling else { return }
+            say(.init(place: place.id))
+        } label: {
+            VStack(spacing: 2) {
+                Text(place.name).font(isOwn ? .title.weight(.heavy) : .title3.bold()).multilineTextAlignment(.center)
+                if isOwn { Text("Your company").font(.subheadline.bold()) }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: isOwn ? 96 : 84, maxHeight: isOwn ? nil : .infinity)
+            .background(isOwn ? Color.mine : Color(uiColor: .secondarySystemBackground), in: shape)
+            .overlay(alignment: .topLeading) { if isPicked { Image(systemName: "checkmark.circle.fill").padding(7) } }
+            .overlay { if isPicked { shape.strokeBorder(Color.primary, lineWidth: 4) } }
+            .foregroundStyle(isOwn ? .white : .primary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(Touched(touch: touch))
+        .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
+        .accessibilityLabel(isOwn ? "\(place.name), your company's station" : place.name)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 
     /// Opens in place: nothing over it moves.

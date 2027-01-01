@@ -143,6 +143,12 @@ public struct RigChoice: Hashable, Sendable {
 
     /// Nil: those with no firehouse set.
     public func rigs(at place: String?) -> [Rig] { rigs.filter { $0.place == place } }
+
+    /// The firehouses to pick from by somebody taking no rig (#126): their company's by itself, to go on top, and the
+    /// rest in the hub's order. `home`: their company's firehouse, by id.
+    public func stations(home: String?) -> (own: Place?, others: [Place]) {
+        (firehouses.first { $0.id == home }, firehouses.filter { $0.id != home })
+    }
 }
 
 /// The unit the person's own answer puts on the call (#1422), and what became of it.
