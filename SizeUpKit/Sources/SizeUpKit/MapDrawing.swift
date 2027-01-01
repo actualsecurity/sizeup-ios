@@ -4,23 +4,15 @@ import Foundation
 public enum MapRank: Int, CaseIterable, Sendable, Comparable {
     case call, rig, nearestHydrant, closure, sitePoint, hydrant, firehouse, person, layer
     public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-    /// Never left out to make room.
-    public var isAlwaysShown: Bool { self == .call || self == .rig || self == .nearestHydrant }
+    /// Never left out to make room: a sign, a warning, a person's rig. Points lying on each other are one (`MapStacks`).
+    /// Closures' signs, people and the layers' labels give way.
+    public var isAlwaysShown: Bool { self != .closure && self != .person && self != .layer }
 }
 
-/// Which outline is the call's building: the one its point lies in, else the nearest within `reach`. Nil: only the pin.
+/// The call's building. Only the hub's own `outline_ids` say which it is: never a guess from what stands near.
 public enum MapOutline {
-    public static let reach = 15.0
-
-    public static func ofCall(at point: Point, among rings: [[Point]]) -> [Point]? {
-        let flat = Flat(point)
-        let rings = rings.filter { $0.count >= 3 }
-        let around = rings.filter { contains(point, $0) }
-        // (a building inside another's outline: the smaller is the better answer)
-        if let inside = around.min(by: { area($0, flat) < area($1, flat) }) { return inside }
-        let near = rings.map { ring in (ring: ring, metres: flat.closest(on: ring + [ring[0]]).metres) }.filter { $0.metres <= reach }
-        return near.min { $0.metres < $1.metres }?.ring
-    }
+    /// Each lit building's rings. Empty without the hub's word: then the pin alone, and no sides.
+    public static func lit(_ outlines: MapOutlines?) -> [[[Point]]] { outlines?.called.map(\.rings) ?? [] }
 
     /// A way to the building, ended where it first meets the wall: nothing is drawn over the number on its roof.
     public static func way(_ way: [Point], upTo ring: [Point]) -> [Point] {
@@ -54,16 +46,6 @@ public enum MapOutline {
             last = next
         }
         return isInside
-    }
-
-    private static func area(_ ring: [Point], _ flat: Flat) -> Double {
-        let at = ring.map { flat.xy($0) }
-        var sum = 0.0
-        for i in at.indices {
-            let (a, b) = (at[i], at[(i + 1) % at.count])
-            sum += a.0 * b.1 - b.0 * a.1
-        }
-        return abs(sum) / 2
     }
 }
 
@@ -120,6 +102,12 @@ public enum Glide {
         }
         guard let best else { return [from, to] }
         return [from] + ahead.prefix(best.leg + 1).dropFirst() + [to]
+    }
+
+    /// Whether a mark is seen to go from one place to the next. Not into a guess, not over a silence of more than a
+    /// minute and not over more than 500 m: then it just appears there.
+    public static func isShown(from: Point, to: Point, after seconds: Double, isEstimate: Bool) -> Bool {
+        !isEstimate && seconds <= 60 && from.metres(to: to) <= 500
     }
 
     /// The point part of the way, 0 to 1, by length.

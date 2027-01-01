@@ -259,6 +259,13 @@ struct MapScreen: View {
                     }
                 }
             }
+        case .several(let lines):
+            MapCard(close: { self.picked = nil }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element) }
+                }
+                .accessibilityElement(children: .combine)
+            }
         case .firehouse(let id):
             if let house = map.firehouses.first(where: { $0.id == id }) {
                 MapCard(close: { self.picked = nil }) {

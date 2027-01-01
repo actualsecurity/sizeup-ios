@@ -11,13 +11,25 @@ import SizeUpKit
     /// To be asked at the start and when the files say they changed.
     static func refresh() async { kept = await files?.baseMap() }
 
+    /// Files that drew nothing where they have streets: not used again.
+    private static var bad: Set<MapBase> = []
+
+    /// A damaged file goes; the map draws today's tiles.
+    static func drop(_ base: MapBase) async {
+        bad.insert(base)
+        if let kept, base == .file(kept) {
+            await files?.dropBase()
+            await refresh()
+        }
+    }
+
     private static var folder: URL { URL.cachesDirectory.appending(path: "basemap") }
     private static var last: (stamp: String, base: MapBase)?
 
     /// Asked again each time a map is drawn: a new file is taken up then.
     static func current() -> MapBase {
         // (the kept file is whole, and has a new name for each version)
-        if let kept { return .file(kept) }
+        if let kept, !bad.contains(.file(kept)) { return .file(kept) }
         var file = folder.appending(path: "base.pmtiles")
         #if DEBUG
         // (the proof with no network reads a file made for it, outside the app)
@@ -28,7 +40,7 @@ import SizeUpKit
               let changed = facts[.modificationDate] as? Date else { return .internet }
         // (a name of its own for each file, so that nothing kept of the last one is taken for it)
         let stamp = "\(Int(changed.timeIntervalSince1970 * 1000))-\(size)"
-        if let last, last.stamp == stamp { return last.base }
+        if let last, last.stamp == stamp { return bad.contains(last.base) ? .internet : last.base }
         var base = MapBase.internet
         if MapBaseFile.isWhole(file) {
             let kept = folder.appending(path: "\(stamp).pmtiles")

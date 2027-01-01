@@ -19,6 +19,14 @@ private struct MapProof: UIViewRepresentable {
         let map = context.coordinator.make(isDark: scheme == .dark)
         map.setCenter(centre, zoomLevel: zoom, animated: false)
         if ProcessInfo.processInfo.environment["SIZEUP_MAP_DRIVE"] != nil { Self.drive(context.coordinator, map, centre: centre, isDark: scheme == .dark) }
+        // (away to a place the file has no streets for, once they have been seen)
+        let away = ProcessInfo.processInfo.environment["SIZEUP_MAP_MOVE"]?.split(separator: ",").compactMap { Double($0) } ?? []
+        if away.count == 2 {
+            Task { @MainActor [weak map] in
+                try? await Task.sleep(for: .seconds(9))
+                map?.setCenter(.init(latitude: away[0], longitude: away[1]), zoomLevel: zoom, animated: false)
+            }
+        }
         return map
     }
 
@@ -67,10 +75,16 @@ private struct MapProof: UIViewRepresentable {
         rig("R99", .rescue, .other, 300, at(120, -230))
         rig("E98", .engine, .estimated, nil, at(4, 14))
         rig("9999", .suv, .stale(minutes: 3), 220, at(-190, -120))
+        rig("E97", .engine, .estimated, nil, at(4, 14))
+        // (two hazards on one wall)
+        for (id, kind, point) in [("Gas shutoff", PreplanKind.gasShutoff, at(-16, -8)), ("Electric shutoff", .electricShutoff, at(-16, -5))] {
+            add(id, .sitePoint, .point(kind, isNearby: false), point)
+            scene.marks[scene.marks.count - 1].isHazard = true
+        }
         scene.hasRings = ProcessInfo.processInfo.environment["SIZEUP_MAP_RINGS"] != nil
         add("Nearest hydrant", .nearestHydrant, .hydrant(HydrantSign(rating: "AA", isLeast: true, words: "210 ft AA")), at(37, -41))
         scene.marks[scene.marks.count - 1].from = MapLookFile.shared.zooms.hose
-        add("Nearest hydrant far", .nearestHydrant, .hydrantFar(isOut: false), at(37, -41))
+        add("Nearest hydrant far", .nearestHydrant, .hydrantFar(isOut: false, isRestricted: false), at(37, -41))
         scene.marks[scene.marks.count - 1].upTo = MapLookFile.shared.zooms.hose
         add("Hydrant A", .hydrant, .hydrant(HydrantSign(rating: "A", isLeast: false)), at(-36, 70))
         add("Hydrant B", .hydrant, .hydrant(HydrantSign(rating: "B", isLeast: false)), at(-52, -62))

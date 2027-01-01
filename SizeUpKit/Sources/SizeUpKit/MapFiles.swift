@@ -147,6 +147,16 @@ public actor MapFiles {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
+    /// The kept base map drew nothing where it should: it goes, and that version is not fetched again for a day.
+    public func dropBase() {
+        guard let version = load()?.base else { return }
+        try? FileManager.default.removeItem(at: baseFile(version))
+        try? commit {
+            $0.base = nil
+            $0.failedBase = Failed(version: version, at: now())
+        }
+    }
+
     public func outlineCredit() -> String { load()?.credit ?? "" }
 
     public func shapes(south: Double, west: Double, north: Double, east: Double) -> [OutlineShape] {

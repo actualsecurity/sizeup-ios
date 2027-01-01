@@ -109,6 +109,12 @@ public struct RigMark: Hashable, Sendable, Identifiable {
     /// From the call, in metres.
     public let away: Double
 
+    /// Its unit in the list; of several at one spot, the first's. Exactly that id: "12" is not "1".
+    public func unit<Unit: Identifiable>(among units: [Unit]) -> Unit? where Unit.ID == String {
+        let first = id.split(separator: "+").first.map(String.init)
+        return units.first { $0.id == first }
+    }
+
     /// The rigs of this call that are still on it, the nearest first. `now` is the hub's clock.
     public static func marks(of places: [RigPlace], on call: SizeUp, now: Date) -> [RigMark] {
         guard let scene = call.point else { return [] }
@@ -122,8 +128,8 @@ public struct RigMark: Hashable, Sendable, Identifiable {
             }
             let age = place.at.map { max(0, now.timeIntervalSince($0)) } ?? 0
             let sureness: Sureness = place.isStale || age > RigPlace.staleAfter ? .stale(minutes: max(1, Int(age / 60))) : .live
-            // (the arrow goes along the street where the hub drew it on one; no arrow where the rig gave no heading)
-            let heading = place.heading.map { place.spot?.heading ?? $0 }
+            // (along the street where the hub drew it on one, else as the rig says; with neither it stands upright)
+            let heading = place.spot?.heading ?? place.heading
             marks.append(RigMark(id: place.id, names: [place.name], point: place.point, drawn: place.spot?.point ?? place.point, sureness: sureness,
                                  heading: sureness == .live ? heading : nil, isRun: sureness == .live && place.isRun, isComing: isComing,
                                  away: place.point.metres(to: scene)))

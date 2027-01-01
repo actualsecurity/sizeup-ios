@@ -26,7 +26,7 @@ enum RigPart: String, CaseIterable {
 /// Every sign on the maps, one family: round shapes, one line weight, a white rim, all drawn from paths.
 enum MapIcon: Hashable {
     /// A circle with a tail: the tip of the tail is the place, so it is anchored at the bottom. Quiet: nothing to rush to.
-    case call(MapCallKind, isQuiet: Bool)
+    case call(MapCallKind, isQuiet: Bool, side: PinSide = .above)
     case rigPart(RigPart)
     case hydrant(MapHydrant)
     /// Zoomed out: one light blue, no letter.
@@ -38,7 +38,7 @@ enum MapIcon: Hashable {
     /// For a map style's list of images: the same sign has the same name.
     var name: String {
         switch self {
-        case .call(let kind, let isQuiet): "call-\(kind)" + (isQuiet ? "-quiet" : "")
+        case .call(let kind, let isQuiet, let side): "call-\(kind)" + (isQuiet ? "-quiet" : "") + (side == .above ? "" : "-\(side.rawValue)")
         case .rigPart(let part): "rig-\(part)"
         case .hydrant(let h):
             (["hydrant", h.rating ?? "x"] + [(h.isNearest, "nearest"), (h.isOut, "out"), (h.isRestricted, "restricted"), (h.isAssumed, "assumed")]
@@ -55,7 +55,7 @@ enum MapIcon: Hashable {
     func image(_ theme: MapTheme, side: CGFloat? = nil) -> UIImage {
         let paint = Paint(theme)
         let image = switch self {
-        case .call(let kind, let isQuiet): paint.call(kind, isQuiet: isQuiet)
+        case .call(let kind, let isQuiet, let side): paint.call(kind, isQuiet: isQuiet, side: side)
         case .rigPart(let part): paint.rigPart(part)
         case .hydrant(let hydrant): paint.hydrant(hydrant)
         case .hydrantFar(let isOut): paint.hydrantFar(isOut: isOut)
@@ -88,10 +88,21 @@ private struct Paint {
 
     // MARK: - The signs
 
-    func call(_ kind: MapCallKind, isQuiet: Bool) -> UIImage {
+    /// A round head and a point, the point below it, or to a side of it; the glyph upright either way.
+    func call(_ kind: MapCallKind, isQuiet: Bool, side: PinSide = .above) -> UIImage {
         let fill = isQuiet ? slate : Self.red
-        return render(CGSize(width: 46, height: 57)) {
+        // (the head's corner in the picture, and how far the point below the head is turned round it)
+        let (size, head, turn): (CGSize, CGPoint, CGFloat) = switch side {
+        case .above: (CGSize(width: 46, height: 57), .zero, 0)
+        case .below: (CGSize(width: 46, height: 57), CGPoint(x: 0, y: 11), .pi)
+        case .left: (CGSize(width: 57, height: 46), .zero, -.pi / 2)
+        case .right: (CGSize(width: 57, height: 46), CGPoint(x: 11, y: 0), .pi / 2)
+        }
+        return render(size) {
+            guard let context = UIGraphicsGetCurrentContext() else { return }
+            context.translateBy(x: head.x, y: head.y)
             let tail = Self.path("M14 41h18L23 56z")
+            tail.apply(CGAffineTransform(translationX: 23, y: 23).rotated(by: turn).translatedBy(x: -23, y: -23))
             if !isNight {                                  // (the white point would be lost on a pale map)
                 (tail.lineWidth, tail.lineJoinStyle) = (2, .round)
                 Self.outline.setStroke()

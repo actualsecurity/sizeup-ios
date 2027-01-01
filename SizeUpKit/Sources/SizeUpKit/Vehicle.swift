@@ -82,6 +82,16 @@ public struct VehicleScale: Sendable, Decodable, Equatable {
         return max(engineLength, VehicleShape.of(.engine).length / metersPerPoint)
     }
 
+    /// The lengths of an engine that pictures are made for; in between, the map scales them.
+    public static let pictures: [Double] = [50, 62, 78, 105]
+
+    /// The picture for an engine `engine` long: the next one up, and how much of it to draw.
+    public static func picture(for engine: Double) -> (length: Double, scale: Double) {
+        let engine = min(engine, pictures[pictures.count - 1])
+        let length = pictures.first { $0 >= engine } ?? pictures[pictures.count - 1]
+        return (length, engine / length)
+    }
+
     /// How much of its picture a rig is drawn at: all of it from `fullFromZoom` inward, half of it for each zoom
     /// farther out, never less than leaves an engine `leastEngine` and a car `leastCar`.
     public func screenScale(zoom: Double) -> Double {
