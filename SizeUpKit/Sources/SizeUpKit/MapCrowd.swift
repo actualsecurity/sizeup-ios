@@ -42,10 +42,16 @@ public enum MapStacks {
                     order: order)
     }
 
-    /// A rig that stands still, as it is stacked. One with an old or estimated place never lies with a live one, so
-    /// neither hides the other; of each kind the most urgent is the one drawn.
-    public static func rig(_ id: String, isOnScene: Bool, isOld: Bool, isOut: Bool, x: Double, y: Double) -> Spot {
-        Spot(id: id, priority: isOnScene ? 0 : isOut ? 2 : 1, x: x, y: y, group: isOld ? 1 : 0)
+    /// Where a rig's place comes from.
+    public enum RigStand: Sendable { case live, old, estimated }
+
+    /// A rig as it is stacked. One mark only for live ones standing at a call's scene, and for those the hub estimates at
+    /// one spot: an old place never lies in a mark with another, so each says its own age. Of a stack the most urgent is
+    /// the one drawn.
+    public static func rig(_ id: String, _ stand: RigStand, isOnScene: Bool, isOut: Bool, x: Double, y: Double) -> Spot {
+        var spot = Spot(id: id, priority: isOnScene ? 0 : isOut ? 2 : 1, x: x, y: y, group: stand == .estimated ? 1 : 0)
+        spot.isAlone = stand == .old || stand == .live && !isOnScene
+        return spot
     }
 
     /// Each stack's ids, the one shown first.

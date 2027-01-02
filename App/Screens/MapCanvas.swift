@@ -105,7 +105,7 @@ struct MapScene {
     var onSettled: (MapArea, Double) -> Void = { _, _ in }
     /// A tap says what a mark is, on the map itself.
     var saysWhatIsTapped = true
-    /// A call's map: a closure's sign lies under every rig and hydrant, and never gives way.
+    /// A call's map: a closure's sign never gives way.
     var isOfCall = false
     /// The person moved the map: leave it where they put it.
     var isTheirs = false
@@ -327,51 +327,56 @@ struct MapScene {
         func ground(_ layer: MLNStyleLayer) {
             if let words { style.insertLayer(layer, below: words) } else { style.addLayer(layer) }
         }
-        // (what the hub says stands there, over what the tiles say)
-        let outlines = source(Self.outlineSource, style)
-        let shapes = MLNFillStyleLayer(identifier: "outline-fill", source: outlines)
-        func between(_ far: String, _ near: String) -> NSExpression {
-            let zooms: [Double: UIColor] = [file.change.from: UIColor(hex: far), file.change.to: UIColor(hex: near)]
-            return NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
-        }
-        shapes.fillColor = between(look.far.building, look.near.building)
-        shapes.predicate = NSPredicate(format: "wall == 0")
-        // (buildings come in from 15, ours and the streets' own alike)
-        let zooms = [file.zooms.buildings: 0, file.zooms.buildingsFull: 1]
-        let fading = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
-        shapes.fillOpacity = fading
-        shapes.minimumZoomLevel = Float(file.zooms.buildings)
-        ground(shapes)
-        let edges = line("outline-line", outlines, UIColor(hex: look.near.buildingEdge), width: Self.constant(widths.outlineLine))
-        edges.lineColor = between(look.far.buildingEdge, look.near.buildingEdge)
-        edges.lineOpacity = fading
-        edges.minimumZoomLevel = Float(file.zooms.buildings)
-        ground(edges)
-
-        let building = source(Self.buildingSource, style)
-        let fill = MLNFillStyleLayer(identifier: "call-building-fill", source: building)
-        fill.fillColor = Self.constant(red)
-        fill.fillOpacity = Self.changing(file.callBuildingOpacity)
-        ground(fill)
-        ground(line("call-building-line", building, red, width: Self.changing(widths.callBuildingLine)))
-
-        let hose = source(Self.laySource, style)
-        for layer in [line("hose-rim", hose, isDark ? .black : .white, width: Self.changing(widths.hoseRim)),
-                      line("hose-line", hose, UIColor(hex: file.colors.hose), width: Self.changing(widths.hose))] {
-            layer.minimumZoomLevel = Float(file.zooms.hose)
-            ground(layer)
-        }
-
-        let closed = source(Self.closureSource, style)
-        // (white on a white street can't be seen: by day a grey edge round the white)
-        if !isDark { ground(line("closed-edge", closed, UIColor(hex: "#6B7280"), width: Self.constant(widths.closureRim + 2.5))) }
-        ground(line("closed-rim", closed, .white, width: Self.constant(widths.closureRim)))
-        for (name, isFull, width, dash) in [("closed-full", 1, widths.closureFull, [0.9, 0.7]), ("closed-part", 0, widths.closurePart, [0.6, 1.4])] {
-            let layer = line(name, closed, UIColor(hex: file.colors.closure), width: Self.constant(width))
-            layer.predicate = NSPredicate(format: "full == %d", isFull)
-            layer.lineCap = Self.constant("butt")
-            layer.lineDashPattern = Self.constant(dash)
-            ground(layer)
+        for part in MapGround.allCases {
+            switch part {
+            case .outlines:
+                // (what the hub says stands there, over what the tiles say)
+                let outlines = source(Self.outlineSource, style)
+                let shapes = MLNFillStyleLayer(identifier: "outline-fill", source: outlines)
+                func between(_ far: String, _ near: String) -> NSExpression {
+                    let zooms: [Double: UIColor] = [file.change.from: UIColor(hex: far), file.change.to: UIColor(hex: near)]
+                    return NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
+                }
+                shapes.fillColor = between(look.far.building, look.near.building)
+                shapes.predicate = NSPredicate(format: "wall == 0")
+                // (buildings come in from 15, ours and the streets' own alike)
+                let zooms = [file.zooms.buildings: 0, file.zooms.buildingsFull: 1]
+                let fading = NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", zooms)
+                shapes.fillOpacity = fading
+                shapes.minimumZoomLevel = Float(file.zooms.buildings)
+                ground(shapes)
+                let edges = line("outline-line", outlines, UIColor(hex: look.near.buildingEdge), width: Self.constant(widths.outlineLine))
+                edges.lineColor = between(look.far.buildingEdge, look.near.buildingEdge)
+                edges.lineOpacity = fading
+                edges.minimumZoomLevel = Float(file.zooms.buildings)
+                ground(edges)
+            case .building:
+                let building = source(Self.buildingSource, style)
+                let fill = MLNFillStyleLayer(identifier: "call-building-fill", source: building)
+                fill.fillColor = Self.constant(red)
+                fill.fillOpacity = Self.changing(file.callBuildingOpacity)
+                ground(fill)
+                ground(line("call-building-line", building, red, width: Self.changing(widths.callBuildingLine)))
+            case .closures:
+                let closed = source(Self.closureSource, style)
+                // (white on a white street can't be seen: by day a grey edge round the white)
+                if !isDark { ground(line("closed-edge", closed, UIColor(hex: "#6B7280"), width: Self.constant(widths.closureRim + 2.5))) }
+                ground(line("closed-rim", closed, .white, width: Self.constant(widths.closureRim)))
+                for (name, isFull, width, dash) in [("closed-full", 1, widths.closureFull, [0.9, 0.7]), ("closed-part", 0, widths.closurePart, [0.6, 1.4])] {
+                    let layer = line(name, closed, UIColor(hex: file.colors.closure), width: Self.constant(width))
+                    layer.predicate = NSPredicate(format: "full == %d", isFull)
+                    layer.lineCap = Self.constant("butt")
+                    layer.lineDashPattern = Self.constant(dash)
+                    ground(layer)
+                }
+            case .hose:
+                let hose = source(Self.laySource, style)
+                for layer in [line("hose-rim", hose, isDark ? .black : .white, width: Self.changing(widths.hoseRim)),
+                              line("hose-line", hose, UIColor(hex: file.colors.hose), width: Self.changing(widths.hose))] {
+                    layer.minimumZoomLevel = Float(file.zooms.hose)
+                    ground(layer)
+                }
+            }
         }
 
         let numbers = MLNSymbolStyleLayer(identifier: Self.numberSource, source: source(Self.numberSource, style))
@@ -402,9 +407,8 @@ struct MapScene {
         style.addLayer(sides)
 
         // (the least important first: what is added later lies on top, and is placed before what is under it)
-        var bands = Array(Band.all.reversed())
-        // (added first, so lowest)
-        if isOfCall { bands = bands.filter { $0.rank == .closure } + bands.filter { $0.rank != .closure } }
+        // (added first, so lowest: a closure's sign is under every other mark, on both maps)
+        let bands = Band.all.reversed().filter { $0.rank == .closure } + Band.all.reversed().filter { $0.rank != .closure }
         for band in bands {
             let layer = MLNSymbolStyleLayer(identifier: band.name, source: source(band.name, style))
             layer.iconImageName = NSExpression(forKeyPath: "image")
@@ -932,7 +936,13 @@ struct MapScene {
             let at = map.convert(place(of: mark).coordinate, toPointTo: map)
             // (rigs are stacked among themselves)
             if let rig = mark.rig {
-                return MapStacks.rig(mark.id, isOnScene: rig.isOnScene, isOld: rig.isOld, isOut: rig.state == .outOfService, x: at.x, y: at.y)
+                let stand: MapStacks.RigStand = switch rig.state {
+                case .stale: .old
+                case .estimated: .estimated
+                case .run, .other, .outOfService: .live
+                }
+                // (a moving one never joins)
+                return MapStacks.rig(mark.id, stand, isOnScene: rig.isOnScene && rig.state != .run, isOut: rig.state == .outOfService, x: at.x, y: at.y)
             }
             var isPhoto = false
             if case .photo = mark.look { isPhoto = true }
@@ -943,9 +953,7 @@ struct MapScene {
         }
         let points: Set<MapRank> = [.nearestHydrant, .sitePoint, .hydrant, .firehouse]
         let all = MapStacks.of(shown.filter { $0.rig == nil && points.contains($0.rank) }.map(spot))
-            + MapStacks.of(shown.filter { mark in
-                !mark.isInBay && mark.rig.map { $0.state != .run && ($0.isOnScene || $0.isOld) } == true
-            }.map(spot))
+            + MapStacks.of(shown.filter { $0.rig != nil && !$0.isInBay }.map(spot))
         stacks = Dictionary(all.filter { $0.count > 1 }.map { ($0[0], $0) }) { first, _ in first }
         hidden = Set(all.flatMap { $0.dropFirst() })
     }
@@ -1034,11 +1042,12 @@ struct MapScene {
                 rings.append(ring)
             }
             // (an old place says how old, at every zoom; the code only where the roof has no room for it)
-            // (one lying under another, as an old place under a live one, says its code beside them)
+            // (an old or estimated one lying with another that isn't in its mark says its code, and its age, beside them)
             let here = map.convert(place(of: mark).coordinate, toPointTo: map)
-            let isCovered = rigs.prefix { $0.id != mark.id }.contains { above in
-                let other = map.convert(place(of: above).coordinate, toPointTo: map)
-                return above.rig?.isOld == false && rig.isOld && hypot(other.x - here.x, other.y - here.y) < MapStacks.near
+            let isCovered = rig.isOld && rigs.contains { other in
+                guard other.id != mark.id else { return false }
+                let there = map.convert(place(of: other).coordinate, toPointTo: map)
+                return hypot(there.x - here.x, there.y - here.y) < MapStacks.near
             }
             let isOnRoof = !isCovered && hasCodeOnRoof(rig, id: mark.id)
             // (several at one spot are written beside the one drawn)

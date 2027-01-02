@@ -52,14 +52,14 @@ struct LayeredMap: View {
 
     /// As on the Map page.
     private var lackOfClosures: String {
-        if data.objects.isRoadsUnread || data.isUnanswered { return String(localized: "Road closures not available") }
+        if let missing = data.closuresMissing { return missing }
         let features = data.features ?? [:]
         return features.isEmpty || features["map_objects"] == true ? String(localized: "Loading") : String(localized: "Not available yet")
     }
 
     /// What must be read with the closures: that they are missing or the list may be short, and how old it is.
     private func closureNote(_ roads: MapRoads.Shown?) -> String? {
-        guard let roads else { return data.objects.isRoadsUnread ? String(localized: "Road closures not available") : nil }
+        guard let roads else { return data.closuresMissing }
         return roads.note(\.dayAndClock)
     }
 

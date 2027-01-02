@@ -9,6 +9,11 @@ public enum MapRank: Int, CaseIterable, Sendable, Comparable {
     public var isAlwaysShown: Bool { self != .closure && self != .person && self != .layer }
 }
 
+/// What a call's map adds on the ground, from the bottom up: a closed street's wide line never hides the hose.
+public enum MapGround: Int, CaseIterable, Sendable {
+    case outlines, building, closures, hose
+}
+
 /// The call's building. Only the hub's own `outline_ids` say which it is: never a guess from what stands near.
 public enum MapOutline {
     /// Each lit building's rings. Empty without the hub's word: then the pin alone, and no sides.
@@ -71,7 +76,9 @@ public enum MapTap {
     /// All under the finger, the one meant first. Rigs are never moved apart: a tap on several means all of them.
     public static func under(_ boxes: [Box], x: Double, y: Double) -> [String] {
         boxes.filter { abs($0.x - x) <= max($0.width, least) / 2 && abs($0.y - y) <= max($0.height, least) / 2 }
-            .sorted { ($0.rank, hypot($0.x - x, $0.y - y), $0.id) < ($1.rank, hypot($1.x - x, $1.y - y), $1.id) }.map(\.id)
+            // (a closure's sign is drawn under every other mark: what is on top gets the tap)
+            .sorted { ($0.rank == .closure ? 1 : 0, $0.rank, hypot($0.x - x, $0.y - y), $0.id) < ($1.rank == .closure ? 1 : 0, $1.rank, hypot($1.x - x, $1.y - y), $1.id) }
+            .map(\.id)
     }
 }
 

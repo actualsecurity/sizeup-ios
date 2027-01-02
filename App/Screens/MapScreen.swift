@@ -135,8 +135,8 @@ struct MapScreen: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Lists them")
                 .modifier(MapNote())
-            } else if isShowingClosures, data.objects.isRoadsUnread || data.isUnanswered {
-                Label("Road closures not available", systemImage: "exclamationmark.triangle.fill")
+            } else if isShowingClosures, let missing = data.closuresMissing {
+                Label(missing, systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline.weight(.semibold))
                     .modifier(MapNote())
             }

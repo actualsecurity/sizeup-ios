@@ -201,6 +201,16 @@ private struct Given: MapSource {
                 features: { try await switches.ask() }, now: now)
     }
 
+    /// With no answer at all and nothing kept, both maps say the closures are missing, never nothing.
+    @Test func closuresNeverAnsweredAreSaidToBeMissing() async {
+        let switches = Switches()
+        let data = data(switches)
+        #expect(data.closuresMissing == nil)
+        await switches.set(nil)
+        await data.step()
+        #expect(data.isUnanswered && data.closuresMissing == "Road closures not available")
+    }
+
     @Test func nothingWithTheSwitchOff() async {
         let switches = Switches()
         await switches.set(["map_objects": false])

@@ -44,6 +44,11 @@ public final class MapData {
         }
     }
 
+    /// That the closures are missing, which is never the same as none; nil while some were read, or may still be.
+    public var closuresMissing: String? {
+        objects.roads == nil && (objects.isRoadsUnread || isUnanswered) ? String(localized: "Road closures not available") : nil
+    }
+
     /// While a call's map is in front: the closures only, which it draws too.
     public func followClosures() async {
         objects.ask(.roads)

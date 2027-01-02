@@ -131,6 +131,15 @@ struct MapBesideTests {
     }
 }
 
+@Test func aTapGoesToWhatIsDrawnOnTopAndAClosureIsUnderEveryMark() {
+    let boxes = [MapRank.closure, .sitePoint, .hydrant, .firehouse].map { MapTap.Box(id: "\($0)", rank: $0, x: 100, y: 100, width: 40, height: 40) }
+    #expect(MapTap.under(boxes, x: 100, y: 100) == ["sitePoint", "hydrant", "firehouse", "closure"])
+}
+
+@Test func aClosedStreetsLineLiesUnderTheHose() {
+    #expect(MapGround.allCases == [.outlines, .building, .closures, .hose])
+}
+
 struct MapClosureTests {
     private let a = Point(latitude: 10, longitude: 20), b = Point(latitude: 10, longitude: 20.002), c = Point(latitude: 10.001, longitude: 20.002)
 

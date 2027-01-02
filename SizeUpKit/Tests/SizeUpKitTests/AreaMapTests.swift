@@ -196,12 +196,6 @@ private let away = Firehouse(id: "away", name: "Example Firehouse 4", point: Poi
             }
         }
     }
-    // (two at one spot: the one stack lists both; a live one and an old one make two, neither hidden)
-    func stacks(_ old: [Bool]) -> [[String]] {
-        MapStacks.of(old.enumerated().map { MapStacks.rig("\($0.offset)", isOnScene: true, isOld: $0.element, isOut: false, x: 0, y: 0) })
-    }
-    #expect(stacks([false, false]) == [["0", "1"]] && stacks([true, true]) == [["0", "1"]])
-    #expect(stacks([false, true]).map(\.count) == [1, 1] && stacks([false, true]).first == ["0"])
     // (a sign with codes is never put away under another, nor another under it)
     var sign = MapStacks.spot("sign", .firehouse, x: 0, y: 0)
     sign.isAlone = true
@@ -233,6 +227,18 @@ private let away = Firehouse(id: "away", name: "Example Firehouse 4", point: Poi
     """.utf8)).shown(at: now).drawn.first)
     let closure = MapClosure(road, until: "Until 15:00", age: "As of 14:00")
     #expect(closure.isFull && closure.words == "Closed · Water main work · First St – Second St · Until 15:00 · As of 14:00")
+}
+
+@Test func onlyLiveAtTheSceneOrEstimatedAtOneSpotMakeOneMarkAndAnOldPlaceNever() {
+    func stacks(_ stands: [MapStacks.RigStand], isOnScene: Bool = true) -> [[String]] {
+        MapStacks.of(stands.enumerated().map { MapStacks.rig("\($0.offset)", $0.element, isOnScene: isOnScene, isOut: false, x: 0, y: 0) })
+    }
+    #expect(stacks([.live, .live]) == [["0", "1"]] && stacks([.estimated, .estimated], isOnScene: false) == [["0", "1"]])
+    for apart in [[MapStacks.RigStand.old, .old], [.old, .live], [.old, .estimated], [.live, .estimated]] {
+        #expect(stacks(apart).map(\.count) == [1, 1], "\(apart)")
+    }
+    // (still on the way: a moving one never joins)
+    #expect(stacks([.live, .live], isOnScene: false).map(\.count) == [1, 1])
 }
 
 struct BaysTests {
