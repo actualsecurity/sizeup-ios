@@ -113,3 +113,10 @@ private func made(_ calls: [SizeUp], opened: [SizeUp.ID: SizeUp] = [:], last: Gl
     #expect(alone.critical.isEmpty)
     #expect(made([listed], opened: ["1042": alone]).calls[0].hazard == "At 109 Example Ave: Hazard: Example propane")
 }
+
+@Test func theWidgetSaysInWordsThatARigsStatusIsNotConfirmed() throws {
+    // (the unsure one is second by name, and still leads: the widget's one line is cut at its end)
+    let units = [["unit_id": "1", "name": "E1", "status": "ER", "status_name": "Responding", "status_role": "enroute"],
+                 ["unit_id": "2", "name": "E2", "status": "ER", "status_name": "Responding", "status_role": "enroute", "unconfirmed": true]] as [[String: Any]]
+    #expect(made([try call(["id": "1", "status": "active", "units": units])]).calls[0].units == ["E2 not confirmed", "E1"])
+}
