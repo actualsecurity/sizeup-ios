@@ -2798,28 +2798,34 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
         var call = try StubHub.example("Incident")
         call["id"] = "1042"
-        let mayday = try alarm("1", ["incident_id": "1042"])
-        // (at its top edge: pushed down by the mayday, the button is no longer under the finger)
+        // (two of them: pushed well past the slack iOS gives a finger beside a button)
+        let maydays = [try alarm("1", ["incident_id": "1042"]), try alarm("2", ["incident_id": "1042"])]
+        // (at its top edge: pushed down, the button is no longer under the finger)
         let spot = app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06))
         let place = spot.screenPoint.y
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [hub, call] in
-            hub.answer("/snapshot", ["incidents": [call], "units": [], "alarms": [mayday], "server_time": Date.now.timeIntervalSince1970,
+            hub.answer("/snapshot", ["incidents": [call], "units": [], "alarms": maydays, "server_time": Date.now.timeIntervalSince1970,
                                      "epoch": NSNull(), "rev": "1a2b3c4d5e6f7a8b"])
         }
         spot.press(forDuration: 20)
         XCTAssert(text("Mayday · E60 P1").exists, "it came while the finger was down")
-        XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place, "it left the finger")
+        XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place + 75, "it left the finger")
         XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
         XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
     }
 
     /// The "Updating" bar takes no tap, and the last rig can be scrolled clear of it.
     func testTheUpdatingBarCoversNoRigTile() throws {
-        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99")
-        let bar = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Updating")).firstMatch
+        // (the call was last read a minute ago by the server's clock: the bar stays up)
+        var call = try StubHub.example("IncidentDetail")
+        call["created_at"] = Date.now.timeIntervalSince1970 - 200
+        call["server_time"] = Date.now.timeIntervalSince1970 - 60
+        hub.answer("/incidents/1042", call)
+        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99", more: 12)
+        let bar = text("Updating. Last update")
         XCTAssert(bar.waitForExistence(timeout: 60))
         for _ in 0..<4 { app.swipeUp(velocity: .fast) }
-        let last = rigTile("TL99")
+        let last = rigTile("X12")
         XCTAssert(last.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         XCTAssert(bar.waitForExistence(timeout: 60))
         XCTAssertLessThanOrEqual(last.frame.maxY, bar.frame.minY + 1, "\(last.frame) under \(bar.frame)")
@@ -2983,7 +2989,7 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The page with driver lists (#1678): Casey has `taken` as its driver, and `crewOnly` has nobody but crew.
-    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil, driver: String = "Casey Example") throws {
+    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil, driver: String = "Casey Example", more: Int = 0) throws {
         try openAnsweringSetUp(asksRig: true)
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
                              "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
@@ -2992,6 +2998,10 @@ final class ScreenTests: XCTestCase {
         var rigs = try XCTUnwrap(choice["rigs"] as? [StubHub.JSON])
         rigs.append(["id": "8", "name": "E98", "title": "", "kind": "engine", "spare": true, "due": false, "place_id": "s1"])
         rigs.removeAll { $0["id"] as? String == "6" }                     // (E98 is the first station's spare here)
+        // (more at the last firehouse, for a page that has to be scrolled)
+        if more > 0, let place = rigs.first(where: { $0["name"] as? String == "TL99" })?["place_id"] {
+            rigs += (1...more).map { ["id": "x\($0)", "name": "X\($0)", "title": "", "kind": "engine", "spare": false, "due": false, "place_id": place] }
+        }
         func named(_ name: String) throws -> StubHub.JSON { try XCTUnwrap(rigs.first { $0["name"] as? String == name }) }
         choice["drives"] = drives
         choice["rigs"] = try on.map(named)
