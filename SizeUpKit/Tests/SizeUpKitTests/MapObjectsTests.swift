@@ -33,7 +33,7 @@ private func roads(_ closures: Any, changes: [String: Any] = [:]) throws -> MapR
 @Test(arguments: ["not_dated", "local_checked", "sources", "truncated", "failed"])
 func aListThatMayMissSomethingSaysSo(what: String) throws {
     let change: [String: Any] = ["not_dated": 1, "local_checked": false, "sources": [["current": false]], "truncated": ["closures"], "failed": ["notices"]]
-    #expect(try roads([road("1")], changes: [what: change[what]!]).shown(at: start).warning == "List may not be complete")
+    #expect(try roads([road("1")], changes: [what: change[what]!]).shown(at: start).warning == "Road closures may not be complete")
 }
 
 @Test func onlyAFullClosureIsClosedAndOneWithNoPlaceIsOnlyListed() throws {
@@ -50,7 +50,7 @@ func aListThatMayMissSomethingSaysSo(what: String) throws {
 
 @Test func oneItemThatCantBeReadLeavesTheOthersAndSaysTheListIsShort() throws {
     let shown = try roads([road("1"), ["id": 7]]).shown(at: start)
-    #expect(shown.drawn.map(\.id) == ["1"] && shown.warning == "List may not be complete")
+    #expect(shown.drawn.map(\.id) == ["1"] && shown.warning == "Road closures may not be complete")
 }
 
 private func hydrants(_ status: String) -> Data {
@@ -256,7 +256,7 @@ func nothingIsKeptOnceThePhoneIsRefused(failure: HubFailure) async throws {
     source.replies[.roads] = .failure(.unreachable)
     clock.now += 151
     await objects.readDue(features: on)
-    #expect(objects.roadsShown?.warning == "List may not be complete")
+    #expect(objects.roadsShown?.warning == "Road closures may not be complete")
 }
 
 @MainActor @Test func theFolderForTheKeptCopiesIsMadeWhenItIsMissing() async throws {
@@ -324,4 +324,13 @@ func nothingIsKeptOnceThePhoneIsRefused(failure: HubFailure) async throws {
     let shown = try MapRoads(json: answer).shown(at: clock, oldSince: .distantPast)
     #expect(shown.since == nil && shown.isSavedCopy && shown.drawn.isEmpty && shown.alsoClosed.map(\.id) == ["full"])
     #expect(try !MapRoads(json: answer).shown(at: clock, oldSince: clock).isSavedCopy)
+}
+
+@Test func theNoteAboveACallsMapNamesTheClosures() throws {
+    let road = try MapRoads(json: Data(#"{"closures": [], "notices": [], "sources": []}"#.utf8))
+    #expect(road.shown(at: Date(timeIntervalSince1970: 0)).note { _ in "18:40" } == nil)
+    let old = road.shown(at: Date(timeIntervalSince1970: 1000), oldSince: Date(timeIntervalSince1970: 0))
+    #expect(old.note { _ in "18:40" } == "Road closures may not be complete. Road closures as of 18:40")
+    let saved = road.shown(at: Date(timeIntervalSince1970: 1000), oldSince: .distantPast)
+    #expect(saved.note { _ in "18:40" } == "Road closures may not be complete. Road closures: saved copy")
 }

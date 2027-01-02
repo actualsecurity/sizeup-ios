@@ -118,8 +118,7 @@ struct MapScreen: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             if let warning = roads.warning { Label(warning, systemImage: "exclamationmark.triangle.fill") }
-                            if roads.isSavedCopy { Text("Closures: saved copy") }
-                            if let since = roads.since { Text("Closures as of \(since.dayAndClock)") }
+                            if let age = roads.age(\.dayAndClock) { Text(age) }
                             if !roads.alsoClosed.isEmpty {
                                 Text("Also closed: \(roads.alsoClosed.map(\.road).joined(separator: ", "))").lineLimit(2)
                             }

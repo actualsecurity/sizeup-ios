@@ -1903,7 +1903,7 @@ final class ScreenTests: XCTestCase {
         hub.answer("/map/roads", roads)
         let notification = try alertOnScreen(["incident": "1042", "category": "call", "silent": true], first: {
             self.app.tabBars.buttons["Map"].tap()
-            let strip = self.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "List may not be complete")).firstMatch
+            let strip = self.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Road closures may not be complete")).firstMatch
             XCTAssert(strip.waitForExistence(timeout: 15))
             self.attachScreen("map-closures-strip")
             strip.tap()
@@ -1925,7 +1925,7 @@ final class ScreenTests: XCTestCase {
         open()
         XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Map"].tap()
-        let strip = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "List may not be complete")).firstMatch
+        let strip = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Road closures may not be complete")).firstMatch
         XCTAssert(strip.waitForExistence(timeout: 15))
         strip.tap()
         XCTAssert(app.navigationBars["Road closures"].waitForExistence(timeout: 5))

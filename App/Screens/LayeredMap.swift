@@ -60,8 +60,7 @@ struct LayeredMap: View {
     /// What must be read with the closures: that they are missing or the list may be short, and how old it is.
     private func closureNote(_ roads: MapRoads.Shown?) -> String? {
         guard let roads else { return data.objects.isRoadsUnread ? String(localized: "Road closures not available") : nil }
-        let words = [roads.warning, roads.age].compactMap(\.self)
-        return words.isEmpty ? nil : words.joined(separator: ". ")
+        return roads.note(\.dayAndClock)
     }
 
     /// Every row, whether it can show or not.
