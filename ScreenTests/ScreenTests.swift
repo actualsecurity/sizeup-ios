@@ -2808,10 +2808,90 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
         XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place.minY + 8)
         app.buttons["To station"].tap()
+        // (it says so, on the button: #129)
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        attach("tap-not-sent")
         sleep(1)
         XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
         answer("To station")
         XCTAssert(text("Your answer: To station").waitForExistence(timeout: 5))
+    }
+
+    /// A finger already down when the buttons move sends nothing, and that is said too.
+    func testAHeldFingerThroughAMoveSendsNothingAndSaysSo() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "3"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        let mayday = try alarm("1", ["incident_id": "1042"])
+        let spot = app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // (the mayday comes while the finger is down)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [hub, call] in
+            hub.answer("/snapshot", ["incidents": [call], "units": [], "alarms": [mayday], "server_time": Date.now.timeIntervalSince1970,
+                                     "epoch": NSNull(), "rev": "1a2b3c4d5e6f7a8b"])
+        }
+        spot.press(forDuration: 25)
+        XCTAssert(text("Mayday · E60 P1").exists, "it came while the finger was down")
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+    }
+
+    /// A finger put down while the buttons take no tap, and lifted once they do again: said, not lost.
+    func testAFingerPutDownWhileTheButtonsAreOffIsToldWhenLifted() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "6"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        try board([call], alarms: [alarm("1", ["incident_id": "1042"])])
+        XCTAssert(text("Mayday · E60 P1").waitForExistence(timeout: 15))
+        // (down now, up after they are on again)
+        app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 9)
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+    }
+
+    /// A finger on a button that moves away from under it is told, wherever it is lifted.
+    func testAFingerLeftBesideAButtonThatMovedAwayIsTold() throws {
+        app.launchEnvironment["SIZEUP_SETTLE"] = "3"
+        try openAnswering()
+        XCTAssert(app.buttons["To station"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        var call = try StubHub.example("Incident")
+        call["id"] = "1042"
+        // (two of them: pushed well past the slack iOS gives a finger beside a button)
+        let maydays = [try alarm("1", ["incident_id": "1042"]), try alarm("2", ["incident_id": "1042"])]
+        // (at its top edge: pushed down, the button is no longer under the finger)
+        let spot = app.buttons["To station"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06))
+        let place = spot.screenPoint.y
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [hub, call] in
+            hub.answer("/snapshot", ["incidents": [call], "units": [], "alarms": maydays, "server_time": Date.now.timeIntervalSince1970,
+                                     "epoch": NSNull(), "rev": "1a2b3c4d5e6f7a8b"])
+        }
+        spot.press(forDuration: 20)
+        XCTAssert(text("Mayday · E60 P1").exists, "it came while the finger was down")
+        XCTAssertGreaterThan(app.buttons["To station"].frame.minY, place + 75, "it left the finger")
+        XCTAssert(text("Not sent. Tap again").waitForExistence(timeout: 3))
+        XCTAssert(hub.sent("/me/incidents/1042/response").isEmpty)
+    }
+
+    /// The "Updating" bar takes no tap, and the last rig can be scrolled clear of it.
+    func testTheUpdatingBarCoversNoRigTile() throws {
+        // (the call was last read a minute ago by the server's clock: the bar stays up)
+        var call = try StubHub.example("IncidentDetail")
+        call["created_at"] = Date.now.timeIntervalSince1970 - 200
+        call["server_time"] = Date.now.timeIntervalSince1970 - 60
+        hub.answer("/incidents/1042", call)
+        try openGroupedRigs(drives: false, on: [], taken: "E99", crewOnly: "R99", more: 12)
+        let bar = text("Updating. Last update")
+        XCTAssert(bar.waitForExistence(timeout: 60))
+        for _ in 0..<4 { app.swipeUp(velocity: .fast) }
+        let last = rigTile("X12")
+        XCTAssert(last.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssert(bar.waitForExistence(timeout: 60))
+        XCTAssertLessThanOrEqual(last.frame.maxY, bar.frame.minY + 1, "\(last.frame) under \(bar.frame)")
+        last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssert(rigPage.waitForNonExistence(timeout: 5))
     }
 
     func testOneTapSaysImComing() throws {
@@ -2970,7 +3050,7 @@ final class ScreenTests: XCTestCase {
     }
 
     /// The page with driver lists (#1678): Casey has `taken` as its driver, and `crewOnly` has nobody but crew.
-    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil, driver: String = "Casey Example") throws {
+    private func openGroupedRigs(drives: Bool, on: [String], taken: String, crewOnly: String? = nil, driver: String = "Casey Example", more: Int = 0) throws {
         try openAnsweringSetUp(asksRig: true)
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["profiles": true],
                              "server_time": Date.now.timeIntervalSince1970, "epoch": NSNull()])
@@ -2979,6 +3059,10 @@ final class ScreenTests: XCTestCase {
         var rigs = try XCTUnwrap(choice["rigs"] as? [StubHub.JSON])
         rigs.append(["id": "8", "name": "E98", "title": "", "kind": "engine", "spare": true, "due": false, "place_id": "s1"])
         rigs.removeAll { $0["id"] as? String == "6" }                     // (E98 is the first station's spare here)
+        // (more at the last firehouse, for a page that has to be scrolled)
+        if more > 0, let place = rigs.first(where: { $0["name"] as? String == "TL99" })?["place_id"] {
+            rigs += (1...more).map { ["id": "x\($0)", "name": "X\($0)", "title": "", "kind": "engine", "spare": false, "due": false, "place_id": place] }
+        }
         func named(_ name: String) throws -> StubHub.JSON { try XCTUnwrap(rigs.first { $0["name"] as? String == name }) }
         choice["drives"] = drives
         choice["rigs"] = try on.map(named)
@@ -3809,11 +3893,9 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Duty"].tap()
         XCTAssert(text("Casey Example").waitForExistence(timeout: 5))
         XCTAssert(text("You're off duty").exists)
+        XCTAssert((app.sliders["How long"].value as? String ?? "").hasPrefix("12 hours, until"))
         try audit()
         app.buttons["Go on duty"].tap()
-        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
-        XCTAssert(hours.waitForExistence(timeout: 5))
-        settled(hours).tap()
         let start = Date.now
         while hub.sent("/me/duty").isEmpty, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         let sent = try XCTUnwrap(hub.sent("/me/duty").first)
@@ -4119,13 +4201,20 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Duty"].tap()
         XCTAssert(text("Set by automatic duty").waitForExistence(timeout: 5))
         XCTAssert(text("You're on duty until you leave the firehouse").exists)
+        // It ends by itself while hours are picked: they stay picked.
+        let picked = try slide(to: 0.15)
+        XCTAssert((1...11).contains(picked), "\(picked)")
+        roster["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now]
+        hub.answer("/duty", roster)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(text("You're off duty").waitForExistence(timeout: 15))
+        XCTAssert((app.sliders["How long"].value as? String ?? "").hasPrefix("\(picked) hour"))
         app.buttons["Go on duty"].tap()
-        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
-        XCTAssert(hours.waitForExistence(timeout: 5))
-        settled(hours).tap()
         start = Date.now
         while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssertEqual(hub.sent("/me/duty").last?["on"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(hub.sent("/me/duty").last?["until"] as? Double), Date.now.timeIntervalSince1970 + Double(picked) * 3600, accuracy: 120)
     }
 
     /// With no connection iOS is asked to wake the app when there is one: by a request at the hub's door that carries
@@ -4142,9 +4231,6 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Go on duty"].waitForExistence(timeout: 5))
         hub.goDown()
         app.buttons["Go on duty"].tap()
-        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '12 hours'")).firstMatch
-        XCTAssert(hours.waitForExistence(timeout: 5))
-        settled(hours).tap()
         // (the app's own requests all carry its sign-in)
         var bare: [String] { hub.asked("/meta").filter { !$0.contains("Authorization") } }
         let start = Date.now
@@ -4172,11 +4258,17 @@ final class ScreenTests: XCTestCase {
         XCTAssert(text("Example Engine Co. 1").waitForExistence(timeout: 5))
         XCTAssert(app.buttons["Where: Example Ladder Co. 2"].waitForExistence(timeout: 5))
         try audit()
+        // Sliding sends nothing by itself.
+        let picked = try slide(to: 0.15)
+        XCTAssert((1...11).contains(picked), "\(picked)")
+        keepPicture("duty-slider-off")
+        XCTAssert(hub.sent("/me/duty").isEmpty)
         app.buttons["Go on duty"].tap()
-        let hours = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '4 hours'")).firstMatch
-        XCTAssert(hours.waitForExistence(timeout: 5))
-        settled(hours).tap()
         XCTAssert(text("You're on duty until").waitForExistence(timeout: 5))
+        XCTAssertEqual(try XCTUnwrap(hub.sent("/me/duty").last?["until"] as? Double), now + Double(picked) * 3600, accuracy: 90)
+        XCTAssertEqual(app.sliders["How long"].value as? String, "About 2 hours left")
+        XCTAssertFalse(app.buttons["Change"].exists)
+        keepPicture("duty-slider-on")
         XCTAssertEqual(hub.sent("/me/duty").last?["place"] as? String, "example-ladder-2")
         // Moved: only that is sent, and the end stays as the hub has it.
         app.buttons["Where: Example Ladder Co. 2"].tap()
@@ -4187,6 +4279,31 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(hub.sent("/me/duty").count, 2)
         XCTAssertEqual(hub.sent("/me/duty").last?["place"] as? String, "")
         XCTAssertNil(hub.sent("/me/duty").last?["until"])
+        // Longer: only the new end is sent.
+        let longer = try slide(to: 0.6)
+        XCTAssertGreaterThan(longer, 2)
+        keepPicture("duty-slider-change")
+        app.buttons["Change"].tap()
+        let changed = Date.now
+        while hub.sent("/me/duty").count < 3, Date.now.timeIntervalSince(changed) < 5 { usleep(100_000) }
+        XCTAssertEqual(hub.sent("/me/duty").count, 3)
+        XCTAssertNil(hub.sent("/me/duty").last?["place"])
+        XCTAssertEqual(try XCTUnwrap(hub.sent("/me/duty").last?["until"] as? Double), now + Double(longer) * 3600, accuracy: 90)
+    }
+
+    private func keepPicture(_ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        (picture.name, picture.lifetime) = (name, .keepAlways)
+        add(picture)
+    }
+
+    /// Moves the duty slider, and gives the hours it then says.
+    private func slide(to position: CGFloat) throws -> Int {
+        let slider = app.sliders["How long"]
+        slider.adjust(toNormalizedSliderPosition: position)
+        let said = try XCTUnwrap(slider.value as? String)
+        XCTAssert(said.contains(", until "), said)
+        return try XCTUnwrap(Int(said.prefix { $0.isNumber }), said)
     }
 
     /// A menu slides open: a tap on the way hits its neighbour.
