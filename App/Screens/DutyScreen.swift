@@ -179,7 +179,8 @@ private struct MyDutyRow: View {
             .accessibilityValue(isUnmoved ? "About \(DutyLength.said(hours)) left" : "\(DutyLength.said(hours)), until \(end.day(from: now))")
             .sensoryFeedback(.selection, trigger: chosen)
         }
-        .onChange(of: isOnNext) { chosen = nil }
+        // (automatic duty coming on or ending by itself leaves what was picked: "Go on duty" stays and sends it)
+        .onChange(of: isOnNext && !isAutomatic) { chosen = nil }
     }
 
     private func send() {

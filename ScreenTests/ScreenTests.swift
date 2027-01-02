@@ -4056,10 +4056,20 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Duty"].tap()
         XCTAssert(text("Set by automatic duty").waitForExistence(timeout: 5))
         XCTAssert(text("You're on duty until you leave the firehouse").exists)
+        // It ends by itself while hours are picked: they stay picked.
+        let picked = try slide(to: 0.15)
+        XCTAssert((1...11).contains(picked), "\(picked)")
+        roster["mine"] = ["on": false, "since": NSNull(), "until": NSNull(), "updated_at": now]
+        hub.answer("/duty", roster)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(text("You're off duty").waitForExistence(timeout: 15))
+        XCTAssert((app.sliders["How long"].value as? String ?? "").hasPrefix("\(picked) hour"))
         app.buttons["Go on duty"].tap()
         start = Date.now
         while hub.sent("/me/duty").count < 2, Date.now.timeIntervalSince(start) < 5 { usleep(100_000) }
         XCTAssertEqual(hub.sent("/me/duty").last?["on"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(hub.sent("/me/duty").last?["until"] as? Double), Date.now.timeIntervalSince1970 + Double(picked) * 3600, accuracy: 120)
     }
 
     /// With no connection iOS is asked to wake the app when there is one: by a request at the hub's door that carries
