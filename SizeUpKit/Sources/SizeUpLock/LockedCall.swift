@@ -42,6 +42,12 @@ public struct LockedCall: Codable, Hashable, Sendable {
         rigs = try call.decodeIfPresent(String.self, forKey: .rigs)
     }
 
+    /// The hub's test of the card says so in front of each call's type (cut to 60 characters, prefix and all).
+    public static let testPrefix = "TEST · "
+    public var isTest: Bool { type.hasPrefix(Self.testPrefix) }
+    /// The type without that.
+    public var plainType: String { isTest ? String(type.dropFirst(Self.testPrefix.count)) : type }
+
     /// Where a tap on the lock screen goes: the app, on this call.
     public static func link(to call: String) -> URL? {
         call.addingPercentEncoding(withAllowedCharacters: .alphanumerics).flatMap { URL(string: "\(scheme):\($0)") }
@@ -95,6 +101,13 @@ public struct LockedCard: Codable, Hashable, Sendable {
     public var isSingle: Bool { open == 1 }
     /// With a mayday over two rows, each call's answer moves up beside its type.
     public var isTight: Bool { !isSingle && alarm != nil }
+    /// A test pushed while no call is open: one line "TEST", of nowhere and no time. Never a call.
+    public var isBareTest: Bool {
+        guard open == 1, let call = calls.first else { return false }
+        return call.type == "TEST" && call.address.isEmpty && call.opened == 0
+    }
+    /// The card is showing the hub's test, over the calls there are or alone.
+    public var isTest: Bool { isBareTest || calls.contains(where: \.isTest) }
     public var moreWords: String? { more > 0 ? "+ \(more) more \(more == 1 ? "call" : "calls")" : nil }
 
     /// Under a call: the person's answer and how many are coming. A row of several says when there is no answer.
@@ -115,7 +128,7 @@ public struct LockedCard: Codable, Hashable, Sendable {
     /// A card from before cards named their calls, given the name it was started with.
     public func naming(_ call: String) -> LockedCard {
         var card = self
-        if card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
+        if !isBareTest, card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
         return card
     }
 

@@ -128,11 +128,15 @@ final class LockScreen {
         }
     }
 
-    /// What the next card is made from: the one that is up, or the last one made.
+    /// What the next card is made from: what is up or the last one made.
     var previous: LockedCard? {
-        let up = running().map { $0.content.state.naming($0.attributes.call) }
-        guard let up, let last else { return up ?? last }
-        return last.asOf >= up.asOf ? last : up
+        LockedCard.basis(up: running().map { $0.content.state.naming($0.attributes.call) }, last: last, declined: declined)
+    }
+
+    /// Calls the person isn't coming to, and whether each was an emergency then. Kept here, and between runs: a card the
+    /// hub pushes says nothing of it.
+    private var declined = UserDefaults.standard.dictionary(forKey: "card_declined") as? [String: Bool] ?? [:] {
+        didSet { if declined != oldValue { UserDefaults.standard.set(declined, forKey: "card_declined") } }
     }
 
     /// The person opened a call. Not to be called for a notice.
@@ -153,6 +157,7 @@ final class LockScreen {
             if let card = previous?.declining(id) { show(card) }
         } else {
             declining.remove(id)
+            declined[id] = nil
             last?.declined[id] = nil
             // (a notice gets no card)
             if !isNotice { ask() }
@@ -160,12 +165,12 @@ final class LockScreen {
     }
 
     /// The newest of what is to be shown. `isLeaving`: the app is going off screen, so the age is brought up to date.
-    func show(_ card: LockedCard, isLeaving: Bool = false) {
+    func show(_ card: LockedCard, isLeaving: Bool = false, isOpening: Bool = false) {
         let activity = running()
-        let step = card.step(over: activity?.content.state, after: last, isOn: isOn, isWanted: isWanted, isLeaving: isLeaving)
+        let step = card.step(over: activity?.content.state, after: last, isOn: isOn, isWanted: isWanted, isLeaving: isLeaving, isOpening: isOpening)
         // (the app's list can be behind what a wake in the background has read)
         guard step != .ignore else { return }
-        last = card
+        (last, declined) = (card, card.declined)
         declining = []
         if let activity, !card.calls.isEmpty {
             isWanted = false
@@ -193,9 +198,31 @@ final class LockScreen {
         }
     }
 
+    #if DEBUG
+    /// `SIZEUP_CARD`: a content state as the hub would push it, put up at the start; `SIZEUP_CARD_STALE`: the seconds
+    /// until it is out of date. The Simulator is sent no such push.
+    func playDebugCard() {
+        let set = ProcessInfo.processInfo.environment
+        guard let text = set["SIZEUP_CARD"], let card = try? JSONDecoder().decode(LockedCard.self, from: Data(text.utf8)) else { return }
+        end(Set(Activity<CallAttributes>.activities.map(\.id)))
+        // (the one of the run before is no reason to take this one down when the calls are read)
+        (isOn, isWanted) = (false, false)
+        let stale = set["SIZEUP_CARD_STALE"].flatMap(Double.init) ?? 60
+        let up = try? Activity.request(attributes: CallAttributes(call: "1042"),
+                                       content: ActivityContent(state: card, staleDate: .now + (stale < 0 ? 60 : stale)))
+        // (a card can't be asked for already out of date: it is made so once it is up)
+        guard stale < 0, let up else { return }
+        let (id, old) = (up.id, ActivityContent(state: card, staleDate: .now - 1))
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            await Self.update(id, old)
+        }
+    }
+    #endif
+
     /// The phone is signed out: everything goes at once.
     func end() {
-        (last, declining) = (nil, [])
+        (last, declining, declined) = (nil, [], [:])
         takeDown()
         line.forget()
     }
@@ -326,11 +353,17 @@ struct LockScreenUpkeep: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            #if DEBUG
+            .task { lock.playDebugCard() }
+            #endif
             .onChange(of: News(card: card, asks: lock.asks, isOnScreen: phase == .active), initial: true) { _, news in
                 if let card = news.card { lock.show(card) }
             }
             .onChange(of: phase) { _, phase in
-                if phase == .active { lock.line.look() }
+                if phase == .active {
+                    lock.line.look()
+                    if let card { lock.show(card, isOpening: true) }
+                }
                 guard phase == .background else { return }
                 if let card { lock.show(card, isLeaving: true) }
                 lock.askToBeWoken()

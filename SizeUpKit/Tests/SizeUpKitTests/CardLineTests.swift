@@ -1,4 +1,5 @@
 import Foundation
+import SizeUpAPI
 import Testing
 import SizeUpLock
 @testable import SizeUpKit
@@ -161,7 +162,7 @@ import SizeUpLock
 
     @Test func everyExampleIsRead() throws {
         let examples = try examples(), states = examples.states
-        #expect(Set(states.keys) == ["one_call", "two_calls", "mayday", "closed", "test"])
+        #expect(Set(states.keys) == ["one_call", "two_calls", "mayday", "closed", "test", "test_no_call"])
         #expect(examples.attributes == ["call": "412"])
         let one = try #require(states["one_call"]?.calls.first)
         #expect(one == LockedCall(id: "412", type: "Structure fire", address: "100 Example Ave", isEmergency: true, opened: 1_798_000_000,
@@ -172,7 +173,9 @@ import SizeUpLock
         #expect(states["two_calls"]?.calls.last?.coming == nil)
         #expect(states["mayday"]?.alarm == .init(words: "MAYDAY · FG1", isDrill: false))
         #expect(states["closed"]?.calls.isEmpty == true)
-        #expect(states["test"]?.calls.first?.type == "TEST")
+        #expect(states["test"]?.calls.first?.type == "TEST · Structure fire")
+        #expect(states["test"]?.isTest == true && states["test"]?.isBareTest == false)
+        #expect(states["test_no_call"]?.isBareTest == true)
     }
 
     @Test func aStateWithOnlyWhatIsNeededOrMoreThanIsKnownIsRead() throws {
@@ -182,5 +185,94 @@ import SizeUpLock
             let card = try JSONDecoder().decode(LockedCard.self, from: Data(words.utf8))
             #expect(card.calls == [LockedCall(id: "1", type: "Alarm", address: "", isEmergency: false, opened: 0)])
         }
+    }
+}
+
+/// The hub's "TEST" push: seen long enough, never taken for a call or for what was read.
+@Suite struct TestCardTests {
+    private let call = LockedCall(id: "7", type: "Alarm", address: "100 Example Ave", isEmergency: false, opened: 1)
+    private let line = LockedCall(id: "", type: "TEST", address: "", isEmergency: false, opened: 0, answer: "")
+    private var real: LockedCard { LockedCard(calls: [call], asOf: 100) }
+    private var test: LockedCard { LockedCard(calls: [line], asOf: 500) }
+
+    @Test func itIsKnownByItsWordsAndIsGivenNoCallsName() {
+        #expect(test.isBareTest && test.isTest && !real.isTest)
+        #expect(test.naming("7").calls.first?.id == "")
+        #expect(!LockedCard(calls: [call, line], asOf: 1).isBareTest)
+    }
+
+    @Test func itStandsWhileThePhoneIsLockedAndGivesWayToOpeningNewsOrAMinute() {
+        func step(_ card: LockedCard, isLeaving: Bool = false, isOpening: Bool = false) -> LockedCard.Step {
+            card.step(over: test, after: real, isOn: true, isWanted: false, isLeaving: isLeaving, isOpening: isOpening)
+        }
+        // (read before the test's time: still not older than what is up)
+        #expect(step(real) == .keep)
+        #expect(step(real, isLeaving: true) == .keep)
+        #expect(step(real, isOpening: true) == .update)
+        var news = real
+        news.alarm = .init(words: "MAYDAY", isDrill: false)
+        #expect(step(news) == .update)
+        var later = real
+        later.asOf = 561
+        #expect(step(later) == .update)
+        #expect(LockedCard(calls: [], asOf: 100).step(over: test, after: real, isOn: true, isWanted: false) == .takeDown)
+    }
+
+    /// The test over the real calls: "TEST · " in front of each type.
+    private var over: LockedCard {
+        var card = real
+        card.calls[0].type = LockedCall.testPrefix + card.calls[0].type
+        card.asOf = 500
+        return card
+    }
+
+    @Test func aTestOverRealCallsGivesWayTheSameAndIsNotItselfNews() {
+        func step(_ card: LockedCard, after last: LockedCard?, isOpening: Bool = false) -> LockedCard.Step {
+            card.step(over: over, after: last, isOn: true, isWanted: false, isOpening: isOpening)
+        }
+        #expect(over.isTest && !over.isBareTest)
+        #expect(over.calls[0].plainType == "Alarm" && over.calls[0].id == "7")
+        #expect(step(real, after: real) == .keep)
+        #expect(step(real, after: nil) == .keep)
+        #expect(step(real, after: real, isOpening: true) == .update)
+        var corrected = real
+        corrected.calls[0].address = "200 Sample Street"
+        #expect(step(corrected, after: real) == .update)
+        #expect(step(corrected, after: nil) == .update)
+    }
+
+    @Test func aTypeCutToMakeRoomForTheWordIsNotNews() {
+        var long = real
+        long.calls[0].type = String(repeating: "x", count: 60)
+        var shown = long
+        shown.calls[0].type = String((LockedCall.testPrefix + long.calls[0].type).prefix(60))
+        #expect(long.step(over: shown, after: nil, isOn: true, isWanted: false) == .keep)
+    }
+}
+
+/// A push puts up a card that says nothing of what this phone said "Not coming" to.
+@Suite struct DeclinedAfterAPushTests {
+    private let now = 1000.0
+
+    private func call(_ id: String, isEmergency: Bool = false) throws -> SizeUp {
+        let json = try fixture("Incident").merging(["id": id, "emergency": isEmergency]) { $1 }
+        return SizeUp(try JSONDecoder().decode(Components.Schemas.Incident.self, from: JSONSerialization.data(withJSONObject: json)), asOf: now)
+    }
+
+    private func next(_ open: [SizeUp], declined: [String: Bool]) -> LockedCard? {
+        // (the push: newer than anything made here, and without `declined`)
+        let basis = LockedCard.basis(up: LockedCard(calls: [], asOf: 900), last: nil, declined: declined)
+        return LockedCard.of(open, asOf: Date(timeIntervalSince1970: now), answers: [:], alarms: [], previous: basis)
+    }
+
+    @Test func itDoesNotComeBack() throws {
+        let card = try #require(next([try call("1"), try call("2")], declined: ["1": false]))
+        #expect(card.calls.map(\.id) == ["2"])
+        #expect(card.declined == ["1": false])
+    }
+
+    @Test func oneThatBecameAnEmergencySinceDoes() throws {
+        let card = try #require(next([try call("1", isEmergency: true)], declined: ["1": false]))
+        #expect(card.calls.map(\.id) == ["1"])
     }
 }

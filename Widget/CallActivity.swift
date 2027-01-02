@@ -17,21 +17,28 @@ struct CallActivity: Widget {
         ActivityConfiguration(for: CallAttributes.self) { context in
             let card = context.state.naming(context.attributes.call)
             LockScreenCard(card: card, isOld: context.isStale)
-                .widgetURL(LockedCall.link(to: card.calls.first?.id ?? ""))
+                .widgetURL(card.isBareTest ? LockedCall.listLink : LockedCall.link(to: card.calls.first?.id ?? ""))
         } dynamicIsland: { context in
             let card = context.state.naming(context.attributes.call)
             let call = card.calls.first
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Text(call?.type ?? "").font(.headline).foregroundStyle(call?.isEmergency == true ? Color.emergency : .white).lineLimit(2)
+                    Text(card.isBareTest ? "TEST" : call?.type ?? "").font(.headline)
+                        .foregroundStyle(call?.isEmergency == true ? Color.emergency : .white).lineLimit(2)
+                        // (clear of the island's corner)
+                        .minimumScaleFactor(0.8).padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) { if let call { Running(since: call.opened).font(.headline) } }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let alarm = card.alarm { AlarmLine(alarm: alarm) }
-                        if let call, !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7) }
-                        if card.open > 1 { Text("\(card.open) calls open").font(.subheadline.bold()) }
-                        if let call { Footer(card: card, call: call, isOld: context.isStale) }
+                        if card.isBareTest {
+                            TestWords(card: card, isOld: context.isStale)
+                        } else {
+                            if let call, !call.address.isEmpty { Text(call.address).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7) }
+                            if card.open > 1 { Text("\(card.open) calls open").font(.subheadline.bold()) }
+                            if let call { Footer(card: card, call: call, isOld: context.isStale) }
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -41,11 +48,14 @@ struct CallActivity: Widget {
                     if card.open > 1 { Text("\(card.open)").font(.headline).accessibilityLabel("\(card.open) calls open") }
                 }
             } compactTrailing: {
-                if let call { Running(since: call.opened).frame(maxWidth: 52) }
+                // (the mayday has the other side: the test is still said)
+                if card.isTest, card.alarm != nil {
+                    Text("TEST").font(.caption.bold())
+                } else if let call { Running(since: call.opened).frame(maxWidth: 52) }
             } minimal: {
                 Sign(card: card, isOld: context.isStale)
             }
-            .widgetURL(LockedCall.link(to: call?.id ?? ""))
+            .widgetURL(card.isBareTest ? LockedCall.listLink : LockedCall.link(to: call?.id ?? ""))
         }
     }
 }
@@ -60,7 +70,9 @@ private struct LockScreenCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let alarm = card.alarm { AlarmLine(alarm: alarm).padding(.bottom, 2) }
-            if card.isSingle, let call = card.calls.first {
+            if card.isBareTest {
+                TestWords(card: card, isOld: isOld)
+            } else if card.isSingle, let call = card.calls.first {
                 One(card: card, call: call, isOld: isOld)
             } else {
                 ForEach(card.calls, id: \.id) { call in
@@ -72,7 +84,7 @@ private struct LockScreenCard: View {
                         Link(destination: LockedCall.listLink) { Text(more).font(.subheadline.bold()) }
                     }
                     Spacer()
-                    AsOf(asOf: card.asOf, isOld: isOld)
+                    AsOf(asOf: card.asOf, isOld: isOld, isTest: card.isTest)
                 }
                 .padding(.top, 2)
             }
@@ -88,6 +100,26 @@ private struct LockScreenCard: View {
     }
 }
 
+/// The hub's test of the card: it says so first, in place of everything a call would say.
+private struct TestWords: View {
+    let card: LockedCard
+    let isOld: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("TEST · not a call").font(.title2.bold())
+            if isOld {
+                Text("Out of date. Open Sizeup.").font(.headline).foregroundStyle(.black)
+                    .padding(.horizontal, 6).background(Color.stale, in: .rect(cornerRadius: 4))
+            } else {
+                // (a mayday over a test is no test)
+                Text(card.alarm == nil ? "Lock screen card" : "The alert above still stands").font(.headline)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct One: View {
     let card: LockedCard
     let call: LockedCall
@@ -95,7 +127,7 @@ private struct One: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(call.type).font(.headline).foregroundStyle(call.isEmergency ? Color.emergency : .white).lineLimit(1)
+            TypeLine(call: call).font(.headline)
             Spacer()
             Running(since: call.opened).font(.title3.bold())
         }
@@ -118,8 +150,7 @@ private struct Row: View {
         Link(destination: LockedCall.link(to: call.id) ?? LockedCall.listLink) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(call.type).foregroundStyle(call.isEmergency ? Color.emergency : .white)
-                        .font(.subheadline.bold()).lineLimit(1)
+                    TypeLine(call: call).font(.subheadline.bold())
                     if isTight, !answers.isEmpty { Text(answers).font(.subheadline).lineLimit(1).layoutPriority(1) }
                     Spacer(minLength: 0)
                     Running(since: call.opened).font(.subheadline.bold()).frame(width: 64, alignment: .trailing)
@@ -156,18 +187,32 @@ private struct Footer: View {
             Text(card.answers(call))
                 .font(.subheadline.bold()).lineLimit(2)
             Spacer()
-            AsOf(asOf: card.asOf, isOld: isOld)
+            AsOf(asOf: card.asOf, isOld: isOld, isTest: card.isTest)
         }
+    }
+}
+
+/// A call's type, cut short where it must be; a test's "TEST" never is.
+private struct TypeLine: View {
+    let call: LockedCall
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if call.isTest { Text("TEST ·").fixedSize() }
+            Text(call.plainType).lineLimit(1)
+        }
+        .foregroundStyle(call.isEmergency ? Color.emergency : .white)
     }
 }
 
 private struct AsOf: View {
     let asOf: Double
     let isOld: Bool
+    var isTest = false
 
     var body: some View {
         // (the app isn't reading the hub: a mayday, a new call or a close would not show here)
-        Text(isOld ? "Tap to update · as of \(clock)" : "as of \(clock)")
+        Text(isOld ? isTest ? "Out of date. Open Sizeup." : "Tap to update · as of \(clock)" : "as of \(clock)")
             .font(.subheadline.bold()).monospacedDigit().lineLimit(1)
             .foregroundStyle(isOld ? .black : .white.opacity(0.75))
             .padding(.horizontal, isOld ? 6 : 0)
@@ -207,6 +252,9 @@ private struct Sign: View {
         if let alarm = card.alarm {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(alarm.isDrill ? Color.drill : .emergency)
                 .accessibilityLabel(alarm.words)
+        } else if card.isTest {
+            Text("TEST").font(.system(size: 11, weight: .heavy)).foregroundStyle(isOld ? Color.stale : .white)
+                .accessibilityLabel(isOld ? "Test card, out of date" : "Test card")
         } else {
             let call = card.calls.first
             Image(systemName: isOld ? "clock.badge.exclamationmark" : "flame.fill")

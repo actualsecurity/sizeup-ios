@@ -1,5 +1,5 @@
-# sizeup f717a49530158937f2e149f938bd2eaa51a5debf api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
-# A local merge: sizeup main 5db484e2 with live card (c0894a77), 1644 and 1696, none merged yet.
+# sizeup 5d8b5c6e893ccb72fb102167068b5ede4f97c984 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# A local merge: sizeup main 5db484e2 with live card (bee1751b8), 1644 and 1696, none merged yet.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
