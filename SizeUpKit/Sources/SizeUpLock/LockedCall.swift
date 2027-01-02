@@ -18,11 +18,28 @@ public struct LockedCall: Codable, Hashable, Sendable {
     public var coming: Int?
     /// The person said they are on their way to it, or there.
     public var isGoing: Bool
+    /// The rigs on scene or responding, in the hub's words; only a push from it says them.
+    public var rigs: String?
 
     public init(id: String, type: String, address: String, isEmergency: Bool, opened: Double,
-                answer: String? = nil, coming: Int? = nil, isGoing: Bool = false) {
+                answer: String? = nil, coming: Int? = nil, isGoing: Bool = false, rigs: String? = nil) {
         (self.id, self.type, self.address, self.isEmergency, self.opened) = (id, type, address, isEmergency, opened)
-        (self.answer, self.coming, self.isGoing) = (answer, coming, isGoing)
+        (self.answer, self.coming, self.isGoing, self.rigs) = (answer, coming, isGoing, rigs)
+    }
+
+    /// A push may leave out, or send null for, anything but the id and the type: iOS drops a whole update that can't be
+    /// read. A field added later must be one that may be missing; one this version doesn't know is ignored.
+    public init(from decoder: any Decoder) throws {
+        let call = try decoder.container(keyedBy: CodingKeys.self)
+        id = try call.decode(String.self, forKey: .id)
+        type = try call.decode(String.self, forKey: .type)
+        address = try call.decodeIfPresent(String.self, forKey: .address) ?? ""
+        isEmergency = try call.decodeIfPresent(Bool.self, forKey: .isEmergency) ?? false
+        opened = try call.decodeIfPresent(Double.self, forKey: .opened) ?? 0
+        answer = try call.decodeIfPresent(String.self, forKey: .answer)
+        coming = try call.decodeIfPresent(Int.self, forKey: .coming)
+        isGoing = try call.decodeIfPresent(Bool.self, forKey: .isGoing) ?? false
+        rigs = try call.decodeIfPresent(String.self, forKey: .rigs)
     }
 
     /// Where a tap on the lock screen goes: the app, on this call.
@@ -50,6 +67,11 @@ public struct LockedCard: Codable, Hashable, Sendable {
         public var words: String
         public var isDrill: Bool
         public init(words: String, isDrill: Bool) { (self.words, self.isDrill) = (words, isDrill) }
+        public init(from decoder: any Decoder) throws {
+            let alarm = try decoder.container(keyedBy: CodingKeys.self)
+            words = try alarm.decode(String.self, forKey: .words)
+            isDrill = try alarm.decodeIfPresent(Bool.self, forKey: .isDrill) ?? false
+        }
     }
 
     /// In the card's order.

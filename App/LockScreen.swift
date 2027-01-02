@@ -44,10 +44,13 @@ final class LockScreen {
     init(client: HubClient?, crew: Crew) {
         (self.client, self.crew) = (client, crew)
         let kept = UserDefaults.standard
-        line = CardLine(hub: client, isSandbox: AlertAddress.isSandbox,
-                        known: CardFeatures(updates: kept.bool(forKey: "live_card"), starts: kept.bool(forKey: "live_card_start"))) {
-            kept.set($0.updates, forKey: "live_card")
-            kept.set($0.starts, forKey: "live_card_start")
+        let memory = CardMemory(features: CardFeatures(updates: kept.bool(forKey: "live_card"), starts: kept.bool(forKey: "live_card_start")),
+                                seq: kept.integer(forKey: "card_seq"), activity: kept.string(forKey: "card_activity"))
+        line = CardLine(hub: client, isSandbox: AlertAddress.isSandbox, memory: memory) {
+            kept.set($0.features.updates, forKey: "live_card")
+            kept.set($0.features.starts, forKey: "live_card_start")
+            kept.set($0.seq, forKey: "card_seq")
+            kept.set($0.activity, forKey: "card_activity")
         }
         // (left from before iOS ended the app, or by the version before)
         isOn = running() != nil

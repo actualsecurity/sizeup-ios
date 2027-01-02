@@ -99,7 +99,9 @@ private struct One: View {
             Spacer()
             Running(since: call.opened).font(.title3.bold())
         }
-        if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6) }
+        // (one line of the address with the rigs under it: the card has only so much height)
+        if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(call.rigs == nil ? 2 : 1).minimumScaleFactor(0.6) }
+        if let rigs = call.rigs, !rigs.isEmpty { Text(rigs).font(.subheadline.bold()).lineLimit(1) }
         Footer(card: card, call: call, isOld: isOld).padding(.top, 4)
     }
 }

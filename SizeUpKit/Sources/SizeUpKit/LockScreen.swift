@@ -75,6 +75,8 @@ extension LockedCard {
             }
             if call.isNotice { continue }
             var shown = LockedCall(call)
+            // (only the hub says it: kept as its last push had it)
+            shown.rigs = last?.rigs
             if isNotComing {
                 (shown.answer, shown.coming) = (answer?.words ?? last?.answer ?? "Not coming", answer?.coming ?? last?.coming)
             } else if let answer {

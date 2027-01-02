@@ -11,9 +11,9 @@ extension HubClient: CardHub {
         }
     }
 
-    public func keepCard(_ card: CardAddress, isSandbox: Bool) async throws(HubFailure) {
+    public func keepCard(_ card: CardAddress, isSandbox: Bool, seq: Int) async throws(HubFailure) {
         let body = Components.Schemas.CardToken(token: Self.hex(card.token), environment: isSandbox ? .sandbox : .production,
-                                                activityId: card.activity, incident: card.incident)
+                                                activityId: card.activity, incident: card.incident, seq: seq)
         switch try await reaching({ try await api.putMyCard(body: .json(body)) }) {
         case .noContent: return
         case .unauthorized: throw .signInNeeded
@@ -26,9 +26,10 @@ extension HubClient: CardHub {
         }
     }
 
-    public func dropCard() async throws(HubFailure) {
-        switch try await reaching({ try await api.deleteMyCard() }) {
+    public func dropCard(activity: String, seq: Int) async throws(HubFailure) {
+        switch try await reaching({ try await api.deleteMyCard(query: .init(activityId: activity, seq: seq)) }) {
         case .noContent: return
+        case .badRequest: throw .unexpected
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed
@@ -37,8 +38,8 @@ extension HubClient: CardHub {
         }
     }
 
-    public func keepCardStart(_ token: Data, isSandbox: Bool) async throws(HubFailure) {
-        let body = Components.Schemas.CardStartToken(token: Self.hex(token), environment: isSandbox ? .sandbox : .production)
+    public func keepCardStart(_ token: Data, isSandbox: Bool, seq: Int) async throws(HubFailure) {
+        let body = Components.Schemas.CardStartToken(token: Self.hex(token), environment: isSandbox ? .sandbox : .production, seq: seq)
         switch try await reaching({ try await api.putMyCardStart(body: .json(body)) }) {
         case .noContent: return
         case .unauthorized: throw .signInNeeded
@@ -50,9 +51,10 @@ extension HubClient: CardHub {
         }
     }
 
-    public func dropCardStart() async throws(HubFailure) {
-        switch try await reaching({ try await api.deleteMyCardStart() }) {
+    public func dropCardStart(seq: Int) async throws(HubFailure) {
+        switch try await reaching({ try await api.deleteMyCardStart(query: .init(seq: seq)) }) {
         case .noContent: return
+        case .badRequest: throw .unexpected
         case .unauthorized: throw .signInNeeded
         case .forbidden: throw .notAllowed
         case .notFound: throw .notServed
