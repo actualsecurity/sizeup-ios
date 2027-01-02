@@ -121,3 +121,48 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
     let shown = map(calls: [call], units: [unit("1"), unit("2")], places: [place("1", 10.01), place("2", 10.01)])
     #expect(shown.rigs.map { $0.drawn ?? $0.point } == [call.point, call.point].compactMap(\.self))
 }
+
+/// No rig is ever set around a call: those with no live place there are at its one point, on both maps.
+@Test func rigsWithNoLivePlaceAtACallShareOnePoint() throws {
+    let call = try mapCall(units: [("1", "DP"), ("2", "DP"), ("3", "DP")])
+    let places = ["1", "2", "3"].map { place($0, 10.01, live: false) }
+    let shown = map(calls: [call], units: [unit("1"), unit("2"), unit("3")], places: places)
+    #expect(shown.rigs.count == 3 && Set(shown.rigs.map { $0.drawn ?? $0.point }) == [Point(latitude: 10.01, longitude: 20)])
+    // (on the call's own map one mark with their codes)
+    let marks = RigMark.marks(of: places, on: call, now: now)
+    #expect(marks.count == 1 && marks[0].names == ["E91", "E92", "E93"] && marks[0].drawn == marks[0].point)
+}
+
+@Test func theRigsInQuartersKeepTheDepartmentsOrderAndThoseNotGoneSayTheirFirehouse() throws {
+    // (the list of units is in the department's order: the out of service one is not moved to the end)
+    let units = [unit("3"), unit("1", .outOfService), unit("2")]
+    let places = ["1", "2", "3"].map { place($0, house.point.latitude) }
+    let quartered = try #require(map(units: units, places: places, firehouses: [house]).firehouses.first)
+    #expect(quartered.rigs.map(\.id) == ["3", "1", "2"] && quartered.out == nil)
+    let call = try mapCall(units: [("1", "DP"), ("2", "OL")])
+    let sent = map(calls: [call], units: [unit("1"), unit("2")],
+                   places: [place("1", house.point.latitude), place("2", 10.01)], firehouses: [house])
+    #expect(sent.rigs.map(\.house) == [house.id, nil])
+}
+
+struct BaysTests {
+    private func rig(_ name: String) -> Bays.Rig { Bays.Rig(id: name, width: 10, length: 30) }
+
+    @Test func theyStandSideBySideInFrontOfTheSignInTheOrderGiven() {
+        let rigs = ["E2", "L1", "E1", "E10"].map(rig)
+        let south = Bays.place(rigs, heading: 180, clear: 20)
+        // (one line in front of the sign, none over it, read from left to right)
+        #expect(Set(south.values.map { $0.y.rounded() }) == [35])
+        #expect(["E2", "L1", "E1", "E10"].map { south[$0]!.x.rounded() } == [-21, -7, 7, 21])
+        let east = Bays.place(rigs, heading: 90, clear: 20)
+        #expect(Set(east.values.map { $0.x.rounded() }) == [35])
+        #expect(["E2", "L1", "E1", "E10"].map { east[$0]!.y.rounded() } == [-21, -7, 7, 21])
+    }
+
+    @Test func notKnownWhichWayTheyPointNorthAndElevenStayInOneRow() {
+        let rigs = (1...11).map { rig("E\($0)") }
+        let spots = Bays.place(rigs, heading: nil, clear: 20)
+        #expect(Set(spots.values.map { $0.y.rounded() }) == [-35])
+        #expect((1...10).allSatisfy { spots["E\($0)"]!.x < spots["E\($0 + 1)"]!.x })
+    }
+}

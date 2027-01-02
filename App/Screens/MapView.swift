@@ -20,6 +20,8 @@ struct MapView: UIViewRepresentable {
     var name: LocalizedStringResource = "Map"
     /// What the page's own buttons lie over.
     var covered = EdgeInsets()
+    /// What has its card open.
+    var picked: MapPick? = nil
     var onPick: (MapPick?) -> Void = { _ in }
     var onMoved: () -> Void = {}
     /// The area in view and its zoom, each time it comes to rest.
@@ -61,11 +63,34 @@ struct MapView: UIViewRepresentable {
                                                              isOnScene: rig.call != nil && !rig.isGoing)
             scene.marks[scene.marks.count - 1].order = scene.marks[scene.marks.count - 1].rig?.layer ?? 0
         }
+        let detail = MapLookFile.shared.zooms.detail
+        // (sent but still at its firehouse: farther out, one mark beside the sign with their codes)
+        let leaving = Dictionary(grouping: content.rigs.filter { rig in content.firehouses.contains { $0.id == rig.house } }, by: \.house)
+        for rig in content.rigs where rig.house.map({ leaving[$0] != nil }) == true {
+            if let at = scene.marks.firstIndex(where: { $0.id == "rig:\(rig.id)" }) { scene.marks[at].from = detail }
+        }
         for house in content.firehouses {
-            let inside = house.rigs.map(\.code), said = house.rigs.map(\.said)
-            add(.firehouse(house.id), .firehouse, .firehouse(codes: inside.count > 4 ? String(localized: "\(inside.count) rigs") : inside.joined(separator: " ")),
-                house.point, id: "firehouse:\(house.id)", title: house.name,
-                detail: said.isEmpty ? "" : String(localized: "In quarters: \(said.joined(separator: ", "))"))
+            let names = house.rigs.map(\.name), isPicked = picked == .firehouse(house.id)
+            let said = names.isEmpty ? "" : String(localized: "In quarters: \(names.joined(separator: ", "))")
+            // (farther out its count, close in its rigs themselves)
+            let sent = (leaving[house.id] ?? []).map(\.name)
+            let away = sent.isEmpty ? "" : String(localized: "Sent: \(sent.joined(separator: ", "))")
+            add(.firehouse(house.id), .firehouse,
+                .firehouse(count: house.rigs.count, isPicked: isPicked, away: sent.isEmpty ? "" : MapStacks.codes(sent)),
+                house.point, id: "firehouse:\(house.id)#far", title: house.name,
+                detail: [said, away].filter { !$0.isEmpty }.joined(separator: ". "))
+            scene.marks[scene.marks.count - 1].upTo = detail
+            add(.firehouse(house.id), .firehouse, .firehouse(count: 0, isPicked: isPicked), house.point, id: "firehouse:\(house.id)",
+                title: house.name, detail: said, from: detail)
+            scene.marks[scene.marks.count - 1].out = house.out
+            for rig in house.rigs {
+                add(.firehouse(house.id), .rig, .closure(isFull: true), house.point, id: "quartered:\(rig.id)", title: rig.name,
+                    detail: rig.isOutOfService ? String(localized: "OOS, in quarters") : String(localized: "in quarters"), order: 1, from: detail)
+                scene.marks[scene.marks.count - 1].isInBay = true
+                scene.marks[scene.marks.count - 1].out = house.out
+                scene.marks[scene.marks.count - 1].rig = RigSign(kind: rig.vehicle, code: rig.name,
+                                                                 state: rig.isOutOfService ? .outOfService : .other, heading: nil)
+            }
         }
         for person in content.people {
             add(.person(person.id), .person, .person(isStale: person.isStale), person.drawn, id: "person:\(person.id)",
@@ -96,11 +121,16 @@ struct MapView: UIViewRepresentable {
         scene.closures = closures
         for closure in closures { picks["closure:\(closure.id)"] = .closure(closure.id) }
         scene.outlines = outlines
-        scene.said = scene.marks.filter { !$0.id.hasSuffix("#far") }.map(\.spoken).joined(separator: ". ")
+        scene.pickedAt = picked.flatMap { picked in scene.marks.first { picks[$0.id] == picked }?.point }
+        // (each thing once: a firehouse has a mark for each side of the zoom it changes at, and says its rigs itself)
+        scene.said = scene.marks.filter { !($0.id.hasPrefix("hydrant:") && $0.id.hasSuffix("#far")) && !$0.id.hasPrefix("quartered:")
+            && !($0.id.hasPrefix("firehouse:") && !$0.id.hasSuffix("#far")) }.map(\.spoken).joined(separator: ". ")
         last.canvas.onPick = { [onPick] id in onPick(id.flatMap { picks[$0] }) }
         let lines = Dictionary(scene.marks.map { ($0.id, [$0.title, $0.detail].filter { !$0.isEmpty }.joined(separator: " · ")) }) { first, _ in first }
         last.canvas.onPickSeveral = { [onPick] ids in
             let rigs = ids.compactMap { if case .rig(let id) = picks[$0] { id } else { String?.none } }
+            // (rigs of one firehouse, or it and its rigs: its card lists them)
+            if let first = ids.first.flatMap({ picks[$0] }), case .firehouse = first, ids.allSatisfy({ picks[$0] == first }) { return onPick(first) }
             onPick(rigs.count == ids.count ? .rigs(rigs) : .several(ids.compactMap { lines[$0] }))
         }
         last.canvas.onMoved = onMoved

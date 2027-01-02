@@ -21,28 +21,49 @@ struct LayeredMap: View {
     @State private var filesChanged = 0
     @State private var around = MapLayers.Around.nothing
     @State private var credit = ""
+    @State private var zoom: Double?
     /// What was switched, for the call it was switched on: every new call starts at the defaults.
     @AppStorage("map.callLayers") private var stored = ""
 
     private var choices: MapLayerChoices { MapLayerChoices(stored: stored, call: call.id) }
 
-    /// Only what there is something of is in the list.
-    private var offered: [MapLayerGroup] {
-        MapLayerGroup.all.compactMap { group in
-            let rows = group.rows.filter { row in
-                switch row.source {
-                case .builtIn(let group): around.offered.contains(group)
-                case .aerial: MapStyle.aerial != nil
-                case .call:
-                    switch row.id {
-                    case "hydrants": if case .known(let water) = water { !water.usable.isEmpty || !water.unusable.isEmpty } else { false }
-                    case "points": call.facts.values.contains { $0.contains { $0.point != nil } }
-                    case "rigs": !rigs.isEmpty
-                    default: false
-                    }
+    /// Why there is nothing of a row here; nil when it can show.
+    private func lack(_ row: MapLayerGroup.Row) -> String? {
+        switch row.source {
+        case .builtIn(let group): around.offered.contains(group) ? nil : String(localized: "None near")
+        case .aerial: nil
+        case .call:
+            switch row.id {
+            case "hydrants":
+                switch water {
+                case .known(let water): water.usable.isEmpty && water.unusable.isEmpty ? String(localized: "None near") : nil
+                case .unread: String(localized: "Hydrants not available")
+                case .notKnown: String(localized: "Not available yet")
+                case nil: String(localized: "Loading")
                 }
+            case "points": call.facts.values.contains { $0.contains { $0.point != nil } } ? nil : String(localized: "None on this call")
+            case "rigs": rigs.isEmpty ? String(localized: "None on this call") : nil
+            // (the call's map draws no closed streets yet)
+            default: String(localized: "Not available yet")
             }
-            return rows.isEmpty ? nil : MapLayerGroup(id: group.id, title: group.title, rows: rows)
+        }
+    }
+
+    /// Every row, whether it can show or not.
+    private var offered: [MapLayerGroup] {
+        MapLayerGroup.all.map { group in
+            MapLayerGroup(id: group.id, title: group.title, rows: group.rows.filter { $0.source != .aerial || MapStyle.aerial != nil })
+        }
+    }
+
+    /// The zoom from which a row shows.
+    private static func from(_ row: MapLayerGroup.Row) -> Double {
+        let zooms = MapLookFile.shared.zooms
+        return switch row.id {
+        case "points": zooms.callPoints
+        case "railroad": zooms.mileposts
+        case "highway": zooms.exits
+        default: 0
         }
     }
 
@@ -53,7 +74,7 @@ struct LayeredMap: View {
 
     var body: some View {
         let offered = offered
-        let rows = offered.flatMap(\.rows)
+        let rows = offered.flatMap(\.rows).filter { lack($0) == nil }
         let shown = Set(rows.compactMap { row -> MapLayers.Group? in if case .builtIn(let group) = row.source, isOn(row) { group } else { nil } })
         let hidden = Set(rows.filter { !isOn($0) }.map(\.id))
         VStack(alignment: .leading, spacing: 8) {
@@ -61,9 +82,10 @@ struct LayeredMap: View {
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
             CallMap(call: call, water: water, outlines: outlines, rigs: rigs, units: live.units, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
-                    layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden, hasButton: !offered.isEmpty, name: name)
+                    layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden, hasButton: true, name: name,
+                    onZoom: { new in Task { zoom = new } })
                 .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
-                .overlay(alignment: .topLeading) { if !offered.isEmpty { button(offered) } }
+                .overlay(alignment: .topLeading) { button(offered) }
         }
         .task(id: Looked(point: call.point, versions: hub.layers.map { $0.version + $0.credit })) { await look() }
         .onReceive(NotificationCenter.default.publisher(for: .mapDataChanged).receive(on: DispatchQueue.main)) { _ in filesChanged += 1 }
@@ -118,7 +140,8 @@ struct LayeredMap: View {
             chosen.set(row.id, on)
             stored = chosen.stored(in: stored, call: call.id)
         })
-        return Toggle(name, isOn: isShown)
+        let from = Self.from(row)
+        return MapLayerToggle(name: name, isOn: isShown, missing: lack(row), isZoomedOut: isOn(row) && (zoom ?? from) < from)
     }
 
     /// Never a guess about which track, nor which direction.

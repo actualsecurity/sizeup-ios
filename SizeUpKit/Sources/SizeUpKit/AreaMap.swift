@@ -28,6 +28,8 @@ public struct AreaMap: Hashable, Sendable {
         public var isRun = false
         /// The vehicle it is drawn as.
         public var vehicle = VehicleKind.other
+        /// The firehouse it is sent from and hasn't left yet.
+        public var house: String? = nil
 
         public var id: String { place.id }
         public var name: String { place.name }
@@ -42,18 +44,17 @@ public struct AreaMap: Hashable, Sendable {
     public struct Quartered: Hashable, Sendable, Identifiable {
         public let id, name, status: String
         public let isOutOfService: Bool
+        /// A rig in quarters is where it belongs, however that is known: only an old live place is still said.
         public let sureness: RigMark.Sureness
-
-        /// On the firehouse's sign: one only reckoned to be in is marked, like an assumed class.
-        public var code: String { sureness == .estimated ? "\(name)?" : name }
-        /// In words, on its card and to VoiceOver.
-        public var said: String { sureness == .estimated ? String(localized: "\(name), estimated") : name }
+        public var vehicle = VehicleKind.other
     }
 
     public struct Station: Hashable, Sendable, Identifiable {
         public let id, name: String
         public let point: Point
         public let rigs: [Quartered]
+        /// The way their noses point, degrees true; nil where not known.
+        public var out: Double? = nil
     }
 
     public let calls: [Call]
@@ -83,17 +84,23 @@ public struct AreaMap: Hashable, Sendable {
             if !isOnACall, let unit,
                let house = firehouses.map({ ($0.id, $0.point.metres(to: place.point)) }).filter({ $0.1 <= Self.inQuarters }).min(by: { $0.1 < $1.1 }) {
                 quartered[house.0, default: []].append(Quartered(id: unit.id, name: unit.name, status: status,
-                                                                 isOutOfService: unit.state == .outOfService, sureness: sureness))
+                                                                 isOutOfService: unit.state == .outOfService, sureness: sureness,
+                                                                 vehicle: VehicleKind(kind: unit.kind, name: unit.name)))
                 continue
             }
             let isGoing = on?.units.first { $0.id == place.id }.map { $0.progress != .onScene } ?? false
+            let house = isGoing ? firehouses.map({ ($0.id, $0.point.metres(to: place.point)) }).filter({ $0.1 <= Self.inQuarters })
+                .min(by: { $0.1 < $1.1 })?.0 : nil
             rigs.append(Rig(place: place, sureness: sureness, status: status, call: on?.id, isGoing: isGoing,
                             drawn: place.spot?.point, isRun: sureness == .live && place.isRun,
-                            vehicle: VehicleKind(kind: unit?.kind ?? "", name: place.name)))
+                            vehicle: VehicleKind(kind: unit?.kind ?? "", name: place.name), house: house))
         }
         self.rigs = rigs.sorted { $0.id < $1.id }
+        // (in the department's own order, as the list of units comes: never by status or name)
+        let order = Dictionary(units.enumerated().map { ($1.id, $0) }) { first, _ in first }
         self.firehouses = firehouses.map { house in
-            Station(id: house.id, name: house.name, point: house.point, rigs: (quartered[house.id] ?? []).sorted { $0.name < $1.name })
+            Station(id: house.id, name: house.name, point: house.point,
+                    rigs: (quartered[house.id] ?? []).sorted { order[$0.id, default: 0] < order[$1.id, default: 0] }, out: house.out)
         }
         let shown = Set(open.map(\.id))
         self.people = people.filter { shown.contains($0.call) }

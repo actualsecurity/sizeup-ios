@@ -74,7 +74,7 @@ public struct MapStations: Hashable, Sendable {
 
     public init(json: Data) throws {
         stations = try JSONDecoder().decode(Wire.self, from: json).firehouses.compactMap(\.value).map { one in
-            Station(house: Firehouse(id: one.id, name: one.name, point: Point(latitude: one.lat, longitude: one.lon)),
+            Station(house: Firehouse(id: one.id, name: one.name, point: Point(latitude: one.lat, longitude: one.lon), out: one.out),
                     short: one.short, address: one.address, units: one.units ?? [])
         }
     }
@@ -86,6 +86,7 @@ public struct MapStations: Hashable, Sendable {
             let id, name, short, address: String
             let lat, lon: Double
             let units: [String]?
+            let out: Double?
         }
     }
 }

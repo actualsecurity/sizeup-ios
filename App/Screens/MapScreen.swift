@@ -48,7 +48,7 @@ struct MapScreen: View {
             MapView(content: shown(map), hydrants: hydrants, layers: marks, closures: roads?.drawn.map(MapClosure.init) ?? [],
                     sites: sites, outlines: outlines, frame: framing.frame, showsUser: showsUser, name: "Map",
                     covered: EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 56),
-                    onPick: { picked = $0 }, onMoved: { framing.moved() },
+                    picked: picked, onPick: { picked = $0 }, onMoved: { framing.moved() },
                     // (told while the map is being drawn too: kept a moment later)
                     onSettled: { area, zoom in Task { view = (area, zoom) } })
                 .ignoresSafeArea(edges: .horizontal)
@@ -161,13 +161,15 @@ struct MapScreen: View {
         return map
     }
 
+    private var zooms: MapLookFile.Zooms { MapLookFile.shared.zooms }
+
     private var search: some View {
         Button { route.sheet = .lookUp } label: {
             Label("Address or place", systemImage: "magnifyingglass")
                 .font(.title3).foregroundStyle(.quiet)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .padding(.horizontal, 12)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))     // (solid: read over any map)
+                .modifier(MapControl(corner: 12))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -179,22 +181,25 @@ struct MapScreen: View {
             Menu {
                 Toggle("Rigs", isOn: $isShowingRigs)
                 Toggle("Firehouses", isOn: $isShowingFirehouses)
-                // (only what there is something of)
-                if let hydrants = data.objects.hydrants {
-                    // (the credit the data asks for, over what it is about)
-                    SwiftUI.Section(hydrants.credit) { Toggle("Hydrants", isOn: $isShowingHydrants) }
+                // (always all of them, in the website's order; one that can't show says why)
+                layer("Highway exits and mileposts", $isShowingHighway, from: zooms.exits)
+                layer("Railroad mileposts and poles", $isShowingRailroad, from: zooms.mileposts)
+                // (the credit the data asks for, over what it is about)
+                SwiftUI.Section(data.objects.hydrants?.credit ?? "") {
+                    layer("Hydrants", $isShowingHydrants, from: zooms.hydrantClass,
+                          missing: data.objects.hydrants == nil ? lack(data.objects.isHydrantsUnread, String(localized: "Hydrants not available")) : nil)
                 }
-                if data.objects.roads != nil { Toggle("Road closures", isOn: $isShowingClosures) }
-                if data.objects.sites != nil { Toggle("Site information", isOn: $isShowingSites) }
-                Toggle("Highway exits and mileposts", isOn: $isShowingHighway)
-                Toggle("Railroad mileposts and poles", isOn: $isShowingRailroad)
+                layer("Road closures", $isShowingClosures,
+                      missing: data.objects.roads == nil ? lack(data.objects.isRoadsUnread, String(localized: "Road closures not available")) : nil)
+                layer("Site information", $isShowingSites, from: zooms.sitePoints,
+                      missing: data.objects.sites == nil ? lack(false, "", isServed: data.features?["site_info"]) : nil)
             } label: { MapButtonFace(sign: "square.3.layers.3d") }
                 .accessibilityLabel("Layers")
             Button {
                 Task {
                     await whereabouts.look()
                     guard let here = whereabouts.here else { return }
-                    showsUser = true
+                    (showsUser, picked) = (true, nil)
                     framing.to(here.point)
                 }
             } label: { MapButtonFace(sign: whereabouts.isLooking ? "location.fill" : "location") }
@@ -206,6 +211,19 @@ struct MapScreen: View {
         .tint(.primary)
         .padding(8)
         .padding(.bottom, 24)          // (clear of the map's credit)
+    }
+
+    /// Why there is nothing of a layer.
+    private func lack(_ isUnread: Bool, _ failed: String, isServed: Bool? = nil) -> String {
+        if isUnread || data.isUnanswered && !failed.isEmpty { return failed }
+        let features = data.features ?? [:]
+        let isServed = features.isEmpty || features["map_objects"] == true && isServed != false
+        return isServed ? String(localized: "Loading") : String(localized: "Not available yet")
+    }
+
+    private func layer(_ name: LocalizedStringResource, _ isOn: Binding<Bool>, from zoom: Double = 0, missing: String? = nil) -> some View {
+        let isHidden = isOn.wrappedValue && (view?.zoom ?? zoom) < zoom
+        return MapLayerToggle(name: String(localized: name), isOn: isOn, missing: missing, isZoomedOut: isHidden)
     }
 
     /// Nothing for one that has gone from the map.
@@ -277,7 +295,8 @@ struct MapScreen: View {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(rig.name).font(.headline)
                                 Text(rig.isOutOfService ? String(localized: "OOS") : rig.status)
-                                if rig.sureness != .live { PlaceAge(sureness: rig.sureness) }
+                                // (in quarters is where it belongs: only an old live place is said)
+                                if case .stale = rig.sureness { PlaceAge(sureness: rig.sureness) }
                             }
                             .accessibilityElement(children: .combine)
                         }
@@ -351,6 +370,33 @@ private struct PlaceAge: View {
     }
 }
 
+/// A row of a map's Layers menu. One that can't show is off and says why; one the zoom hides says that.
+struct MapLayerToggle: View {
+    let name: String
+    @Binding var isOn: Bool
+    var missing: String? = nil
+    var isZoomedOut = false
+
+    var body: some View {
+        Toggle(isOn: missing == nil ? $isOn : .constant(false)) {
+            Text(name)
+            if let missing { Text(missing) } else if isZoomedOut { Text("Zoom in to see") }
+        }
+        .disabled(missing != nil)
+    }
+}
+
+/// A control that stands out on any map: solid, a step lighter than the ground at night, and with an edge.
+private struct MapControl: ViewModifier {
+    let corner: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: corner))
+            .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Color.primary.opacity(0.4), lineWidth: 1))
+    }
+}
+
 /// A strip read over any map.
 private struct MapNote: ViewModifier {
     func body(content: Content) -> some View {
@@ -382,7 +428,7 @@ private struct MapButtonFace: View {
 
     var body: some View {
         Image(systemName: sign).font(.title2).frame(width: 48, height: 48)
-            .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 10))
+            .modifier(MapControl(corner: 10))
             .contentShape(.rect)
     }
 }

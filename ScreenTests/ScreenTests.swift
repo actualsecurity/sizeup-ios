@@ -1822,6 +1822,67 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
+    /// A firehouse's card lists the rigs in quarters, nothing said to be estimated, and goes once the firehouse has
+    /// been moved off the screen.
+    func testAFirehousesCardListsItsRigsAndGoesWithIt() throws {
+        let now = Date.now.timeIntervalSince1970
+        try board([], units: [unit("1", "E60", "Engine 60", "AV"), unit("2", "E61", "Engine 61", "OS")])
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        roster["places"] = [["id": "example-engine-1", "name": "Example Engine Co. 1", "lat": 41.501, "lon": -73.5018]]
+        hub.answer("/duty", roster)
+        let quarters = { (id: String, name: String) -> StubHub.JSON in
+            ["unit_id": id, "name": name, "lat": 41.501, "lon": -73.5018, "live": false, "at": NSNull(), "stale": false, "heading": NSNull()]
+        }
+        hub.answer("/rigs", ["items": [quarters("1", "E60"), quarters("2", "E61")], "server_time": now, "rev": "9a8b7c6d5e4f3021"])
+        open()
+        XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Map"].tap()
+        let sign = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Engine Co. 1'")).firstMatch
+        XCTAssert(sign.waitForExistence(timeout: 20))
+        sleep(5)
+        sign.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 10))
+        XCTAssert(text("E60").exists && text("OOS").exists)
+        XCTAssertFalse(text("stimated").exists)
+        sleep(2)
+        attachScreen("firehouse-card")
+        let map = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Map'")).firstMatch
+        for _ in 0..<3 where app.buttons["Close"].exists {
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+            sleep(1)
+        }
+        XCTAssert(app.buttons["Close"].waitForNonExistence(timeout: 5))
+    }
+
+    /// Every layer is listed: one that can't show says why, and a ticked one the zoom hides says so.
+    func testTheMapsLayersSayWhyTheyCannotShow() throws {
+        let now = Date.now.timeIntervalSince1970
+        try board([])
+        var roster = try StubHub.example("DutyRoster")
+        roster["server_time"] = now
+        // (far apart, so that the first view is zoomed well out)
+        roster["places"] = [["id": "example-engine-1", "name": "Example Engine Co. 1", "lat": 41.3, "lon": -73.5],
+                            ["id": "example-engine-2", "name": "Example Engine Co. 2", "lat": 41.7, "lon": -73.5]]
+        hub.answer("/duty", roster)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["lookup": true], "server_time": now, "epoch": NSNull()])
+        open()
+        XCTAssert(app.tabBars.buttons["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Map"].tap()
+        XCTAssert(app.buttons["Layers"].waitForExistence(timeout: 10))
+        sleep(5)
+        app.buttons["Layers"].tap()
+        for name in ["Rigs", "Firehouses", "Highway exits", "Railroad mileposts", "Hydrants", "Road closures", "Site information"] {
+            XCTAssert(text(name).waitForExistence(timeout: 5), name)
+        }
+        XCTAssert(text("Not available yet").exists)
+        text("Railroad mileposts").tap()
+        app.buttons["Layers"].tap()
+        XCTAssert(text("Zoom in to see").waitForExistence(timeout: 5))
+        attachScreen("map-layers")
+    }
+
     /// An alert that brings a call: the list of closures doesn't stay over it.
     func testAnAlertClosesTheListOfClosures() throws {
         let now = Date.now.timeIntervalSince1970

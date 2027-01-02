@@ -46,6 +46,16 @@ struct MapDrawingTests {
         #expect(Set(ids).count == ids.count && ids.contains(MapStyle.firstWords) && ids.contains(MapStyle.buildings))
     }
 
+    /// The website's night map is one look at every zoom, and its railroad one thin dashed line.
+    @Test func theNightLookIsTheSameAtEveryZoomAndTheRailroadOneDashedLine() throws {
+        #expect(MapLook.night.far == MapLook.night.near)
+        let style = try #require(try JSONSerialization.jsonObject(with: MapStyle.json(.night)) as? [String: Any])
+        let layers = try #require(style["layers"] as? [[String: Any]])
+        let rails = layers.filter { ($0["id"] as? String)?.hasPrefix("rail") == true }
+        #expect(rails.count == 1)
+        #expect((rails.first?["paint"] as? [String: Any])?["line-dasharray"] as? [Double] == [3, 2])
+    }
+
     @Test func theStreetsCanComeFromAFileOnThePhone() throws {
         let data = MapStyle.json(.night, base: .file(URL(filePath: "/tmp/example.pmtiles")))
         let style = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

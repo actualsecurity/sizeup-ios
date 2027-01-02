@@ -24,6 +24,8 @@ struct CallMap: UIViewRepresentable {
     var hasButton = false
     /// What VoiceOver calls it.
     var name: LocalizedStringResource = "Map of the call"
+    /// The zoom it comes to rest at.
+    var onZoom: (Double) -> Void = { _ in }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -53,6 +55,7 @@ struct CallMap: UIViewRepresentable {
         scene.outlines = outlines
         scene.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken) + photos.map { String(localized: "Photo \($0.facts)") }).joined(separator: ". ")
         scene.actions = photos.map { (String(localized: "Open photo \($0.facts)"), "photo:\($0.id)") }
+        last.canvas.onSettled = { [onZoom] _, zoom in onZoom(zoom) }
         last.canvas.show(scene, isDark: scheme == .dark, reduceMotion: reduceMotion, on: map)
         let isButtonNews = hasButton != (map.margin.left >= Self.clearOfButton)
         // (framed anew when other rigs are coming or one has driven out of sight, not at every move)

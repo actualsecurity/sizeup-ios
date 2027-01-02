@@ -4,21 +4,22 @@ import SwiftUI
 /// Everything a mark can look like: the signs of `MapIcons`, with what is written on and under them. Each is drawn once
 /// for each theme, however many marks share it.
 enum MarkLook: Hashable {
-    enum RigState: Hashable { case run, other, stale(minutes: Int), estimated }
+    enum RigState: Hashable { case run, other, stale(minutes: Int), estimated, outOfService }
 
     case call(MapCallKind, isQuiet: Bool, side: PinSide = .above)
     /// A rig seen from above (`MapVehicle`), its code on the roof when given.
     case vehicle(VehicleKind, MapVehicle.State, code: String?, length: Int, isSmall: Bool, isOver: Bool)
     /// A small label beside a rig: how old its place is, and its code where the roof has no room for it.
-    case rigTag(String, isSmall: Bool)
+    case rigTag(String, isSmall: Bool, isStruck: Bool = false)
     /// How many marks lie where one is shown.
     case count(Int)
     /// Close in; the nearest with its hose length under it.
     case hydrant(HydrantSign)
     /// Farther out: one light blue, whatever its class.
     case hydrantFar(isOut: Bool, isRestricted: Bool = false)
-    /// With the rigs in quarters under it.
-    case firehouse(codes: String)
+    /// Farther out: with how many rigs are in it on a chip (0: none written), and beside it the codes of those sent that
+    /// haven't left.
+    case firehouse(count: Int, isPicked: Bool = false, away: String = "")
     /// Closed, or (a warning, not a stop) partly closed.
     case closure(isFull: Bool)
     /// A building with site information.
@@ -61,7 +62,7 @@ enum MarkLook: Hashable {
         switch self {
         case .call(let kind, let isQuiet, let side): return MapIcon.call(kind, isQuiet: isQuiet, side: side).image(theme)
         case .vehicle: return vehiclePicture(isDark: isDark) ?? UIImage()
-        case .rigTag(let words, let isSmall): return Self.tag(words, isSmall: isSmall)
+        case .rigTag(let words, let isSmall, let isStruck): return Self.tag(words, isSmall: isSmall, isStruck: isStruck)
         case .count(let count):
             return Self.draw(CGSize(width: 20, height: 20)) {
                 let circle = UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 18, height: 18))
@@ -96,9 +97,7 @@ enum MarkLook: Hashable {
                 ("!" as NSString).draw(at: CGPoint(x: 5.25, y: icon.size.height - 2.5),
                                        withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .black), .foregroundColor: UIColor(white: 0.08, alpha: 1)])
             }
-        case .firehouse(let codes):
-            let icon = MapIcon.firehouse.image(theme)
-            return codes.isEmpty ? icon : Self.labelled(icon, codes, size: 15, ink: ink, halo: halo)
+        case .firehouse(let count, let isPicked, let away): return Self.firehouse(count: count, isPicked: isPicked, away: away, theme)
         case .closure(let isFull): return isFull ? MapIcon.closure.image(theme) : Self.warning()
         case .siteInfo:
             return Self.draw(CGSize(width: 22, height: 22)) {
@@ -181,19 +180,55 @@ enum MarkLook: Hashable {
         let text = words as NSString, at = CGPoint(x: point.x + 4, y: point.y + 2)
         var rim = attributes(size)
         (rim[.strokeColor], rim[.strokeWidth]) = (halo, 28)
+        // (mitred, a stroke sticks out in black wedges from an M or a 2)
+        UIGraphicsGetCurrentContext()?.setLineJoin(.round)
         text.draw(at: at, withAttributes: rim)
         var fill = attributes(size)
         fill[.foregroundColor] = ink
         text.draw(at: at, withAttributes: fill)
     }
 
-    /// A sign with words under it, the sign still in the middle of the picture: it is what sits on the place.
-    private static func labelled(_ icon: UIImage, _ words: String, size: CGFloat, ink: UIColor, halo: UIColor) -> UIImage {
-        let text = Self.size(of: words, size: size)
-        let whole = CGSize(width: max(icon.size.width, text.width), height: icon.size.height + 2 * text.height)
-        return draw(whole) {
-            icon.draw(at: CGPoint(x: (whole.width - icon.size.width) / 2, y: text.height))
-            write(words, size: size, at: CGPoint(x: (whole.width - text.width) / 2, y: text.height + icon.size.height), ink: ink, halo: halo)
+    /// The website's sign and, on top of it, its chip saying how many are in; a ring round the one picked. The sign
+    /// stays in the middle of the picture, on its place.
+    private static func firehouse(count: Int, isPicked: Bool, away: String, _ theme: MapTheme) -> UIImage {
+        let icon = MapIcon.firehouse.image(theme)
+        let sent: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: UIColor.white]
+        let written = (away as NSString).size(withAttributes: sent)
+        // (as wide on the left as on the right, so that the sign's middle stays the picture's)
+        let beside = away.isEmpty ? 0 : written.width + 10
+        let size = CGSize(width: 44 + 2 * max(0, beside - 4), height: 48), middle = CGPoint(x: 22 + max(0, beside - 4), y: 24)
+        return draw(size) {
+            if !away.isEmpty {
+                let box = CGRect(x: middle.x - 18 - written.width - 10, y: middle.y - 10, width: written.width + 10, height: 20)
+                let plate = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 6)
+                UIColor(red: 17 / 255, green: 19 / 255, blue: 21 / 255, alpha: 0.92).setFill()
+                plate.fill()
+                UIColor(hex: MapLookFile.shared.colors.amber).setStroke()
+                plate.stroke()
+                (away as NSString).draw(at: CGPoint(x: box.minX + 5, y: box.midY - written.height / 2), withAttributes: sent)
+            }
+            if isPicked {
+                let ring = UIBezierPath(ovalIn: CGRect(x: middle.x - 19, y: middle.y - 19, width: 38, height: 38))
+                ring.lineWidth = 6
+                UIColor(hex: "#15181B").setStroke()
+                ring.stroke()
+                ring.lineWidth = 3
+                UIColor(hex: MapLookFile.shared.colors.amber).setStroke()
+                ring.stroke()
+            }
+            icon.draw(at: CGPoint(x: middle.x - icon.size.width / 2, y: middle.y - icon.size.height / 2))
+            guard count > 0 else { return }
+            // (13 points above the sign's middle, as on the website)
+            let words = String(count) as NSString
+            let letters: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: UIColor.white]
+            let text = words.size(withAttributes: letters)
+            let box = CGRect(x: middle.x - max(16, text.width + 8) / 2, y: middle.y - 13 - 8, width: max(16, text.width + 8), height: 16)
+            let chip = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 8)
+            UIColor(red: 17 / 255, green: 19 / 255, blue: 21 / 255, alpha: 0.92).setFill()
+            chip.fill()
+            UIColor.white.withAlphaComponent(0.85).setStroke()
+            chip.stroke()
+            words.draw(at: CGPoint(x: box.midX - text.width / 2, y: box.midY - text.height / 2), withAttributes: letters)
         }
     }
 
@@ -209,9 +244,10 @@ enum MarkLook: Hashable {
     }
 
     /// 14 points close in; farther out 11, in a thin box.
-    private static func tag(_ words: String, isSmall: Bool) -> UIImage {
+    private static func tag(_ words: String, isSmall: Bool, isStruck: Bool) -> UIImage {
         var letters = attributes(isSmall ? 11 : 14)
         letters[.foregroundColor] = UIColor.white
+        if isStruck { letters[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         let text = (words as NSString).size(withAttributes: letters)
         let (across, down): (CGFloat, CGFloat) = isSmall ? (3, 1) : (6, 3)
         let size = CGSize(width: ceil(text.width) + 2 * across, height: ceil(text.height) + 2 * down)

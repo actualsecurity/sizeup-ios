@@ -5,8 +5,10 @@ import SizeUpAPI
 public struct Firehouse: Hashable, Sendable, Identifiable {
     public let id, name: String
     public let point: Point
+    /// The way its rigs' noses point in quarters, degrees true; nil where not known.
+    public let out: Double?
 
-    init(id: String, name: String, point: Point) { (self.id, self.name, self.point) = (id, name, point) }
+    init(id: String, name: String, point: Point, out: Double? = nil) { (self.id, self.name, self.point, self.out) = (id, name, point, out) }
 
     init(_ site: Components.Schemas.DutySite) { self.init(id: site.id, name: site.name, point: Point(latitude: site.lat, longitude: site.lon)) }
 }
