@@ -1,5 +1,5 @@
-# sizeup 8cc2e09faf436f811727dcfebb2cae0fd80f7920 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
-# A local merge: sizeup main 0a7aded3 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
+# sizeup 4e52e43cc927bf20474d6f9fbe33ec6d2e0c2f82 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# A local merge: sizeup 1784 (eed4d0e7, on main 5db484e2) with sizeup 1644 (3cf8b701) and 1696 (4798a26b), none merged yet.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2971,14 +2971,14 @@ paths:
       description: 'For every member (the `alert_times` feature, #1431). Best effort: sent after the call has loaded,
         in the background, never before or in the way of a read, an answer or duty; what cannot be sent is dropped
         after a day. The app reports what it has at once, and a later report may add a time that is missing: it
-        never overwrites one, and each send counts once. The hub finds an item by the phone, push_id, rev and sent_at
-        in its log of sends, kept 2 days (a retry has a new sent_at; after a publish whose outcome isn''t known
-        it also gets the next rev). It drops, without saying so, an item it does not find, one of a drill or a test,
-        and one with neither time or a time that makes no sense once clock_offset is taken off (more than 2 s before
-        sent_at, or over an hour after it). A time up to 2 s before counts as sent_at, for clocks and iOS''s rounding,
-        or the fastest alerts would be thrown away. While the send is in the 2-day log, the log ties the kept times
-        to the phone and the alert; after that a kept row has only the kind, level, app version, the day and the
-        seconds taken.
+        never overwrites one, but for a received_at by "screen", which replaces one by "wake". Each send counts
+        once. The hub finds an item by the phone, push_id, rev and sent_at in its log of sends, kept 2 days (a retry
+        has a new sent_at; after a publish whose outcome isn''t known it also gets the next rev). It drops, without
+        saying so, an item it does not find, one of a drill or a test, and one with neither time or a time that
+        makes no sense once clock_offset is taken off (more than 2 s before sent_at, or over an hour after it).
+        A time up to 2 s before counts as sent_at, for clocks and iOS''s rounding, or the fastest alerts would be
+        thrown away. While the send is in the 2-day log, the log ties the kept times to the phone and the alert;
+        after that a kept row has only the kind, level, app version, the day and the seconds taken.
 
         '
       requestBody:
@@ -4013,9 +4013,10 @@ paths:
       description: 'Sent by the phone when it crosses the edge of a region, and again whenever it gets to run and
         can check, so that others see it was heard from lately. The value does not expire: it stands until the phone
         says otherwise, or sharing is off or paused. A report of being inside that was found 12 h ago or more changes
-        nothing (superseded); one of being outside counts however late. No history of it is kept. With `at`, the
-        hub also sets automatic duty (on after 2 minutes there, off 2 minutes after leaving, 30 minutes after the
-        close of a department call); duty set by hand is not touched.
+        nothing (superseded); one of being outside counts however late. No history of it is kept; the app''s own
+        checks (PUT /me/area/checks) are kept 7 days, for admins. With `at`, the hub also sets automatic duty (on
+        after 2 minutes there, off 2 minutes after leaving, 30 minutes after the close of a department call); duty
+        set by hand is not touched.
 
         '
       requestBody:
@@ -5618,13 +5619,25 @@ components:
               received_at:
                 description: 'Phone''s clock. When iOS woke the app for this alert: an upper bound on its arrival.
                   Only kinds dispatch, emergency and aircraft carry content-available; never after a force quit
-                  or with Background App Refresh off.
+                  or with Background App Refresh off. With the app open on screen, when iOS told it of the alert,
+                  any kind (received_by screen).
+
+                  '
+              received_by:
+                type:
+                - string
+                - 'null'
+                maxLength: 16
+                description: 'How received_at was taken: "screen" (the app was on screen as the alert came) or "wake"
+                  (iOS woke it, maybe long after). Missing or null: wake. Another value: received_at is not counted.
+                  Send it only to a hub whose meta.features has alert_arrivals.
 
                   '
               delivered_at:
-                description: 'Phone''s clock. iOS''s own date on the alert, still in Notification Center when the
-                  app next ran, or as it was tapped or a button on it was used. None for one cleared or replaced
-                  before the app ran. Not when anyone saw or heard it.
+                description: 'Phone''s clock. iOS''s own date on the alert (by our numbers most likely Apple''s
+                  time of taking it; Apple doesn''t say), still in Notification Center when the app next ran, or
+                  as it was tapped or a button on it was used. None for one cleared or replaced before the app ran.
+                  Not when anyone saw or heard it.
 
                   '
     Area:
@@ -7746,6 +7759,29 @@ components:
           type: string
           maxLength: 24
           description: What is written on it ("249", "243A", "25.3").
+        tick:
+          type: array
+          minItems: 2
+          maxItems: 2
+          description: 'A `pole` only: the thin line the web map draws for the structure, square across the tracks,
+            from one end to the other (drawn from zoom 16, the number at the end further east). The ends are in
+            no order to rely on. Absent where the hub has none, and on an older hub: the point alone then.
+
+            '
+          items:
+            type: object
+            required:
+            - lat
+            - lon
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lon:
+                type: number
+                minimum: -180
+                maximum: 180
         route:
           type: string
           maxLength: 24
@@ -8736,8 +8772,8 @@ components:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
             rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
-            dispatching, area, listen_clips, alert_times, map_objects), all false while the hub's mobile switch
-            is off. A flag the app does not know is ignored.
+            dispatching, area, listen_clips, alert_times, alert_arrivals, map_objects), all false while the hub's
+            mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -10177,8 +10213,9 @@ components:
         place:
           type: string
           maxLength: 32
-          description: 'Optional, only with responding to the station: the firehouse''s id, from `rig_choice.places`.
-            An id the hub does not know is left out; the answer stands. Arrived keeps what was said while responding.
+          description: 'Optional, only with responding to the station: the firehouse''s id, from `rig_choice.places`,
+            with a `rig` or without one (somebody not taking a rig says which station they are going to). An id
+            the hub does not know is left out; the answer stands. Arrived keeps what was said while responding.
 
             '
         rig:
