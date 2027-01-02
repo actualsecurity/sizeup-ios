@@ -21,7 +21,9 @@ extension Glance {
                 address: Self.showsAddress && call.point != nil ? call.street : "",
                 opened: call.isTimeUnknown ? 0 : call.created.timeIntervalSince1970 - clockAhead, isEmergency: call.isEmergency,
                 hazard: hazard ?? before?.hazard,
-                units: call.units.filter { $0.progress == .responding || $0.progress == .onScene }.map { $0.isUnconfirmed ? "\($0.name)?" : $0.name },
+                // (the line is cut at its end: one that isn't confirmed goes first, so its words aren't what is cut off)
+                units: call.units.filter { $0.progress == .responding || $0.progress == .onScene }
+                    .sorted { $0.isUnconfirmed && !$1.isUnconfirmed }.map { $0.isUnconfirmed ? "\($0.name) not confirmed" : $0.name },
                 coming: coming[call.id]?.onTheWay ?? before?.coming)
         }
         let now = asOf.timeIntervalSince1970

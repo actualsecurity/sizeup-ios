@@ -89,7 +89,7 @@ private struct CallPart: View {
                     .privacySensitive(Glance.hidesWithLockedAccessOff)
             }
             let coming = [call.units.joined(separator: ", "), call.coming.map { "\($0) coming" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !coming.isEmpty { Text(coming).font(.subheadline).lineLimit(1).privacySensitive(Glance.hidesWithLockedAccessOff) }
+            if !coming.isEmpty { Text(coming).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7).privacySensitive(Glance.hidesWithLockedAccessOff) }
             if glance.calls.count > 1, glance.alarm == nil || call.hazard == nil {
                 let next = glance.calls[1]
                 if let link = LockedCall.link(to: next.id) {
