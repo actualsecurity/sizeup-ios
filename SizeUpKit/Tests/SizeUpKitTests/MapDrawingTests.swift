@@ -213,3 +213,33 @@ struct MapPileTests {
     #expect(FirehouseName.sides(isSending: false) == [.right, .left, .below, .above])
     #expect(FirehouseName.sides(isSending: true) == [.right, .below, .above])
 }
+
+/// Old rigs in a row, their codes on their roofs. An age alone always reads as its own rig's: anywhere else it names it.
+@Test func anAgeAwayFromItsRigSaysWhichRigItIs() {
+    var named = 0, plain = 0
+    for apart in stride(from: 25.0, through: 50, by: 5) {
+        let rigs = (0..<4).map { MapTap.Box(id: "rig\($0)", rank: .rig, x: 100 + Double($0) * apart, y: 100, width: 16, height: 30) }
+        let pin = MapTap.Box(id: "call", rank: .call, x: 100 + 1.5 * apart, y: 45, width: 44, height: 60)
+        var taken = rigs + [pin]
+        for rig in rigs {
+            let placed = MapLabel.aged(rig, bare: (44, 18), named: (80, 18), clearOf: taken, rigs: rigs)
+            let width = placed.isNamed ? 80.0 : 44
+            let tag = MapTap.Box(id: "tag:" + rig.id, rank: .rig, x: rig.x + placed.move.x, y: rig.y + placed.move.y, width: width, height: 18)
+            #expect(!taken.contains { abs(tag.x - $0.x) < (tag.width + $0.width) / 2 - 0.01 && abs(tag.y - $0.y) < (tag.height + $0.height) / 2 - 0.01 },
+                    "\(rig.id) at \(apart)")
+            if placed.isNamed {
+                named += 1
+            } else {
+                plain += 1
+                // (touching its own rig, and clear of every other)
+                #expect(abs(placed.move.x) == (rig.width + 44) / 2 || abs(placed.move.y) == (rig.height + 18) / 2)
+                for other in rigs where other.id != rig.id {
+                    #expect(abs(tag.x - other.x) >= (44 + other.width) / 2 + 4 || abs(tag.y - other.y) >= (18 + other.height) / 2 + 4,
+                            "\(rig.id)'s age beside \(other.id) at \(apart)")
+                }
+            }
+            taken.append(tag)
+        }
+    }
+    #expect(named > 0 && plain > 0)
+}

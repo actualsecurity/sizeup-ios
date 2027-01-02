@@ -1079,16 +1079,32 @@ struct MapScene {
             // (several at one spot are written beside the one drawn)
             let codes = (stacks[mark.id] ?? [mark.id]).flatMap { id in all.first { $0.id == id }?.rig?.names ?? [] }
             let words: String
+            // (the age alone, where its code is read off the roof: only right beside its own rig)
+            var bare: String?
             switch rig.state {
-            case .stale(let minutes): words = isOnRoof ? String(localized: "\(minutes) min") : String(localized: "\(MapStacks.codes(codes)) · \(minutes) min")
+            case .stale(let minutes):
+                words = String(localized: "\(MapStacks.codes(codes)) · \(minutes) min")
+                if isOnRoof { bare = String(localized: "\(minutes) min") }
             // (an estimated one's dotted edge says so, and its card; several have their count)
             case .run, .other, .estimated, .outOfService:
                 if isOnRoof { continue }
                 words = MapStacks.codes(codes)
             }
-            let look = MarkLook.rigTag(words, isSmall: map.zoomLevel < VehicleScale.shared.fullFromZoom, isStruck: rig.state == .outOfService)
-            let size = look.image(isDark: isDark).size, at = box(mark)
-            let move = MapLabel.beside(at, width: size.width, height: size.height, clearOf: taken)
+            func written(_ words: String) -> (look: MarkLook, size: CGSize) {
+                let look = MarkLook.rigTag(words, isSmall: map.zoomLevel < VehicleScale.shared.fullFromZoom, isStruck: rig.state == .outOfService)
+                return (look, look.image(isDark: isDark).size)
+            }
+            var (look, size) = written(words)
+            let at = box(mark), move: MapLabel.Move
+            if let bare {
+                let short = written(bare)
+                let placed = MapLabel.aged(at, bare: (short.size.width, short.size.height), named: (size.width, size.height), clearOf: taken,
+                                           rigs: rigs.map { box($0) })
+                move = placed.move
+                if !placed.isNamed { (look, size) = short }
+            } else {
+                move = MapLabel.beside(at, width: size.width, height: size.height, clearOf: taken)
+            }
             tag(look, x: at.x + move.x, y: at.y + move.y)
             // (a moving rig's words push no others, which would hop as it passes)
             if !rig.isMoving { taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: at.x + move.x, y: at.y + move.y, width: size.width, height: size.height)) }

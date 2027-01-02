@@ -184,6 +184,22 @@ public enum MapLabel {
         return move
     }
 
+    /// An old rig with its code on the roof is written with its age alone only where that reads as its own: right
+    /// beside it, and beside no other of `rigs`. Anywhere else the words name it ("E61 · 12 min"), placed as the wider
+    /// words they are.
+    public static func aged(_ box: MapTap.Box, bare: (width: Double, height: Double), named: (width: Double, height: Double),
+                            clearOf taken: [MapTap.Box], rigs: [MapTap.Box]) -> (move: Move, isNamed: Bool) {
+        let move = beside(box, width: bare.width, height: bare.height, clearOf: taken)
+        let (across, down) = ((box.width + bare.width) / 2, (box.height + bare.height) / 2)
+        let isItsSide = [Move(x: across), Move(x: -across), Move(y: down), Move(y: -down)].contains(move)
+        let isByAnother = rigs.contains { other in
+            other.id != box.id && abs(box.x + move.x - other.x) < (bare.width + other.width) / 2 + 4
+                && abs(box.y + move.y - other.y) < (bare.height + other.height) / 2 + 4
+        }
+        if isItsSide, !isByAnother { return (move, false) }
+        return (beside(box, width: named.width, height: named.height, clearOf: taken), true)
+    }
+
     /// The room a label leaves: 6 points to the call's pin, 4 to another label.
     private static func apart(from other: MapTap.Box) -> Double { other.rank == .call ? 6 : other.id.hasPrefix("tag:") ? 4 : 0 }
 }
