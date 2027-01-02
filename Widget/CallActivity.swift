@@ -13,6 +13,9 @@ struct SizeupWidgets: WidgetBundle {
 
 /// The open calls on the lock screen and in the Dynamic Island. It reads nothing itself: the app hands it everything.
 struct CallActivity: Widget {
+    /// What keeps words clear of the open island's round corners.
+    private static let corner: CGFloat = 10
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CallAttributes.self) { context in
             let card = context.state.naming(context.attributes.call)
@@ -23,12 +26,21 @@ struct CallActivity: Widget {
             let call = card.calls.first
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Text(card.isBareTest ? "TEST" : call?.type ?? "").font(.headline)
-                        .foregroundStyle(call?.isEmergency == true ? Color.emergency : .white).lineLimit(2)
-                        // (clear of the island's corner)
-                        .minimumScaleFactor(0.8).padding(.leading, 4)
+                    // (a test with no call says so below, once)
+                    if !card.isBareTest {
+                        let type = Text(call?.type ?? "").foregroundStyle(call?.isEmergency == true ? Color.emergency : .white)
+                        // (on one line, a little smaller if that does it, before it is broken in two)
+                        ViewThatFits(in: .horizontal) {
+                            type.font(.headline).fixedSize()
+                            type.font(.subheadline.bold()).fixedSize()
+                            type.font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+                        }
+                        .padding(.leading, Self.corner)
+                    }
                 }
-                DynamicIslandExpandedRegion(.trailing) { if let call { Running(since: call.opened).font(.headline) } }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if !card.isBareTest, let call { Running(since: call.opened).font(.headline).padding(.trailing, Self.corner) }
+                }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let alarm = card.alarm { AlarmLine(alarm: alarm) }
@@ -41,6 +53,7 @@ struct CallActivity: Widget {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Self.corner).padding(.bottom, 4)
                 }
             } compactLeading: {
                 HStack(spacing: 4) {
@@ -133,7 +146,8 @@ private struct One: View {
         }
         // (one line of the address with the rigs under it: the card has only so much height)
         if !call.address.isEmpty { Text(call.address).font(.title2.bold()).lineLimit(call.rigs == nil ? 2 : 1).minimumScaleFactor(0.6) }
-        if let rigs = call.rigs, !rigs.isEmpty { Text(rigs).font(.subheadline.bold()).lineLimit(1) }
+        // (a mayday, the rigs and the out-of-date words are more than the card holds: old rigs go first)
+        if let rigs = call.rigs, !rigs.isEmpty, card.alarm == nil || !isOld { Text(rigs).font(.subheadline.bold()).lineLimit(1) }
         Footer(card: card, call: call, isOld: isOld).padding(.top, 4)
     }
 }
@@ -183,13 +197,23 @@ private struct Footer: View {
     let isOld: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(card.answers(call))
-                .font(.subheadline.bold()).lineLimit(2)
-            Spacer()
-            AsOf(asOf: card.asOf, isOld: isOld, isTest: card.isTest)
+        // The answers keep to one line: where the age doesn't fit beside them, it goes below.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                answers.fixedSize()
+                Spacer()
+                age
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                answers
+                age
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var answers: some View { Text(card.answers(call)).font(.subheadline.bold()).lineLimit(1) }
+    private var age: some View { AsOf(asOf: card.asOf, isOld: isOld, isTest: card.isTest) }
 }
 
 /// A call's type, cut short where it must be; a test's "TEST" never is.
