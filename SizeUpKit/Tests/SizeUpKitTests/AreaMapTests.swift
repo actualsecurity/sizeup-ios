@@ -225,6 +225,16 @@ private let away = Firehouse(id: "away", name: "Example Firehouse 4", point: Poi
     #expect(rig.said == "Status 1 · not confirmed" && rig.namedSaid == "E91 · Status 1 · not confirmed")
 }
 
+@Test func aClosureOnACallsMapSaysWhatTheListDoes() throws {
+    let road = try #require(try MapRoads(json: Data("""
+    {"closures": [{"id": "a", "closure": "full", "text": "Water main work", "road": "Example Ave", "on_map": "shape",
+      "cross_from": "First St", "cross_to": "Second St", "lat": 10, "lon": 20,
+      "geometry": {"type": "LineString", "coordinates": [[20, 10], [20.001, 10]]}}]}
+    """.utf8)).shown(at: now).drawn.first)
+    let closure = MapClosure(road, until: "Until 15:00", age: "As of 14:00")
+    #expect(closure.isFull && closure.words == "Closed · Water main work · First St – Second St · Until 15:00 · As of 14:00")
+}
+
 struct BaysTests {
     private func rig(_ name: String) -> Bays.Rig { Bays.Rig(id: name, width: 10, length: 30) }
 

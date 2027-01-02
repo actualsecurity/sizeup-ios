@@ -105,6 +105,8 @@ struct MapScene {
     var onSettled: (MapArea, Double) -> Void = { _, _ in }
     /// A tap says what a mark is, on the map itself.
     var saysWhatIsTapped = true
+    /// A call's map: a closure's sign lies under every rig and hydrant, and never gives way.
+    var isOfCall = false
     /// The person moved the map: leave it where they put it.
     var isTheirs = false
 
@@ -400,11 +402,14 @@ struct MapScene {
         style.addLayer(sides)
 
         // (the least important first: what is added later lies on top, and is placed before what is under it)
-        for band in Band.all.reversed() {
+        var bands = Array(Band.all.reversed())
+        // (added first, so lowest)
+        if isOfCall { bands = bands.filter { $0.rank == .closure } + bands.filter { $0.rank != .closure } }
+        for band in bands {
             let layer = MLNSymbolStyleLayer(identifier: band.name, source: source(band.name, style))
             layer.iconImageName = NSExpression(forKeyPath: "image")
             layer.symbolSortKey = NSExpression(forKeyPath: "sort")
-            layer.iconAllowsOverlap = Self.constant(band.rank.isAlwaysShown)
+            layer.iconAllowsOverlap = Self.constant(band.rank.isAlwaysShown || isOfCall && band.rank == .closure)
             layer.minimumZoomLevel = Float(band.from)
             layer.maximumZoomLevel = Float(band.upTo)
             // (the call's pin has its tip on its place, its head to whichever side is free; smaller zoomed out)

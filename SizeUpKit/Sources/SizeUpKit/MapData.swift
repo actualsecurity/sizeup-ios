@@ -44,6 +44,17 @@ public final class MapData {
         }
     }
 
+    /// While a call's map is in front: the closures only, which it draws too.
+    public func followClosures() async {
+        objects.ask(.roads)
+        await objects.loadKept()
+        while !Task.isCancelled {
+            await readFeatures()
+            await objects.readDue(features: features, only: [.roads])
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
     func step() async {
         await readFeatures()
         await objects.readDue(features: features)
@@ -148,6 +159,17 @@ extension MapClosure {
         case .unplaced: .unplaced
         }
         self.init(id: road.id, street: road.road, words: road.text, isFull: road.isClosed, shape: shape)
+    }
+}
+
+extension MapClosure {
+    /// As a tap says it on a call's map, which has no card of its own: closed only when fully, then what the list says,
+    /// and how old it is when it isn't current. `until` and `age` are written by the screen.
+    public init(_ road: MapRoads.Road, until: String?, age: String?) {
+        self.init(road)
+        let cross = [road.crossFrom, road.crossTo].filter { !$0.isEmpty }.joined(separator: " – ")
+        words = [road.isClosed ? String(localized: "Closed") : "", road.text, cross, until ?? "", age ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

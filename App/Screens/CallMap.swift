@@ -20,6 +20,8 @@ struct CallMap: UIViewRepresentable {
     var layers: [MapLayers.Mark] = []
     /// Rows of the Layers list switched off.
     var hidden: Set<String> = []
+    /// The closed streets around, as on the Map page. They never move the view.
+    var closures: [MapClosure] = []
     /// The Layers button lies over the top left corner.
     var hasButton = false
     /// What VoiceOver calls it.
@@ -53,7 +55,10 @@ struct CallMap: UIViewRepresentable {
         scene.ofCall = call.point
         scene.address = call.street
         scene.outlines = outlines
-        scene.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken) + photos.map { String(localized: "Photo \($0.facts)") }).joined(separator: ". ")
+        scene.closures = hidden.contains("closures") ? [] : closures
+        let streets = scene.closures.filter { $0.signAt != nil }.map { "\($0.street), \($0.words)" }
+        scene.said = (rigs.map(\.spoken) + pins.compactMap(\.spoken) + streets + photos.map { String(localized: "Photo \($0.facts)") })
+            .joined(separator: ". ")
         scene.actions = photos.map { (String(localized: "Open photo \($0.facts)"), "photo:\($0.id)") }
         last.canvas.onSettled = { [onZoom] _, zoom in onZoom(zoom) }
         last.canvas.show(scene, isDark: scheme == .dark, reduceMotion: reduceMotion, on: map)
@@ -97,6 +102,8 @@ struct CallMap: UIViewRepresentable {
 
         func map(isDark: Bool) -> FramedMap {
             canvas.onPick = { [weak self] in self?.onPick($0) }
+            // (under the pin, the rigs and every hydrant, and none left out)
+            canvas.isOfCall = true
             return canvas.make(isDark: isDark)
         }
     }

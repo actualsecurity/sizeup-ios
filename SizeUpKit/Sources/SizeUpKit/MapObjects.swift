@@ -199,10 +199,11 @@ public final class MapObjects {
 
     /// Everything is asked for at the next turn: the page opens.
     func askAll() { due = [:] }
+    func ask(_ what: MapRead) { due[what] = nil }
 
     /// Without the feature nothing is asked and nothing is held: the page is as it was. Features not yet read (nil or
     /// empty) say nothing, and change nothing.
-    func readDue(features: [String: Bool]?) async {
+    func readDue(features: [String: Bool]?, only: Set<MapRead>? = nil) async {
         await loadKept()
         guard let features, !features.isEmpty else { return }
         guard features["map_objects"] == true else {
@@ -211,7 +212,7 @@ public final class MapObjects {
         }
         guard let source else { return }
         let started = generation
-        for what in MapRead.allCases {
+        for what in MapRead.allCases where only?.contains(what) ?? true {
             if what == .sites, features["site_info"] != true { drop(what); continue }
             guard now() >= due[what] ?? .distantPast else { continue }
             var wait = what.every

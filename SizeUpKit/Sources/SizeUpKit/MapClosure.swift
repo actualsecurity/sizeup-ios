@@ -13,7 +13,8 @@ public struct MapClosure: Hashable, Sendable, Identifiable {
         case unplaced
     }
 
-    public let id, street, words: String
+    public let id, street: String
+    public var words: String
     /// Only this is drawn as closed.
     public let isFull: Bool
     public let shape: Shape

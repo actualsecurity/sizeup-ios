@@ -17,6 +17,7 @@ struct LayeredMap: View {
     @Environment(HubLayers.self) private var hub
     @Environment(LiveHub.self) private var live
     @Environment(MapData.self) private var data
+    @Environment(\.scenePhase) private var phase
     @State private var outlines: MapOutlines?
     @State private var filesChanged = 0
     @State private var around = MapLayers.Around.nothing
@@ -43,10 +44,24 @@ struct LayeredMap: View {
                 }
             case "points": call.facts.values.contains { $0.contains { $0.point != nil } } ? nil : String(localized: "None on this call")
             case "rigs": rigs.isEmpty ? String(localized: "None on this call") : nil
-            // (the call's map draws no closed streets yet)
+            case "closures": data.objects.roads != nil ? nil : lackOfClosures
             default: String(localized: "Not available yet")
             }
         }
+    }
+
+    /// As on the Map page.
+    private var lackOfClosures: String {
+        if data.objects.isRoadsUnread || data.isUnanswered { return String(localized: "Road closures not available") }
+        let features = data.features ?? [:]
+        return features.isEmpty || features["map_objects"] == true ? String(localized: "Loading") : String(localized: "Not available yet")
+    }
+
+    /// What must be read with the closures: that they are missing or the list may be short, and how old it is.
+    private func closureNote(_ roads: MapRoads.Shown?) -> String? {
+        guard let roads else { return data.objects.isRoadsUnread ? String(localized: "Road closures not available") : nil }
+        let words = [roads.warning, roads.age].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: ". ")
     }
 
     /// Every row, whether it can show or not.
@@ -77,16 +92,26 @@ struct LayeredMap: View {
         let rows = offered.flatMap(\.rows).filter { lack($0) == nil }
         let shown = Set(rows.compactMap { row -> MapLayers.Group? in if case .builtIn(let group) = row.source, isOn(row) { group } else { nil } })
         let hidden = Set(rows.filter { !isOn($0) }.map(\.id))
+        let isClosuresOn = offered.flatMap(\.rows).contains { $0.id == "closures" && isOn($0) }
+        let roads = isClosuresOn ? data.objects.roadsShown : nil
+        let note = isClosuresOn ? closureNote(roads) : nil
         VStack(alignment: .leading, spacing: 8) {
             ForEach(around.nearest, id: \.self) { near in
                 Text(line(near)).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let note {
+                Label(note, systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             CallMap(call: call, water: water, outlines: outlines, rigs: rigs, units: live.units, people: people.map { live.marked($0) }, photos: photos, onPhoto: onPhoto,
-                    layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden, hasButton: true, name: name,
+                    layers: around.marks.filter { shown.contains($0.kind.group) }, hidden: hidden,
+                    closures: roads?.drawn.map { MapClosure($0, until: $0.until.map { String(localized: "Until \($0.dayAndClock)") }, age: roads?.age) } ?? [],
+                    hasButton: true, name: name,
                     onZoom: { new in Task { zoom = new } })
-                .frame(height: max(100, height - CGFloat(around.nearest.count) * 33)).clipShape(.rect(cornerRadius: 12))
+                .frame(height: max(100, height - CGFloat(around.nearest.count + (note == nil ? 0 : 1)) * 33)).clipShape(.rect(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { button(offered) }
         }
+        .task(id: phase == .active) { if phase == .active { await data.followClosures() } }
         .task(id: Looked(point: call.point, versions: hub.layers.map { $0.version + $0.credit })) { await look() }
         .onReceive(NotificationCenter.default.publisher(for: .mapDataChanged).receive(on: DispatchQueue.main)) { _ in filesChanged += 1 }
         .task(id: Outlined(point: call.point, lit: buildings, isOn: data.features?["map_outlines"], files: filesChanged)) {

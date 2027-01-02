@@ -1953,6 +1953,33 @@ final class ScreenTests: XCTestCase {
         try audit()
     }
 
+    /// The closed streets around a call are on its map, fully and partly, said and opened by a tap.
+    func testTheCallsMapDrawsClosedStreets() throws {
+        let now = Date.now.timeIntervalSince1970
+        var roads = try StubHub.example("MapRoads")
+        let like = (roads["closures"] as! [StubHub.JSON])[0]
+        func street(_ id: String, _ name: String, _ closure: String, _ latitude: Double) -> StubHub.JSON {
+            like.merging(["id": id, "road": name, "closure": closure, "text": "Water main work", "until": now + 3600, "lat": latitude, "lon": -73.5,
+                          "geometry": ["type": "LineString", "coordinates": [[-73.5008, latitude], [-73.4992, latitude]]]]) { $1 }
+        }
+        (roads["closures"], roads["server_time"]) = ([street("a", "Example Ave", "full", 41.5006), street("b", "Example Lane", "lanes", 41.4993)], now)
+        hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_objects": true], "server_time": now, "epoch": NSNull()])
+        hub.answer("/map/roads", roads)
+        open("1042")
+        XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
+        let map = app.descendants(matching: .any)["Map of the call"].firstMatch
+        XCTAssert(reachMap(map))
+        let says = NSPredicate(format: "value CONTAINS %@ AND value CONTAINS %@", "Example Ave, Closed", "Example Lane, Water main work")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: map)], timeout: 20), .completed, "\(String(describing: map.value))")
+        sleep(5)
+        attach("call-map-closures")
+        let sign = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Ave, Closed'")).firstMatch
+        XCTAssert(sign.waitForExistence(timeout: 5))
+        sign.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(2)
+        attach("call-map-closure-card")
+    }
+
     /// The call's building is the one the hub names among the outlines around it, asked for as the call opens.
     func testACallsBuildingIsLitFromItsOutlines() throws {
         hub.answer("/meta", ["api": "1.0", "min_app": ["ios": "0.0.0", "android": "0.0.0"], "features": ["map_outlines": true],
