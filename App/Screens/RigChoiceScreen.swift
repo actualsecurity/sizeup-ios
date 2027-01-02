@@ -26,10 +26,14 @@ struct RigChoiceScreen: View {
     @State private var moves = 0
     /// A finger is on a button: it stays deaf until that is lifted.
     @State private var isTouching = false
+    /// The button whose tap did nothing: it says so.
+    @State private var refused = Refusals()
     /// Closed at every opening of the page.
     @State private var isOthersOpen = false
     /// Taking no rig: the page shows the stations.
     @State private var isStations = false
+    /// The tallest the "Updating" bar has been. It only grows: the bar's going moves nothing.
+    @State private var barRoom: CGFloat = 0
     /// What the buttons' places are measured in: scrolling moves nothing there.
     private static let content = "rigs"
 
@@ -44,7 +48,7 @@ struct RigChoiceScreen: View {
         let page = page, picked = crew.getting(call)?.rig
         NavigationStack {
             VStack(spacing: 0) {
-                Banners(call: call)
+                Banners(call: call, isUpdatingElsewhere: true)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if isStations {
@@ -61,14 +65,20 @@ struct RigChoiceScreen: View {
                             }
                         }
                         if !isStations, picked != nil || choice?.firehouses.isEmpty == false {
-                            Button(action: takeNone) { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
-                                .buttonStyle(Touched(touch: touch))
+                            Button { if takes("none") { takeNone() } } label: { Text("Not taking a rig").font(.headline).frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect) }
+                                .buttonStyle(touched("none"))
                                 .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
+                                .disabled(isOff)
+                                .modifier(refusal("none"))
                         }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
+                    .padding(.bottom, barRoom)
                     .coordinateSpace(.named(Self.content))
-                    .disabled(isSettling)
+                }
+                // (it takes no tap, and the end of the page can be scrolled clear of it)
+                .overlay(alignment: .bottom) {
+                    StaleBanner(call: call, part: .updating, measured: { barRoom = max(barRoom, $0) }).allowsHitTesting(false)
                 }
                 // (the stations start at the top, however far down the rigs were left)
                 .id(isStations)
@@ -91,6 +101,7 @@ struct RigChoiceScreen: View {
         .onChange(of: choice?.firehouses.map(\.id)) { old, _ in if old != nil, isStations { settle() } }
         // (the picked one is in there, or nothing is on top)
         .onChange(of: page?.opensOthers(picked: picked) == true) { _, opens in if opens { isOthersOpen = true } }
+        .onChange(of: isSettling) { _, isSettling in if isSettling { refused.buttonsMoved() } }
         .task(id: moves) {
             try? await Task.sleep(for: SizeUpScreen.settling)
             while isTouching, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
@@ -109,9 +120,27 @@ struct RigChoiceScreen: View {
 
     private func touch(_ isDown: Bool) { isTouching = isDown }
 
+    /// Deaf, for one no finger is on.
+    private var isOff: Bool { isSettling && !isTouching }
+
+    private func refusal(_ key: String, _ words: String = String(localized: "Not sent. Tap again")) -> Refusal {
+        Refusal(key: key, words: words, isOff: isOff, refused: $refused) { touch(false) }
+    }
+
+    private func touched(_ key: String) -> Touched {
+        Touched { isDown in
+            refused.press(key, isDown: isDown)
+            touch(isDown)
+        }
+    }
+
+    /// Whether a tap may do what its button says. A finger that was down while it moved is refused here too (#132).
+    private func takes(_ key: String) -> Bool {
+        refused.takes(key, isSettling: isSettling)
+    }
+
     /// Nil: "To station", with no rig and no firehouse.
     private func say(_ getting: Statement.Getting?) {
-        guard !isSettling else { return }
         if crew.getting(call) != getting { crew.say(.answer(.toStation, call: call, getting: getting)) }
         dismiss()
     }
@@ -119,7 +148,6 @@ struct RigChoiceScreen: View {
     /// A rig picked before is dropped at once: closing the stations can't keep it. With no station to ask about, that
     /// is all, and the page closes.
     private func takeNone() {
-        guard !isSettling else { return }
         guard choice?.firehouses.isEmpty == false else { return say(nil) }
         if crew.getting(call)?.rig != nil { crew.say(.answer(.toStation, call: call)) }
         isStations = true
@@ -149,10 +177,8 @@ struct RigChoiceScreen: View {
     /// One tap says it and closes the page.
     private func station(_ place: Place, isOwn: Bool, isPicked: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14)
-        return Button {
-            guard !isSettling else { return }
-            say(.init(place: place.id))
-        } label: {
+        let key = "station \(place.id)"
+        return Button { if takes(key) { say(.init(place: place.id)) } } label: {
             VStack(spacing: 2) {
                 Text(place.name).font(isOwn ? .title.weight(.heavy) : .title3.bold()).multilineTextAlignment(.center)
                 if isOwn { Text("Your company").font(.subheadline.bold()) }
@@ -165,16 +191,18 @@ struct RigChoiceScreen: View {
             .foregroundStyle(isOwn ? .white : .primary)
             .contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched(key))
         .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
         .accessibilityLabel(isOwn ? "\(place.name), your company's station" : place.name)
         .accessibilityAddTraits(isPicked ? .isSelected : [])
+        .disabled(isOff)
+        .modifier(refusal(key))
     }
 
     /// Opens in place: nothing over it moves.
     private func othersRow(_ page: RigPage) -> some View {
         Button {
-            guard !isSettling else { return }
+            guard takes("others") else { return }
             isOthersOpen.toggle()
         } label: {
             HStack(spacing: 8) {
@@ -188,9 +216,11 @@ struct RigChoiceScreen: View {
             .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
             .contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched("others"))
         .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
         .accessibilityValue(isOthersOpen ? "open" : "closed")
+        .disabled(isOff)
+        .modifier(refusal("others", String(localized: "Tap again")))
     }
 
     @ViewBuilder private func group(of group: RigPage.Group, title: String, on page: RigPage, picked: String?) -> some View {
@@ -216,7 +246,7 @@ struct RigChoiceScreen: View {
             + (holding?.spoken ?? [])
         let shape = RoundedRectangle(cornerRadius: tile.isHuge ? 18 : 14)
         let check = Image(systemName: "checkmark.circle.fill"), star = Image(systemName: "star.fill")
-        return Button { say(page.getting(tile, in: group)) } label: {
+        return Button { if takes(rig.id) { say(page.getting(tile, in: group)) } } label: {
             VStack(spacing: tile.isHuge ? 0 : 2) {
                 if tile.isHuge {
                     HStack(spacing: 6) {
@@ -255,10 +285,12 @@ struct RigChoiceScreen: View {
             .foregroundStyle(isLarge ? .white : .primary)
             .contentShape(.rect)
         }
-        .buttonStyle(Touched(touch: touch))
+        .buttonStyle(touched(rig.id))
         .modifier(Watched(in: Self.content, moved: settle, gone: { touch(false) }))
         .accessibilityLabel(spoken.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
+        .disabled(isOff)
+        .modifier(refusal(rig.id))
     }
 }
 
