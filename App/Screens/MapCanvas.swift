@@ -42,7 +42,9 @@ struct RigSign: Equatable {
     let heading: Double?
     var isOnScene = false
 
-    /// Which lies over which: old and estimated at the bottom, then idle, on scene, responding.
+    /// Out on the road with its place coming in as it goes.
+    var isMoving: Bool { state == .run && !isOnScene }
+
     /// Its place is not the rig's word of now: old, or estimated.
     var isOld: Bool {
         switch state {
@@ -51,6 +53,7 @@ struct RigSign: Equatable {
         }
     }
 
+    /// Which lies over which: old and estimated at the bottom, then idle, on scene, responding.
     var layer: Double {
         switch drawnAs {
         case .responding: 3
@@ -280,8 +283,8 @@ struct MapScene {
 
         func has(_ mark: MapMark) -> Bool {
             guard mark.rank == rank else { return false }
-            // (a hydrant's bands cut the zooms into pieces: a mark is in each piece it shows in)
-            if rank == .hydrant || rank == .nearestHydrant { return mark.from <= from && from < mark.upTo }
+            // (these ranks' bands cut the zooms into pieces: a mark is in each piece it shows in)
+            if MapBands.areCut(rank) { return MapBands.holds(from, from: mark.from, upTo: mark.upTo) }
             return Self.of(mark)?.from == from
         }
 
@@ -292,7 +295,7 @@ struct MapScene {
             let file = MapLookFile.shared.zooms
             // (a firehouse's chip farther out and its rigs close in)
             let zooms: [(Double, Double)] = switch rank {
-            case .firehouse, .rig: [(0, file.detail), (file.detail, 24)]
+            case .firehouse, .rig: MapBands.pieces(cutAt: file.detail)
             // (each zoom once, in order: two layers of one name end the app)
             case .layer: Set([0, file.exits, file.mileposts, file.tenths, file.tracks, file.poles]).sorted().map { ($0, 24) }
             case .sitePoint: [(0, 24), (file.sitePoints, 24), (file.callPoints, 24)]
@@ -580,12 +583,25 @@ struct MapScene {
             layer.textAnchor = NSExpression(forKeyPath: "anchor")
             layer.textOffset = NSExpression(forKeyPath: "beside")
         } else {
-            layer.textVariableAnchor = constant([MLNTextAnchor.left, .right, .top, .bottom].map { NSValue(mlnTextAnchor: $0) })
+            layer.textVariableAnchor = anchors(isSending: false)
             layer.textRadialOffset = constant(1.25)
         }
         layer.textJustification = constant("auto")
         layer.maximumTextWidth = constant(10)
         layer.textOptional = constant(true)
+    }
+
+    /// (an anchor is the side of the words that is at the sign: anchored left, they stand to its right)
+    private static func anchors(isSending: Bool) -> NSExpression {
+        let sides = FirehouseName.sides(isSending: isSending).map { side -> MLNTextAnchor in
+            switch side {
+            case .right: .left
+            case .left: .right
+            case .below: .top
+            case .above: .bottom
+            }
+        }
+        return constant(sides.map { NSValue(mlnTextAnchor: $0) })
     }
 
     private static func isOffset(_ rank: MapRank) -> Bool {
@@ -655,11 +671,17 @@ struct MapScene {
     }
 
     /// Where a firehouse's name stands with its rigs out: on the side away from their noses.
+    private static func isSending(_ mark: MapMark) -> Bool {
+        if case .firehouse(_, _, let away) = mark.look { !away.isEmpty } else { false }
+    }
+
     private func nameSide(of sign: MapMark) -> (String, [Double]) {
         // (to the right without a row: what was sent is written on the left)
         let turn = (sign.out ?? 270) * .pi / 180
         let (x, y) = (sin(turn), -cos(turn))
         if abs(y) >= abs(x) { return y >= 0 ? ("bottom", [0, -1.4]) : ("top", [0, 1.4]) }
+        // (never over the codes of rigs sent, which are on the left)
+        if x >= 0, Self.isSending(sign) { return ("top", [0, 1.4]) }
         return x >= 0 ? ("right", [-1.5, 0]) : ("left", [1.5, 0])
     }
 
@@ -984,10 +1006,13 @@ struct MapScene {
         for mark in shown where mark.rank == .sitePoint || mark.rank == .firehouse { step(mark, from: hydrants) }
     }
 
-    /// The side of each call's pin that covers no rig, hydrant or hazard.
+    /// The side of each call's pin that covers no rig, firehouse, hydrant or hazard.
     private func turnPins(_ shown: [MapMark]) {
         guard let map else { return }
-        let taken = shown.filter { $0.rank == .rig || $0.rank == .hydrant || $0.rank == .nearestHydrant || $0.isHazard }.map { box($0) }
+        // (a firehouse never gives way to a call beside it; a rig driving past turns nothing)
+        let taken = shown.filter {
+            $0.rank == .rig && $0.rig?.isMoving != true || $0.rank == .firehouse || $0.rank == .hydrant || $0.rank == .nearestHydrant || $0.isHazard
+        }.map { box($0) }
         let size = MarkLook.call(.fire, isQuiet: false, side: .above).image(isDark: isDark).size, scale = pinScale
         for mark in shown where mark.rank == .call {
             pinSides[mark.id] = PinSide.free(tip: { side in
@@ -1023,9 +1048,10 @@ struct MapScene {
                 (style.layer(withIdentifier: band.name) as? MLNSymbolStyleLayer)?.iconScale = Self.constant(scale)
             }
         }
-        // (those responding choose first)
-        let rigs = seen.filter { $0.rank == .rig }.sorted { ($0.order, $1.id) > ($1.order, $0.id) }
-        var taken = seen.filter { $0.rank <= .closure }.map { box($0) }
+        // (those responding choose first: live ones, then estimated, then old)
+        func turn(_ mark: MapMark) -> (Double, Int) { (mark.order, mark.rig?.state == .estimated ? 1 : 0) }
+        let rigs = seen.filter { $0.rank == .rig }.sorted { turn($0) == turn($1) ? $0.id < $1.id : turn($0) > turn($1) }
+        var taken = seen.filter { ($0.rank <= .closure || $0.rank == .firehouse) && $0.rig?.isMoving != true }.map { box($0) }
         var tags: [MLNShape & MLNFeature] = [], rings: [MLNShape & MLNFeature] = []
         func tag(_ look: MarkLook, x: Double, y: Double) {
             guard let name = image(look, style) else { return }
@@ -1064,13 +1090,18 @@ struct MapScene {
             let size = look.image(isDark: isDark).size, at = box(mark)
             let move = MapLabel.beside(at, width: size.width, height: size.height, clearOf: taken)
             tag(look, x: at.x + move.x, y: at.y + move.y)
-            taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: at.x + move.x, y: at.y + move.y, width: size.width, height: size.height))
+            // (a moving rig's words push no others, which would hop as it passes)
+            if !rig.isMoving { taken.append(MapTap.Box(id: "tag:" + mark.id, rank: .rig, x: at.x + move.x, y: at.y + move.y, width: size.width, height: size.height)) }
         }
         // (how many points lie there, on the upper right of the one shown)
         for mark in seen where mark.rig == nil {
             guard let count = stacks[mark.id]?.count else { continue }
             let around = frame(of: mark)
             tag(.count(count), x: around.midX + 13, y: around.midY - 13)
+        }
+        let isSending = seen.contains(where: Self.isSending)
+        for band in Band.all where band.rank == .firehouse && band.from == 0 {
+            (style.layer(withIdentifier: band.name) as? MLNSymbolStyleLayer)?.textVariableAnchor = Self.anchors(isSending: isSending)
         }
         for band in Band.all { drawMarks(band, style) }
         set(Self.tagSource, tags, style)
@@ -1211,6 +1242,10 @@ struct MapScene {
         let row = UIButton(configuration: look)
         row.isUserInteractionEnabled = !isAlone
         row.isAccessibilityElement = !isAlone
+        #if DEBUG
+        // (the screen test of a rig's card must see it: VoiceOver otherwise reads the mark itself)
+        if ProcessInfo.processInfo.environment["SIZEUP_ZOOM"] != nil { row.isAccessibilityElement = true }
+        #endif
         row.accessibilityIdentifier = "row " + mark.id
         if !isAlone {
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: MapTap.least).isActive = true
@@ -1312,6 +1347,11 @@ final class FramedMap: MLNMapView {
         guard let wanted, !bounds.isEmpty, bounds.size != fitted else { return }
         fitted = bounds.size
         setVisibleCoordinateBounds(wanted, edgePadding: margin, animated: false, completionHandler: nil)
+        #if DEBUG
+        // (for the screen tests: a zoom and its middle, "latitude,longitude,zoom")
+        let at = ProcessInfo.processInfo.environment["SIZEUP_ZOOM"]?.split(separator: ",").compactMap { Double($0) } ?? []
+        if at.count == 3 { setCenter(.init(latitude: at[0], longitude: at[1]), zoomLevel: at[2], animated: false) }
+        #endif
     }
 }
 

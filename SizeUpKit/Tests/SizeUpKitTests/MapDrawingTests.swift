@@ -153,3 +153,63 @@ struct MapClosureTests {
         #expect(try #require(closure(.lines([[c, b], [a, b]])).signAt).metres(to: Point(latitude: 10, longitude: 20.001)) < 0.1)
     }
 }
+
+/// A rig's layers change at one zoom. A mark in the layer under it only is a rig gone from the map close in, with its
+/// name still written over the spot.
+@Test func everyRigMarkIsDrawnByExactlyOneLayerAtEveryZoomItShows() {
+    let cut = MapLookFile.shared.zooms.detail, pieces = MapBands.pieces(cutAt: cut)
+    #expect(MapBands.areCut(.rig) && MapBands.areCut(.firehouse))
+    // A rig anywhere, one in quarters, and a firehouse's chip farther out.
+    for (from, upTo) in [(0, 24), (cut, 24), (0, cut)] {
+        for zoom in stride(from: 0.0, to: 24, by: 0.1) {
+            let drawing = pieces.filter { MapBands.holds($0.0, from: from, upTo: upTo) && zoom >= $0.0 && zoom < $0.1 }
+            #expect(drawing.count == (zoom >= from && zoom < upTo ? 1 : 0), "shown \(from) to \(upTo), at \(zoom)")
+        }
+    }
+}
+
+struct MapPileTests {
+    private func lies(_ a: MapTap.Box, on b: MapTap.Box) -> Bool {
+        abs(a.x - b.x) < (a.width + b.width) / 2 - 0.01 && abs(a.y - b.y) < (a.height + b.height) / 2 - 0.01
+    }
+
+    /// Five rigs at a call, on one spot under the pin: live, estimated and old. Each one's words are read.
+    @Test func labelsWithNoFreeSideGoOneBelowAnother() {
+        let pin = MapTap.Box(id: "call", rank: .call, x: 100, y: 70, width: 44, height: 60)
+        let rig = MapTap.Box(id: "rig", rank: .rig, x: 100, y: 100, width: 20, height: 40)
+        // (what leaves no side free: something close on the left, on the right and underneath)
+        let around = [(60.0, 100.0), (140, 100), (100, 130)].map { MapTap.Box(id: "near", rank: .hydrant, x: $0.0, y: $0.1, width: 40, height: 20) }
+        var taken = [pin, rig] + around, placed: [MapTap.Box] = []
+        for number in 0..<3 {
+            let move = MapLabel.beside(rig, width: 70, height: 20, clearOf: taken)
+            let label = MapTap.Box(id: "tag:\(number)", rank: .rig, x: rig.x + move.x, y: rig.y + move.y, width: 70, height: 20)
+            #expect(!taken.contains { lies(label, on: $0) }, "label \(number)")
+            (taken, placed) = (taken + [label], placed + [label])
+        }
+        #expect(placed.map(\.x) == [100, 100, 100], "the rig's own place, straight below")
+        // Four points between two labels.
+        #expect(placed[1].y - placed[0].y == 24 && placed[2].y - placed[1].y == 24)
+    }
+
+    @Test func aLabelKeepsSixPointsUnderThePin() {
+        let pin = MapTap.Box(id: "call", rank: .call, x: 100, y: 70, width: 200, height: 60)
+        let rig = MapTap.Box(id: "rig", rank: .rig, x: 100, y: 100, width: 20, height: 20)
+        let move = MapLabel.beside(rig, width: 40, height: 20, clearOf: [rig, pin])
+        #expect(rig.y + move.y - 10 >= pin.y + 30 + 6)
+    }
+
+    /// A call about 40 points from a firehouse: the pin's head goes to a side that leaves the firehouse, and the codes
+    /// written under it, where they are.
+    @Test func thePinsHeadGivesWayToAFirehouse() {
+        let house = MapTap.Box(id: "firehouse", rank: .firehouse, x: 100, y: 60, width: 56, height: 44)
+        func box(_ side: PinSide) -> MapTap.Box { side.box(x: 100, y: 100, wide: 44, long: 60) }
+        #expect(lies(box(.above), on: house))
+        let side = PinSide.free(tip: { _ in (100, 100) }, wide: 44, long: 60, clearOf: [house])
+        #expect(side != .above && !lies(box(side), on: house))
+    }
+}
+
+@Test func aFirehousesNameNeverStandsOnTheCodesOfItsRigsSent() {
+    #expect(FirehouseName.sides(isSending: false) == [.right, .left, .below, .above])
+    #expect(FirehouseName.sides(isSending: true) == [.right, .below, .above])
+}

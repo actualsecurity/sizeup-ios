@@ -132,6 +132,31 @@ public enum Glide {
 }
 
 /// Where a label goes. Only labels choose a side: what they name stays where it is, whatever it lies on.
+/// The map's layers each draw one piece of the zooms.
+public enum MapBands {
+    /// Ranks whose pieces follow one another: a mark is drawn by each piece it shows in, not by one alone.
+    public static func areCut(_ rank: MapRank) -> Bool {
+        switch rank {
+        case .hydrant, .nearestHydrant, .firehouse, .rig: true
+        default: false
+        }
+    }
+
+    /// Two pieces, one up to this zoom and one from it: of rigs and firehouses.
+    public static func pieces(cutAt zoom: Double) -> [(Double, Double)] { [(0, zoom), (zoom, 24)] }
+
+    /// Whether the piece that starts at this zoom draws a mark shown from `from` up to `upTo`.
+    public static func holds(_ piece: Double, from: Double, upTo: Double) -> Bool { from <= piece && piece < upTo }
+}
+
+/// Where a firehouse's name may stand. The codes of rigs sent and not yet gone are written left of its sign, and
+/// stay there to be read.
+public enum FirehouseName {
+    public enum Side: CaseIterable, Sendable { case right, left, below, above }
+
+    public static func sides(isSending: Bool) -> [Side] { Side.allCases.filter { !isSending || $0 != .left } }
+}
+
 public enum MapLabel {
     /// On the screen, in points, from the middle of what is named.
     public struct Move: Hashable, Sendable {
@@ -139,13 +164,26 @@ public enum MapLabel {
         public init(x: Double = 0, y: Double = 0) { (self.x, self.y) = (x, y) }
     }
 
-    /// Beside its box: the first side that is free, right, left, below, above; else the right.
+    /// Beside its box: the first side that is free, right, left, below, above. With none free it goes below, under
+    /// whatever is there, so that no label ever lies on another, on a rig or on the pin.
     public static func beside(_ box: MapTap.Box, width: Double, height: Double, clearOf taken: [MapTap.Box]) -> Move {
         let (across, down) = ((box.width + width) / 2, (box.height + height) / 2)
         let sides = [Move(x: across), Move(x: -across), Move(y: down), Move(y: -down)]
-        return sides.first { move in
-            // (touching is free: the label stands edge to edge with its own box, which a sum of fractions may miss by a hair)
-            !taken.contains { abs(box.x + move.x - $0.x) < (width + $0.width) / 2 - 0.01 && abs(box.y + move.y - $0.y) < (height + $0.height) / 2 - 0.01 }
-        } ?? sides[0]
+        func touched(_ move: Move) -> MapTap.Box? {
+            taken.first { other in
+                let apart = apart(from: other)
+                // (touching is free: the label stands edge to edge with its own box, which a sum of fractions may miss by a hair)
+                return abs(box.x + move.x - other.x) < (width + other.width) / 2 + apart - 0.01
+                    && abs(box.y + move.y - other.y) < (height + other.height) / 2 + apart - 0.01
+            }
+        }
+        if let free = sides.first(where: { touched($0) == nil }) { return free }
+        var move = Move(y: down)
+        // (each step ends lower than the last, past one more box)
+        while let other = touched(move) { move.y = other.y - box.y + (other.height + height) / 2 + max(4, apart(from: other)) }
+        return move
     }
+
+    /// The room a label leaves: 6 points to the call's pin, 4 to another label.
+    private static func apart(from other: MapTap.Box) -> Double { other.rank == .call ? 6 : other.id.hasPrefix("tag:") ? 4 : 0 }
 }
