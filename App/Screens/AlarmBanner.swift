@@ -17,6 +17,8 @@ struct Banners: View {
     var isOverDocument = false
     /// The one on screen that says the same as an alarm: that alarm isn't said twice.
     var heard: HeardAlert.ID?
+    /// The page says "Updating" itself, where that moves nothing.
+    var isUpdatingElsewhere = false
     @Environment(LiveHub.self) private var live
     @Environment(\.isOnTabs) private var isOnTabs
     /// This many alarms are written out.
@@ -45,7 +47,7 @@ struct Banners: View {
             if isPage && isOnTabs { ListenBar() }
             // (only on the way there is nothing to do: the call's page says it in a line)
             if !sharer.share.isShownOnTheWay { RigBanner() }
-            StaleBanner(call: call)
+            StaleBanner(call: call, part: isUpdatingElsewhere ? .failures : .all)
             UnsentBanner(call: call)
         }
         // They don't scroll away: at the largest sizes they would leave no room for the call itself.
