@@ -320,3 +320,14 @@ private func crewNames(_ coming: Coming) -> [String] { coming.answers.filter(com
     #expect(page.holding("3", in: coming).spoken == ["Alex Sample E99 has it", "Robin Sample is crew"])
     #expect(crewNames(coming) == ["Robin Sample"])
 }
+
+@Test func theStationsPutTheCompanysByItselfAndKeepTheHubsOrder() throws {
+    let offer = try choice([], houses: ["a", "b", "c"])
+    let mine = offer.stations(home: "b")
+    #expect(mine.own?.id == "b" && mine.others.map(\.id) == ["a", "c"])
+    // No company, or one whose firehouse is not among them: none stands out, none is lost.
+    for home in [nil, "z"] as [String?] {
+        let all = offer.stations(home: home)
+        #expect(all.own == nil && all.others.map(\.id) == ["a", "b", "c"])
+    }
+}
