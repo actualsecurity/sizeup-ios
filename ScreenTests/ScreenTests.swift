@@ -1822,8 +1822,8 @@ final class ScreenTests: XCTestCase {
         XCTAssert(app.buttons["Directions"].waitForExistence(timeout: 10))
     }
 
-    /// A firehouse's card lists the rigs in quarters, nothing said to be estimated, and goes once the firehouse has
-    /// been moved off the screen.
+    /// The rigs in quarters are drawn only once their firehouse is tapped. Its card lists them, nothing said to be
+    /// estimated, and closing it, or moving the firehouse off the screen, takes both away.
     func testAFirehousesCardListsItsRigsAndGoesWithIt() throws {
         let now = Date.now.timeIntervalSince1970
         try board([], units: [unit("1", "E60", "Engine 60", "AV"), unit("2", "E61", "Engine 61", "OS")])
@@ -1841,12 +1841,20 @@ final class ScreenTests: XCTestCase {
         let sign = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Example Engine Co. 1'")).firstMatch
         XCTAssert(sign.waitForExistence(timeout: 20))
         sleep(5)
+        let rig = app.buttons["E60, in quarters"]
+        XCTAssertFalse(rig.exists)
+        attachScreen("firehouse-untapped")
         sign.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(app.buttons["Close"].waitForExistence(timeout: 10))
+        XCTAssert(rig.waitForExistence(timeout: 5))
         XCTAssert(text("E60").exists && text("OOS").exists)
         XCTAssertFalse(text("stimated").exists)
         sleep(2)
         attachScreen("firehouse-card")
+        app.buttons["Close"].tap()
+        XCTAssert(rig.waitForNonExistence(timeout: 5))
+        sign.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 10))
         let map = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Map'")).firstMatch
         for _ in 0..<3 where app.buttons["Close"].exists {
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
@@ -1854,6 +1862,7 @@ final class ScreenTests: XCTestCase {
             sleep(1)
         }
         XCTAssert(app.buttons["Close"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(rig.exists)
     }
 
     /// Every layer is listed: one that can't show says why, and a ticked one the zoom hides says so.

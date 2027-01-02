@@ -64,7 +64,7 @@ private func hydrants(_ status: String) -> Data {
     let sign = HydrantSign(hydrant, isLeast: true)
     #expect(sign.isOut && !sign.isLeast && sign.rating == nil && sign.words == "OOS")
     let good = try #require(try MapHydrants(json: hydrants("in_service")).hydrants.first)
-    #expect(HydrantSign(good, isLeast: false).words == "C?")                       // (no call: nothing said of a route)
+    #expect(HydrantSign(good, isLeast: false).words.isEmpty)                       // (no call: nothing said of a route)
     let strange = try #require(try MapHydrants(json: hydrants("flushing")).hydrants.first)
     #expect(HydrantSign(strange, isLeast: false).isRestricted)
 }

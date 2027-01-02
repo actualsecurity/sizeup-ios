@@ -60,7 +60,11 @@ struct MapScreen: View {
                 }
                 .overlay(alignment: .bottomTrailing) { buttons(map) }
                 .safeAreaInset(edge: .bottom, spacing: 0) { if let picked { card(picked, on: map) } }
-                .onChange(of: map, initial: true) { framing.see(map) }
+                .onChange(of: map, initial: true) {
+                    framing.see(map)
+                    // (a rig that is back in quarters has left the map, and its card with it)
+                    if case .rig(let id) = picked, !map.rigs.contains(where: { $0.id == id }) { picked = nil }
+                }
         }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
         .followingRigs(live, while: isInFront)
@@ -194,6 +198,8 @@ struct MapScreen: View {
                 layer("Site information", $isShowingSites, from: zooms.sitePoints,
                       missing: data.objects.sites == nil ? lack(false, "", isServed: data.features?["site_info"]) : nil)
             } label: { MapButtonFace(sign: "square.3.layers.3d") }
+                // (in the order written, from the top, as on the website, wherever the menu opens)
+                .menuOrder(.fixed)
                 .accessibilityLabel("Layers")
             Button {
                 Task {
@@ -254,7 +260,7 @@ struct MapScreen: View {
                 MapCard(close: { self.picked = nil }) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(rig.name).font(.title3.weight(.semibold))
-                        if !rig.status.isEmpty { Text(rig.status).font(.headline) }
+                        if !rig.status.isEmpty { Text(rig.said).font(.headline).foregroundStyle(rig.isUnconfirmed ? Color.quiet : .primary) }
                         if let call = rig.call.flatMap({ live.listed($0) }) { Text(call.address) }
                         PlaceAge(sureness: rig.sureness)
                     }

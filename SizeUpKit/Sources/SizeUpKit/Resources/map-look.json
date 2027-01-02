@@ -187,7 +187,8 @@
   "leastEngine": 16,
   "leastCar": 11
  },
- "zooms": {
+ "rigsInQuarters": "onTap",
+"zooms": {
   "buildings": 15,
   "buildingsFull": 15.3,
   "streetNames": 13,

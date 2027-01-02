@@ -64,26 +64,29 @@ struct MapView: UIViewRepresentable {
             scene.marks[scene.marks.count - 1].order = scene.marks[scene.marks.count - 1].rig?.layer ?? 0
         }
         let detail = MapLookFile.shared.zooms.detail
-        // (sent but still at its firehouse: farther out, one mark beside the sign with their codes)
+        // (sent but still at its firehouse: one mark beside the sign with their codes, not rigs of their own)
         let leaving = Dictionary(grouping: content.rigs.filter { rig in content.firehouses.contains { $0.id == rig.house } }, by: \.house)
-        for rig in content.rigs where rig.house.map({ leaving[$0] != nil }) == true {
-            if let at = scene.marks.firstIndex(where: { $0.id == "rig:\(rig.id)" }) { scene.marks[at].from = detail }
-        }
+        let gone = Set(leaving.values.joined().map { "rig:\($0.id)" })
+        scene.marks.removeAll { gone.contains($0.id) }
         for house in content.firehouses {
-            let names = house.rigs.map(\.name), isPicked = picked == .firehouse(house.id)
-            let said = names.isEmpty ? "" : String(localized: "In quarters: \(names.joined(separator: ", "))")
-            // (farther out its count, close in its rigs themselves)
+            let isPicked = picked == .firehouse(house.id), said = house.counts
+            let look = MapLookFile.shared
+            let hasRow = house.hasRow(isPicked: isPicked, look.rigsInQuarters)
             let sent = (leaving[house.id] ?? []).map(\.name)
-            let away = sent.isEmpty ? "" : String(localized: "Sent: \(sent.joined(separator: ", "))")
-            add(.firehouse(house.id), .firehouse,
-                .firehouse(count: house.rigs.count, isPicked: isPicked, away: sent.isEmpty ? "" : MapStacks.codes(sent)),
-                house.point, id: "firehouse:\(house.id)#far", title: house.name,
-                detail: [said, away].filter { !$0.isEmpty }.joined(separator: ". "))
+            let spoken = [said, sent.isEmpty ? "" : String(localized: "Sent: \(sent.joined(separator: ", "))")]
+                .filter { !$0.isEmpty }.joined(separator: ". ")
+            func sign(count: Int) -> MarkLook {
+                .firehouse(count: count, isPicked: isPicked, away: sent.isEmpty ? "" : MapStacks.codes(sent))
+            }
+            add(.firehouse(house.id), .firehouse, sign(count: house.ready), house.point, id: "firehouse:\(house.id)#far",
+                title: house.name, detail: spoken)
             scene.marks[scene.marks.count - 1].upTo = detail
-            add(.firehouse(house.id), .firehouse, .firehouse(count: 0, isPicked: isPicked), house.point, id: "firehouse:\(house.id)",
-                title: house.name, detail: said, from: detail)
-            scene.marks[scene.marks.count - 1].out = house.out
-            for rig in house.rigs {
+            // (where every row is always out, the rigs themselves say how many close in)
+            add(.firehouse(house.id), .firehouse, sign(count: look.rigsInQuarters == .always ? 0 : house.ready), house.point,
+                id: "firehouse:\(house.id)", title: house.name, detail: spoken, from: detail)
+            // (with its row out, the name goes to the side away from the noses)
+            scene.marks[scene.marks.count - 1].out = hasRow ? house.out ?? 0 : nil
+            for rig in hasRow ? house.rigs : [] {
                 add(.firehouse(house.id), .rig, .closure(isFull: true), house.point, id: "quartered:\(rig.id)", title: rig.name,
                     detail: rig.isOutOfService ? String(localized: "OOS, in quarters") : String(localized: "in quarters"), order: 1, from: detail)
                 scene.marks[scene.marks.count - 1].isInBay = true

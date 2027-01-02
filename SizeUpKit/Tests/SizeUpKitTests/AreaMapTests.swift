@@ -7,7 +7,7 @@ private let now = Date(timeIntervalSince1970: 1_767_225_800)
 private let house = Firehouse(id: "h1", name: "Example Firehouse 1", point: Point(latitude: 10, longitude: 20))
 private let second = Firehouse(id: "h2", name: "Example Firehouse 2", point: Point(latitude: 10.02, longitude: 20.02))
 
-private func mapCall(_ id: String = "c1", units: [(String, String)] = [], open: Bool = true, ours: Bool = true, at: (Double, Double)? = (10.01, 20)) throws -> SizeUp {
+private func mapCall(_ id: String = "c1", units: [(String, String)] = [], open: Bool = true, ours: Bool = true, at: (Double, Double)? = (10.01, 20), unconfirmed: Bool = false) throws -> SizeUp {
     var json = try #require(try fixture("IncidentDetail") as? [String: Any])
     json["id"] = id
     json["lat"] = at?.0 ?? NSNull()
@@ -16,7 +16,7 @@ private func mapCall(_ id: String = "c1", units: [(String, String)] = [], open: 
     json["source"] = ours ? "CAD feed" : "other"
     json["emergency"] = false
     json["notice"] = false
-    json["units"] = units.map { ["unit_id": $0.0, "name": "E9\($0.0)", "status": $0.1] }
+    json["units"] = units.map { ["unit_id": $0.0, "name": "E9\($0.0)", "status": $0.1, "unconfirmed": unconfirmed] }
     return SizeUp(try JSONDecoder().decode(Components.Schemas.IncidentDetail.self, from: JSONSerialization.data(withJSONObject: json)))
 }
 
@@ -143,6 +143,34 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
     let sent = map(calls: [call], units: [unit("1"), unit("2")],
                    places: [place("1", house.point.latitude), place("2", 10.01)], firehouses: [house])
     #expect(sent.rigs.map(\.house) == [house.id, nil])
+}
+
+@Test func theSignCountsOnlyRigsThatCanBeSentAndSaysBoth() throws {
+    func station(_ states: [Rig.State]) throws -> AreaMap.Station {
+        let units = states.enumerated().map { unit("\($0.offset)", $0.element) }
+        let places = units.map { place($0.id, house.point.latitude) }
+        return try #require(map(units: units, places: places, firehouses: [house]).firehouses.first)
+    }
+    let three = try station([.available, .available, .outOfService, .available])
+    #expect(three.ready == 3 && three.rigs.count == 4 && three.counts == "3 rigs in quarters, 1 out of service")
+    let one = try station([.available])
+    #expect(one.ready == 1 && one.counts == "1 rig in quarters")
+    let none = try station([.outOfService])
+    #expect(none.ready == 0 && none.counts == "No rigs to send, 1 out of service")
+    #expect(try station([]).counts.isEmpty)
+    // (rows only on a tap, until the switch says otherwise)
+    #expect(MapLookFile.shared.rigsInQuarters == .onTap)
+    #expect(!three.hasRow(isPicked: false, .onTap) && three.hasRow(isPicked: true, .onTap) && three.hasRow(isPicked: false, .always))
+    #expect(try !station([]).hasRow(isPicked: true, .always))
+}
+
+@Test func theRigsCardDoesNotShowAWorkedOutStatusAsFirm() throws {
+    let call = try mapCall(units: [("1", "OL")])
+    var rig = try #require(map(calls: [call], units: [unit("1")], places: [place("1", 10.01)]).rigs.first)
+    #expect(!rig.isUnconfirmed && rig.said == rig.status)
+    let unsure = try mapCall(units: [("1", "OL")], unconfirmed: true)
+    rig = try #require(map(calls: [unsure], units: [unit("1", .onCall(.responding))], places: [place("1", 10.01)]).rigs.first)
+    #expect(rig.isUnconfirmed && rig.said.hasSuffix(rig.status.isEmpty ? "" : " · not confirmed"))
 }
 
 struct BaysTests {

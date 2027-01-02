@@ -117,6 +117,7 @@ struct LayeredMap: View {
                 .background(.regularMaterial, in: .rect(cornerRadius: 10))
         }
         .tint(.primary)
+        .menuOrder(.fixed)
         .accessibilityLabel("Layers")
         .padding(8)
     }

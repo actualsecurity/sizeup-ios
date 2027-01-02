@@ -34,6 +34,10 @@ public struct MapLookFile: Sendable, Decodable {
         public let buildings, buildingsFull, streetNames, houseNumbers, townNamesUpTo, sitePoints, callPoints, hose, pinGrows, pinGrown, hydrantClass, sides, exits, mileposts, tenths, poles, tracks, detail: Double
     }
 
+    /// Whether the rigs in quarters are drawn only for the firehouse that was tapped, or for every one.
+    public enum RigsInQuarters: String, Sendable, Decodable { case onTap, always }
+
+    public let rigsInQuarters: RigsInQuarters
     public let change: Change
     public let day, night: MapLook
     public let colors: Colors

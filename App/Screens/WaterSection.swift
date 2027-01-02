@@ -77,14 +77,14 @@ extension Hydrant {
         }
     }
 
-    /// "1,250 gpm · Class A", "Not tested · assumed Class C", "Status not known · assumed Class C".
+    /// "1,250 gpm · Class A", "Not tested · Class C, assumed", "Status not known · Class C, assumed".
     var facts: String {
         if status.hasNoWater { return "" }
         let flow = gallonsPerMinute.map { "\($0.formatted()) gpm" }
         let unsure = status == .notKnown ? "Status not known" : isTested ? nil : "Not tested"
         let rated: String? = switch grade {
         case .tested(let name): "Class \(name)"
-        case .assumed(let name): "assumed Class \(name)"
+        case .assumed(let name): "Class \(name), assumed"
         case .notKnown: nil
         }
         return [unsure, flow, rated].compactMap(\.self).joined(separator: " · ")

@@ -149,7 +149,7 @@ struct MapScene {
     /// The rigs in quarters, as `Bays` has set them out, and the way out of each firehouse once its street is known.
     private var bays: [String: (at: Bays.Spot, heading: Double)] = [:]
     /// Kept between a firehouse's middle and the nearest tail: its sign, and the ring round it when picked.
-    private static let clearOfSign = 22.0
+    private static let clearOfSign = 26.0
     /// The person's own move is going on.
     private var isMoving = false
     private var streetCheck: Task<Void, Never>?
@@ -639,7 +639,8 @@ struct MapScene {
 
     /// Where a firehouse's name stands with its rigs out: on the side away from their noses.
     private func nameSide(of sign: MapMark) -> (String, [Double]) {
-        let turn = (sign.out ?? 0) * .pi / 180
+        // (to the right without a row: what was sent is written on the left)
+        let turn = (sign.out ?? 270) * .pi / 180
         let (x, y) = (sin(turn), -cos(turn))
         if abs(y) >= abs(x) { return y >= 0 ? ("bottom", [0, -1.4]) : ("top", [0, 1.4]) }
         return x >= 0 ? ("right", [-1.5, 0]) : ("left", [1.5, 0])

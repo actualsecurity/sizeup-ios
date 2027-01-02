@@ -79,7 +79,7 @@ enum MarkLook: Hashable {
         case .hydrant(let sign):
             let icon = MapIcon.hydrant(MapHydrant(sign)).image(theme)
             // (the class is on the sign already: under it only the length, and any warning)
-            let length = sign.words.split(separator: " ").filter { word in sign.rating.map { word != $0 && word != "\($0)?" } ?? true }.joined(separator: " ")
+            let length = sign.words.split(separator: " ").filter { word in word != sign.rating ?? "" }.joined(separator: " ")
             // (the least hose the strongest)
             return length.isEmpty ? icon : Self.beside(icon, length, size: sign.isLeast ? 18 : 14, ink: ink, halo: halo)
         case .hydrantFar(let isOut, let isRestricted):

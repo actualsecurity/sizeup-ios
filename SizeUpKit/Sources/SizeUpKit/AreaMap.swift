@@ -30,6 +30,10 @@ public struct AreaMap: Hashable, Sendable {
         public var vehicle = VehicleKind.other
         /// The firehouse it is sent from and hasn't left yet.
         public var house: String? = nil
+        /// On a call, with a status that was worked out, not said: never shown as a firm one.
+        public var isUnconfirmed = false
+        /// The status as its card says it, in the words of the call's page.
+        public var said: String { isUnconfirmed && !status.isEmpty ? "\(status) · not confirmed" : status }
 
         public var id: String { place.id }
         public var name: String { place.name }
@@ -55,6 +59,24 @@ public struct AreaMap: Hashable, Sendable {
         public let rigs: [Quartered]
         /// The way their noses point, degrees true; nil where not known.
         public var out: Double? = nil
+
+        /// The count on its sign: the rigs in quarters that can be sent. Those out of service are seen close in and on
+        /// the card.
+        public var ready: Int { rigs.count { !$0.isOutOfService } }
+
+        /// Whether its row of rigs is drawn, from `zooms.detail` in. (A card is for one thing, so one row at a time.)
+        public func hasRow(isPicked: Bool, _ when: MapLookFile.RigsInQuarters) -> Bool { !rigs.isEmpty && (when == .always || isPicked) }
+
+        /// Both counts, as VoiceOver says them; nothing with no rig in quarters.
+        public var counts: String {
+            let (ready, gone) = (ready, rigs.count - ready)
+            let here = switch ready {
+            case 0: gone == 0 ? "" : String(localized: "No rigs to send")
+            case 1: String(localized: "1 rig in quarters")
+            default: String(localized: "\(ready) rigs in quarters")
+            }
+            return gone == 0 ? here : String(localized: "\(here), \(gone) out of service")
+        }
     }
 
     public let calls: [Call]
@@ -93,7 +115,8 @@ public struct AreaMap: Hashable, Sendable {
                 .min(by: { $0.1 < $1.1 })?.0 : nil
             rigs.append(Rig(place: place, sureness: sureness, status: status, call: on?.id, isGoing: isGoing,
                             drawn: place.spot?.point, isRun: sureness == .live && place.isRun,
-                            vehicle: VehicleKind(kind: unit?.kind ?? "", name: place.name), house: house))
+                            vehicle: VehicleKind(kind: unit?.kind ?? "", name: place.name), house: house,
+                            isUnconfirmed: on?.units.first { $0.id == place.id }?.isUnconfirmed ?? false))
         }
         self.rigs = rigs.sorted { $0.id < $1.id }
         // (in the department's own order, as the list of units comes: never by status or name)

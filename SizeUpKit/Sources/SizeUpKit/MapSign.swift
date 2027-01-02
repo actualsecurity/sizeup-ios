@@ -32,7 +32,7 @@ public enum PreplanKind: String, CaseIterable, Sendable {
 public struct HydrantSign: Hashable, Sendable {
     /// "AA", "A", "B" or "C"; nil when not known, or when it gives no water.
     public let rating: String?
-    /// Nobody has tested it: a star on the mark, "?" after the class.
+    /// Nobody has tested it: a star on the mark and the class's color, no letter in the words. Its card says it.
     public let isAssumed: Bool
     /// Look before relying on it: an amber dot, and a warning sign in the words.
     public let isRestricted: Bool
@@ -40,7 +40,7 @@ public struct HydrantSign: Hashable, Sendable {
     public let isOut: Bool
     /// The one to drive to: drawn larger, its words reversed.
     public let isLeast: Bool
-    /// "210 ft A", "⚠ 330 ft C?", "OOS", "DRY".
+    /// "210 ft A", "⚠ 330 ft" (assumed), "OOS", "DRY".
     public private(set) var words: String
     /// The class alone, without the hose's length.
     public var withoutWords: HydrantSign {
@@ -70,7 +70,7 @@ public struct HydrantSign: Hashable, Sendable {
         } else {
             [hydrant.status.isDoubtful ? "⚠\u{FE0E}" : nil, // (on the map with no call there is nothing to route to, and nothing to say of it)
              hydrant.lay.map { "\($0.feet) ft" } ?? (hydrant.straightFeet > 0 ? "no route" : nil),
-             rating.map { isAssumed ? "\($0)?" : $0 }].compactMap(\.self).joined(separator: " ")
+             isAssumed ? nil : rating].compactMap(\.self).joined(separator: " ")
         }
     }
 }
