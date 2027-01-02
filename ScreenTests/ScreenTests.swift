@@ -2457,13 +2457,45 @@ final class ScreenTests: XCTestCase {
         sleep(2)
         XCUIDevice.shared.press(.home)
         sleep(2)
-        if phone.buttons["Allow"].exists { phone.buttons["Allow"].tap(); sleep(1) }
+        for allow in ["Allow", "Always Allow"] where phone.buttons[allow].exists { phone.buttons[allow].tap(); sleep(1) }
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         (picture.name, picture.lifetime) = (name, .keepAlways)
         add(picture)
         XCUIDevice.shared.press(.home)
         sleep(1)
         app.activate()
+    }
+
+    /// The hub's "TEST" push, as the Simulator can be shown it: over an open call, alone, with a mayday, out of date.
+    func testTheTestCardReadsAsATest() throws {
+        try board([])
+        let now = Date.now.timeIntervalSince1970
+        let real = #"{"id": "1042", "type": "TEST · Structure fire", "address": "100 Example Ave", "isEmergency": true, "opened": \#(now - 200), "answer": "To station", "coming": 4, "isGoing": true}"#
+        let line = #"{"id": "", "type": "TEST", "address": "", "isEmergency": false, "opened": 0, "answer": "", "isGoing": false}"#
+        func card(_ call: String, _ more: String = "") -> String { #"{"calls": [\#(call)], "more": 0, "asOf": \#(now)\#(more)}"# }
+        let mayday = #", "alarm": {"words": "MAYDAY · FG1", "isDrill": false}"#
+        for (name, state, stale) in [("test", card(real), 600), ("test-bare", card(line), 600), ("test-mayday", card(real, mayday), 600),
+                                     ("test-old", card(real), -1)] {
+            app.terminate()
+            (app.launchEnvironment["SIZEUP_CARD"], app.launchEnvironment["SIZEUP_CARD_STALE"]) = (state, "\(stale)")
+            open()
+            sleep(5)
+            XCUIDevice.shared.press(.home)
+            sleep(3)
+            let island = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            (island.name, island.lifetime) = ("island-\(name)", .keepAlways)
+            add(island)
+            let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).press(forDuration: 1.2)
+            sleep(2)
+            let open = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            (open.name, open.lifetime) = ("island-open-\(name)", .keepAlways)
+            add(open)
+            XCUIDevice.shared.press(.home)
+            sleep(1)
+            pictureOfTheLockScreen("lock-\(name)")
+            XCTAssert(isOnLockScreen(stale < 0 ? "Out of date" : name == "test-bare" ? "not a call" : "TEST", expecting: true))
+        }
     }
 
     func testEveryOpenCallIsOnOneCardOnTheLockScreen() throws {

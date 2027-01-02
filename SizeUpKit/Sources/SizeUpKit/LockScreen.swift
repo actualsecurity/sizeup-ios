@@ -22,6 +22,29 @@ public struct CardAnswer: Hashable, Sendable {
 }
 
 extension LockedCard {
+    /// Whether there is more to say than when a test was put up over `last` (the app's own card) or, when the app hasn't
+    /// made one since it started, than what the test itself shows under its "TEST".
+    private func isNews(after last: LockedCard?, under test: LockedCard) -> Bool {
+        if let last { return last.calls != calls || last.alarm != alarm || last.more != more }
+        if test.isBareTest || test.calls.count != calls.count || test.more != more || test.alarm != alarm { return true }
+        return zip(test.calls, calls).contains { shown, now in
+            // (a long type is cut to make room for the word)
+            let isSameType = now.type == shown.plainType || (shown.type.count >= 60 && now.type.hasPrefix(shown.plainType))
+            return shown.id != now.id || shown.address != now.address || shown.isEmergency != now.isEmergency || !isSameType
+        }
+    }
+
+    /// What the next card is made from: what is up or the last one made, whichever is newer, and never a test. `declined`
+    /// is the app's own: a push puts a card up without it.
+    public static func basis(up: LockedCard?, last: LockedCard?, declined: [String: Bool]) -> LockedCard? {
+        let real = up.flatMap { $0.isTest ? nil : $0 }
+        var card = real
+        if let last, last.asOf >= (real?.asOf ?? 0) { card = last }
+        if card == nil, !declined.isEmpty { card = LockedCard(calls: [], asOf: 0) }
+        card?.declined = declined
+        return card
+    }
+
     /// The card with what this phone has of one of its calls and hasn't sent, with nothing read; nil when that changes nothing.
     public func saying(_ id: String, _ answer: CardAnswer) -> LockedCard? {
         guard let at = calls.firstIndex(where: { $0.id == id }) else { return nil }
@@ -38,12 +61,19 @@ extension LockedCard {
     }
 
     /// `up`: the card on the lock screen. `last`: the one made before this. `isOn`: one is up or wanted; `isWanted`: the
-    /// person asked for it and it hasn't started.
-    public func step(over up: LockedCard?, after last: LockedCard?, isOn: Bool, isWanted: Bool, isLeaving: Bool = false) -> Step {
-        // (`up` is updated a moment after `last` is made: the newer of the two counts)
-        if let up, asOf < max(up.asOf, last?.asOf ?? 0) { return .ignore }
+    /// person asked for it and it hasn't started. `isOpening`: the app has just come on screen.
+    public func step(over up: LockedCard?, after last: LockedCard?, isOn: Bool, isWanted: Bool, isLeaving: Bool = false,
+                     isOpening: Bool = false) -> Step {
+        // (`up` is updated a moment after `last` is made: the newer of the two counts. A test was never read, and puts
+        // nothing out of date)
+        if let up, asOf < max(up.isTest ? 0 : up.asOf, last?.asOf ?? 0) { return .ignore }
         if calls.isEmpty { return isOn ? .takeDown : .keep }
-        if let up { return replaces(up, isLeaving: isLeaving) ? .update : .keep }
+        if let up {
+            guard up.isTest else { return replaces(up, isLeaving: isLeaving) ? .update : .keep }
+            // A test stays long enough to be seen, also while the phone is being locked: it gives way when the app is
+            // opened, when there is something new to say, or after a minute.
+            return isOpening || isNews(after: last, under: up) || asOf - up.asOf >= 60 ? .update : .keep
+        }
         // (the card went because the person isn't coming to what was open, and that is now an emergency)
         let isBack = last.map { $0.calls.isEmpty } == true && calls.contains { last?.declined[$0.id] != nil && declined[$0.id] != nil }
         return isWanted || isBack ? .start : .forget
@@ -75,6 +105,8 @@ extension LockedCard {
             }
             if call.isNotice { continue }
             var shown = LockedCall(call)
+            // (only the hub says it: kept as its last push had it)
+            shown.rigs = last?.rigs
             if isNotComing {
                 (shown.answer, shown.coming) = (answer?.words ?? last?.answer ?? "Not coming", answer?.coming ?? last?.coming)
             } else if let answer {

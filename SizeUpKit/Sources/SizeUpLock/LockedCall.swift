@@ -18,12 +18,35 @@ public struct LockedCall: Codable, Hashable, Sendable {
     public var coming: Int?
     /// The person said they are on their way to it, or there.
     public var isGoing: Bool
+    /// The rigs on scene or responding, in the hub's words; only a push from it says them.
+    public var rigs: String?
 
     public init(id: String, type: String, address: String, isEmergency: Bool, opened: Double,
-                answer: String? = nil, coming: Int? = nil, isGoing: Bool = false) {
+                answer: String? = nil, coming: Int? = nil, isGoing: Bool = false, rigs: String? = nil) {
         (self.id, self.type, self.address, self.isEmergency, self.opened) = (id, type, address, isEmergency, opened)
-        (self.answer, self.coming, self.isGoing) = (answer, coming, isGoing)
+        (self.answer, self.coming, self.isGoing, self.rigs) = (answer, coming, isGoing, rigs)
     }
+
+    /// A push may leave out, or send null for, anything but the id and the type: iOS drops a whole update that can't be
+    /// read. A field added later must be one that may be missing; one this version doesn't know is ignored.
+    public init(from decoder: any Decoder) throws {
+        let call = try decoder.container(keyedBy: CodingKeys.self)
+        id = try call.decode(String.self, forKey: .id)
+        type = try call.decode(String.self, forKey: .type)
+        address = try call.decodeIfPresent(String.self, forKey: .address) ?? ""
+        isEmergency = try call.decodeIfPresent(Bool.self, forKey: .isEmergency) ?? false
+        opened = try call.decodeIfPresent(Double.self, forKey: .opened) ?? 0
+        answer = try call.decodeIfPresent(String.self, forKey: .answer)
+        coming = try call.decodeIfPresent(Int.self, forKey: .coming)
+        isGoing = try call.decodeIfPresent(Bool.self, forKey: .isGoing) ?? false
+        rigs = try call.decodeIfPresent(String.self, forKey: .rigs)
+    }
+
+    /// The hub's test of the card says so in front of each call's type (cut to 60 characters, prefix and all).
+    public static let testPrefix = "TEST · "
+    public var isTest: Bool { type.hasPrefix(Self.testPrefix) }
+    /// The type without that.
+    public var plainType: String { isTest ? String(type.dropFirst(Self.testPrefix.count)) : type }
 
     /// Where a tap on the lock screen goes: the app, on this call.
     public static func link(to call: String) -> URL? {
@@ -50,6 +73,11 @@ public struct LockedCard: Codable, Hashable, Sendable {
         public var words: String
         public var isDrill: Bool
         public init(words: String, isDrill: Bool) { (self.words, self.isDrill) = (words, isDrill) }
+        public init(from decoder: any Decoder) throws {
+            let alarm = try decoder.container(keyedBy: CodingKeys.self)
+            words = try alarm.decode(String.self, forKey: .words)
+            isDrill = try alarm.decodeIfPresent(Bool.self, forKey: .isDrill) ?? false
+        }
     }
 
     /// In the card's order.
@@ -73,6 +101,13 @@ public struct LockedCard: Codable, Hashable, Sendable {
     public var isSingle: Bool { open == 1 }
     /// With a mayday over two rows, each call's answer moves up beside its type.
     public var isTight: Bool { !isSingle && alarm != nil }
+    /// A test pushed while no call is open: one line "TEST", of nowhere and no time. Never a call.
+    public var isBareTest: Bool {
+        guard open == 1, let call = calls.first else { return false }
+        return call.type == "TEST" && call.address.isEmpty && call.opened == 0
+    }
+    /// The card is showing the hub's test, over the calls there are or alone.
+    public var isTest: Bool { isBareTest || calls.contains(where: \.isTest) }
     public var moreWords: String? { more > 0 ? "+ \(more) more \(more == 1 ? "call" : "calls")" : nil }
 
     /// Under a call: the person's answer and how many are coming. A row of several says when there is no answer.
@@ -93,7 +128,7 @@ public struct LockedCard: Codable, Hashable, Sendable {
     /// A card from before cards named their calls, given the name it was started with.
     public func naming(_ call: String) -> LockedCard {
         var card = self
-        if card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
+        if !isBareTest, card.calls.count == 1, card.calls[0].id.isEmpty { card.calls[0].id = call }
         return card
     }
 

@@ -25,6 +25,13 @@ final class LockScreen {
 
     private let client: HubClient?
     private let crew: Crew
+    /// The card's push tokens, told to the hub, and whether the hub keeps the card up to date.
+    let line: CardLine
+    /// The cards whose token and state are being followed.
+    private var followed: Set<String> = []
+    private var isWatching = false
+    /// With the hub keeping it up to date: it sends at least every 5 minutes, and no news for longer than this is old.
+    private static let fed: TimeInterval = 8 * 60
     /// The background refresh is also for what waits to be sent (`SignalWatch`): not to be cancelled then.
     var isRefreshWanted: () -> Bool = { false }
 
@@ -36,6 +43,15 @@ final class LockScreen {
 
     init(client: HubClient?, crew: Crew) {
         (self.client, self.crew) = (client, crew)
+        let kept = UserDefaults.standard
+        let memory = CardMemory(features: CardFeatures(updates: kept.bool(forKey: "live_card"), starts: kept.bool(forKey: "live_card_start")),
+                                seq: kept.integer(forKey: "card_seq"), activity: kept.string(forKey: "card_activity"))
+        line = CardLine(hub: client, isSandbox: AlertAddress.isSandbox, memory: memory) {
+            kept.set($0.features.updates, forKey: "live_card")
+            kept.set($0.features.starts, forKey: "live_card_start")
+            kept.set($0.seq, forKey: "card_seq")
+            kept.set($0.activity, forKey: "card_activity")
+        }
         // (left from before iOS ended the app, or by the version before)
         isOn = running() != nil
     }
@@ -47,11 +63,80 @@ final class LockScreen {
         Activity<CallAttributes>.activities.first { ($0.activityState == .active || $0.activityState == .stale) && !ending.contains($0.id) }
     }
 
-    /// What the next card is made from: the one that is up, or the last one made.
+    // MARK: push
+
+    /// From the start of the app, with no screen too (iOS starts it for a card started by push): the tokens are told as
+    /// iOS gives them, and again whenever it changes one.
+    func watch() {
+        guard !isWatching else { return }
+        isWatching = true
+        Task { await line.keep() }
+        for activity in Activity<CallAttributes>.activities { follow(activity.id) }
+        Task { await Self.started { self.follow($0) } }
+        Task {
+            await Self.startTokens { self.line.set(start: $0) }
+        }
+        tellCard()
+    }
+
+    private func follow(_ id: String) {
+        guard followed.insert(id).inserted else { return }
+        // (one started by push is also one to keep, and to take down when nothing is open)
+        if running() != nil { isOn = true }
+        Task { await Self.changes(of: id) { self.tellCard() } }
+        tellCard()
+    }
+
+    /// The card that is up, as the hub is to know it. One with no token yet says nothing.
+    private func tellCard() {
+        guard let up = running() else { return line.set(card: nil) }
+        if let token = up.pushToken, let incident = Int(up.attributes.call) {
+            line.set(card: CardAddress(token: token, activity: up.id, incident: incident))
+        }
+    }
+
+    private nonisolated static func started(_ heard: @escaping @MainActor (String) -> Void) async {
+        for await activity in Activity<CallAttributes>.activityUpdates { await heard(activity.id) }
+    }
+
+    /// None while the person has Live Activities off for the app.
+    private nonisolated static func startTokens(_ heard: @escaping @MainActor (Data?) -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await token in Activity<CallAttributes>.pushToStartTokenUpdates {
+                    await heard(ActivityAuthorizationInfo().areActivitiesEnabled ? token : nil)
+                }
+            }
+            group.addTask {
+                for await isOn in ActivityAuthorizationInfo().activityEnablementUpdates {
+                    await heard(isOn ? Activity<CallAttributes>.pushToStartToken : nil)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func changes(of id: String, _ heard: @escaping @MainActor () -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                guard let activity = Activity<CallAttributes>.activities.first(where: { $0.id == id }) else { return }
+                for await _ in activity.pushTokenUpdates { await heard() }
+            }
+            group.addTask {
+                guard let activity = Activity<CallAttributes>.activities.first(where: { $0.id == id }) else { return }
+                for await _ in activity.activityStateUpdates { await heard() }
+            }
+        }
+    }
+
+    /// What the next card is made from: what is up or the last one made.
     var previous: LockedCard? {
-        let up = running().map { $0.content.state.naming($0.attributes.call) }
-        guard let up, let last else { return up ?? last }
-        return last.asOf >= up.asOf ? last : up
+        LockedCard.basis(up: running().map { $0.content.state.naming($0.attributes.call) }, last: last, declined: declined)
+    }
+
+    /// Calls the person isn't coming to, and whether each was an emergency then. Kept here, and between runs: a card the
+    /// hub pushes says nothing of it.
+    private var declined = UserDefaults.standard.dictionary(forKey: "card_declined") as? [String: Bool] ?? [:] {
+        didSet { if declined != oldValue { UserDefaults.standard.set(declined, forKey: "card_declined") } }
     }
 
     /// The person opened a call. Not to be called for a notice.
@@ -72,6 +157,7 @@ final class LockScreen {
             if let card = previous?.declining(id) { show(card) }
         } else {
             declining.remove(id)
+            declined[id] = nil
             last?.declined[id] = nil
             // (a notice gets no card)
             if !isNotice { ask() }
@@ -79,12 +165,12 @@ final class LockScreen {
     }
 
     /// The newest of what is to be shown. `isLeaving`: the app is going off screen, so the age is brought up to date.
-    func show(_ card: LockedCard, isLeaving: Bool = false) {
+    func show(_ card: LockedCard, isLeaving: Bool = false, isOpening: Bool = false) {
         let activity = running()
-        let step = card.step(over: activity?.content.state, after: last, isOn: isOn, isWanted: isWanted, isLeaving: isLeaving)
+        let step = card.step(over: activity?.content.state, after: last, isOn: isOn, isWanted: isWanted, isLeaving: isLeaving, isOpening: isOpening)
         // (the app's list can be behind what a wake in the background has read)
         guard step != .ignore else { return }
-        last = card
+        (last, declined) = (card, card.declined)
         declining = []
         if let activity, !card.calls.isEmpty {
             isWanted = false
@@ -96,28 +182,55 @@ final class LockScreen {
         case .takeDown: takeDown()
         case .update:
             guard let activity else { return }
-            let (id, content) = (activity.id, Self.content(card))
+            let (id, content) = (activity.id, content(card))
             Task { await Self.update(id, content) }
         case .start:
             (isOn, isWanted) = (true, true)
             guard let first = card.calls.first, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             end(Set(Activity<CallAttributes>.activities.map(\.id)))
             // (refused when the app isn't on screen: asked for again with the next news)
-            if (try? Activity.request(attributes: CallAttributes(call: first.id), content: Self.content(card))) != nil { isWanted = false }
+            if let new = try? Activity.request(attributes: CallAttributes(call: first.id), content: content(card), pushType: line.features.updates ? .token : nil) {
+                isWanted = false
+                follow(new.id)
+            }
         // Swiped away. It comes back when the person opens or answers a call.
         case .forget: isOn = false
         }
     }
 
+    #if DEBUG
+    /// `SIZEUP_CARD`: a content state as the hub would push it, put up at the start; `SIZEUP_CARD_STALE`: the seconds
+    /// until it is out of date. The Simulator is sent no such push.
+    func playDebugCard() {
+        let set = ProcessInfo.processInfo.environment
+        guard let text = set["SIZEUP_CARD"], let card = try? JSONDecoder().decode(LockedCard.self, from: Data(text.utf8)) else { return }
+        end(Set(Activity<CallAttributes>.activities.map(\.id)))
+        // (the one of the run before is no reason to take this one down when the calls are read)
+        (isOn, isWanted) = (false, false)
+        let stale = set["SIZEUP_CARD_STALE"].flatMap(Double.init) ?? 60
+        let up = try? Activity.request(attributes: CallAttributes(call: "1042"),
+                                       content: ActivityContent(state: card, staleDate: .now + (stale < 0 ? 60 : stale)))
+        // (a card can't be asked for already out of date: it is made so once it is up)
+        guard stale < 0, let up else { return }
+        let (id, old) = (up.id, ActivityContent(state: card, staleDate: .now - 1))
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            await Self.update(id, old)
+        }
+    }
+    #endif
+
     /// The phone is signed out: everything goes at once.
     func end() {
-        (last, declining) = (nil, [])
+        (last, declining, declined) = (nil, [], [:])
         takeDown()
+        line.forget()
     }
 
     private func takeDown() {
         (isOn, isWanted) = (false, false)
         end(Set(Activity<CallAttributes>.activities.map(\.id)))
+        tellCard()
         if !isRefreshWanted() { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refresh) }
     }
 
@@ -137,8 +250,8 @@ final class LockScreen {
         for activity in Activity<CallAttributes>.activities where ids.contains(activity.id) { await activity.end(nil, dismissalPolicy: .immediate) }
     }
 
-    private static func content(_ card: LockedCard) -> ActivityContent<LockedCard> {
-        ActivityContent(state: card, staleDate: Date(timeIntervalSince1970: card.asOf + fresh), relevanceScore: card.alarm == nil ? 50 : 100)
+    private func content(_ card: LockedCard) -> ActivityContent<LockedCard> {
+        ActivityContent(state: card, staleDate: Date(timeIntervalSince1970: card.asOf + (line.isFed ? Self.fed : Self.fresh)), relevanceScore: card.alarm == nil ? 50 : 100)
     }
 
     /// Asks iOS to wake the app some time, while something is on the lock screen. It may be minutes, hours or never.
@@ -240,10 +353,17 @@ struct LockScreenUpkeep: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            #if DEBUG
+            .task { lock.playDebugCard() }
+            #endif
             .onChange(of: News(card: card, asks: lock.asks, isOnScreen: phase == .active), initial: true) { _, news in
                 if let card = news.card { lock.show(card) }
             }
             .onChange(of: phase) { _, phase in
+                if phase == .active {
+                    lock.line.look()
+                    if let card { lock.show(card, isOpening: true) }
+                }
                 guard phase == .background else { return }
                 if let card { lock.show(card, isLeaving: true) }
                 lock.askToBeWoken()
