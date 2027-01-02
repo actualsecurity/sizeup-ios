@@ -133,16 +133,12 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
     #expect(marks.count == 1 && marks[0].names == ["E91", "E92", "E93"] && marks[0].drawn == marks[0].point)
 }
 
-@Test func theRigsInQuartersKeepTheDepartmentsOrderAndThoseNotGoneSayTheirFirehouse() throws {
+@Test func theRigsInQuartersKeepTheDepartmentsOrder() throws {
     // (the list of units is in the department's order: the out of service one is not moved to the end)
     let units = [unit("3"), unit("1", .outOfService), unit("2")]
     let places = ["1", "2", "3"].map { place($0, house.point.latitude) }
     let quartered = try #require(map(units: units, places: places, firehouses: [house]).firehouses.first)
     #expect(quartered.rigs.map(\.id) == ["3", "1", "2"] && quartered.out == nil)
-    let call = try mapCall(units: [("1", "DP"), ("2", "OL")])
-    let sent = map(calls: [call], units: [unit("1"), unit("2")],
-                   places: [place("1", house.point.latitude), place("2", 10.01)], firehouses: [house])
-    #expect(sent.rigs.map(\.house) == [house.id, nil])
 }
 
 @Test func theSignCountsOnlyRigsThatCanBeSentAndSaysBoth() throws {
@@ -171,6 +167,62 @@ private func map(calls: [SizeUp] = [], units: [Rig] = [], places: [RigPlace] = [
     let unsure = try mapCall(units: [("1", "OL")], unconfirmed: true)
     rig = try #require(map(calls: [unsure], units: [unit("1", .onCall(.responding))], places: [place("1", 10.01)]).rigs.first)
     #expect(rig.isUnconfirmed && rig.said.hasSuffix(rig.status.isEmpty ? "" : " · not confirmed"))
+}
+
+private let home = Firehouse(id: "home", name: "Example Firehouse 3", point: Point(latitude: 10, longitude: 20), units: ["1", "2"])
+private let away = Firehouse(id: "away", name: "Example Firehouse 4", point: Point(latitude: 10.02, longitude: 20), units: ["9"])
+
+/// Sent rigs are never lost: each has exactly one place where it is seen and opened, its own mark (or the one it is
+/// stacked in) or the codes beside its own firehouse.
+@Test func everyRigOnACallHasExactlyOnePlaceOnTheMap() throws {
+    let places: [(String, Double)] = [("own house", 10), ("another house", 10.02), ("road", 10.005), ("scene", 10.01)]
+    let ages: [(live: Bool, age: TimeInterval)] = [(true, 5), (true, 900), (false, 5)]
+    for progress in ["DP", "ET", "OL", "AQ"] {
+        for (what, latitude) in places {
+            for (live, age) in ages {
+                let call = try mapCall(units: [("1", progress), ("2", progress)])
+                let here = ["1", "2"].map { place($0, latitude, live: live, age: age) }
+                let units = [unit("1", .onCall(.responding)), unit("2", .onCall(.responding))]
+                let shown = map(calls: [call], units: units, places: here, firehouses: [home, away])
+                let told: Comment = "\(progress), \(what), live \(live), age \(age)"
+                #expect(shown.rigs.map(\.id) == ["1", "2"], told)
+                #expect(shown.firehouses.allSatisfy { $0.rigs.isEmpty }, told)
+                for rig in shown.rigs {
+                    // (beside a sign only with no live place, at its own house, still to get there)
+                    let isWritten = !live && what == "own house" && (progress == "DP" || progress == "ET")
+                    #expect(rig.house == (isWritten ? home.id : nil), told)
+                    if let house = rig.house { #expect(shown.sent(from: house).map(\.id).contains(rig.id), told) }
+                }
+            }
+        }
+    }
+    // (two at one spot: the one stack lists both; a live one and an old one make two, neither hidden)
+    func stacks(_ old: [Bool]) -> [[String]] {
+        MapStacks.of(old.enumerated().map { MapStacks.rig("\($0.offset)", isOnScene: true, isOld: $0.element, isOut: false, x: 0, y: 0) })
+    }
+    #expect(stacks([false, false]) == [["0", "1"]] && stacks([true, true]) == [["0", "1"]])
+    #expect(stacks([false, true]).map(\.count) == [1, 1] && stacks([false, true]).first == ["0"])
+    // (a sign with codes is never put away under another, nor another under it)
+    var sign = MapStacks.spot("sign", .firehouse, x: 0, y: 0)
+    sign.isAlone = true
+    let all = MapStacks.of([MapStacks.spot("hazard", .sitePoint, isHazard: true, x: 0, y: 0), sign, MapStacks.spot("point", .sitePoint, x: 0, y: 0)])
+    #expect(all.contains(["sign"]) && all.count == 2)
+}
+
+@Test func aRigThatIsDrivingIsNotInQuartersAndOnlyItsOwnOrTheOneItStandsAtTakesItIn() throws {
+    var driving = place("1", 10)
+    driving.isRun = true
+    let shown = map(units: [unit("1")], places: [driving], firehouses: [home])
+    #expect(shown.rigs.map(\.id) == ["1"] && shown.firehouses.first?.rigs.isEmpty == true)
+    let standing = map(units: [unit("1")], places: [place("1", 10.02)], firehouses: [home, away])
+    #expect(standing.rigs.isEmpty && standing.firehouses.last?.rigs.map(\.id) == ["1"])
+}
+
+@Test func notConfirmedIsSaidWhereverAWorkedOutStatusIs() throws {
+    let call = try mapCall(units: [("1", "DP")], unconfirmed: true)
+    let rig = try #require(map(calls: [call], units: [unit("1", .onCall(.dispatched))], places: [place("1", 10, live: false)],
+                               firehouses: [home]).sent(from: home.id).first)
+    #expect(rig.said == "Status 1 · not confirmed" && rig.namedSaid == "E91 · Status 1 · not confirmed")
 }
 
 struct BaysTests {

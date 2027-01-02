@@ -56,7 +56,7 @@ struct MapView: UIViewRepresentable {
             case .estimated: (.estimated, String(localized: "estimated"))
             }
             add(.rig(rig.id), .rig, .closure(isFull: true), rig.drawn ?? rig.point, id: "rig:\(rig.id)", title: rig.name,
-                detail: [rig.status, how].filter { !$0.isEmpty }.joined(separator: ", "),
+                detail: [rig.said, how].filter { !$0.isEmpty }.joined(separator: ", "),
                 glides: true)
             scene.marks[scene.marks.count - 1].ahead = rig.ahead
             scene.marks[scene.marks.count - 1].rig = RigSign(kind: rig.vehicle, code: rig.name, state: state, heading: rig.heading,
@@ -73,7 +73,8 @@ struct MapView: UIViewRepresentable {
             let look = MapLookFile.shared
             let hasRow = house.hasRow(isPicked: isPicked, look.rigsInQuarters)
             let sent = (leaving[house.id] ?? []).map(\.name)
-            let spoken = [said, sent.isEmpty ? "" : String(localized: "Sent: \(sent.joined(separator: ", "))")]
+            let told = (leaving[house.id] ?? []).map(\.namedSaid)
+            let spoken = [said, sent.isEmpty ? "" : String(localized: "Sent: \(told.joined(separator: ", "))")]
                 .filter { !$0.isEmpty }.joined(separator: ". ")
             func sign(count: Int) -> MarkLook {
                 .firehouse(count: count, isPicked: isPicked, away: sent.isEmpty ? "" : MapStacks.codes(sent))

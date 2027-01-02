@@ -43,6 +43,14 @@ struct RigSign: Equatable {
     var isOnScene = false
 
     /// Which lies over which: old and estimated at the bottom, then idle, on scene, responding.
+    /// Its place is not the rig's word of now: old, or estimated.
+    var isOld: Bool {
+        switch state {
+        case .stale, .estimated: true
+        case .run, .other, .outOfService: false
+        }
+    }
+
     var layer: Double {
         switch drawnAs {
         case .responding: 3
@@ -919,17 +927,19 @@ struct MapScene {
             let at = map.convert(place(of: mark).coordinate, toPointTo: map)
             // (rigs are stacked among themselves)
             if let rig = mark.rig {
-                return MapStacks.Spot(id: mark.id, priority: rig.isOnScene ? 0 : rig.state == .outOfService ? 2 : 1, x: at.x, y: at.y)
+                return MapStacks.rig(mark.id, isOnScene: rig.isOnScene, isOld: rig.isOld, isOut: rig.state == .outOfService, x: at.x, y: at.y)
             }
             var isPhoto = false
             if case .photo = mark.look { isPhoto = true }
-            return MapStacks.spot(mark.id, mark.rank, isHazard: mark.isHazard, isPhoto: isPhoto, isOut: Self.isOut(mark), order: mark.order,
-                                  x: at.x, y: at.y)
+            var spot = MapStacks.spot(mark.id, mark.rank, isHazard: mark.isHazard, isPhoto: isPhoto, isOut: Self.isOut(mark), order: mark.order,
+                                      x: at.x, y: at.y)
+            if case .firehouse(_, _, let away) = mark.look { spot.isAlone = !away.isEmpty }
+            return spot
         }
         let points: Set<MapRank> = [.nearestHydrant, .sitePoint, .hydrant, .firehouse]
         let all = MapStacks.of(shown.filter { $0.rig == nil && points.contains($0.rank) }.map(spot))
             + MapStacks.of(shown.filter { mark in
-                !mark.isInBay && mark.rig.map { $0.state != .run && ($0.isOnScene || $0.state == .estimated) } == true
+                !mark.isInBay && mark.rig.map { $0.state != .run && ($0.isOnScene || $0.isOld) } == true
             }.map(spot))
         stacks = Dictionary(all.filter { $0.count > 1 }.map { ($0[0], $0) }) { first, _ in first }
         hidden = Set(all.flatMap { $0.dropFirst() })
@@ -1019,7 +1029,13 @@ struct MapScene {
                 rings.append(ring)
             }
             // (an old place says how old, at every zoom; the code only where the roof has no room for it)
-            let isOnRoof = hasCodeOnRoof(rig, id: mark.id)
+            // (one lying under another, as an old place under a live one, says its code beside them)
+            let here = map.convert(place(of: mark).coordinate, toPointTo: map)
+            let isCovered = rigs.prefix { $0.id != mark.id }.contains { above in
+                let other = map.convert(place(of: above).coordinate, toPointTo: map)
+                return above.rig?.isOld == false && rig.isOld && hypot(other.x - here.x, other.y - here.y) < MapStacks.near
+            }
+            let isOnRoof = !isCovered && hasCodeOnRoof(rig, id: mark.id)
             // (several at one spot are written beside the one drawn)
             let codes = (stacks[mark.id] ?? [mark.id]).flatMap { id in all.first { $0.id == id }?.rig?.names ?? [] }
             let words: String

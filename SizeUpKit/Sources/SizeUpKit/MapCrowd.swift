@@ -13,6 +13,8 @@ public enum MapStacks {
         public let group: Int
         /// Among those of one priority, the lowest is shown: of hydrants, the least hose.
         public let order: Double
+        /// Never put away, and nothing is put away under it: a sign with the codes of rigs sent.
+        public var isAlone = false
         public init(id: String, priority: Int, x: Double, y: Double, group: Int = 0, order: Double = 0) {
             (self.id, self.priority, self.x, self.y, self.group, self.order) = (id, priority, x, y, group, order)
         }
@@ -40,11 +42,19 @@ public enum MapStacks {
                     order: order)
     }
 
+    /// A rig that stands still, as it is stacked. One with an old or estimated place never lies with a live one, so
+    /// neither hides the other; of each kind the most urgent is the one drawn.
+    public static func rig(_ id: String, isOnScene: Bool, isOld: Bool, isOut: Bool, x: Double, y: Double) -> Spot {
+        Spot(id: id, priority: isOnScene ? 0 : isOut ? 2 : 1, x: x, y: y, group: isOld ? 1 : 0)
+    }
+
     /// Each stack's ids, the one shown first.
     public static func of(_ spots: [Spot]) -> [[String]] {
         var stacks: [(head: Spot, ids: [String])] = []
         for spot in spots.sorted(by: { ($0.priority, $0.order, $0.id) < ($1.priority, $1.order, $1.id) }) {
-            if let at = stacks.firstIndex(where: { hypot($0.head.x - spot.x, $0.head.y - spot.y) < near && $0.head.group == spot.group }) {
+            if !spot.isAlone, let at = stacks.firstIndex(where: {
+                !$0.head.isAlone && hypot($0.head.x - spot.x, $0.head.y - spot.y) < near && $0.head.group == spot.group
+            }) {
                 stacks[at].ids.append(spot.id)
             } else {
                 stacks.append((spot, [spot.id]))

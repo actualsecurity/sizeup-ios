@@ -275,7 +275,7 @@ struct MapScreen: View {
                         ForEach(rigs) { rig in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(rig.name).font(.headline)
-                                if !rig.status.isEmpty { Text(rig.status) }
+                                if !rig.status.isEmpty { Text(rig.said).foregroundStyle(rig.isUnconfirmed ? Color.quiet : .primary) }
                                 PlaceAge(sureness: rig.sureness)
                             }
                             .accessibilityElement(children: .combine)
@@ -296,7 +296,23 @@ struct MapScreen: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(house.name).font(.title3.weight(.semibold))
                         // (none listed says nothing while no place has been read)
-                        if house.rigs.isEmpty { Text(live.places.isEmpty ? "Rigs not known" : "No rigs in quarters").foregroundStyle(.quiet) }
+                        let sent = map.sent(from: house.id)
+                        if house.rigs.isEmpty, sent.isEmpty { Text(live.places.isEmpty ? "Rigs not known" : "No rigs in quarters").foregroundStyle(.quiet) }
+                        // (sent and not heard from: written beside the sign, so opened from here)
+                        ForEach(sent) { rig in
+                            Button { self.picked = .rig(rig.id) } label: {
+                                HStack(spacing: 8) {
+                                    Text(rig.name).font(.headline)
+                                    Text(rig.said).foregroundStyle(rig.isUnconfirmed ? Color.quiet : .primary)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                        }
                         ForEach(house.rigs) { rig in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(rig.name).font(.headline)

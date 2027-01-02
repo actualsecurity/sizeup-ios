@@ -28,12 +28,15 @@ public struct AreaMap: Hashable, Sendable {
         public var isRun = false
         /// The vehicle it is drawn as.
         public var vehicle = VehicleKind.other
-        /// The firehouse it is sent from and hasn't left yet.
+        /// The firehouse it is sent from, while nothing live says where it is and the estimate is still there: then it
+        /// is written beside that sign and listed on its card, not drawn. A rig with a live place is always drawn.
         public var house: String? = nil
         /// On a call, with a status that was worked out, not said: never shown as a firm one.
         public var isUnconfirmed = false
         /// The status as its card says it, in the words of the call's page.
         public var said: String { isUnconfirmed && !status.isEmpty ? "\(status) · not confirmed" : status }
+        /// Its name and that, as the sign it is written beside is read out.
+        public var namedSaid: String { [name, said].filter { !$0.isEmpty }.joined(separator: " · ") }
 
         public var id: String { place.id }
         public var name: String { place.name }
@@ -103,16 +106,18 @@ public struct AreaMap: Hashable, Sendable {
             let sureness = Self.sureness(of: place, now: now)
             let status = unit?.status ?? ""
             let isOnACall = on != nil || unit.map { if case .onCall = $0.state { true } else { false } } == true
-            if !isOnACall, let unit,
-               let house = firehouses.map({ ($0.id, $0.point.metres(to: place.point)) }).filter({ $0.1 <= Self.inQuarters }).min(by: { $0.1 < $1.1 }) {
-                quartered[house.0, default: []].append(Quartered(id: unit.id, name: unit.name, status: status,
+            // (one that is driving is drawn where it is, past a firehouse or pulling out of one)
+            let isMoving = sureness == .live && (place.isRun || place.spot?.ahead.isEmpty == false)
+            let near = firehouses.map { ($0, $0.point.metres(to: place.point)) }.filter { $0.1 <= Self.inQuarters }.sorted { $0.1 < $1.1 }.map(\.0)
+            let own = near.first { $0.units.contains(place.id) }
+            if !isOnACall, !isMoving, let unit, let house = own ?? near.first {
+                quartered[house.id, default: []].append(Quartered(id: unit.id, name: unit.name, status: status,
                                                                  isOutOfService: unit.state == .outOfService, sureness: sureness,
                                                                  vehicle: VehicleKind(kind: unit.kind, name: unit.name)))
                 continue
             }
             let isGoing = on?.units.first { $0.id == place.id }.map { $0.progress != .onScene } ?? false
-            let house = isGoing ? firehouses.map({ ($0.id, $0.point.metres(to: place.point)) }).filter({ $0.1 <= Self.inQuarters })
-                .min(by: { $0.1 < $1.1 })?.0 : nil
+            let house = isGoing && !place.isLive ? own?.id : nil
             rigs.append(Rig(place: place, sureness: sureness, status: status, call: on?.id, isGoing: isGoing,
                             drawn: place.spot?.point, isRun: sureness == .live && place.isRun,
                             vehicle: VehicleKind(kind: unit?.kind ?? "", name: place.name), house: house,
@@ -128,6 +133,9 @@ public struct AreaMap: Hashable, Sendable {
         let shown = Set(open.map(\.id))
         self.people = people.filter { shown.contains($0.call) }
     }
+
+    /// The rigs written beside this firehouse's sign and listed on its card.
+    public func sent(from house: Station.ID) -> [Rig] { rigs.filter { $0.house == house } }
 
     /// The same rule as on a call's map: an old place never looks live.
     static func sureness(of place: RigPlace, now: Date) -> RigMark.Sureness {
