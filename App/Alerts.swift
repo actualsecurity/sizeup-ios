@@ -14,6 +14,8 @@ final class Alerts: NSObject {
     var tapped: PushAlert?
     /// Told of a tap on one of the hub's alerts, with iOS's own date on it: kept for how long it took (`AlertTimes`).
     @ObservationIgnored var onTimed: @MainActor (AlertSend, Date) -> Void = { _, _ in }
+    /// Told of one of the hub's alerts that iOS shows with the app open, with when it was handed over (`AlertTimes`).
+    @ObservationIgnored var onPresented: @MainActor (AlertSend, Date) -> Void = { _, _ in }
     /// Told as an alert comes in with the app open, before it sounds.
     @ObservationIgnored var onArrival: @MainActor () -> Void = {}
     /// An answer tapped on the alert itself. Returns once it is at the hub, or the person knows that it isn't.
@@ -375,9 +377,17 @@ extension Alerts: UNUserNotificationCenterDelegate {
     /// With the app open too: it may be on another call, or lying on a seat.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let now = Date.now
         if notification.request.content.userInfo[quiet] != nil { return show(.list) }
-        MainActor.assumeIsolated { onArrival() }
+        // (the banner and the sound before anything else)
         show([.banner, .list, .sound])
+        // (the hub's own sends only: a notice this app made may carry an alert's facts)
+        let isPushed = notification.request.trigger is UNPushNotificationTrigger
+        let timed = isPushed ? AlertSend(userInfo: notification.request.content.userInfo) : nil
+        MainActor.assumeIsolated {
+            onArrival()
+            if let timed { Task { onPresented(timed, now) } }
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

@@ -21,20 +21,33 @@ public struct AlertSend: Hashable, Codable, Sendable {
     }
 }
 
+/// How this phone came to know an alert had arrived: iOS showing it with the app open, or waking the app for it. The two
+/// don't mean the same, and the hub is told which (`received_by`).
+public enum AlertArrival: String, Codable, Sendable {
+    case screen, wake
+}
+
+/// What the hub takes of them: nothing; the times; or the times and how each arrival is known (`alert_arrivals`).
+public enum AlertTimesTaken: Sendable {
+    case none, times, arrivals
+}
+
 /// What is told of one send: the times by this phone's clock, nil for one not known or told before.
 public struct AlertTime: Hashable, Sendable {
     public let send: AlertSend
     public var received, delivered: TimeInterval?
+    /// How `received` is known; says nothing without one.
+    public var receivedBy: AlertArrival
 
-    public init(_ send: AlertSend, received: TimeInterval? = nil, delivered: TimeInterval? = nil) {
-        (self.send, self.received, self.delivered) = (send, received, delivered)
+    public init(_ send: AlertSend, received: TimeInterval? = nil, delivered: TimeInterval? = nil, receivedBy: AlertArrival = .wake) {
+        (self.send, self.received, self.delivered, self.receivedBy) = (send, received, delivered, receivedBy)
     }
 }
 
 public protocol AlertTimesHub: Sendable {
     /// This phone's clock less the hub's; nil until the hub has said its time.
     var clockOffset: TimeInterval? { get }
-    func takesAlertTimes() async throws(HubFailure) -> Bool
+    func alertTimesTaken() async throws(HubFailure) -> AlertTimesTaken
     /// False: the hub won't have them, now or later.
     func report(_ times: [AlertTime], clockOffset: TimeInterval) async throws(HubFailure) -> Bool
 }
@@ -57,9 +70,11 @@ final class HubClock: Sendable {
 extension HubClient: AlertTimesHub {
     public var clockOffset: TimeInterval? { clock.offset }
 
-    public func takesAlertTimes() async throws(HubFailure) -> Bool {
+    public func alertTimesTaken() async throws(HubFailure) -> AlertTimesTaken {
         switch try await reaching({ try await api.getMeta() }) {
-        case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["alert_times"] == true
+        // (never `.arrivals` yet: `report` has no `received_by` to send until the spec with it is vendored, and a screen
+        // time without it would pass for a wake-up. Then: `alert_arrivals` true gives `.arrivals`, and `report` sends it)
+        case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["alert_times"] == true ? .times : .none
         case .default(let status, _): throw HubFailure(status: status)
         }
     }
@@ -89,12 +104,17 @@ extension HubClient: AlertTimesHub {
 public final class AlertTimes {
     struct Entry: Codable, Equatable {
         let send: AlertSend
-        var received, delivered: TimeInterval?
+        /// When iOS woke the app for it, and when it showed it with the app open.
+        var received, shown, delivered: TimeInterval?
         var toldReceived = false, toldDelivered = false
 
-        /// What the hub hasn't been told; nil for nothing new.
-        var news: AlertTime? {
-            let new = AlertTime(send, received: toldReceived ? nil : received, delivered: toldDelivered ? nil : delivered)
+        /// What the hub hasn't been told; nil for nothing new. `arrivals`: it takes the screen's time, which is then the
+        /// one told where both are known. Else that one stays here, until the send is too old.
+        func news(arrivals: Bool) -> AlertTime? {
+            let screen = arrivals ? shown : nil
+            // (one arrival for each send: the hub keeps the first it is told)
+            let new = AlertTime(send, received: toldReceived ? nil : screen ?? received, delivered: toldDelivered ? nil : delivered,
+                                receivedBy: screen == nil ? .wake : .screen)
             return new.received == nil && new.delivered == nil ? nil : new
         }
     }
@@ -125,8 +145,9 @@ public final class AlertTimes {
     private var era = 0
     private var retries = Retries()
     private var notBefore = Date.distantPast
-    /// The hub has said it takes them, until then.
+    /// The hub has said it takes them, until then; and whether how each arrival is known.
     private var takenUntil = Date.distantPast
+    private var takesArrivals = false
 
     public convenience init(hub: (any AlertTimesHub)?, file: KeptFile<Kept>?) {
         self.init(hub: hub, file: file, now: { .now }, random: { .random(in: 0..<1) })
@@ -141,6 +162,10 @@ public final class AlertTimes {
         guard (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1, let send = AlertSend(userInfo: userInfo) else { return }
         keep([(send, time)], \.received)
     }
+
+    /// iOS is showing this alert with the app open, and has handed it over just before: when it arrived, for every kind,
+    /// those that don't wake the app too.
+    public func presented(_ send: AlertSend, at time: Date) { keep([(send, time)], \.shown) }
 
     /// The alerts still in Notification Center, each with iOS's own date on it.
     public func saw(delivered: [(AlertSend, Date)]) { keep(delivered, \.delivered) }
@@ -186,23 +211,30 @@ public final class AlertTimes {
         defer { isSending = false }
         let person = era
         while !Task.isCancelled, let offset = hub.clockOffset, now() >= notBefore, kept.quietUntil.map({ now() >= $0 }) ?? true {
-            let times = Array(kept.entries.filter { !isOld($0.send) }.compactMap(\.news).prefix(Self.batch))
-            guard !times.isEmpty else { return }
-            let note = RetryNote(), isAsking = now() >= takenUntil
+            let isAsking = now() >= takenUntil
+            // (nothing new: nothing is asked. While it is to be asked, a screen's time may turn out to be wanted)
+            guard !news(arrivals: isAsking || takesArrivals).isEmpty else { return }
+            let note = RetryNote()
             do throws(HubFailure) {
-                let isTaken = try await RetryNote.$current.withValue(note) { await Self.tell(hub, times, offset, asking: isAsking) }.get()
-                guard person == era else { return }
-                retries = Retries()
-                if isTaken {
-                    if isAsking { takenUntil = now().addingTimeInterval(Self.quiet) }
-                    told(times)
-                } else {
-                    // (dropped, all of it)
-                    told(kept.entries.compactMap(\.news))
-                    kept.quietUntil = now().addingTimeInterval(Self.quiet)
-                    takenUntil = .distantPast
+                var arrivals = takesArrivals
+                if isAsking {
+                    let taken = try await RetryNote.$current.withValue(note) { await Self.ask(hub) }.get()
+                    guard person == era else { return }
+                    guard taken != .none else { return drop() }
+                    arrivals = taken == .arrivals
                 }
+                let times = Array(news(arrivals: arrivals).prefix(Self.batch))
+                var isTaken = true
+                if !times.isEmpty {
+                    isTaken = try await RetryNote.$current.withValue(note) { await Self.tell(hub, times, offset) }.get()
+                    guard person == era else { return }
+                }
+                retries = Retries()
+                guard isTaken else { return drop() }
+                if isAsking { (takenUntil, takesArrivals) = (now().addingTimeInterval(Self.quiet), arrivals) }
+                told(times)
                 save()
+                if times.isEmpty { return }
             } catch {
                 // (cancelled: the app left the screen, or iOS's time ran out. That is no word on the hub)
                 guard person == era, !Task.isCancelled else { return }
@@ -216,13 +248,22 @@ public final class AlertTimes {
         }
     }
 
-    /// `asking`: first whether the hub takes them at all. False: it doesn't.
-    private nonisolated static func tell(_ hub: any AlertTimesHub, _ times: [AlertTime], _ offset: TimeInterval,
-                                         asking: Bool) async -> Result<Bool, HubFailure> {
-        do throws(HubFailure) {
-            if asking, try await !hub.takesAlertTimes() { return .success(false) }
-            return .success(try await hub.report(times, clockOffset: offset))
-        } catch { return .failure(error) }
+    private func news(arrivals: Bool) -> [AlertTime] { kept.entries.filter { !isOld($0.send) }.compactMap { $0.news(arrivals: arrivals) } }
+
+    /// The hub won't have them: what is here is dropped, and it isn't asked again for a while.
+    private func drop() {
+        told(kept.entries.compactMap { $0.news(arrivals: true) })
+        kept.quietUntil = now().addingTimeInterval(Self.quiet)
+        takenUntil = .distantPast
+        save()
+    }
+
+    private nonisolated static func ask(_ hub: any AlertTimesHub) async -> Result<AlertTimesTaken, HubFailure> {
+        do throws(HubFailure) { return .success(try await hub.alertTimesTaken()) } catch { return .failure(error) }
+    }
+
+    private nonisolated static func tell(_ hub: any AlertTimesHub, _ times: [AlertTime], _ offset: TimeInterval) async -> Result<Bool, HubFailure> {
+        do throws(HubFailure) { return .success(try await hub.report(times, clockOffset: offset)) } catch { return .failure(error) }
     }
 
     private func told(_ times: [AlertTime]) {
