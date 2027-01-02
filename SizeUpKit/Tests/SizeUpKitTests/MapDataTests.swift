@@ -201,6 +201,16 @@ private struct Given: MapSource {
                 features: { try await switches.ask() }, now: now)
     }
 
+    /// With no answer at all and nothing kept, both maps say the closures are missing, never nothing.
+    @Test func closuresNeverAnsweredAreSaidToBeMissing() async {
+        let switches = Switches()
+        let data = data(switches)
+        #expect(data.closuresMissing == nil)
+        await switches.set(nil)
+        await data.step()
+        #expect(data.isUnanswered && data.closuresMissing == "Road closures not available")
+    }
+
     @Test func nothingWithTheSwitchOff() async {
         let switches = Switches()
         await switches.set(["map_objects": false])
@@ -304,14 +314,14 @@ private struct Given: MapSource {
     }
 }
 
-@Test func aRigOnlyReckonedToBeInItsFirehouseSaysSo() {
+@Test func aRigOnlyReckonedToBeInItsFirehouseIsListedThere() {
     let house = Firehouse(id: "f", name: "Example", point: Point(latitude: 10, longitude: 20))
     let place = RigPlace(id: "u", name: "E1", point: house.point, isLive: false, at: nil, isStale: false, heading: nil)
     let unit = Rig(id: "u", name: "E1", title: "", kind: "engine", status: "In quarters", since: nil, state: .available, reason: "",
                    isSpare: false, callIDs: [], isAssumed: false, isOurs: true)
     let map = AreaMap(calls: [], units: [unit], places: [place], firehouses: [house], people: [], now: Date())
     let rig = map.firehouses.first?.rigs.first
-    #expect(rig?.sureness == .estimated && rig?.code == "E1?" && rig?.said == "E1, estimated")
+    #expect(rig?.sureness == .estimated && rig?.name == "E1")
 }
 
 @Test func whatIsSwitchedOnACallsMapStaysWithThatCall() {

@@ -13,6 +13,8 @@ public enum MapStacks {
         public let group: Int
         /// Among those of one priority, the lowest is shown: of hydrants, the least hose.
         public let order: Double
+        /// Never put away, and nothing is put away under it: a sign with the codes of rigs sent.
+        public var isAlone = false
         public init(id: String, priority: Int, x: Double, y: Double, group: Int = 0, order: Double = 0) {
             (self.id, self.priority, self.x, self.y, self.group, self.order) = (id, priority, x, y, group, order)
         }
@@ -40,11 +42,25 @@ public enum MapStacks {
                     order: order)
     }
 
+    /// Where a rig's place comes from.
+    public enum RigStand: Sendable { case live, old, estimated }
+
+    /// A rig as it is stacked. One mark only for live ones standing at a call's scene, and for those the hub estimates at
+    /// one spot: an old place never lies in a mark with another, so each says its own age. Of a stack the most urgent is
+    /// the one drawn.
+    public static func rig(_ id: String, _ stand: RigStand, isOnScene: Bool, isOut: Bool, x: Double, y: Double) -> Spot {
+        var spot = Spot(id: id, priority: isOnScene ? 0 : isOut ? 2 : 1, x: x, y: y, group: stand == .estimated ? 1 : 0)
+        spot.isAlone = stand == .old || stand == .live && !isOnScene
+        return spot
+    }
+
     /// Each stack's ids, the one shown first.
     public static func of(_ spots: [Spot]) -> [[String]] {
         var stacks: [(head: Spot, ids: [String])] = []
         for spot in spots.sorted(by: { ($0.priority, $0.order, $0.id) < ($1.priority, $1.order, $1.id) }) {
-            if let at = stacks.firstIndex(where: { hypot($0.head.x - spot.x, $0.head.y - spot.y) < near && $0.head.group == spot.group }) {
+            if !spot.isAlone, let at = stacks.firstIndex(where: {
+                !$0.head.isAlone && hypot($0.head.x - spot.x, $0.head.y - spot.y) < near && $0.head.group == spot.group
+            }) {
                 stacks[at].ids.append(spot.id)
             } else {
                 stacks.append((spot, [spot.id]))

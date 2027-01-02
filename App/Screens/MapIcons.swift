@@ -166,16 +166,26 @@ private struct Paint {
         Self.stroke(line, Self.red, width: 3.5)
     }
 
+    /// The website's (map-style.js, firehouseIcon): a white Maltese cross on a dark disc ringed in the department's red,
+    /// the same by day and night.
     func firehouse() -> UIImage {
-        let ink = isNight ? UIColor.white : slate
-        return render(CGSize(width: 36, height: 36)) {
-            let tile = UIBezierPath(roundedRect: CGRect(x: 1.25, y: 1.25, width: 33.5, height: 33.5), cornerRadius: 11)
-            Self.rgb(isNight ? 0x2B313A : 0xFFFFFF).setFill()
-            tile.fill()
-            ink.setStroke()
-            tile.lineWidth = 2.5
-            tile.stroke()
-            Self.within(CGRect(x: 6.5, y: 6, width: 23, height: 23)) { Self.draw(.firehouse, ink) }
+        render(CGSize(width: 28, height: 28)) {
+            guard let context = UIGraphicsGetCurrentContext() else { return }
+            // (drawn on the website's 56 box, at two pixels a point)
+            context.scaleBy(x: 0.5, y: 0.5)
+            context.translateBy(x: 28, y: 28)
+            let disc = UIBezierPath(ovalIn: CGRect(x: -25, y: -25, width: 50, height: 50))
+            UIColor(red: 12 / 255, green: 14 / 255, blue: 16 / 255, alpha: 0.94).setFill()
+            disc.fill()
+            Self.rgb(0xC8102E).setStroke()
+            disc.lineWidth = 3
+            disc.stroke()
+            Self.rgb(0xF2F3F5).setFill()
+            for _ in 0..<4 {
+                Self.fill("M-3.5 -3L-10.5 -19L0 -14.5L10.5 -19L3.5 -3Z", Self.rgb(0xF2F3F5))
+                context.rotate(by: .pi / 2)
+            }
+            Self.fill("M-4.5 0C-4.5 -2.5 -2.5 -4.5 0 -4.5C2.5 -4.5 4.5 -2.5 4.5 0C4.5 2.5 2.5 4.5 0 4.5C-2.5 4.5 -4.5 2.5 -4.5 0Z", Self.rgb(0xF2F3F5))
         }
     }
 
@@ -194,15 +204,57 @@ private struct Paint {
         Self.circle(x, y, outer - (isNight ? 0 : 1) - rim / 2, fill: fill, rim: .white, width: rim, dash: dash)
     }
 
-    func road(_ kind: MapLayers.Kind, _ label: String) -> UIImage {
-        let green = Self.rgb(0x12603A), grey = Self.rgb(0x3F4652), yellow = Self.rgb(0xFAD640)
-        let (words, fill, ink, rim): (String, UIColor, UIColor, UIColor) = switch kind {
-        case .exit: (String(localized: "Exit \(label)"), green, .white, .white)
-        case .highwayMilepost: (String(localized: "MP \(label)"), .white, green, green)
-        case .railMilepost: (String(localized: "MP \(label)"), .white, Self.ink, grey)
-        case .track: (label, grey, .white, .white)
-        case .pole: (label, yellow, Self.ink, grey)
+    /// A mile as the website marks it: a small sign on the place and the number beside it, the railroad's to the west.
+    private func milepost(_ words: String, isRail: Bool) -> UIImage {
+        let colors = MapLookFile.shared.colors
+        let halo = isNight ? UIColor(hex: "#15181B") : .white
+        let ink = !isNight ? Self.ink : isRail ? UIColor(hex: colors.warn) : Self.rgb(0xE6E8EB)
+        let font = UIFont.systemFont(ofSize: 12, weight: .bold)
+        let text = (words as NSString).size(withAttributes: [.font: font])
+        // (the sign in the middle, so that it is what sits on the place)
+        let size = CGSize(width: 2 * (ceil(text.width) + 12), height: ceil(text.height) + 6), middle = CGPoint(x: size.width / 2, y: size.height / 2)
+        return render(size) {
+            if isRail {
+                Self.circle(middle.x, middle.y, 3.5, fill: UIColor(hex: colors.warn), rim: halo, width: 1)
+            } else {
+                let sign = UIBezierPath(roundedRect: CGRect(x: middle.x - 5, y: middle.y - 5, width: 10, height: 10), cornerRadius: 2)
+                Self.rgb(0x3FB86B).setFill()
+                sign.fill()
+                UIColor.white.setStroke()
+                sign.lineWidth = 1.2
+                sign.stroke()
+            }
+            let at = CGPoint(x: isRail ? middle.x - 7 - text.width : middle.x + 8, y: middle.y - text.height / 2)
+            UIGraphicsGetCurrentContext()?.setLineJoin(.round)
+            (words as NSString).draw(at: at, withAttributes: [.font: font, .strokeColor: halo, .strokeWidth: 26])
+            (words as NSString).draw(at: at, withAttributes: [.font: font, .foregroundColor: ink])
         }
+    }
+
+    /// A pole's number on its yellow tag, as on the website and on Metro-North's own map.
+    private func pole(_ words: String) -> UIImage {
+        let colors = MapLookFile.shared.colors
+        let letters: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: UIColor(hex: colors.poleInk)]
+        let text = (words as NSString).size(withAttributes: letters)
+        let size = CGSize(width: ceil(text.width) + 8, height: ceil(text.height) + 2)
+        return render(size) {
+            UIColor(hex: colors.poleTag).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3).fill()
+            (words as NSString).draw(at: CGPoint(x: 4, y: 1), withAttributes: letters)
+        }
+    }
+
+    func road(_ kind: MapLayers.Kind, _ label: String) -> UIImage {
+        switch kind {
+        case .highwayMilepost: return milepost(label, isRail: false)
+        case .railMilepost: return milepost(String(localized: "MP \(label)"), isRail: true)
+        case .pole: return pole(label)
+        case .exit, .track: break
+        }
+        // (an exit's plate, or a track's round number)
+        let green = Self.rgb(0x12603A), grey = Self.rgb(0x3F4652)
+        let words = kind == .exit ? String(localized: "Exit \(label)") : label
+        let (fill, ink, rim): (UIColor, UIColor, UIColor) = (kind == .exit ? green : grey, .white, .white)
         return render(CGSize(width: Self.tagWidth(words, height: 24), height: 24)) {
             // (a track's number is round, the rest are plates)
             let corner: CGFloat = kind == .track ? 12 : 6

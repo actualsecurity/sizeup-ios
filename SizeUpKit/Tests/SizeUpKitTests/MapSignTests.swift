@@ -24,7 +24,7 @@ private func hydrant(_ status: Hydrant.Status = .inService, _ grade: Hydrant.Gra
 
 @Test func anAssumedOrUnknownClassIsToldApart() {
     let assumed = HydrantSign(hydrant(.notKnown, .assumed("C"), feet: 330), isLeast: false)
-    #expect(assumed.isAssumed && assumed.words == "330 ft C?" && !assumed.isRestricted)
+    #expect(assumed.isAssumed && assumed.words == "330 ft" && !assumed.isRestricted)
     let unknown = HydrantSign(hydrant(.inService, .notKnown, feet: nil), isLeast: false)
     #expect(unknown.rating == nil && !unknown.isAssumed && unknown.words == "no route")
 }

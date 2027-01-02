@@ -48,7 +48,7 @@ struct MapScreen: View {
             MapView(content: shown(map), hydrants: hydrants, layers: marks, closures: roads?.drawn.map(MapClosure.init) ?? [],
                     sites: sites, outlines: outlines, frame: framing.frame, showsUser: showsUser, name: "Map",
                     covered: EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 56),
-                    onPick: { picked = $0 }, onMoved: { framing.moved() },
+                    picked: picked, onPick: { picked = $0 }, onMoved: { framing.moved() },
                     // (told while the map is being drawn too: kept a moment later)
                     onSettled: { area, zoom in Task { view = (area, zoom) } })
                 .ignoresSafeArea(edges: .horizontal)
@@ -60,7 +60,11 @@ struct MapScreen: View {
                 }
                 .overlay(alignment: .bottomTrailing) { buttons(map) }
                 .safeAreaInset(edge: .bottom, spacing: 0) { if let picked { card(picked, on: map) } }
-                .onChange(of: map, initial: true) { framing.see(map) }
+                .onChange(of: map, initial: true) {
+                    framing.see(map)
+                    // (a rig that is back in quarters has left the map, and its card with it)
+                    if case .rig(let id) = picked, !map.rigs.contains(where: { $0.id == id }) { picked = nil }
+                }
         }
         .safeAreaInset(edge: .top, spacing: 0) { Banners(isPage: true) }
         .followingRigs(live, while: isInFront)
@@ -114,8 +118,7 @@ struct MapScreen: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             if let warning = roads.warning { Label(warning, systemImage: "exclamationmark.triangle.fill") }
-                            if roads.isSavedCopy { Text("Closures: saved copy") }
-                            if let since = roads.since { Text("Closures as of \(since.dayAndClock)") }
+                            if let age = roads.age(\.dayAndClock) { Text(age) }
                             if !roads.alsoClosed.isEmpty {
                                 Text("Also closed: \(roads.alsoClosed.map(\.road).joined(separator: ", "))").lineLimit(2)
                             }
@@ -132,8 +135,8 @@ struct MapScreen: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Lists them")
                 .modifier(MapNote())
-            } else if isShowingClosures, data.objects.isRoadsUnread || data.isUnanswered {
-                Label("Road closures not available", systemImage: "exclamationmark.triangle.fill")
+            } else if isShowingClosures, let missing = data.closuresMissing {
+                Label(missing, systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline.weight(.semibold))
                     .modifier(MapNote())
             }
@@ -161,13 +164,15 @@ struct MapScreen: View {
         return map
     }
 
+    private var zooms: MapLookFile.Zooms { MapLookFile.shared.zooms }
+
     private var search: some View {
         Button { route.sheet = .lookUp } label: {
             Label("Address or place", systemImage: "magnifyingglass")
                 .font(.title3).foregroundStyle(.quiet)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .padding(.horizontal, 12)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))     // (solid: read over any map)
+                .modifier(MapControl(corner: 12))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -179,22 +184,27 @@ struct MapScreen: View {
             Menu {
                 Toggle("Rigs", isOn: $isShowingRigs)
                 Toggle("Firehouses", isOn: $isShowingFirehouses)
-                // (only what there is something of)
-                if let hydrants = data.objects.hydrants {
-                    // (the credit the data asks for, over what it is about)
-                    SwiftUI.Section(hydrants.credit) { Toggle("Hydrants", isOn: $isShowingHydrants) }
+                // (always all of them, in the website's order; one that can't show says why)
+                layer("Highway exits and mileposts", $isShowingHighway, from: zooms.exits)
+                layer("Railroad mileposts and poles", $isShowingRailroad, from: zooms.mileposts)
+                // (the credit the data asks for, over what it is about)
+                SwiftUI.Section(data.objects.hydrants?.credit ?? "") {
+                    layer("Hydrants", $isShowingHydrants, from: zooms.hydrantClass,
+                          missing: data.objects.hydrants == nil ? lack(data.objects.isHydrantsUnread, String(localized: "Hydrants not available")) : nil)
                 }
-                if data.objects.roads != nil { Toggle("Road closures", isOn: $isShowingClosures) }
-                if data.objects.sites != nil { Toggle("Site information", isOn: $isShowingSites) }
-                Toggle("Highway exits and mileposts", isOn: $isShowingHighway)
-                Toggle("Railroad mileposts and poles", isOn: $isShowingRailroad)
+                layer("Road closures", $isShowingClosures,
+                      missing: data.objects.roads == nil ? lack(data.objects.isRoadsUnread, String(localized: "Road closures not available")) : nil)
+                layer("Site information", $isShowingSites, from: zooms.sitePoints,
+                      missing: data.objects.sites == nil ? lack(false, "", isServed: data.features?["site_info"]) : nil)
             } label: { MapButtonFace(sign: "square.3.layers.3d") }
+                // (in the order written, from the top, as on the website, wherever the menu opens)
+                .menuOrder(.fixed)
                 .accessibilityLabel("Layers")
             Button {
                 Task {
                     await whereabouts.look()
                     guard let here = whereabouts.here else { return }
-                    showsUser = true
+                    (showsUser, picked) = (true, nil)
                     framing.to(here.point)
                 }
             } label: { MapButtonFace(sign: whereabouts.isLooking ? "location.fill" : "location") }
@@ -206,6 +216,19 @@ struct MapScreen: View {
         .tint(.primary)
         .padding(8)
         .padding(.bottom, 24)          // (clear of the map's credit)
+    }
+
+    /// Why there is nothing of a layer.
+    private func lack(_ isUnread: Bool, _ failed: String, isServed: Bool? = nil) -> String {
+        if isUnread || data.isUnanswered && !failed.isEmpty { return failed }
+        let features = data.features ?? [:]
+        let isServed = features.isEmpty || features["map_objects"] == true && isServed != false
+        return isServed ? String(localized: "Loading") : String(localized: "Not available yet")
+    }
+
+    private func layer(_ name: LocalizedStringResource, _ isOn: Binding<Bool>, from zoom: Double = 0, missing: String? = nil) -> some View {
+        let isHidden = isOn.wrappedValue && (view?.zoom ?? zoom) < zoom
+        return MapLayerToggle(name: String(localized: name), isOn: isOn, missing: missing, isZoomedOut: isHidden)
     }
 
     /// Nothing for one that has gone from the map.
@@ -236,7 +259,7 @@ struct MapScreen: View {
                 MapCard(close: { self.picked = nil }) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(rig.name).font(.title3.weight(.semibold))
-                        if !rig.status.isEmpty { Text(rig.status).font(.headline) }
+                        if !rig.status.isEmpty { Text(rig.said).font(.headline).foregroundStyle(rig.isUnconfirmed ? Color.quiet : .primary) }
                         if let call = rig.call.flatMap({ live.listed($0) }) { Text(call.address) }
                         PlaceAge(sureness: rig.sureness)
                     }
@@ -251,7 +274,7 @@ struct MapScreen: View {
                         ForEach(rigs) { rig in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(rig.name).font(.headline)
-                                if !rig.status.isEmpty { Text(rig.status) }
+                                if !rig.status.isEmpty { Text(rig.said).foregroundStyle(rig.isUnconfirmed ? Color.quiet : .primary) }
                                 PlaceAge(sureness: rig.sureness)
                             }
                             .accessibilityElement(children: .combine)
@@ -272,12 +295,29 @@ struct MapScreen: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(house.name).font(.title3.weight(.semibold))
                         // (none listed says nothing while no place has been read)
-                        if house.rigs.isEmpty { Text(live.places.isEmpty ? "Rigs not known" : "No rigs in quarters").foregroundStyle(.quiet) }
+                        let sent = map.sent(from: house.id)
+                        if house.rigs.isEmpty, sent.isEmpty { Text(live.places.isEmpty ? "Rigs not known" : "No rigs in quarters").foregroundStyle(.quiet) }
+                        // (sent and not heard from: written beside the sign, so opened from here)
+                        ForEach(sent) { rig in
+                            Button { self.picked = .rig(rig.id) } label: {
+                                HStack(spacing: 8) {
+                                    Text(rig.name).font(.headline)
+                                    Text(rig.said).foregroundStyle(rig.isUnconfirmed ? Color.quiet : .primary)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").foregroundStyle(.quiet).accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                        }
                         ForEach(house.rigs) { rig in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(rig.name).font(.headline)
                                 Text(rig.isOutOfService ? String(localized: "OOS") : rig.status)
-                                if rig.sureness != .live { PlaceAge(sureness: rig.sureness) }
+                                // (in quarters is where it belongs: only an old live place is said)
+                                if case .stale = rig.sureness { PlaceAge(sureness: rig.sureness) }
                             }
                             .accessibilityElement(children: .combine)
                         }
@@ -351,6 +391,33 @@ private struct PlaceAge: View {
     }
 }
 
+/// A row of a map's Layers menu. One that can't show is off and says why; one the zoom hides says that.
+struct MapLayerToggle: View {
+    let name: String
+    @Binding var isOn: Bool
+    var missing: String? = nil
+    var isZoomedOut = false
+
+    var body: some View {
+        Toggle(isOn: missing == nil ? $isOn : .constant(false)) {
+            Text(name)
+            if let missing { Text(missing) } else if isZoomedOut { Text("Zoom in to see") }
+        }
+        .disabled(missing != nil)
+    }
+}
+
+/// A control that stands out on any map: solid, a step lighter than the ground at night, and with an edge.
+private struct MapControl: ViewModifier {
+    let corner: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: corner))
+            .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Color.primary.opacity(0.4), lineWidth: 1))
+    }
+}
+
 /// A strip read over any map.
 private struct MapNote: ViewModifier {
     func body(content: Content) -> some View {
@@ -382,7 +449,7 @@ private struct MapButtonFace: View {
 
     var body: some View {
         Image(systemName: sign).font(.title2).frame(width: 48, height: 48)
-            .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 10))
+            .modifier(MapControl(corner: 10))
             .contentShape(.rect)
     }
 }

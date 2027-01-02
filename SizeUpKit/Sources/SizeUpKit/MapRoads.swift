@@ -68,6 +68,18 @@ public struct MapRoads: Hashable, Sendable {
         public let since: Date?
         /// A copy kept on the phone, with nothing to say when it was last confirmed: older than anything.
         public let isSavedCopy: Bool
+
+        /// That what is here is a saved copy, or old, naming the closures: it is read away from their list. Nil while
+        /// it is current. `written`: the time as the screen writes it.
+        public func age(_ written: (Date) -> String) -> String? {
+            isSavedCopy ? String(localized: "Road closures: saved copy") : since.map { String(localized: "Road closures as of \(written($0))") }
+        }
+
+        /// What is written above a call's map, where there is no list: that closures may be missing, and how old it is.
+        public func note(_ written: (Date) -> String) -> String? {
+            let words = [warning, age(written)].compactMap(\.self)
+            return words.isEmpty ? nil : words.joined(separator: ". ")
+        }
     }
 
     /// A closure not confirmed for this long is no longer drawn as closed: it is listed, with its time.
@@ -82,7 +94,7 @@ public struct MapRoads: Hashable, Sendable {
             said = [notices == nil ? String(localized: "Road closures and notices not available") : String(localized: "Road closures not available")]
         } else {
             if notices == nil { said = [String(localized: "Notices not available")] }
-            if isPartial || oldSince != nil { said.append(String(localized: "List may not be complete")) }
+            if isPartial || oldSince != nil { said.append(String(localized: "Road closures may not be complete")) }
         }
         let isTooOld = oldSince.map { now.timeIntervalSince($0) > Self.closedFor } ?? false
         let isDrawn = { (road: Road) in road.shape != .unplaced && !(isTooOld && road.isClosed) }

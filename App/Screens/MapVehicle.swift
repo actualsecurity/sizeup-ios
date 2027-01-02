@@ -67,7 +67,7 @@ enum MapVehicle {
         let status: UIColor = switch state {
         case .responding: rgb(0xE8101C)
         case .onScene: rgb(0xB84A30)
-        case .outOfService: rgb(0x606060)
+        case .outOfService: rgb(0xA9AEB6)
         case .idle, .stale, .estimated: slate
         }
         let layers = shape.layers
@@ -83,6 +83,10 @@ enum MapVehicle {
         return UIGraphicsImageRenderer(size: picture, format: format).image { renderer in
             let context = renderer.cgContext
             context.translateBy(x: (picture.width - width) / 2, y: (picture.height - length) / 2)
+            // (one out of service is drawn through: pale beside those in service, by day and night; its number is not)
+            context.saveGState()
+            if state == .outOfService { context.setAlpha(0.5) }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
 
             // The white edge, outside the body, with a little shade so that it shows on a pale map.
             let bodies = layers.filter { $0.style == "b" }.map { outline($0.path) }
@@ -105,7 +109,7 @@ enum MapVehicle {
 
             let faint: CGFloat = switch state {
             case .stale: 0.25
-            case .estimated: 0.45
+            case .estimated, .outOfService: 0.45
             default: 1
             }
             for layer in layers {
@@ -151,8 +155,13 @@ enum MapVehicle {
                 context.restoreGState()
             }
 
+            context.endTransparencyLayer()
+            context.restoreGState()
+
             guard let code, !code.isEmpty, let size = fontSize(code, kind, length: engine) else { return }
-            let attributes: [NSAttributedString.Key: Any] = [.font: font(size, kind), .foregroundColor: UIColor.white]
+            var attributes: [NSAttributedString.Key: Any] = [.font: font(size, kind), .foregroundColor: UIColor.white]
+            // (struck through, as on the website)
+            if state == .outOfService { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             let words = (code as NSString).size(withAttributes: attributes), range = roof(kind)
             let long = min(words.width + 4, CGFloat(range.upperBound - range.lowerBound) * length)
             let across = ceil(font(size, kind).capHeight) + 2.5
@@ -161,7 +170,7 @@ enum MapVehicle {
             context.rotate(by: isOver ? .pi / 2 : -.pi / 2)
             // The plate is the status's own colour, a shade darker; a hollow or guessed rig's is plain dark.
             let plate = UIBezierPath(roundedRect: CGRect(x: -long / 2, y: -across / 2, width: long, height: across), cornerRadius: 2.5)
-            (state == .stale || state == .estimated ? rgb(0x111318) : status.mixed(with: .black, 0.18)).setFill()
+            (state == .stale || state == .estimated ? rgb(0x111318) : status.mixed(with: .black, state == .outOfService ? 0.6 : 0.18)).setFill()
             plate.fill()
             (code as NSString).draw(at: CGPoint(x: -words.width / 2, y: -words.height / 2), withAttributes: attributes)
         }
