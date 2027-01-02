@@ -59,6 +59,7 @@ struct SizeupApp: App {
             AccessibilityNotification.Announcement(said).post()
         }
         lock.isRefreshWanted = { crew.mayBeWaiting || auto.session.mayBeWaiting || auto.session.isOn }
+        lock.watch()
         crew.saidNotByHand = { lock.reflect() }
         signal.send = {
             let had = crew.mayBeWaiting

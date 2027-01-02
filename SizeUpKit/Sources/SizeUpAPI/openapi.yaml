@@ -1,5 +1,5 @@
-# sizeup 8cc2e09faf436f811727dcfebb2cae0fd80f7920 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
-# A local merge: sizeup main 0a7aded3 with sizeup 1644 (3cf8b701) and 1696 (4798a26b), neither merged yet.
+# sizeup bf91240e60261d0c096bb77d374f3eade1d8c823 api/openapi/v1: made by Tools/vendor-spec.py, never edited by hand.
+# A local merge: sizeup main 5db484e2 with live card tokens (f072f664), 1644 and 1696, none merged yet.
 openapi: 3.1.0
 info:
   title: sizeup mobile API
@@ -2954,6 +2954,243 @@ paths:
         '503':
           description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable), with
             Retry-After where it helps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/card:
+    put:
+      operationId: putMyCard
+      summary: The update token of this phone's lock screen card
+      description: 'The `live_card` feature. A phone has one card, for all open calls. The app sends its token when
+        ActivityKit gives it one, and again when it changes: the newest replaces the last. `incident` is the call
+        the card was started for. Kept until the card ends (DELETE), 12 hours at most, and gone with the phone''s
+        push registration (sign-out, revocation, deactivation). The token is a secret: never answered or logged.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardToken'
+      responses:
+        '204':
+          description: Done. Nothing is answered, least of all the token.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'This phone is not registered for alerts (not_registered): PUT /me/push first.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: A body over 4 KB (body_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `live_card` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMyCard
+      summary: The card is gone from this phone
+      description: 'The app calls it when the card has ended or was swiped away. The same answer whether or not
+        one was kept.
+
+        '
+      responses:
+        '204':
+          description: Done. Nothing is answered, least of all the token.
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `live_card` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/card-start:
+    put:
+      operationId: putMyCardStart
+      summary: This phone's push-to-start token
+      description: 'The `live_card_start` feature: with it the hub can start the card by push. The app sends it
+        when ActivityKit gives it one and again when it changes: the newest replaces the last. Gone with the phone''s
+        push registration. The token is a secret: never answered or logged.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardStartToken'
+      responses:
+        '204':
+          description: Done. Nothing is answered, least of all the token.
+        '400':
+          description: A body that is not the schema's (bad_request).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'This phone is not registered for alerts (not_registered): PUT /me/push first.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: A body over 4 KB (body_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `live_card_start` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: An error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteMyCardStart
+      summary: Do not start a card on this phone
+      description: 'The app calls it when Live Activities are switched off for it. The same answer whether or not
+        one was kept.
+
+        '
+      responses:
+        '204':
+          description: Done. Nothing is answered, least of all the token.
+        '401':
+          description: No signed-in device (unauthorized).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The account was deactivated (user_inactive).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mobile or the `live_card_start` feature is off (not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited (rate_limited), with Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Deploy handover (updating), busy, or push is not set up on this hub (push_unavailable).
           content:
             application/json:
               schema:
@@ -6485,6 +6722,48 @@ components:
         radius_m:
           type: number
           exclusiveMinimum: 0
+    CardStartToken:
+      type: object
+      additionalProperties: false
+      required:
+      - token
+      - environment
+      properties:
+        token:
+          type: string
+          pattern: ^[0-9a-fA-F]{64,512}$
+          description: The ActivityKit push token, as hexadecimal.
+        environment:
+          type: string
+          enum:
+          - sandbox
+          - production
+    CardToken:
+      type: object
+      additionalProperties: false
+      required:
+      - token
+      - environment
+      - activity_id
+      - incident
+      properties:
+        token:
+          type: string
+          pattern: ^[0-9a-fA-F]{64,512}$
+          description: The ActivityKit push token, as hexadecimal.
+        environment:
+          type: string
+          enum:
+          - sandbox
+          - production
+        activity_id:
+          type: string
+          pattern: ^[A-Za-z0-9-]{8,64}$
+          description: The Live Activity's id.
+        incident:
+          type: integer
+          minimum: 1
+          description: The call the card was started for.
     Change:
       type: object
       required:
@@ -7746,6 +8025,29 @@ components:
           type: string
           maxLength: 24
           description: What is written on it ("249", "243A", "25.3").
+        tick:
+          type: array
+          minItems: 2
+          maxItems: 2
+          description: 'A `pole` only: the thin line the web map draws for the structure, square across the tracks,
+            from one end to the other (drawn from zoom 16, the number at the end further east). The ends are in
+            no order to rely on. Absent where the hub has none, and on an older hub: the point alone then.
+
+            '
+          items:
+            type: object
+            required:
+            - lat
+            - lon
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lon:
+                type: number
+                minimum: -180
+                maximum: 180
         route:
           type: string
           maxLength: 24
@@ -8736,8 +9038,8 @@ components:
           type: object
           description: Feature flags set on the hub (auth, reads, stream, push, media, responders, incoming_page,
             rigs, rig_choice, listen, around, lookup, documents, site_info, auto_answers, profiles, response_location,
-            dispatching, area, listen_clips, alert_times, map_objects), all false while the hub's mobile switch
-            is off. A flag the app does not know is ignored.
+            dispatching, area, listen_clips, alert_times, map_objects, live_card, live_card_start), all false while
+            the hub's mobile switch is off. A flag the app does not know is ignored.
           additionalProperties:
             type: boolean
         server_time:
@@ -10177,8 +10479,9 @@ components:
         place:
           type: string
           maxLength: 32
-          description: 'Optional, only with responding to the station: the firehouse''s id, from `rig_choice.places`.
-            An id the hub does not know is left out; the answer stands. Arrived keeps what was said while responding.
+          description: 'Optional, only with responding to the station: the firehouse''s id, from `rig_choice.places`,
+            with a `rig` or without one (somebody not taking a rig says which station they are going to). An id
+            the hub does not know is left out; the answer stands. Arrived keeps what was said while responding.
 
             '
         rig:
