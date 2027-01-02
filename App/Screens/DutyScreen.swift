@@ -114,6 +114,8 @@ private struct MyDutyRow: View {
     @State private var whereabouts = Whereabouts()
     /// Picked here while off duty: a firehouse's id, "" for none.
     @State private var picked: String?
+    /// The slider's hours once moved, until they are sent. Moving it alone sends nothing.
+    @State private var chosen: Int?
 
     /// What the others see.
     private var isOn: Bool { crew.knownDuty?.isOn(at: now) ?? false }
@@ -146,6 +148,44 @@ private struct MyDutyRow: View {
         guard isOn, let duty = crew.knownDuty else { return "You're off duty" }
         if duty.endsOnLeaving(at: now) { return "You're on duty until you leave the firehouse" }
         return duty.until.map { "You're on duty until \($0.day(from: now))" } ?? "You're on duty"
+    }
+
+    /// The hours left of a duty with an end, which the slider then starts from.
+    private var left: Int? {
+        guard isOnNext, !isAutomatic else { return nil }
+        if case .duty(_, let until?, _) = crew.unsent(.duty) { return DutyLength.left(until: until, at: now) }
+        return DutyLength.left(until: crew.knownDuty?.until, at: now)
+    }
+
+    private var hours: Int { chosen ?? left ?? DutyLength.usual }
+
+    private var isUnmoved: Bool { chosen == nil && left != nil }
+
+    private var end: Date { DutyLength.end(after: hours, from: now) }
+
+    private var lengthPicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(isUnmoved ? "About \(DutyLength.said(hours)) left" : "\(DutyLength.said(hours)), until \(end.day(from: now))")
+                .font(.headline).monospacedDigit().accessibilityHidden(true)
+            Slider(value: .init { Double(hours) } set: { chosen = Int($0) == left ? nil : Int($0) },
+                   in: Double(DutyLength.range.lowerBound)...Double(DutyLength.range.upperBound), step: 1) {
+                Text("How long")
+            } minimumValueLabel: {
+                Text("1 h").font(.subheadline).foregroundStyle(.quiet).accessibilityHidden(true)
+            } maximumValueLabel: {
+                Text("24 h").font(.subheadline).foregroundStyle(.quiet).accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .accessibilityValue(isUnmoved ? "About \(DutyLength.said(hours)) left" : "\(DutyLength.said(hours)), until \(end.day(from: now))")
+            .sensoryFeedback(.selection, trigger: chosen)
+        }
+        // (automatic duty coming on or ending by itself leaves what was picked: "Go on duty" stays and sends it)
+        .onChange(of: isOnNext && !isAutomatic) { chosen = nil }
+    }
+
+    private func send() {
+        if isOnNext { crew.stayOnDuty(until: end) } else { crew.say(.duty(isOn: true, until: end, place: place)) }
+        chosen = nil
     }
 
     private var placePicker: some View {
@@ -183,14 +223,12 @@ private struct MyDutyRow: View {
             }
             if !isOn, auto.session.isOn, !auto.session.isPaused, auto.lack == nil { Text("Or set it yourself:").font(.subheadline).foregroundStyle(.quiet) }
             if !firehouses.isEmpty { placePicker }
+            lengthPicker
             HStack(spacing: 8) {
-                Menu {
-                    ForEach([4, 8, 12, 24], id: \.self) { hours in
-                        let end = now.addingTimeInterval(TimeInterval(hours) * 3600)
-                        Button("\(hours) hours, until \(end.day(from: now))") { if isOnNext { crew.stayOnDuty(until: end) } else { crew.say(.duty(isOn: true, until: end, place: place)) } }
-                    }
-                } label: { Text(isOn && !isAutomatic ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.borderedProminent)
+                if !isUnmoved {
+                    Button(action: send) { Text(isOnNext && !isAutomatic ? "Change" : "Go on duty").frame(maxWidth: .infinity, minHeight: 44) }
+                        .buttonStyle(.borderedProminent)
+                }
                 if mayGoOff { Button { crew.say(.duty(isOn: false, until: nil)) } label: { Text("Go off duty").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered) }
             }
             .font(.headline)
