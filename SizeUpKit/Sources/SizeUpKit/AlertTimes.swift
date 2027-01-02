@@ -36,10 +36,10 @@ public enum AlertTimesTaken: Sendable {
 public struct AlertTime: Hashable, Sendable {
     public let send: AlertSend
     public var received, delivered: TimeInterval?
-    /// How `received` is known; says nothing without one.
-    public var receivedBy: AlertArrival
+    /// How `received` is known. Nil: not said, as to a hub that doesn't take it (it answers 400 to the key).
+    public var receivedBy: AlertArrival?
 
-    public init(_ send: AlertSend, received: TimeInterval? = nil, delivered: TimeInterval? = nil, receivedBy: AlertArrival = .wake) {
+    public init(_ send: AlertSend, received: TimeInterval? = nil, delivered: TimeInterval? = nil, receivedBy: AlertArrival? = nil) {
         (self.send, self.received, self.delivered, self.receivedBy) = (send, received, delivered, receivedBy)
     }
 }
@@ -72,9 +72,10 @@ extension HubClient: AlertTimesHub {
 
     public func alertTimesTaken() async throws(HubFailure) -> AlertTimesTaken {
         switch try await reaching({ try await api.getMeta() }) {
-        // (never `.arrivals` yet: `report` has no `received_by` to send until the spec with it is vendored, and a screen
-        // time without it would pass for a wake-up. Then: `alert_arrivals` true gives `.arrivals`, and `report` sends it)
-        case .ok(let ok): return try reading { try ok.body.json }.features.additionalProperties["alert_times"] == true ? .times : .none
+        case .ok(let ok):
+            let features = try reading { try ok.body.json }.features.additionalProperties
+            guard features["alert_times"] == true else { return .none }
+            return features["alert_arrivals"] == true ? .arrivals : .times
         case .default(let status, _): throw HubFailure(status: status)
         }
     }
@@ -83,7 +84,7 @@ extension HubClient: AlertTimesHub {
         // (a time not known is sent as null: a number or nothing always fits the container)
         let body = Components.Schemas.AlertTimesWrite(clockOffset: clockOffset, items: times.map {
             .init(pushId: $0.send.push, rev: $0.send.rev, sentAt: $0.send.sentAt,
-                  receivedAt: try! .init(unvalidatedValue: $0.received), deliveredAt: try! .init(unvalidatedValue: $0.delivered))
+                  receivedAt: try! .init(unvalidatedValue: $0.received), receivedBy: $0.receivedBy?.rawValue, deliveredAt: try! .init(unvalidatedValue: $0.delivered))
         })
         switch try await reaching({ try await api.putMyAlertTimes(body: .json(body)) }) {
         case .noContent: return true
@@ -113,8 +114,8 @@ public final class AlertTimes {
         func news(arrivals: Bool) -> AlertTime? {
             let screen = arrivals ? shown : nil
             // (one arrival for each send: the hub keeps the first it is told)
-            let new = AlertTime(send, received: toldReceived ? nil : screen ?? received, delivered: toldDelivered ? nil : delivered,
-                                receivedBy: screen == nil ? .wake : .screen)
+            var new = AlertTime(send, received: toldReceived ? nil : screen ?? received, delivered: toldDelivered ? nil : delivered)
+            if arrivals, new.received != nil { new.receivedBy = screen == nil ? .wake : .screen }
             return new.received == nil && new.delivered == nil ? nil : new
         }
     }

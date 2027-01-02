@@ -241,7 +241,7 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
 @MainActor @Test func aFullReportFitsWhatTheHubReads() async throws {
     let fake = FakeHub(204)
     let send = AlertSend(push: String(repeating: "x", count: 64), rev: 1_000_000, sentAt: start + 0.123456)
-    let full = AlertTime(send, received: start + 3.123456, delivered: start + 2.123456)
+    let full = AlertTime(send, received: start + 3.123456, delivered: start + 2.123456, receivedBy: .screen)
     _ = try await fake.client().report(Array(repeating: full, count: AlertTimes.batch), clockOffset: -1234.123456)
     let size = await fake.sent.count
     #expect(size > 0 && size <= 4096)
@@ -258,6 +258,14 @@ private final class TimesHub: AlertTimesHub, @unchecked Sendable {
     #expect(phone.hub.reports == [[AlertTime(send, received: start + shown, receivedBy: .screen)]])
     await phone.times.send()
     #expect(phone.hub.asked == 1)
+}
+
+@MainActor @Test func aWakeUpToldToAHubThatTellsThemApartSaysSo() async {
+    let phone = Phone(), send = AlertSend(userInfo: push())!
+    phone.hub.takesArrivals = true
+    phone.times.woken(push(), at: at(3))
+    await phone.times.send()
+    #expect(phone.hub.reports == [[AlertTime(send, received: start + 3, receivedBy: .wake)]])
 }
 
 /// An older hub would answer 400 to the new key, and would count a screen's time as a wake-up: it hears wake-ups only.
@@ -297,8 +305,18 @@ func everyKindShownWithTheAppOpenHasItsArrival(kind: String) async {
     #expect(phone.hub.reports == [[AlertTime(send, received: start + 2, receivedBy: .screen)]])
 }
 
-/// The key goes with the vendored spec's own field. Until then the hub's word changes nothing.
-@Test func theClientNeitherAsksForScreenTimesNorSendsTheKeyYet() async throws {
-    let meta = #"{"api": "1.0", "min_app": {"ios": "0.0.0", "android": "0.0.0"}, "features": {"alert_times": true, "alert_arrivals": true}, "server_time": 1, "epoch": null}"#
-    #expect(try await FakeHub(200, Data(meta.utf8)).client().alertTimesTaken() == .times)
+@Test(arguments: [(#""alert_times": true, "alert_arrivals": true"#, AlertTimesTaken.arrivals), (#""alert_times": true"#, .times),
+                  (#""alert_times": true, "alert_arrivals": false"#, .times), (#""alert_times": false, "alert_arrivals": true"#, .none)])
+func theHubsMetaSaysWhatItTakes(features: String, taken: AlertTimesTaken) async throws {
+    let meta = #"{"api": "1.0", "min_app": {"ios": "0.0.0", "android": "0.0.0"}, "features": {\#(features)}, "server_time": 1, "epoch": null}"#
+    #expect(try await FakeHub(200, Data(meta.utf8)).client().alertTimesTaken() == taken)
+}
+
+@Test(arguments: [AlertArrival.screen, .wake]) func howAnArrivalIsKnownGoesAsReceivedBy(arrival: AlertArrival) async throws {
+    let fake = FakeHub(204)
+    let send = AlertSend(push: "dispatch:412", rev: 1, sentAt: start)
+    #expect(try await fake.client().report([AlertTime(send, received: start + 3, receivedBy: arrival)], clockOffset: 0))
+    let sent = await fake.sent
+    let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+    #expect((body["items"] as? [[String: Any]])?.first?["received_by"] as? String == arrival.rawValue)
 }
